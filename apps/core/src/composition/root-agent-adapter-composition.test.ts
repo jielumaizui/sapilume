@@ -142,6 +142,7 @@ const CROSS_AGENT_IDENTITIES = [
 ] as const;
 
 async function bindScopedAgent(core: RunningCore, credentials: InMemorySecureCredentialStore, identity: (typeof CROSS_AGENT_IDENTITIES)[number]) {
+  expect(() => requireAgentProvider(core.stack.agentGateway.listAgents(), identity.agentType)).not.toThrow();
   const connection = requireAgentProvider(core.stack.agentGateway.listAgents(), identity.agentType);
   await core.stack.agentGateway.rebindAgent(connection.agentRegistrationId);
   const connector = core.stack.agentGateway.connectorFor(identity.agentType);
@@ -347,6 +348,7 @@ describe('root Agent adapter composition', () => {
     });
     running.push(core);
 
+    expect(() => requireAgentProvider(core.stack.agentGateway.listAgents(), 'claude-code')).not.toThrow();
     const initial = requireAgentProvider(core.stack.agentGateway.listAgents(), 'claude-code');
     expect(initial).toMatchObject({
       preference: 'enabled',
@@ -671,6 +673,7 @@ describe('root Agent adapter composition', () => {
       await registry.applySubset(planned, context);
       await core.stack.agentGateway.syncCatalog({ initialDeploymentSync: false });
       for (const agentType of ['codex', 'claude-code', 'opencode', 'cline'] as const) {
+        expect(() => requireAgentProvider(core.stack.agentGateway.listAgents(), agentType)).not.toThrow();
         const provider = requireAgentProvider(core.stack.agentGateway.listAgents(), agentType);
         expect(provider.observed).toMatchObject({
           state: 'CONNECTING',
@@ -719,6 +722,7 @@ describe('root Agent adapter composition', () => {
       running.push(core);
       const agentTypes = ['cline', 'hermes', 'opencode', 'openclaw'] as const;
       for (const agentType of agentTypes) {
+        expect(() => requireAgentProvider(core.stack.agentGateway.listAgents(), agentType)).not.toThrow();
         const provider = requireAgentProvider(core.stack.agentGateway.listAgents(), agentType);
         expect(provider.preference).toBe(versionCase === 'supported' ? 'enabled' : 'disabled');
         if (versionCase !== 'supported') expect(provider.observed.state).toBe(versionCase === 'missing' ? 'WAITING_FOR_AGENT' : 'INCOMPATIBLE');
@@ -749,6 +753,7 @@ describe('root Agent adapter composition', () => {
           autoOpen: false,
         });
         running.push(core);
+        expect(() => requireAgentProvider(core.stack.agentGateway.listAgents(), 'opencode')).not.toThrow();
         const registration = requireAgentProvider(core.stack.agentGateway.listAgents(), 'opencode');
         const connector = core.stack.agentGateway.connectorFor('opencode');
         if (connector === null) throw new Error('OpenCode connector was not registered');
@@ -813,6 +818,7 @@ describe('root Agent adapter composition', () => {
     });
     running.push(core);
 
+    expect(() => requireAgentProvider(core.stack.agentGateway.listAgents(), 'opencode')).not.toThrow();
     const initial = requireAgentProvider(core.stack.agentGateway.listAgents(), 'opencode');
     expect(initial).toMatchObject({
       preference: 'enabled',
@@ -861,6 +867,7 @@ describe('root Agent adapter composition', () => {
     });
     running.push(core);
 
+    expect(() => requireAgentProvider(core.stack.agentGateway.listAgents(), 'hermes')).not.toThrow();
     const initial = requireAgentProvider(core.stack.agentGateway.listAgents(), 'hermes');
     expect(initial).toMatchObject({
       preference: 'enabled',
@@ -908,6 +915,7 @@ describe('root Agent adapter composition', () => {
       autoOpen: false,
     });
     running.push(core);
+    expect(() => requireAgentProvider(core.stack.agentGateway.listAgents(), 'cline')).not.toThrow();
     const initial = requireAgentProvider(core.stack.agentGateway.listAgents(), 'cline');
     expect(initial).toMatchObject({
       preference: 'enabled',
@@ -955,6 +963,7 @@ describe('root Agent adapter composition', () => {
       autoOpen: false,
     });
     running.push(core);
+    expect(() => requireAgentProvider(core.stack.agentGateway.listAgents(), 'openclaw')).not.toThrow();
     const initial = requireAgentProvider(core.stack.agentGateway.listAgents(), 'openclaw');
     expect(initial).toMatchObject({
       preference: 'enabled',

@@ -283,10 +283,14 @@ describe('SessionProvider attention and revalidation owner', () => {
 
     const firstResult = current.loadMoreNeedsAttention();
     const duplicateResult = current.loadMoreNeedsAttention();
+    const results = Promise.allSettled([firstResult, duplicateResult]);
     expect(loadMore).toHaveBeenCalledOnce();
     await act(async () => nextPage.reject(new ApiCommandError('NEEDS_ATTENTION_CURSOR_INVALID', 400, undefined)));
 
-    await expect(Promise.all([firstResult, duplicateResult])).resolves.toEqual([false, false]);
+    await expect(results).resolves.toEqual([
+      { status: 'fulfilled', value: false },
+      { status: 'fulfilled', value: false },
+    ]);
     expect(loadSession).toHaveBeenCalledTimes(2);
     expect(current.session).toEqual(refreshed);
   });

@@ -558,7 +558,7 @@ describe('ExternalEvidenceSearchWork', () => {
       fetch: { fetch },
     });
     const claim = work.claimDue(Date.now(), 1)[0]!;
-    await work.executeClaim(claim, new AbortController().signal);
+    await expect(work.executeClaim(claim, new AbortController().signal)).resolves.toBeUndefined();
 
     expect(search).toHaveBeenCalledTimes(1);
     expect(fetch).toHaveBeenCalledTimes(1);

@@ -28,7 +28,7 @@ async function drainQuality(quality: CognitionQuality, evaluatedAtMs: number): P
   for (let batch = 0; batch < 32; batch += 1) {
     const claim = quality.claimDue(evaluatedAtMs, 1)[0];
     if (claim === undefined) return;
-    await quality.executeClaim(claim, new AbortController().signal);
+    await expect((async () => quality.executeClaim(claim, new AbortController().signal))()).resolves.toBeUndefined();
   }
   throw new Error('quality sweep exceeded its bounded test batches');
 }

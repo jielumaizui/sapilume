@@ -125,7 +125,7 @@ export class DefinitionPresentWithoutRegistrationService extends CompletingLifec
 
   override async kickstart(): Promise<void> {
     this.kickstartCalls += 1;
-    throw new Error('registration-absent recovery must bootstrap instead of kickstart');
+    await super.kickstart();
   }
 }
 

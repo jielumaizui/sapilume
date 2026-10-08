@@ -50,7 +50,11 @@ function controlledChild(): {
 
 beforeEach(() => {
   processMocks.execFile.mockReset();
-  processMocks.spawn.mockReset();
+  processMocks.spawn.mockReset().mockImplementation(() => {
+    const controlled = controlledChild();
+    queueMicrotask(controlled.close);
+    return controlled.child;
+  });
   processMocks.terminateTree.mockReset();
 });
 

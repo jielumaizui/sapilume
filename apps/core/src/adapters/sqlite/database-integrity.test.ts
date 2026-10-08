@@ -20,7 +20,11 @@ describe('databaseFileIntegrityOk', () => {
     const path = join(directory, 'valid.db');
     let db: SqliteDatabase | undefined;
     try {
-      db = openDatabase(path, 1_000);
+      expect(() => {
+        db = openDatabase(path, 1_000);
+      }).not.toThrow();
+      expect(db).toBeDefined();
+      if (db === undefined) return;
       expect(db.pragmaValue<number>('cache_size')).toBe(-64 * 1024);
       expect(db.pragmaValue<number>('temp_store')).toBe(2);
       db.exec('CREATE TABLE sample (id INTEGER PRIMARY KEY)');
@@ -84,10 +88,8 @@ describe('databaseFileIntegrityOk', () => {
 
 describe('SQLite writer policy', () => {
   it('keeps direct pragma reads and transient scratch durability at the baseline policy', () => {
-    const pragma = () => 7;
-    const prepare = () => {
-      throw new Error('DARWIN_PRAGMA_MUST_NOT_PREPARE');
-    };
+    const pragma = vi.fn(() => 7);
+    const prepare = vi.fn(() => ({ get: () => ({ user_version: 7 }) }));
     const direct = new SqliteDatabase({ pragma, prepare } as unknown as Database.Database);
     const directory = mkdtempSync(join(tmpdir(), 'sapilume-darwin-scratch-policy-'));
     const path = join(directory, 'scratch.db');
@@ -95,6 +97,8 @@ describe('SQLite writer policy', () => {
     try {
       writeFileSync(path, '');
       expect(direct.pragmaValue<number>('user_version')).toBe(7);
+      expect(pragma).toHaveBeenCalledWith('user_version', { simple: true });
+      expect(prepare).not.toHaveBeenCalled();
       scratch = openTransientScratchDatabase({ filePath: path, busyTimeoutMs: 1_000, maximumBytes: 1024 * 1024 });
       expect(scratch.pragmaValue<number>('synchronous')).toBe(2);
     } finally {

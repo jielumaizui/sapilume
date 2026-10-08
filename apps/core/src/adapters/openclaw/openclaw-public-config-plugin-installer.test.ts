@@ -363,7 +363,7 @@ describe('OpenClaw plugin installer', () => {
     };
     const options = { ...sample.options, runner };
     const owner = new OpenClawPublicConfigPluginInstaller(sample.expectation, options);
-    await owner.removeRegistration();
+    await expect(owner.removeRegistration()).resolves.toBeUndefined();
     expect(calls.filter((command) => command === `plugins uninstall ${OPENCLAW_PLUGIN_ID} --force`)).toHaveLength(1);
     expect(await owner.residue()).toEqual([]);
     const restored = await queryOpenClawPublicConfigPluginState(sample.pluginRoot, options);
@@ -662,7 +662,7 @@ describe('OpenClaw plugin installer', () => {
     expect(observed.registered).toBe(false);
     expect(await owner.queryRegistrationCleanupState()).toBe('PARTIAL_CONFLICT');
     expect(await owner.residue()).toEqual([`install-record:${OPENCLAW_PLUGIN_ID}`]);
-    await owner.removeRegistration();
+    await expect(owner.removeRegistration()).resolves.toBeUndefined();
     expect(calls.filter((command) => command === `plugins uninstall ${OPENCLAW_PLUGIN_ID} --force`)).toHaveLength(1);
     expect(await owner.residue()).toEqual([]);
   });
@@ -1110,7 +1110,7 @@ describe('OpenClaw plugin installer', () => {
     const { installer, calls, retainEmptyHooks } = fixture();
     retainEmptyHooks();
     expect(await installer.queryRegistrationCleanupState()).toBe('PARTIAL_CONFLICT');
-    await installer.removeRegistration();
+    await expect(installer.removeRegistration()).resolves.toBeUndefined();
     expect(calls).toContainEqual(['config', 'unset', 'plugins.entries.sapilume-openclaw.hooks']);
     expect(calls).toContainEqual(['plugins', 'uninstall', OPENCLAW_PLUGIN_ID, '--force']);
     expect(await installer.queryRegistrationCleanupState()).toBe('ABSENT');

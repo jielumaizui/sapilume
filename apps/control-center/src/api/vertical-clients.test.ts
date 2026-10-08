@@ -566,12 +566,18 @@ describe('vertical clients session authentication', () => {
     const stalled = stalledJsonResponse();
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(stalled.response));
     const pending = new BrowserSessionTransport().get('/api/v1/sources');
-    const observedFailure = pending.catch((error: unknown) => error);
+    let settled = false;
+    const observedFailure = pending
+      .catch((error: unknown) => error)
+      .finally(() => {
+        settled = true;
+      });
     try {
       await Promise.resolve();
 
       await vi.advanceTimersByTimeAsync(15_000);
 
+      expect(settled).toBe(true);
       await expect(observedFailure).resolves.toMatchObject({ path: '/api/v1/sources', outcomeMayBeCommitted: false });
       expect(stalled.cancel).toHaveBeenCalledOnce();
       expect(vi.getTimerCount()).toBe(0);

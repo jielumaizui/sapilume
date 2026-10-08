@@ -312,6 +312,25 @@ async function finishIsolatedCoreStartup(
   bindMs: Promise<number>,
   closeWindowsChild?: (failedStartup: boolean) => Promise<void>,
 ): Promise<IsolatedCore> {
+  let phase = 'module-loading';
+  let boundAtMs: number | undefined;
+  void bindMs.then(
+    (elapsed) => {
+      boundAtMs = elapsed;
+    },
+    () => undefined,
+  );
+  const startupDetails = () =>
+    JSON.stringify({
+      phase,
+      dataDir,
+      pid: child.pid,
+      port,
+      elapsedMs: Math.round(performance.now() - startedAtMs),
+      boundAtMs,
+      exitCode: child.exitCode,
+      stderrTail: Buffer.concat(stderr).toString('utf8'),
+    });
   const ready = await new Promise<{ canonicalUrl: string; openUrl: string }>((resolve, reject) => {
     const cleanup = () => {
       clearTimeout(timeout);
@@ -323,15 +342,19 @@ async function finishIsolatedCoreStartup(
       cleanup();
       reject(error);
     };
-    const exited = (code: number | null) => fail(new Error(`isolated Core exited during startup (${code}): ${Buffer.concat(stderr).toString('utf8')}`));
+    const exited = (code: number | null) => fail(new Error(`isolated Core exited during startup (${code}): ${startupDetails()}`));
     const receive = (message: unknown) => {
       if (typeof message !== 'object' || message === null || !('kind' in message)) return;
+      if (message.kind === 'startup-phase' && 'phase' in message && (message.phase === 'start-core' || message.phase === 'open-control-center')) {
+        phase = message.phase;
+        return;
+      }
       if ((message as { kind: unknown }).kind !== 'ready') return;
       if (!('canonicalUrl' in message) || typeof message.canonicalUrl !== 'string' || !('openUrl' in message) || typeof message.openUrl !== 'string') return;
       cleanup();
       resolve({ canonicalUrl: message.canonicalUrl, openUrl: message.openUrl });
     };
-    const timeout = setTimeout(() => fail(new Error('isolated Core startup timed out')), 15_000);
+    const timeout = setTimeout(() => fail(new Error(`isolated Core startup timed out: ${startupDetails()}`)), 15_000);
     child.once('error', fail);
     child.once('exit', exited);
     child.on('message', receive);
@@ -387,14 +410,17 @@ export async function startIsolatedCore(dataDir: string): Promise<IsolatedCore> 
       SAPILUME_PERFORMANCE_DATA_DIR: dataDir,
       SAPILUME_PERFORMANCE_PORT: String(port),
     },
-    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
   });
   const stderr: Buffer[] = [];
   const closeWindowsChild = process.platform === 'win32' ? ownWindowsIsolatedChild(child, stderr) : undefined;
-  child.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk));
+  child.stderr?.on('data', (chunk: Buffer) => {
+    const tail = Buffer.concat([...stderr, chunk]);
+    stderr.splice(0, stderr.length, Buffer.from(tail.subarray(-16 * 1024)));
+  });
   const startupAbort = new AbortController();
   const bindMs = waitForLoopbackBind(port, startedAtMs, startupAbort.signal);
-  if (process.platform === 'win32') void bindMs.catch(() => undefined);
+  void bindMs.catch(() => undefined);
   try {
     return await finishIsolatedCoreStartup(child, stderr, dataDir, port, startedAtMs, bindMs, closeWindowsChild);
   } catch (error) {

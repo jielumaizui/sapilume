@@ -12,6 +12,7 @@ if (!dataDir || !Number.isInteger(port) || port < 1) {
 }
 
 const platform = new FakePlatformAdapter(dataDir);
+process.send?.({ kind: 'startup-phase', phase: 'start-core' });
 const runtimePlatformPolicy = coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform);
 
 const EVENT_LOOP_DELAY_RESOLUTION_MS = 10;
@@ -19,6 +20,7 @@ const eventLoopLag = monitorEventLoopDelay({ resolution: EVENT_LOOP_DELAY_RESOLU
 eventLoopLag.enable();
 await new Promise((resolve) => setImmediate(resolve));
 const core = await startCore({ dataDir, port, platform, runtimePlatformPolicy, autoOpen: false, ...ISOLATED_AGENT_PROBES });
+process.send?.({ kind: 'startup-phase', phase: 'open-control-center' });
 const opened = await openControlCenter({ runtimeRoot: dataDir }, platform);
 process.send?.({
   kind: 'ready',

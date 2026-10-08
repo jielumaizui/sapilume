@@ -79,7 +79,7 @@ it('scrubs 10,000 historical unit refs in exact 100-item deletion quanta', () =>
           { owner: 'AR', refKind: 'RUN', refId: `run-${index}`, refGeneration: '1' },
         ],
       });
-      if (index < 99)
+      if (index < 99) {
         repository.invalidateDependencies({
           owner: 'SE',
           refKind: 'SOURCE',
@@ -87,6 +87,8 @@ it('scrubs 10,000 historical unit refs in exact 100-item deletion quanta', () =>
           reasonCode: 'HISTORICAL_INPUT_CHANGED',
           nowMs: index + 2,
         });
+        expect(database.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', finalEvaluationId)).toEqual({ state: 'INVALIDATED' });
+      }
     }
   });
   expect(repository.trainingContextUnits(finalEvaluationId)).toHaveLength(80);

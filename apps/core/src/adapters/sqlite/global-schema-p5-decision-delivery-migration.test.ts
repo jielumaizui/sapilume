@@ -148,16 +148,18 @@ it('adds the real P5 target without rewriting a live V1 candidate, evaluation, a
   database.run("UPDATE ev_candidates SET bundle_json = ? WHERE candidate_id = 'candidate-2'", JSON.stringify({ ...v2, schemaVersion: 3 }));
   expect(() => repository.activeBehaviorPolicy('user-1', 102)).toThrow();
   database.run("UPDATE ev_candidates SET bundle_json = ? WHERE candidate_id = 'candidate-2'", v2Bytes);
-  expect(
-    repository.rollbackPolicy({
+  let rollbackPolicyResult1: ReturnType<typeof repository.rollbackPolicy> | undefined;
+  expect(() => {
+    rollbackPolicyResult1 = repository.rollbackPolicy({
       slot: BEHAVIOR_POLICY_SLOT,
       programmeId: 'programme-1',
       expectedEvaluationId: 'evaluation-2',
       previous: { candidateId: 'candidate-1', evaluationId: 'evaluation-1', approvalId: 'approval-1', authorizationId: null },
       reasonCode: 'EXPLICIT_HARM',
       nowMs: 103,
-    }),
-  ).toBe('PREVIOUS');
+    });
+  }).not.toThrow();
+  expect(rollbackPolicyResult1).toBe('PREVIOUS');
   expect(decisionSupportDelivery(repository.activeBehaviorPolicy('user-1', 104)!.bundle)).toEqual({ state: 'DISABLED_NO_USER_ENABLEMENT' });
   database.run("UPDATE uc_behavior_approvals SET payload_digest = 'wrong' WHERE approval_id = 'approval-1'");
   expect(() => repository.activeBehaviorPolicy('user-1', 104)).toThrow('EVOLUTION_ACTIVE_AUTHORIZATION_CORRUPT');

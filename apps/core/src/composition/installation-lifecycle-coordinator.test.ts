@@ -365,8 +365,8 @@ describe('installation lifecycle coordinator', () => {
       terminalTimeoutMs: 1_000,
       terminalPollIntervalMs: 1,
     });
-    await first.install();
-    await first.uninstallRetainingData();
+    await expect(first.install()).resolves.toBeUndefined();
+    await expect(first.uninstallRetainingData()).resolves.toBeUndefined();
     const retainedBefore = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
     if (retainedBefore.launcherControl.installationState.mode !== 'UNINSTALLED_DATA_RETAINED') {
       throw new Error('test retained state absent');
@@ -530,8 +530,8 @@ describe('installation lifecycle coordinator', () => {
         terminalTimeoutMs: 1_000,
         terminalPollIntervalMs: 1,
       });
-      await coordinator.install();
-      await coordinator.uninstallRetainingData();
+      await expect(coordinator.install()).resolves.toBeUndefined();
+      await expect(coordinator.uninstallRetainingData()).resolves.toBeUndefined();
       if (mode === 'fresh') {
         const deletion = coordinator.planDeleteData();
         coordinator.deleteData(deletion.authorizationDigest);
@@ -598,8 +598,8 @@ describe('installation lifecycle coordinator', () => {
       terminalPollIntervalMs: 1,
     };
     const coordinator = new InstallationLifecycleCoordinator(layout, dependencies);
-    await coordinator.install();
-    await coordinator.uninstallRetainingData();
+    await expect(coordinator.install()).resolves.toBeUndefined();
+    await expect(coordinator.uninstallRetainingData()).resolves.toBeUndefined();
     if (mode === 'fresh') {
       const deletion = coordinator.planDeleteData();
       coordinator.deleteData(deletion.authorizationDigest);
@@ -629,10 +629,12 @@ describe('installation lifecycle coordinator', () => {
 
     const resumedApply = vi.spyOn(effect, 'apply');
     try {
-      await new InstallationLifecycleCoordinator(layout, {
-        ...dependencies,
-        externalEffects: new LifecycleExternalEffectRegistry([effect]),
-      }).resumeInterruptedInstall();
+      await expect(
+        new InstallationLifecycleCoordinator(layout, {
+          ...dependencies,
+          externalEffects: new LifecycleExternalEffectRegistry([effect]),
+        }).resumeInterruptedInstall(),
+      ).resolves.toBeUndefined();
       if (process.platform === 'win32') expect(resumedApply).toHaveBeenCalledTimes(failureStage === 'effect' ? 1 : 0);
     } finally {
       resumedApply.mockRestore();
@@ -673,7 +675,7 @@ describe('installation lifecycle coordinator', () => {
     expect(service.readInstalledDefinition()).toBe(service.renderDefinition(stableCoreServiceDescriptor(layout)));
     await expect(service.isLoaded()).resolves.toBe(false);
 
-    await coordinator.resumeInterruptedInstall();
+    await expect(coordinator.resumeInterruptedInstall()).resolves.toBeUndefined();
 
     const recovered = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
     expect(recovered.coordinatorPayload.currentOperation).toBeNull();
@@ -712,10 +714,12 @@ describe('installation lifecycle coordinator', () => {
     if (interrupted.coordinatorPayload.currentOperation?.kind !== 'INSTALL') throw new Error('test install operation absent');
     expect(interrupted.coordinatorPayload.currentOperation.phasePayload.phase).toBe('PREPARING');
 
-    await new InstallationLifecycleCoordinator(layout, {
-      ...dependencies,
-      materializer: delegate,
-    }).resumeInterruptedInstall();
+    await expect(
+      new InstallationLifecycleCoordinator(layout, {
+        ...dependencies,
+        materializer: delegate,
+      }).resumeInterruptedInstall(),
+    ).resolves.toBeUndefined();
     const recovered = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
     expect(recovered.coordinatorPayload.currentOperation).toBeNull();
     expect(recovered.launcherControl.installationState.mode).toBe('ACTIVE');
@@ -738,8 +742,8 @@ describe('installation lifecycle coordinator', () => {
       terminalPollIntervalMs: 1,
     };
     const first = new InstallationLifecycleCoordinator(layout, { ...dependencies, materializer: delegate });
-    await first.install();
-    await first.uninstallRetainingData();
+    await expect(first.install()).resolves.toBeUndefined();
+    await expect(first.uninstallRetainingData()).resolves.toBeUndefined();
     const retained = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
     if (retained.launcherControl.installationState.mode !== 'UNINSTALLED_DATA_RETAINED') throw new Error('test retained state absent');
     const dataDir = retained.launcherControl.installationState.retainedDataGeneration.dataDir;
@@ -754,10 +758,12 @@ describe('installation lifecycle coordinator', () => {
     await expect(new InstallationLifecycleCoordinator(layout, { ...dependencies, materializer: crashing }).reinstallRetained()).rejects.toThrow(
       'simulated crash after retained materialization',
     );
-    await new InstallationLifecycleCoordinator(layout, {
-      ...dependencies,
-      materializer: delegate,
-    }).resumeInterruptedInstall();
+    await expect(
+      new InstallationLifecycleCoordinator(layout, {
+        ...dependencies,
+        materializer: delegate,
+      }).resumeInterruptedInstall(),
+    ).resolves.toBeUndefined();
     const recovered = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
     expect(recovered.coordinatorPayload.currentOperation).toBeNull();
     expect(recovered.launcherControl.installationState.mode).toBe('ACTIVE');
@@ -779,14 +785,14 @@ describe('installation lifecycle coordinator', () => {
       terminalTimeoutMs: 1_000,
       terminalPollIntervalMs: 1,
     });
-    await coordinator.install();
+    await expect(coordinator.install()).resolves.toBeUndefined();
     await expect(coordinator.uninstallRetainingData()).rejects.toThrow('simulated credential cleanup crash');
     const interrupted = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
     expect(interrupted.coordinatorPayload.currentOperation?.kind).toBe('UNINSTALL');
     if (interrupted.coordinatorPayload.currentOperation?.kind !== 'UNINSTALL') throw new Error('test uninstall absent');
     expect(interrupted.coordinatorPayload.currentOperation.phasePayload.phase).toBe('DB_REVOKED');
 
-    await coordinator.uninstallRetainingData();
+    await expect(coordinator.uninstallRetainingData()).resolves.toBeUndefined();
     const recovered = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
     expect(recovered.coordinatorPayload.currentOperation).toBeNull();
     expect(recovered.launcherControl.installationState.mode).toBe('UNINSTALLED_DATA_RETAINED');
@@ -806,7 +812,7 @@ describe('installation lifecycle coordinator', () => {
       terminalTimeoutMs: 1_000,
       terminalPollIntervalMs: 1,
     });
-    await coordinator.install();
+    await expect(coordinator.install()).resolves.toBeUndefined();
     await expect(coordinator.uninstallRetainingData()).rejects.toThrow('simulated crash after service removal');
     const interrupted = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
     expect(interrupted.coordinatorPayload.currentOperation?.kind).toBe('UNINSTALL');
@@ -814,7 +820,7 @@ describe('installation lifecycle coordinator', () => {
     expect(interrupted.coordinatorPayload.currentOperation.phasePayload.phase).toBe('EFFECTS_CLEANED');
     expect(service.readInstalledDefinition()).toBeNull();
 
-    await coordinator.uninstallRetainingData();
+    await expect(coordinator.uninstallRetainingData()).resolves.toBeUndefined();
     const recovered = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
     expect(recovered.coordinatorPayload.currentOperation).toBeNull();
     expect(recovered.launcherControl.installationState.mode).toBe('UNINSTALLED_DATA_RETAINED');
@@ -834,7 +840,7 @@ describe('installation lifecycle coordinator', () => {
       terminalTimeoutMs: 1_000,
       terminalPollIntervalMs: 1,
     });
-    await coordinator.install();
+    await expect(coordinator.install()).resolves.toBeUndefined();
     await expect(coordinator.uninstallRetainingData()).rejects.toThrow('simulated crash after service removal');
     const store = new InstallationLifecycleStore(layout.lifecycleStorePath);
     const interrupted = store.read()!;
@@ -886,7 +892,7 @@ describe('installation lifecycle coordinator', () => {
     rmSync(pair.executableRoot, { recursive: true });
     rmSync(join(artifact.root, 'deletion-plan.scj1'));
 
-    await coordinator.uninstallRetainingData();
+    await expect(coordinator.uninstallRetainingData()).resolves.toBeUndefined();
     const recovered = store.read()!;
     expect(recovered.coordinatorPayload.currentOperation).toBeNull();
     expect(recovered.launcherControl.installationState.mode).toBe('UNINSTALLED_DATA_RETAINED');
@@ -899,15 +905,17 @@ describe('installation lifecycle coordinator', () => {
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
     const service = new CompletingLifecycleService(root, layout.lifecycleStorePath);
     const credentials = new InMemorySecureCredentialStore();
-    await new InstallationLifecycleCoordinator(layout, {
-      launcher: service,
-      credentials,
-      materializer: materializer(layout),
-      externalEffects: new LifecycleExternalEffectRegistry([new TestLifecycleEffectOwner()]),
-      controlCenterPort: 43119,
-      terminalTimeoutMs: 1_000,
-      terminalPollIntervalMs: 1,
-    }).install();
+    await expect(
+      new InstallationLifecycleCoordinator(layout, {
+        launcher: service,
+        credentials,
+        materializer: materializer(layout),
+        externalEffects: new LifecycleExternalEffectRegistry([new TestLifecycleEffectOwner()]),
+        controlCenterPort: 43119,
+        terminalTimeoutMs: 1_000,
+        terminalPollIntervalMs: 1,
+      }).install(),
+    ).resolves.toBeUndefined();
     const stored = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
     expect(stored.launcherControl.applicationBarrier.mode).toBe('OPEN');
     expect(stored.coordinatorPayload.currentOperation).toBeNull();
@@ -932,11 +940,11 @@ describe('installation lifecycle coordinator', () => {
       terminalTimeoutMs: 1_000,
       terminalPollIntervalMs: 1,
     });
-    await coordinator.install();
+    await expect(coordinator.install()).resolves.toBeUndefined();
     const active = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
     if (active.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('test active state missing');
     const { executableRoot, dataDir } = active.launcherControl.installationState.activePair;
-    await coordinator.uninstallRetainingData();
+    await expect(coordinator.uninstallRetainingData()).resolves.toBeUndefined();
     const retained = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
     expect(retained.launcherControl.installationState.mode).toBe('UNINSTALLED_DATA_RETAINED');
     expect(retained.launcherControl.applicationBarrier.mode).toBe('CLOSED');
@@ -972,8 +980,8 @@ describe('installation lifecycle coordinator', () => {
       terminalTimeoutMs: 1_000,
       terminalPollIntervalMs: 1,
     });
-    await coordinator.install();
-    await coordinator.uninstallRetainingData();
+    await expect(coordinator.install()).resolves.toBeUndefined();
+    await expect(coordinator.uninstallRetainingData()).resolves.toBeUndefined();
     const plan = coordinator.planDeleteData();
     expect(plan.files.some(({ path }) => path === 'sapilume.db')).toBe(true);
     expect(plan.totalBytes).toBeGreaterThan(0);
@@ -1009,8 +1017,8 @@ describe('installation lifecycle coordinator', () => {
       terminalTimeoutMs: 1_000,
       terminalPollIntervalMs: 1,
     });
-    await coordinator.install();
-    await coordinator.uninstallRetainingData();
+    await expect(coordinator.install()).resolves.toBeUndefined();
+    await expect(coordinator.uninstallRetainingData()).resolves.toBeUndefined();
     const plan = coordinator.planDeleteData();
     writeFileSync(join(plan.dataDir, 'changed-after-plan.scj1'), '{}', { mode: 0o600 });
     expect(() => coordinator.deleteData(plan.authorizationDigest)).toThrow('authorization digest is stale');
@@ -1032,8 +1040,8 @@ describe('installation lifecycle coordinator', () => {
       terminalTimeoutMs: 1_000,
       terminalPollIntervalMs: 1,
     });
-    await coordinator.install();
-    await coordinator.uninstallRetainingData();
+    await expect(coordinator.install()).resolves.toBeUndefined();
+    await expect(coordinator.uninstallRetainingData()).resolves.toBeUndefined();
     const engine = new InstallationLifecycleDeleteData(layout, service);
     const plan = engine.plan();
     engine.prepareAuthorization(plan.authorizationDigest);
@@ -1069,8 +1077,8 @@ describe('installation lifecycle coordinator', () => {
       terminalTimeoutMs: 1_000,
       terminalPollIntervalMs: 1,
     });
-    await coordinator.install();
-    await coordinator.uninstallRetainingData();
+    await expect(coordinator.install()).resolves.toBeUndefined();
+    await expect(coordinator.uninstallRetainingData()).resolves.toBeUndefined();
     const engine = new InstallationLifecycleDeleteData(layout, service);
     const plan = engine.plan();
     engine.authorize(plan.authorizationDigest);
@@ -1136,8 +1144,8 @@ describe('installation lifecycle coordinator', () => {
       terminalTimeoutMs: 1_000,
       terminalPollIntervalMs: 1,
     });
-    await first.install();
-    await first.uninstallRetainingData();
+    await expect(first.install()).resolves.toBeUndefined();
+    await expect(first.uninstallRetainingData()).resolves.toBeUndefined();
     const plan = first.planDeleteData();
     first.deleteData(plan.authorizationDigest);
     const deleted = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!.launcherControl.installationState;

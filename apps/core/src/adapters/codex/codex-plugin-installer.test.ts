@@ -561,9 +561,9 @@ describe('CodexPluginInstaller marketplace render (platform-neutral)', () => {
         expect(await installer.queryMarketplaceCleanupState(home, marketplace)).toBe('PARTIAL_CONFLICT');
         const beforeState = await installer.captureMarketplaceState(home, marketplace);
         installer.renderMarketplace(marketplace);
-        await installer.restoreMarketplaceState(home, marketplace, beforeState);
+        await expect(installer.restoreMarketplaceState(home, marketplace, beforeState)).resolves.toBeUndefined();
         expect(await installer.captureMarketplaceState(home, marketplace)).toBe(beforeState);
-        await installer.restoreMarketplaceState(home, marketplace, beforeState);
+        await expect(installer.restoreMarketplaceState(home, marketplace, beforeState)).resolves.toBeUndefined();
         for (const [index, file] of files.entries()) {
           expect(existsSync(file.path)).toBe((mask & (1 << index)) !== 0);
           if (existsSync(file.path)) expect(readFileSync(file.path, 'utf8')).toBe(file.content);
@@ -733,7 +733,7 @@ describe('CodexPluginInstaller marketplace render (platform-neutral)', () => {
         { run },
         createCodexPlatformPolicy('win32'),
       );
-      await recovered.restoreMarketplaceState(home, marketplace, beforeState);
+      await expect(recovered.restoreMarketplaceState(home, marketplace, beforeState)).resolves.toBeUndefined();
       expect(await installer.captureMarketplaceState(home, marketplace)).toBe(beforeState);
       expect(existsSync(missingFile)).toBe(false);
       expect(readdirSync(emptyDirectory)).toEqual([]);
@@ -823,10 +823,10 @@ describe('CodexPluginInstaller marketplace render (platform-neutral)', () => {
         } finally {
           interruptedCreate.mockRestore();
         }
-        await restoreOwner().restorePluginState(home, beforeState);
+        await expect(restoreOwner().restorePluginState(home, beforeState)).resolves.toBeUndefined();
         expect(await installer.capturePluginState(home)).toBe(beforeState);
         expect(restorePluginConfiguration).toHaveBeenCalledTimes(state === 'older' ? 0 : 1);
-        await restoreOwner().restorePluginState(home, beforeState);
+        await expect(restoreOwner().restorePluginState(home, beforeState)).resolves.toBeUndefined();
         expect(restorePluginConfiguration).toHaveBeenCalledTimes(state === 'older' ? 0 : 1);
         writeFileSync(join(cache, '.mcp.json'), '{}');
         await expect(restoreOwner().restorePluginState(home, beforeState)).rejects.toThrow();
@@ -904,6 +904,7 @@ describe('CodexPluginInstaller marketplace render (platform-neutral)', () => {
         remove(path, content, expectedParent);
       });
       expect(() => installer.renderMarketplace(target)).toThrow('marketplace render cleanup failed');
+      expect(existsSync(first.path)).toBe(true);
       expect(readFileSync(first.path, 'utf8')).toBe(first.content);
       expect(readFileSync(join(retained, 'marketplace.json'), 'utf8')).toBe(first.content);
       for (const file of installer.marketplaceDefinition(target).files) expect(readFileSync(file.path, 'utf8')).toBe(file.content);
@@ -1053,6 +1054,7 @@ describe('CodexPluginInstaller marketplace render (platform-neutral)', () => {
         if (foreignKind !== 'directory') expect(readFileSync(foreignPath, 'utf8')).toBe('keep');
         for (const root of marketplaceRenderArtifactPaths(target)) {
           for (const file of installer.marketplaceDefinition(root).files) {
+            expect(existsSync(file.path)).toBe(true);
             expect(readFileSync(file.path, 'utf8')).toBe(file.path === foreignPath ? 'keep' : file.content);
           }
         }

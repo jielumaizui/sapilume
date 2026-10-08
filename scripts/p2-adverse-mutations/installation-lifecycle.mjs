@@ -538,7 +538,34 @@ export const mutations = [
     search: '      installMode: input.installMode,\n      targetPair: input.prepared.pair,',
     replacement: '      installMode: input.installMode,\n      sourceStateRef: input.sourceStateRef,\n      targetPair: input.prepared.pair,',
     suite: 'src/composition/installation-lifecycle-coordinator.test.ts',
-    expectedFailureTestPattern: 'runs fresh install through one artifact, target attestation and terminal CAS',
+    expectedFailureTestPattern:
+      'runs fresh install through one artifact, target attestation and terminal CAS|^(?:installation lifecycle coordi' +
+      'nator rolls a fresh target hard crash back through its exact cleanup artifact|installation lifecycle coordinat' +
+      'or rolls a retained reinstall hard crash back without deleting retained data or stable control assets|installa' +
+      'tion lifecycle coordinator finishes a rolled-back retained reinstall through production install after before-a' +
+      'rtifact-cleanup|installation lifecycle coordinator finishes a rolled-back retained reinstall through productio' +
+      'n install after after-artifact-cleanup|installation lifecycle coordinator finishes a rolled-back fresh reinsta' +
+      'll through production install after before-artifact-cleanup|installation lifecycle coordinator finishes a roll' +
+      'ed-back fresh reinstall through production install after after-artifact-cleanup|installation lifecycle coordin' +
+      'ator resumes a retained reinstall from QUARANTINE_READY after the effect prefix|installation lifecycle coordin' +
+      'ator resumes a retained reinstall from QUARANTINE_READY after the credential-0 prefix|installation lifecycle c' +
+      'oordinator resumes a retained reinstall from QUARANTINE_READY after the credential-1 prefix|installation lifec' +
+      'ycle coordinator resumes a fresh reinstall from QUARANTINE_READY after the effect prefix|installation lifecycl' +
+      'e coordinator resumes a fresh reinstall from QUARANTINE_READY after the credential-0 prefix|installation lifec' +
+      'ycle coordinator resumes a fresh reinstall from QUARANTINE_READY after the credential-1 prefix|installation li' +
+      'fecycle coordinator reinstalls an exact service definition when registration vanished after bootstrap failed|i' +
+      'nstallation lifecycle coordinator resumes fresh materialization from the durable PREPARING identities after a ' +
+      'process crash|installation lifecycle coordinator resumes retained materialization without replacing its data g' +
+      'eneration|installation lifecycle coordinator resumes retained uninstall after the DB revocation transaction co' +
+      'mmits|installation lifecycle coordinator resumes retained uninstall when the service vanished before its phase' +
+      ' CAS|installation lifecycle coordinator finalizes retained uninstall without rereading a partially cleaned ope' +
+      'ration artifact|installation lifecycle coordinator retains only the bound data generation after transactional ' +
+      'revocation and exact cleanup|installation lifecycle coordinator deletes only the digest-authorized retained da' +
+      'ta generation and can reinstall fresh|installation lifecycle coordinator rejects delete-data authorization whe' +
+      'n retained bytes change after planning|installation lifecycle coordinator resumes an authorized deletion when ' +
+      'the data root vanished before its phase CAS|installation lifecycle coordinator persists the authorized remaini' +
+      'ng suffix and resumes delete-data after one unlink|installation lifecycle coordinator rolls a fresh reinstall ' +
+      'hard crash back to the exact deleted-data state)$',
   },
   {
     name: 'UNINSTALL retained state has one action-plan owner',
@@ -547,7 +574,30 @@ export const mutations = [
     replacement:
       "      schema: 'UNINSTALL_FACTS_V1', operationId: operation.operationId, uninstallMode: 'RETAIN_DATA',\n      retainedSnapshot: retainedState,\n      deletionPlanRef:",
     suite: 'src/composition/installation-lifecycle-coordinator.test.ts',
-    expectedFailureTestPattern: 'retains only the bound data generation after transactional revocation and exact cleanup',
+    expectedFailureTestPattern:
+      'retains only the bound data generation after transactional revocation and exact cleanup|^(?:installation lifec' +
+      'ycle coordinator rolls a retained reinstall hard crash back without deleting retained data or stable control a' +
+      'ssets|installation lifecycle coordinator finishes a rolled-back retained reinstall through production install ' +
+      'after before-artifact-cleanup|installation lifecycle coordinator finishes a rolled-back retained reinstall thr' +
+      'ough production install after after-artifact-cleanup|installation lifecycle coordinator finishes a rolled-back' +
+      ' fresh reinstall through production install after before-artifact-cleanup|installation lifecycle coordinator f' +
+      'inishes a rolled-back fresh reinstall through production install after after-artifact-cleanup|installation lif' +
+      'ecycle coordinator resumes a retained reinstall from QUARANTINE_READY after the effect prefix|installation lif' +
+      'ecycle coordinator resumes a retained reinstall from QUARANTINE_READY after the credential-0 prefix|installati' +
+      'on lifecycle coordinator resumes a retained reinstall from QUARANTINE_READY after the credential-1 prefix|inst' +
+      'allation lifecycle coordinator resumes a fresh reinstall from QUARANTINE_READY after the effect prefix|install' +
+      'ation lifecycle coordinator resumes a fresh reinstall from QUARANTINE_READY after the credential-0 prefix|inst' +
+      'allation lifecycle coordinator resumes a fresh reinstall from QUARANTINE_READY after the credential-1 prefix|i' +
+      'nstallation lifecycle coordinator resumes retained materialization without replacing its data generation|insta' +
+      'llation lifecycle coordinator resumes retained uninstall after the DB revocation transaction commits|installat' +
+      'ion lifecycle coordinator resumes retained uninstall when the service vanished before its phase CAS|installati' +
+      'on lifecycle coordinator finalizes retained uninstall without rereading a partially cleaned operation artifact' +
+      '|installation lifecycle coordinator deletes only the digest-authorized retained data generation and can reinst' +
+      'all fresh|installation lifecycle coordinator rejects delete-data authorization when retained bytes change afte' +
+      'r planning|installation lifecycle coordinator resumes an authorized deletion when the data root vanished befor' +
+      'e its phase CAS|installation lifecycle coordinator persists the authorized remaining suffix and resumes delete' +
+      '-data after one unlink|installation lifecycle coordinator rolls a fresh reinstall hard crash back to the exact' +
+      ' deleted-data state)$',
   },
   {
     name: 'INSTALL recovery does not reapply a completed native effect',
@@ -571,7 +621,10 @@ export const mutations = [
     search: '    const effectApplyPlan = await this.dependencies.externalEffects.prepareApply(plannedEffects, context);',
     replacement: "    const effectApplyPlan = plannedEffects.map((effect) => ({ effect, disposition: 'REGISTER' as const }));",
     suite: 'src/composition/installation-lifecycle-external-effect-rollback.test.ts',
-    expectedFailureTestPattern: 'persists REGISTER/PRESERVE ownership and never removes the preserved effect',
+    expectedFailureTestPattern:
+      'persists REGISTER/PRESERVE ownership and never removes the preserved effect|^(?:installation lifecycle externa' +
+      'l-effect rollback recovers a synthetic native prestate from the published INSTALL artifact with a new coordina' +
+      'tor)$',
   },
   {
     name: 'external effect apply failure reverse-cleans its acquired prefix',
@@ -582,7 +635,13 @@ export const mutations = [
         ];`,
     replacement: '        const cleanupFailures: readonly unknown[] = [];',
     suite: 'src/composition/lifecycle-external-effects.test.ts',
-    expectedFailureTestPattern: 'reports and reverse-cleans the exact acquired prefix for ordinal',
+    expectedFailureTestPattern:
+      'reports and reverse-cleans the exact acquired prefix for ordinal|^(?:lifecycle external effect registry restor' +
+      'es a replaced prestate through decoded actions after apply failure and later rollback|lifecycle external effec' +
+      't registry preserves an unobservable failed effect without calling it created|lifecycle external effect regist' +
+      'ry preserves pre-existing exact effects while continuing cleanup after a later foreign mismatch|lifecycle exte' +
+      'rnal effect registry rolls back a resumed completed registration after a later failure while preserving origin' +
+      'al exact effects)$',
   },
   {
     name: 'external effect registry retains an unresolved native CLI settlement',
@@ -611,7 +670,8 @@ export const mutations = [
       }`,
           suite: 'src/composition/lifecycle-external-effects.test.ts',
           expectedFailureTestPattern:
-            'reports and reverse-cleans the exact acquired prefix for ordinal|preserves pre-existing exact effects while continuing cleanup after a later foreign mismatch',
+            'reports and reverse-cleans the exact acquired prefix for ordinal|preserves pre-existing exact effects while co' +
+            'ntinuing cleanup after a later foreign mismatch',
         },
       ]
     : []),
@@ -621,7 +681,10 @@ export const mutations = [
     search: '      await this.dependencies.externalEffects.rollbackPreparedPlan(decodeInstallExternalEffectApplyPlan(actions), context);',
     replacement: '      await this.dependencies.externalEffects.remove(decodeInstallExternalEffectApplyPlan(actions).map(({ effect }) => effect), context);',
     suite: 'src/composition/installation-lifecycle-external-effect-rollback.test.ts',
-    expectedFailureTestPattern: 'persists REGISTER/PRESERVE ownership and never removes the preserved effect',
+    expectedFailureTestPattern:
+      'persists REGISTER/PRESERVE ownership and never removes the preserved effect|^(?:installation lifecycle externa' +
+      'l-effect rollback recovers a synthetic native prestate from the published INSTALL artifact with a new coordina' +
+      'tor)$',
   },
   {
     name: 'lifecycle focused gate cannot fall back to PATH Node',

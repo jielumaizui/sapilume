@@ -248,7 +248,9 @@ describe('global discovery read model', () => {
     );
     db.run("UPDATE cg_revisions SET temporal_validity = 'EXPIRES_AT', expires_at_ms = 40 WHERE cognitive_revision_id = 'revision-1'");
     const before = db.get('SELECT * FROM cg_owner_state WHERE owner_id = 1');
-    const result = await discovery.search('architect', 8, searchSignal);
+    const pending = discovery.search('architect', 8, searchSignal);
+    await expect(pending).resolves.toMatchObject({ cognitions: expect.any(Array) });
+    const result = await pending;
     expect(db.get('SELECT * FROM cg_owner_state WHERE owner_id = 1')).toEqual(before);
     expect(answerCalls).toBe(mode === 'selection' ? 0 : 1);
     if (mode === 'valid') {
@@ -462,7 +464,9 @@ describe('global discovery read model', () => {
          WHERE cognitive_revision_id = 'revision-1'`,
       );
     });
-    const result = await discovery.search('architect', 8, searchSignal);
+    const pending = discovery.search('architect', 8, searchSignal);
+    await expect(pending).resolves.toMatchObject({ cognitions: expect.any(Array) });
+    const result = await pending;
     expect(result.cognitions).toEqual([]);
     expect(result.cognitionRetrieval).toEqual({ state: 'INDEX_STALE', trace: null });
     expect(result.sources).toHaveLength(1);
@@ -473,7 +477,9 @@ describe('global discovery read model', () => {
     const { discovery } = setup((db) => {
       db.run(`UPDATE cg_owner_state SET context_watermark = 1 WHERE owner_id = 1`);
     });
-    const result = await discovery.search('architect', 8, searchSignal);
+    const pending = discovery.search('architect', 8, searchSignal);
+    await expect(pending).resolves.toMatchObject({ cognitions: expect.any(Array) });
+    const result = await pending;
     expect(result.cognitions).toEqual([]);
     expect(result.cognitionRetrieval).toEqual({ state: 'INDEX_STALE', trace: null });
   });
@@ -485,7 +491,9 @@ describe('global discovery read model', () => {
          WHERE metadata_id = 1`,
       );
     });
-    const result = await discovery.search('architect', 8, searchSignal);
+    const pending = discovery.search('architect', 8, searchSignal);
+    await expect(pending).resolves.toMatchObject({ cognitions: expect.any(Array) });
+    const result = await pending;
     expect(result.cognitions).toEqual([]);
     expect(result.cognitionRetrieval).toEqual({ state: 'INDEX_STALE', trace: null });
   });
@@ -497,7 +505,9 @@ describe('global discovery read model', () => {
          WHERE content_id = 'content-1'`,
       );
     });
-    const result = await discovery.search('architect', 8, searchSignal);
+    const pending = discovery.search('architect', 8, searchSignal);
+    await expect(pending).resolves.toMatchObject({ cognitions: expect.any(Array) });
+    const result = await pending;
     expect(result.cognitions).toEqual([]);
     expect(result.cognitionRetrieval).toEqual({ state: 'INDEX_STALE', trace: null });
   });

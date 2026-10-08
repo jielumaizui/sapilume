@@ -70,7 +70,10 @@ describe('retained uninstall SQLite owner', () => {
                 'revoked', 'sha256:old-plugin', 1, 2);
     `);
     const owner = new RetainedUninstallRepository(database);
-    const first = owner.prepare('11111111-1111-4111-8111-111111111111', 10);
+    let first!: ReturnType<typeof owner.prepare>;
+    expect(() => {
+      first = owner.prepare('11111111-1111-4111-8111-111111111111', 10);
+    }).not.toThrow();
     expect(first).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ ownerKind: 'MODEL_PROFILE', account: 'model-account' }),

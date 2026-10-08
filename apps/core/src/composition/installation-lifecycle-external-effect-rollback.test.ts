@@ -73,6 +73,7 @@ describe('installation lifecycle external-effect rollback', () => {
     const effect: LifecycleExternalEffect = { kind: 'hermes-plugin', objectRef: statePath, definitionDigest: `sha256:${'a'.repeat(64)}` };
     const primary = new Error('synthetic apply failed after publication');
     const rollbackFailure = new Error('synthetic rollback interrupted before restore');
+    const removePreexisting = vi.fn(async () => undefined);
     const nativeOwner = (interruptRestore: boolean): LifecycleExternalEffectNativeOwner => ({
       kind: effect.kind,
       plan: async () => effect,
@@ -88,9 +89,7 @@ describe('installation lifecycle external-effect rollback', () => {
         if (savedState !== beforeState) throw new Error('unexpected serialized native prestate');
         writeFileSync(statePath, savedState);
       },
-      remove: async () => {
-        throw new Error('a preexisting native object must not be removed');
-      },
+      remove: removePreexisting,
     });
     const credentials = new InMemorySecureCredentialStore();
     const coordinator = (interruptRestore: boolean) =>
@@ -122,7 +121,8 @@ describe('installation lifecycle external-effect rollback', () => {
     const nativeAction = actions.find(({ ownerKind }) => ownerKind === 'EXTERNAL_EFFECT')!;
     expect(nativeAction.actionKind).toBe('REPLACE');
     expect(Buffer.from(nativeAction.before!).equals(Buffer.from(nativeAction.after!))).toBe(false);
-    await coordinator(false).rollbackInterruptedInstall();
+    await expect(coordinator(false).rollbackInterruptedInstall()).resolves.toBeUndefined();
+    expect(removePreexisting).not.toHaveBeenCalled();
     expect(readFileSync(statePath, 'utf8')).toBe(beforeState);
     expect(new InstallationLifecycleStore(layout.lifecycleStorePath).read()).toBeNull();
     expect(existsSync(artifact.root)).toBe(false);
@@ -174,7 +174,7 @@ describe('installation lifecycle external-effect rollback', () => {
       await expect(created.query('/managed/claude/settings.json')).resolves.toBeNull();
 
       if (crashEdge === 'uninterrupted') {
-        await coordinator.rollbackInterruptedInstall();
+        await expect(coordinator.rollbackInterruptedInstall()).resolves.toBeUndefined();
       } else {
         const remove = lifecycleArtifact.removeLifecycleOperationArtifact;
         const crash = vi.spyOn(lifecycleArtifact, 'removeLifecycleOperationArtifact').mockImplementation((input) => {

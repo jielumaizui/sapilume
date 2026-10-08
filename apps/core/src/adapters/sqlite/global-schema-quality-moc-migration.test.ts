@@ -13,7 +13,13 @@ describe('migration 0021 Cognition quality and MOC projections', () => {
 
     const columns = (table: string): string[] => database.all<{ name: string }>(`PRAGMA table_info(${table})`).map((column) => column.name);
     const indexes = (table: string): string[] => database.all<{ name: string }>(`PRAGMA index_list(${table})`).map((index) => index.name);
-    const plan = (sql: string): string[] => database.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`).map((row) => row.detail);
+    const plan = (sql: string): string[] => {
+      let rows: { detail: string }[] = [];
+      expect(() => {
+        rows = database.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`);
+      }).not.toThrow();
+      return rows.map((row) => row.detail);
+    };
 
     expect(columns('app_cognition_moc_nodes')).toContain('page_seq');
     expect(columns('app_cognition_moc_nodes')).toContain('direct_cognition_count');

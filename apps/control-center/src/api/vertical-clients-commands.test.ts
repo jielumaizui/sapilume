@@ -312,28 +312,32 @@ describe('vertical clients F1-02 commands', () => {
     ]);
     expect(request.mock.calls[3]?.[1]?.signal).toBeInstanceOf(AbortSignal);
 
+    let rejectPreview: ((reason: Error) => void) | undefined;
     request.mockImplementationOnce(
       (_url: string, init: RequestInit) =>
         new Promise<Response>((_resolve, reject) => {
           const signal = init.signal;
           if (!(signal instanceof AbortSignal)) throw new Error('source deletion preview items omitted their bounded signal');
+          rejectPreview = reject;
           signal.addEventListener('abort', () => reject(signal.reason), { once: true });
         }),
     );
     const deletePreviewItemsController = new AbortController();
     const previewItems = client.sourceDeletePreviewItems({ previewId: 'preview-1', afterOrdinal: 4 }, deletePreviewItemsController.signal);
+    const observedPreview = Promise.allSettled([previewItems]);
     try {
       const [previewItemsUrl, previewItemsInit] = request.mock.calls.at(-1) as [string, RequestInit];
       expect(previewItemsUrl).toBe('/api/v1/source-deletion-previews/preview-1/items?afterOrdinal=4&limit=100');
       expect(previewItemsInit.signal).toBeInstanceOf(AbortSignal);
       deletePreviewItemsController.abort(new Error('source deletion preview items replaced'));
-      await expect(previewItems).rejects.toThrow('source deletion preview items replaced');
       expect(previewItemsInit.signal?.aborted).toBe(true);
+      await expect(observedPreview).resolves.toEqual([
+        { status: 'rejected', reason: expect.objectContaining({ message: 'source deletion preview items replaced' }) },
+      ]);
     } finally {
-      if (process.platform === 'win32') {
-        deletePreviewItemsController.abort();
-        await Promise.allSettled([previewItems]);
-      }
+      deletePreviewItemsController.abort();
+      rejectPreview?.(new Error('preview fixture closed'));
+      await observedPreview;
     }
   });
 
@@ -446,11 +450,13 @@ describe('vertical clients F1-02 commands', () => {
 
   it('forwards vector status cancellation through the typed read boundary', async () => {
     stubWindow();
+    let rejectRequest: ((reason: Error) => void) | undefined;
     const request = vi.fn(
       (_url: string, init: RequestInit) =>
         new Promise<Response>((_resolve, reject) => {
           const signal = init.signal;
           if (!(signal instanceof AbortSignal)) throw new Error('vector status request omitted its bounded signal');
+          rejectRequest = reject;
           signal.addEventListener('abort', () => reject(signal.reason), { once: true });
         }),
     );
@@ -458,18 +464,18 @@ describe('vertical clients F1-02 commands', () => {
     const controller = new AbortController();
 
     const result = makeClients().modelProfiles.vectorIndexStatus(controller.signal);
+    const observed = Promise.allSettled([result]);
     try {
       await Promise.resolve();
       const [, init] = request.mock.calls[0] as [string, RequestInit];
       expect(init.signal).toBeInstanceOf(AbortSignal);
       controller.abort(new Error('replaced vector status read'));
-      await expect(result).rejects.toThrow('replaced vector status read');
       expect(init.signal?.aborted).toBe(true);
+      await expect(observed).resolves.toEqual([{ status: 'rejected', reason: expect.objectContaining({ message: 'replaced vector status read' }) }]);
     } finally {
-      if (process.platform === 'win32') {
-        controller.abort();
-        await Promise.allSettled([result]);
-      }
+      controller.abort();
+      rejectRequest?.(new Error('vector status fixture closed'));
+      await observed;
     }
   });
 

@@ -275,7 +275,11 @@ it.runIf(process.platform === 'win32')('closes a retired quiesced handle only th
     expect(checkpoint).toHaveBeenCalledTimes(2);
     expect(() => database.run('INSERT INTO payload VALUES (2)')).toThrow('SQLITE_CHECKPOINT_RECOVERY_REQUIRED');
     expect(() => database.close()).toThrow('SQLITE_CHECKPOINT_ACTIVE_ON_CLOSE');
-    expect(database.closeRetiredWriteAheadLog()).toMatchObject({
+    let receipt: ReturnType<typeof database.closeRetiredWriteAheadLog> | undefined;
+    expect(() => {
+      receipt = database.closeRetiredWriteAheadLog();
+    }).not.toThrow();
+    expect(receipt).toMatchObject({
       kind: 'WINDOWS_SQLITE_CLOSED_WAL',
       checkpointOutcome: 'QUIESCED',
       writeGeneration: 2n,
@@ -284,7 +288,9 @@ it.runIf(process.platform === 'win32')('closes a retired quiesced handle only th
   } finally {
     productionResourceCleanupPolicy.run('checkpoint fixture cleanup failed', [
       () => {
-        if (database.isOpen) database.closeRetiredWriteAheadLog();
+        // The fixture owns this driver; cleanup must not reuse the retirement condition being mutated.
+        if (driver.open) driver.close();
+        fixtureDatabases.delete(database);
       },
       () => removeTestDirectory(directory),
     ]);

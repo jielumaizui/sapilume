@@ -11,15 +11,6 @@ import { UserControl } from './user-control.js';
 import { CODEX_AGENT_TYPE } from './agent-catalog.js';
 import { agentTypeId } from './user-control-contract.js';
 
-function thrownBy(operation: () => unknown): unknown {
-  try {
-    operation();
-  } catch (error) {
-    return error;
-  }
-  throw new Error('expected operation to throw');
-}
-
 describe('UserControl agent registrations and connection preferences', () => {
   let dir: string;
   let db: SqliteDatabase;
@@ -62,9 +53,11 @@ describe('UserControl agent registrations and connection preferences', () => {
   });
 
   it('rejects an open identifier that is not in the current build catalog', () => {
-    expect(thrownBy(() => userControl.registerAgent(agentTypeId('future-agent'), 'enabled'))).toMatchObject({
-      code: 'AGENT_TYPE_NOT_SUPPORTED',
-    });
+    expect(() => userControl.registerAgent(agentTypeId('future-agent'), 'enabled')).toThrow(
+      expect.objectContaining({
+        code: 'AGENT_TYPE_NOT_SUPPORTED',
+      }),
+    );
     expect(userControl.listAgentConnections()).toEqual([]);
   });
 
@@ -87,7 +80,7 @@ describe('UserControl agent registrations and connection preferences', () => {
       1,
     );
 
-    expect(thrownBy(() => userControl.listAgentConnections())).toMatchObject({ code: 'USER_CONTROL_STATE_CORRUPT' });
+    expect(() => userControl.listAgentConnections()).toThrow(expect.objectContaining({ code: 'USER_CONTROL_STATE_CORRUPT' }));
   });
 
   it('returns the existing registration on a repeated register without touching the preference', () => {
@@ -106,9 +99,11 @@ describe('UserControl agent registrations and connection preferences', () => {
     const updated = userControl.setAgentConnectionPreference(registered.agentRegistrationId, 'enabled');
     expect(updated).toEqual({ ...registered, preference: 'enabled' });
 
-    expect(thrownBy(() => userControl.setAgentConnectionPreference('missing-agent', 'enabled'))).toMatchObject({
-      code: 'AGENT_REGISTRATION_UNKNOWN',
-    });
+    expect(() => userControl.setAgentConnectionPreference('missing-agent', 'enabled')).toThrow(
+      expect.objectContaining({
+        code: 'AGENT_REGISTRATION_UNKNOWN',
+      }),
+    );
   });
 
   it('treats an unchanged preference as an idempotent no-op', () => {
@@ -126,9 +121,11 @@ describe('UserControl agent registrations and connection preferences', () => {
     db.exec('PRAGMA foreign_keys = ON');
 
     const reloaded = new UserControl(new SqliteUserControlRepository(db));
-    expect(thrownBy(() => reloaded.listAgentConnections())).toMatchObject({
-      code: 'USER_CONTROL_STATE_CORRUPT',
-    });
+    expect(() => reloaded.listAgentConnections()).toThrow(
+      expect.objectContaining({
+        code: 'USER_CONTROL_STATE_CORRUPT',
+      }),
+    );
   });
 
   it('keeps registration ids stable across preference changes', () => {

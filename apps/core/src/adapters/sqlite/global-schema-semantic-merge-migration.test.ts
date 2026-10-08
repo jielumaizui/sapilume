@@ -50,11 +50,13 @@ describe('migration 0020 semantic relation and multi-head merge contract', () =>
       VALUES ('interpretation-1','operation-1','call-1',1,'claim a','WorldClaim','{}',
               '["RETRIEVAL"]','STANDING',0.1,'AUTO_DERIVED','v19','[]','[]',
               'SUPPORTS','revision-b',0.75,'valid historical judgment',1)`);
-    database.run(`INSERT INTO cg_relation_candidates
+    expect(() =>
+      database.run(`INSERT INTO cg_relation_candidates
       (candidate_id,interpretation_id,operation_id,to_cognition_id,to_revision_id,
        relation_type,confidence,state,created_at_ms,updated_at_ms)
       VALUES ('candidate-1','interpretation-1','operation-1','cognition-b','revision-b',
-              'SUPPORTS',0.75,'PROPOSED',1,1)`);
+              'SUPPORTS',0.75,'PROPOSED',1,1)`),
+    ).not.toThrow();
 
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
       20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57,
@@ -77,11 +79,13 @@ describe('migration 0020 semantic relation and multi-head merge contract', () =>
       state: 'PROPOSED',
     });
 
-    database.run(`INSERT INTO cg_relation_candidates
+    expect(() =>
+      database.run(`INSERT INTO cg_relation_candidates
       (candidate_id,interpretation_id,operation_id,to_cognition_id,to_revision_id,
        relation_type,confidence,state,created_at_ms,updated_at_ms)
       VALUES ('candidate-2','interpretation-1','operation-1','cognition-a','revision-a',
-              'CONTRADICTS',0.8,'PROPOSED',2,2)`);
+              'CONTRADICTS',0.8,'PROPOSED',2,2)`),
+    ).not.toThrow();
     expect(
       database.get(
         `SELECT COUNT(*) AS count FROM cg_relation_candidates

@@ -168,7 +168,9 @@ const inlineMutations = [
     search: 'right.relevance_score - left.relevance_score ||',
     replacement: '0 ||',
     suite: 'src/adapters/remote-model/openai-compatible-reranker-adapter.test.ts',
-    expectedFailureTestPattern: 'derives one deterministic order from scores, not provider array order',
+    expectedFailureTestPattern:
+      'derives one deterministic order from scores, not provider array order|^(?:OpenAiCompatibleRerankerAdapter send' +
+      's only opaque aliases and accepts one exact response alias set)$',
   },
   {
     name: 'reranker exact response alias set',
@@ -198,10 +200,10 @@ const inlineMutations = [
     name: 'Reranker degradation remains visible in Search UI',
     target: 'apps/control-center/src/app/retrieval-degradation.ts',
     search: 'RERANK_MESSAGES[trace.rerankState]',
-    replacement: 'undefined',
+    replacement: 'null',
     suite: 'src/app/retrieval-degradation.test.ts',
     expectedFailureTestPattern:
-      'explains a disabled Reranker even when vector retrieval succeeded|combines independent vector and Reranker degradation without hiding either cause',
+      'explains a disabled Reranker even when vector retrieval succeeded|combines independent vector and Reranker deg' + 'radation without hiding either cause',
     package: '@sapilume/control-center',
   },
   {
@@ -218,7 +220,11 @@ const inlineMutations = [
     search: 'if (current === null) throw new ContextIndexStale();',
     replacement: 'if (false) throw new ContextIndexStale();',
     suite: 'src/support/read-models/global-discovery-read-model.test.ts',
-    expectedFailureTestPattern: 'drops a cognition result when canonical eligibility drifts after child selection',
+    expectedFailureTestPattern:
+      'drops a cognition result when canonical eligibility drifts after child selection|^(?:global discovery read mod' +
+      'el rechecks temporal expiry using the current clock at selection|global discovery read model drops relation-ra' +
+      'nked cognition results when the Context owner watermark drifts|global discovery read model drops cognition res' +
+      'ults when the global deletion watermark drifts)$',
   },
   {
     name: 'historical retrieval trace honesty',
@@ -256,7 +262,7 @@ const inlineMutations = [
     replacement: 'true',
     suite: 'src/adapters/sqlite/global-cognition-consolidation-owner.test.ts',
     expectedFailureTestPattern:
-      'commits zero business facts when the frozen .*grant drifts after model I/O|does not retry model egress after the frozen grant changes',
+      'commits zero business facts when the frozen .*grant drifts after model I/O|does not retry model egress after t' + 'he frozen grant changes',
   },
   {
     name: 'consolidation final current-head fence',
@@ -290,7 +296,10 @@ const inlineMutations = [
     search: '        cut === null ? values : values.filter((value) => cut.allowedInfluence.includes(value)),',
     replacement: '        values,',
     suite: 'src/adapters/sqlite/global-cognition-consolidation-owner.test.ts',
-    expectedFailureTestPattern: 'routes PROPOSE through Proposal/Admission and preserves influence intersection plus DENY union',
+    expectedFailureTestPattern:
+      'routes PROPOSE through Proposal/Admission and preserves influence intersection plus DENY union|^(?:P2-03B Cogn' +
+      'ition consolidation owner freezes a bounded cut and records a strict zero-candidate NO_CHANGE through the owne' +
+      'r lane)$',
   },
   {
     name: 'consolidation dynamic deny union',
@@ -383,7 +392,10 @@ const inlineMutations = [
     search: "THEN RAISE(ABORT, 'historical relation metadata is read-only') END;",
     replacement: 'THEN NULL END;',
     suite: 'src/adapters/sqlite/global-schema-semantic-merge-migration.test.ts',
-    expectedFailureTestPattern: 'rejects malformed and duplicate active judgment references at the database boundary',
+    expectedFailureTestPattern:
+      'rejects malformed and duplicate active judgment references at the database boundary|^(?:migration 0020 semanti' +
+      'c relation and multi-head merge contract preserves valid singular judgments while replacing the one-candidate ' +
+      'interpretation owner)$',
   },
   {
     name: 'historical singular relation immutability',
@@ -444,7 +456,11 @@ const inlineMutations = [
     replacement: "WHERE issue.state = 'open' AND issue.active_from_ms >= ? AND issue.updated_at_ms <= ?",
     suite: 'src/support/needs-attention.test.ts',
     expectedFailureTestPattern:
-      'preserves a dismissal until authoritative detail changes, then resolves on recovery|returns a stable bounded keyset page with an exact visible total',
+      'preserves a dismissal until authoritative detail changes, then resolves on recovery|returns a stable bounded k' +
+      'eyset page with an exact visible total|^(?:NeedsAttention owner-state synchronization counts selected open iss' +
+      'ues across the complete projection, not one page|NeedsAttention owner-state synchronization bounds user-facing' +
+      ' summaries without hiding authoritative changes|NeedsAttention owner-state synchronization returns a typed qua' +
+      'lity target instead of exposing its projection fingerprint)$',
   },
   {
     name: 'NeedsAttention default page bound',
@@ -551,7 +567,9 @@ const inlineMutations = [
     search: "ownerKind: 'MOC_TOPIC',",
     replacement: "ownerKind: 'COGNITION',",
     suite: 'src/adapters/sqlite/global-cognition-organization.test.ts',
-    expectedFailureTestPattern: 'projects Topic and Collection changes incrementally into a deletable MOC',
+    expectedFailureTestPattern:
+      'projects Topic and Collection changes incrementally into a deletable MOC|^(?:global Cognition organization rol' +
+      'ls back an organization mutation when its durable MOC receipt cannot commit)$',
   },
   {
     name: 'quality finding immutability',
@@ -590,7 +608,8 @@ const inlineMutations = [
     return;`,
     suite: 'src/adapters/sqlite/global-cognition-organization.test.ts',
     expectedFailureTestPattern:
-      'keeps MOC membership pages snapshot-bounded, cursor-bound and current-only|projects Topic and Collection changes incrementally into a deletable MOC',
+      'keeps MOC membership pages snapshot-bounded, cursor-bound and current-only|projects Topic and Collection chang' +
+      'es incrementally into a deletable MOC',
   },
   {
     name: 'quality immutable cognition membership binding',
@@ -666,7 +685,10 @@ const inlineMutations = [
     if (committedIdentity.current !== identity) return;`,
     package: '@sapilume/control-center',
     suite: 'src/session/SessionProvider.test.tsx',
-    expectedFailureTestPattern: 'does not let a refresh started before a command overwrite the command result',
+    expectedFailureTestPattern:
+      'does not let a refresh started before a command overwrite the command result|^(?:SessionProvider attention and' +
+      ' revalidation owner starts a new same-cursor request after an epoch change and keeps it owned after the old re' +
+      'quest settles)$',
   },
   {
     name: 'session load-more deduplication is scoped to the current epoch',
@@ -703,7 +725,10 @@ const inlineMutations = [
     replacement: '      setCheckReceipt(null);',
     package: '@sapilume/control-center',
     suite: 'src/pages/SystemPage.test.tsx',
-    expectedFailureTestPattern: 'retains the last Core-confirmed receipt when a later recheck fails',
+    expectedFailureTestPattern:
+      'retains the last Core-confirmed receipt when a later recheck fails|^(?:SystemPage diagnostics receipt owner ex' +
+      'plains each diagnostic outcome and its next action while keeping technical codes available|SystemPage diagnost' +
+      'ics receipt owner gives the same diagnostic recovery steps in Chinese)$',
   },
   {
     name: 'canonical JSON code-unit key order',

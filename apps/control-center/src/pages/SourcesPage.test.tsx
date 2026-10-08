@@ -545,6 +545,7 @@ describe('SourcesPage read revision', () => {
     const pagination = mocks.sources.mock.calls.find(([input]) => input.cursor === 'second')!;
     expect(pagination).toBeDefined();
     const signal = pagination[1] as AbortSignal;
+    expect(signal).toBeInstanceOf(AbortSignal);
     expect(signal.aborted).toBe(false);
     await act(async () => {
       if (change === 'unmount') root.render(null);

@@ -19,6 +19,34 @@ const candidate = {
 const checkCriticalCoverage = (options) => checkCurrentCoverage({ candidate, ...options });
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
+test('binds equivalent empty truthiness summaries without weakening other coverage fields', () => {
+  const summary = { total: { branchesTrue: { total: 0, covered: 0, skipped: 0, pct: 'Unknown' } } };
+  const original = structuredClone(summary);
+  const directory = structuredClone(summary);
+  directory.total.branchesTrue.pct = 100;
+  assert.equal(coverageSummaryDigest(summary), coverageSummaryDigest(directory));
+  assert.deepEqual(summary, original);
+  for (const [key, value] of [
+    ['total', 1],
+    ['covered', 1],
+    ['skipped', 1],
+    ['pct', 0],
+  ]) {
+    const changed = structuredClone(directory);
+    changed.total.branchesTrue[key] = value;
+    assert.notEqual(coverageSummaryDigest(summary), coverageSummaryDigest(changed));
+  }
+  for (const name of ['lines', 'branches', 'statements', 'functions']) {
+    assert.notEqual(
+      coverageSummaryDigest({ total: { [name]: original.total.branchesTrue } }),
+      coverageSummaryDigest({ total: { [name]: directory.total.branchesTrue } }),
+    );
+  }
+  const metrics = { lines: { total: 1, covered: 1, skipped: 0, pct: 100 } };
+  assert.equal(coverageSummaryDigest({ 'src\\a.ts': metrics }), coverageSummaryDigest({ 'src/a.ts': metrics }));
+  assert.notEqual(coverageSummaryDigest({ 'src/a.ts': metrics }), coverageSummaryDigest({}));
+});
+
 function fixture(context) {
   const root = mkdtempSync(join(tmpdir(), 'sapilume-critical-coverage-'));
   context.after(() => rmSync(root, { recursive: true, force: true }));

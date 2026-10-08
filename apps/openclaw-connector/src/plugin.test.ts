@@ -402,12 +402,13 @@ describe('Sapilume OpenClaw native plugin bridge', () => {
         pending.push(...excess);
         let excessDeadline: ReturnType<typeof setTimeout> | undefined;
         try {
-          await Promise.race([
-            Promise.all(excess),
-            new Promise<never>((_resolve, reject) => {
-              excessDeadline = setTimeout(() => reject(new Error('EXCESS_HOOKS_REMAIN_QUEUED')), 1_000);
+          const settled = await Promise.race([
+            Promise.all(excess).then(() => true),
+            new Promise<boolean>((resolve) => {
+              excessDeadline = setTimeout(() => resolve(false), 1_000);
             }),
           ]);
+          expect(settled, 'excess hooks must be rejected while the admitted callback remains blocked').toBe(true);
         } finally {
           clearTimeout(excessDeadline);
         }

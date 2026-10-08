@@ -105,13 +105,30 @@ describe.runIf(process.platform === 'win32')('Windows Context worker retirement'
       else children[index]!.emit('message', { malformed: true });
       expect(await selection).toBeInstanceOf(failureMode === 'timeout' ? ContextDeadlineExceeded : ContextSelectionUnavailable);
     }
-    await expect(select()).rejects.toBeInstanceOf(ContextSelectionUnavailable);
-    expect(children).toHaveLength(2);
-    children[0]!.close();
-    expect(children).toHaveLength(3);
-    const closing = owner.close();
-    for (const child of children) child.close();
-    await closing;
+    let settled = false;
+    const blocked = select().then(
+      () => {
+        settled = true;
+        return null;
+      },
+      (error: unknown) => {
+        settled = true;
+        return error;
+      },
+    );
+    try {
+      await Promise.resolve();
+      expect(children).toHaveLength(2);
+      expect(settled).toBe(true);
+      expect(await blocked).toBeInstanceOf(ContextSelectionUnavailable);
+      children[0]!.close();
+      expect(children).toHaveLength(3);
+    } finally {
+      const closing = owner.close();
+      for (const child of children) child.close();
+      await closing;
+      await blocked;
+    }
     expect(vi.getTimerCount()).toBe(0);
   });
 

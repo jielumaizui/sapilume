@@ -78,6 +78,42 @@ afterEach(async () => {
   }
 });
 
+describe('performance startup diagnostics shared by Windows and macOS', () => {
+  it('retains the last startup phase and a bounded stderr tail at the unchanged deadline', async () => {
+    const child = controlledChild();
+    transport.spawn.mockImplementation(() => {
+      queueMicrotask(() => {
+        child.emit('message', { kind: 'startup-phase', phase: 'start-core' });
+        child.emit('message', { kind: 'startup-phase', phase: 'unrecognized' });
+        child.stderr.emit('data', Buffer.from('discarded-prefix' + 'x'.repeat(32 * 1024) + 'retained-tail'));
+      });
+      return child;
+    });
+    child.kill.mockImplementation(() => {
+      queueMicrotask(() => {
+        child.exitCode = 0;
+        child.emit('exit', 0, null);
+        child.emit('close', 0, null);
+      });
+      return true;
+    });
+    const failure = startIsolatedCore('synthetic-hot-sample-42').catch((error: unknown) => error);
+    pending.push(failure);
+    await vi.advanceTimersByTimeAsync(15_000);
+    const error = (await failure) as Error;
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toContain('isolated Core startup timed out');
+    const details = JSON.parse(error.message.slice(error.message.indexOf('{')));
+    expect(details).toMatchObject({ phase: 'start-core', dataDir: 'synthetic-hot-sample-42', elapsedMs: 15_000, port: 12345 });
+    expect(details.boundAtMs).toEqual(expect.any(Number));
+    expect(Buffer.byteLength(details.stderrTail)).toBe(16 * 1024);
+    expect(details.stderrTail.endsWith('retained-tail')).toBe(true);
+    expect(details.stderrTail).not.toContain('discarded-prefix');
+    expect(transport.spawn.mock.calls[0]?.[2].stdio).toEqual(['ignore', 'ignore', 'pipe', 'ipc']);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
 describe.skipIf(process.platform !== 'win32')('controlled Windows performance child settlement', () => {
   it('waits for the successful bind socket to close before bootstrapping', async () => {
     const child = controlledChild();

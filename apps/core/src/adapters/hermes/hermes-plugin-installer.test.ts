@@ -85,7 +85,7 @@ describe('HermesPluginInstaller', () => {
     await installer.applyPluginDefinition();
     expect(await installer.queryPluginDefinition()).toBe(true);
     const recovered = new HermesPluginInstaller(home, expected, { runner: cli });
-    await recovered.restorePluginState(beforeState);
+    await expect(recovered.restorePluginState(beforeState)).resolves.toBeUndefined();
     for (const [index, file] of files.entries()) {
       if ((mask & (1 << index)) !== 0) expect(readFileSync(file.path, 'utf8')).toBe(file.content);
       else expect(existsSync(file.path)).toBe(false);

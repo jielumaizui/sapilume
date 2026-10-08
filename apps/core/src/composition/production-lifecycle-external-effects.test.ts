@@ -82,10 +82,10 @@ describe('production lifecycle external effects', () => {
       const prepared = await registry().prepareApplySubset(planned, context);
       expect(prepared[0]).toMatchObject({ disposition: 'REPLACE' });
       await registry().applySubset(planned, context);
-      await registry().rollbackPreparedPlan(JSON.parse(JSON.stringify(prepared)), context);
+      await expect(registry().rollbackPreparedPlan(JSON.parse(JSON.stringify(prepared)), context)).resolves.toBeUndefined();
       expect(existsSync(cacheRoot)).toBe(cachePresent);
       expect(readFileSync(join(layout.codexHome, 'config.toml'), 'utf8')).toBe(config);
-      await registry().rollbackPreparedPlan(prepared, context);
+      await expect(registry().rollbackPreparedPlan(prepared, context)).resolves.toBeUndefined();
     });
 
     it('does not report orphaned Windows Codex cache cleanup complete when the CLI leaves it behind', async () => {
@@ -194,7 +194,7 @@ describe('production lifecycle external effects', () => {
       expect(prepared[0]).toMatchObject({ disposition: 'REPLACE' });
       rmSync(installer.marketplaceDefinition(paths.codexMarketplace).files[0]!.path);
       const recovered = createProductionLifecycleExternalEffects({ layout, codexRunner: unusedCodexRunner, cliTimeoutMs: 1_000 });
-      await recovered.rollbackPreparedPlan(JSON.parse(JSON.stringify(prepared)), context);
+      await expect(recovered.rollbackPreparedPlan(JSON.parse(JSON.stringify(prepared)), context)).resolves.toBeUndefined();
       for (const file of installer.marketplaceDefinition(paths.codexMarketplace).files) expect(readFileSync(file.path, 'utf8')).toBe(file.content);
     });
 
@@ -231,7 +231,7 @@ describe('production lifecycle external effects', () => {
       expect(prepared[0]?.disposition).toBe(mask === 0 ? 'REGISTER' : mask === 7 ? 'PRESERVE' : 'REPLACE');
       await initial.applySubset(planned, context);
       expect(files.map(({ path }) => readFileSync(path, 'utf8'))).toEqual(files.map(({ content }) => content));
-      await registry().rollbackPreparedPlan(prepared, context);
+      await expect(registry().rollbackPreparedPlan(prepared, context)).resolves.toBeUndefined();
       expect(files.map(({ path }) => (existsSync(path) ? readFileSync(path, 'utf8') : null))).toEqual(before);
       expect(readFileSync(identity.path, 'utf8')).toBe(identity.content);
     });
@@ -542,7 +542,7 @@ describe('production lifecycle external effects', () => {
       await registry.applySubset(planned, context);
       expect(await registry.querySubset(planned, context)).toBe(true);
       const recovered = createProductionLifecycleExternalEffects({ layout, codexRunner: unusedCodexRunner, cliTimeoutMs: 1_000 });
-      await recovered.rollbackPreparedPlan(JSON.parse(JSON.stringify(prepared)), context);
+      await expect(recovered.rollbackPreparedPlan(JSON.parse(JSON.stringify(prepared)), context)).resolves.toBeUndefined();
       expect(JSON.parse(readFileSync(settingsPath, 'utf8'))).toEqual(original);
     }
     await registry.remove(planned, context);
@@ -561,8 +561,9 @@ describe('production lifecycle external effects', () => {
     const registry = createProductionLifecycleExternalEffects({ layout, codexRunner: unusedCodexRunner, cliTimeoutMs: 1_000 });
     const planned = await registry.planSubset(['claude-code-hooks'], context);
     expect(existsSync(layout.claudeCodeHome)).toBe(false);
-    const prepared = await registry.prepareApplySubset(planned, context);
-    expect(prepared).toEqual([expect.objectContaining({ disposition: 'REGISTER' })]);
+    const preparing = registry.prepareApplySubset(planned, context);
+    await expect(preparing).resolves.toEqual([expect.objectContaining({ disposition: 'REGISTER' })]);
+    const prepared = await preparing;
     expect(existsSync(layout.claudeCodeHome)).toBe(false);
     await registry.applySubset(planned, context);
     const settingsPath = join(layout.claudeCodeHome, 'settings.json');
@@ -571,11 +572,11 @@ describe('production lifecycle external effects', () => {
     installed.hooks['SessionStart']!.push(foreign);
     writeFileSync(settingsPath, JSON.stringify({ ...installed, userPreference: 'keep' }));
     const recovered = createProductionLifecycleExternalEffects({ layout, codexRunner: unusedCodexRunner, cliTimeoutMs: 1_000 });
-    await recovered.rollbackPreparedPlan(JSON.parse(JSON.stringify(prepared)), context);
+    await expect(recovered.rollbackPreparedPlan(JSON.parse(JSON.stringify(prepared)), context)).resolves.toBeUndefined();
     expect(JSON.parse(readFileSync(settingsPath, 'utf8'))).toEqual({ userPreference: 'keep', hooks: { SessionStart: [foreign] } });
     expect(await recovered.querySubset(planned, context)).toBe(false);
     const retainedBytes = readFileSync(settingsPath, 'utf8');
-    await recovered.rollbackPreparedPlan(prepared, context);
+    await expect(recovered.rollbackPreparedPlan(prepared, context)).resolves.toBeUndefined();
     expect(readFileSync(settingsPath, 'utf8')).toBe(retainedBytes);
   });
 

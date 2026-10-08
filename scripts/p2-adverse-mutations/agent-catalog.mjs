@@ -123,7 +123,12 @@ export const mutations = [
     search: '[codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter, openClawAdapter]',
     replacement: '[codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, openClawAdapter]',
     suite: 'src/composition/root-agent-adapter-composition.test.ts',
-    expectedFailureTestPattern: 'composes exactly the six providers with evidenced adapter contracts|registers Cline',
+    expectedFailureTestPattern:
+      'composes exactly the six providers with evidenced adapter contracts|registers Cline|^(?:root Agent adapter com' +
+      'position uses the managed layout through the default Codex, Claude, OpenCode and Cline adapter stack|root Agen' +
+      't adapter composition uses native Agent version policies for Windows catalog defaults: supported|root Agent ad' +
+      'apter composition uses native Agent version policies for Windows catalog defaults: unsupported|root Agent adap' +
+      'ter composition uses native Agent version policies for Windows catalog defaults: missing)$',
   },
   {
     name: 'Cross-Agent source deletion rejects a late terminal result',
@@ -147,7 +152,9 @@ export const mutations = [
     search: 'This Agent connector observes run boundaries but cannot interrupt active work.',
     replacement: 'The Codex connector observes run boundaries but cannot interrupt active work.',
     suite: 'src/adapters/sqlite/global-agent-runtime.test.ts',
-    expectedFailureTestPattern: 'keeps user end, native terminal, stop, and suggestion dismissals as separate controls',
+    expectedFailureTestPattern:
+      'keeps user end, native terminal, stop, and suggestion dismissals as separate controls|^(?:global AgentRuntime ' +
+      'repository keeps more than the Control Center page size as history while detaching retired sessions)$',
   },
   {
     name: 'Retained uninstall excludes already revoked Agent bindings',
@@ -198,7 +205,9 @@ export const mutations = [
     replacement: '  const gaps = 0;',
     package: '@sapilume/control-center',
     suite: 'src/features/agents/AgentInspectorContent.test.tsx',
-    expectedFailureTestPattern: 'renders disabled, repair, native-surface and granted-permission states truthfully',
+    expectedFailureTestPattern:
+      'renders disabled, repair, native-surface and granted-permission states truthfully|^(?:AgentInspectorContent re' +
+      'nders adapter-owned integration and configuration truth)$',
   },
   {
     name: 'Agent evidence display never substitutes an adapter claim for catalog evidence',

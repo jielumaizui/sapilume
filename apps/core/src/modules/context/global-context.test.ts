@@ -570,7 +570,9 @@ describe('global Context owner', () => {
     fixture.setRevisions([revision('ordinary', { statement: 'ordinary fallback' }), revision('structured-standard', { type: 'UserDecision' })]);
     fixture.setDecisionSupportEnabled(true);
     fixture.setDeadlineNow(901);
-    const pack = await fixture.context.prepare(request({ taskText: 'Should I choose option Alpha or option Beta?', deadlineMs: 1_000, maxItems: 1 }));
+    const preparing = fixture.context.prepare(request({ taskText: 'Should I choose option Alpha or option Beta?', deadlineMs: 1_000, maxItems: 1 }));
+    await expect(preparing).resolves.toMatchObject({ renderedContent: expect.stringContaining('ordinary fallback') });
+    const pack = await preparing;
     expect(fixture.selectorLimit()).toBe(40);
     expect(pack.decisionSupport?.reason).toBe('P5_UNAVAILABLE');
     expect(pack.decisionSupport?.block).toBeNull();
@@ -766,7 +768,7 @@ describe('global Context owner', () => {
     persisted.setRevisions([revision('answered')]);
     const prepared = await persisted.context.prepare(request());
     expect(prepared.renderedContent).toContain('evidence:span-1');
-    persisted.context.commit(prepared, () => undefined);
+    expect(() => persisted.context.commit(prepared, () => undefined)).not.toThrow();
     expect(persisted.context.explain({ packId: prepared.packId })?.evidenceAnswer).toEqual(answer);
     expect(persisted.database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_evidence_answer_citations')?.count).toBe(1);
 
@@ -1160,6 +1162,7 @@ describe('global Context owner', () => {
       'SELECT cognition_id, cognitive_revision_id FROM ct_context_decisions WHERE pack_id = ? LIMIT 1',
       prepared.packId,
     )!;
+    expect(decision).toMatchObject({ cognition_id: expect.any(String), cognitive_revision_id: expect.any(String) });
     const { evolution, digest } = seedActiveContextEvaluation(database, prepared.packId, Date.now(), pack.expires_at_ms);
     database.run('UPDATE cg_owner_state SET active_head_count = 1 WHERE owner_id = 1');
     expect(evolution.invalidateCognitionWithdrawal('unrelated', Date.now())).toBe(0);

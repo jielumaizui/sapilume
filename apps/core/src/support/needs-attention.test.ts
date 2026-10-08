@@ -91,9 +91,9 @@ describe('NeedsAttention owner-state synchronization', () => {
       needsAttention.open('CONNECTOR_GAP', `gap-${index}`, `gap ${index}`);
     }
     needsAttention.open('BACKGROUND_WORK_FAILED', 'gap-0', 'different issue family');
-    needsAttention.dismiss(
-      needsAttention.pageOpen({ limit: 50 }).issues.find((issue) => issue.code === 'CONNECTOR_GAP' && issue.objectKey === 'gap-0')!.issueId,
-    );
+    const gap = needsAttention.pageOpen({ limit: 50 }).issues.find((issue) => issue.code === 'CONNECTOR_GAP' && issue.objectKey === 'gap-0');
+    expect(gap).toBeDefined();
+    needsAttention.dismiss(gap!.issueId);
 
     expect(
       needsAttention.countOpen(
@@ -109,6 +109,7 @@ describe('NeedsAttention owner-state synchronization', () => {
     const firstDetail = `prefix-${'界'.repeat(2_000)}-one`;
     needsAttention.synchronize('CONNECTOR_EVENT_FAILED', 'large', firstDetail);
     const first = needsAttention.pageOpen().issues[0]!;
+    expect(first).toBeDefined();
     expect(Buffer.byteLength(first.detail, 'utf8')).toBeLessThanOrEqual(1_536);
     expect(first.detail).toMatch(/detail sha256:[0-9a-f]{64}/);
     needsAttention.dismiss(first.issueId);

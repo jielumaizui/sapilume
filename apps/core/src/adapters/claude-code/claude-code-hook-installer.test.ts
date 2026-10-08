@@ -93,7 +93,7 @@ describe('ClaudeCodeHookInstaller', () => {
       const fixture = deepForeignSettings(depth);
       const installer = new ClaudeCodeHookInstaller(fixture.claudeDir, expectation);
       const state = await installer.captureHooksState();
-      await installer.restoreHooksState(state);
+      await expect(installer.restoreHooksState(state)).resolves.toBeUndefined();
       expect(readFileSync(fixture.path, 'utf8')).toBe(fixture.bytes);
       const changed = fixture.bytes.replace('"unchanged"', '"tampered"');
       writeFileSync(fixture.path, changed);
@@ -114,7 +114,7 @@ describe('ClaudeCodeHookInstaller', () => {
     const before = await installer.captureHooksState();
     await installer.applyHooks();
     await expect(installer.queryHooks()).resolves.toBe('EXACT');
-    await installer.restoreHooksState(before);
+    await expect(installer.restoreHooksState(before)).resolves.toBeUndefined();
     expect(await installer.captureHooksState()).toBe(before);
     const restored = readFileSync(fixture.path, 'utf8');
     expect(restored).toContain('foreign-hook');
@@ -132,7 +132,7 @@ describe('ClaudeCodeHookInstaller', () => {
     await installer.applyHooks();
     const installed = JSON.parse(readFileSync(settingsPath, 'utf8')) as { hooks: { SessionStart: unknown[] } };
     expect(installed.hooks.SessionStart.slice(0, 2)).toEqual([null, null]);
-    await new ClaudeCodeHookInstaller(claudeDir, expectation).restoreHooksState(state);
+    await expect(new ClaudeCodeHookInstaller(claudeDir, expectation).restoreHooksState(state)).resolves.toBeUndefined();
     expect(JSON.parse(readFileSync(settingsPath, 'utf8'))).toEqual(before);
     installer.removeHooks();
     expect(JSON.parse(readFileSync(settingsPath, 'utf8'))).toEqual({ hooks: { SessionStart: [null, null] } });

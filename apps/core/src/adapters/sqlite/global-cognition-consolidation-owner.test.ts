@@ -378,7 +378,7 @@ async function setup(respond: (request: CognitionModelRequest, call: number) => 
     for (let pass = 0; pass < 8; pass += 1) {
       const claim = owner.claimDue(Date.now() + 60_000, 1)[0];
       if (claim === undefined) return;
-      await owner.executeClaim(claim, new AbortController().signal);
+      await expect(owner.executeClaim(claim, new AbortController().signal)).resolves.toBeUndefined();
     }
     throw new Error('consolidation work did not converge');
   };
@@ -706,7 +706,7 @@ describe('P2-03B Cognition consolidation owner', () => {
       createdAtMs: 5,
     });
     expect(harness.repository.compareAndSwapHead('seed-cognition-1', 'seed-revision-1', 'pre-egress-drift')).toBe(true);
-    await harness.cognition.executeClaim(claim, new AbortController().signal);
+    await expect(harness.cognition.executeClaim(claim, new AbortController().signal)).resolves.toBeUndefined();
     expect(harness.requests).toHaveLength(0);
     expect(operationState(harness.database, operationId!)).toEqual({
       state: 'conflict',
@@ -818,7 +818,7 @@ describe('P2-03B Cognition consolidation owner', () => {
     });
     const [operationId] = harness.schedule();
     const first = harness.cognition.claimDue(Date.now() + 60_000, 1)[0];
-    await harness.cognition.executeClaim(first!, new AbortController().signal);
+    await expect(harness.cognition.executeClaim(first!, new AbortController().signal)).resolves.toBeUndefined();
     expect(operationState(harness.database, operationId!)).toMatchObject({ state: 'retry_pending' });
     await harness.drain(new Cognition(harness.dependencies));
     expect(operationState(harness.database, operationId!)).toMatchObject({ state: 'completed' });
@@ -838,7 +838,7 @@ describe('P2-03B Cognition consolidation owner', () => {
     });
     const [operationId] = harness.schedule();
     const claim = harness.cognition.claimDue(Date.now() + 60_000, 1)[0]!;
-    await harness.cognition.executeClaim(claim, new AbortController().signal);
+    await expect(harness.cognition.executeClaim(claim, new AbortController().signal)).resolves.toBeUndefined();
     harness.driftGrant();
     await harness.drain(new Cognition(harness.dependencies));
     expect(harness.requests).toHaveLength(1);

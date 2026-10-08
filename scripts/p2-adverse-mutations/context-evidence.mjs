@@ -84,9 +84,22 @@ export const mutations = [
     replacement: 'this.dependencies.evidencePackager.package([])',
     suite: 'src/modules/context/global-context.test.ts',
     expectedFailureTestPattern:
-      'filters temporal and influence facts once and freezes content-safe explanations|repackages exact evi' +
-      'dence inside the commit transaction and rejects head drift|persists cited answers and downgrades a s' +
-      'tale qualification before freezing the pack',
+      'filters temporal and influence facts once and freezes content-safe explanations|repackages exact evidence insi' +
+      'de the commit transaction and rejects head drift|persists cited answers and downgrades a stale qualification b' +
+      'efore freezing the pack|^(?:global Context owner does not read the delivery policy for an ineligible ordinary ' +
+      'Context request|global Context owner uses the same bounded Pack for an explicit choice and excludes the standa' +
+      'rd from ordinary lines|global Context owner commits the ordinary Pack when the P5 setting changes after prepar' +
+      'e|global Context owner excludes a rejected standard and drops an already prepared decision block when rejectio' +
+      'n arrives before commit|global Context owner keeps ordinary Context when the P5 work reaches its soft deadline' +
+      '|global Context owner omits only the judgment lane when its P5 index is unavailable|global Context owner commi' +
+      'ts ordinary Context when the shared intervention budget denies P5|global Context owner never leaks a structure' +
+      'd UserDecision through the ordinary protected line|global Context owner keeps a selected directive when an ans' +
+      'wer fits alone but not alongside its protected line|global Context owner rechecks an unselected frame candidat' +
+      'e before committing a one-item Pack|global Context owner rejects a per-item deny and an organization watermark' +
+      ' change during final recheck|global Context owner rejects a revision that expires after selection but before t' +
+      'he commit transaction|global Context owner keeps historical Cognition revisions and invalidates an active toke' +
+      'n on withdrawal|global Context owner rolls back a failed run write and invalidates the frozen pack by normaliz' +
+      'ed Source identity)$',
   },
   {
     name: 'global Search cannot bypass exact evidence packaging',
@@ -95,10 +108,10 @@ export const mutations = [
     replacement: 'this.evidencePackager.package([])',
     suite: 'src/support/read-models/global-discovery-read-model.test.ts',
     expectedFailureTestPattern:
-      'feeds exact packaged evidence to the shared answer stage and returns its cited answer|downgrades a c' +
-      'ited answer when its final qualification or permission snapshot is stale|delegates cognition selecti' +
-      'on and reads the real Source and Workshop indexes|drops cognition results when exact SourceEvidence ' +
-      'becomes unreadable after selection',
+      'feeds exact packaged evidence to the shared answer stage and returns its cited answer|downgrades a cited answe' +
+      'r when its final qualification or permission snapshot is stale|delegates cognition selection and reads the rea' +
+      'l Source and Workshop indexes|drops cognition results when exact SourceEvidence becomes unreadable after selec' +
+      'tion|^(?:global discovery read model rechecks temporal expiry using the current clock at valid)$',
   },
   {
     name: 'historical Context evidence availability honesty',
@@ -148,7 +161,8 @@ export const mutations = [
     replacement: '`DELETE FROM app_cognition_vector_generations WHERE 0`',
     suite: 'src/modules/context/cognition-vector-generation.test.ts',
     expectedFailureTestPattern:
-      'bounds terminal generations to the latest failure and clears it on success|replaces the old active only after a second complete generation validates',
+      'bounds terminal generations to the latest failure and clears it on success|replaces the old active only after ' +
+      'a second complete generation validates',
   },
   {
     name: 'retrieval influence eligibility',
@@ -159,7 +173,10 @@ export const mutations = [
     replacement: "WHEN 0 THEN 'INFLUENCE_NOT_RETRIEVAL'",
     suite: 'src/modules/context/worker/context-worker-selection.test.ts',
     expectedFailureTestPattern:
-      'keeps standing directives while filtering DENY, influence and TemporalValidity|applies hard eligibility before the candidate limit',
+      'keeps standing directives while filtering DENY, influence and TemporalValidity|applies hard eligibility before' +
+      ' the candidate limit|^(?:readonly Context candidate selection resolves an exact revision ref through the same ' +
+      'eligibility relation without a text match|readonly Context candidate selection uses the same eligibility owner' +
+      ' for local global Search without inventing a delivery grant)$',
   },
   {
     name: 'retrieval snapshot digest membership',
@@ -252,7 +269,7 @@ export const mutations = [
     replacement: `      const postEgress = 'CURRENT' as const;`,
     suite: 'src/modules/context/reranker-stage.test.ts',
     expectedFailureTestPattern:
-      'reorders only the exact local candidate cut under an exact RERANK grant|discards the remote order when owner eligibility drifts in flight',
+      'reorders only the exact local candidate cut under an exact RERANK grant|discards the remote order when owner e' + 'ligibility drifts in flight',
   },
   {
     name: 'reranker canonical receipt owner',

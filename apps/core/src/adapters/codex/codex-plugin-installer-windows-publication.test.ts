@@ -77,6 +77,7 @@ describe('CodexPluginInstaller Windows marketplace publication', () => {
         };
         expect(() => installer.renderMarketplace(target)).toThrow(primary);
         expect(injected).toBe(true);
+        expect(existsSync(target)).toBe(true);
         const restored = secureNativeFiles.describeDirectory(target, false);
         expect([restored.dev, restored.ino]).toEqual([original.dev, original.ino]);
         for (const file of installer.marketplaceDefinition(target).files) expect(readFileSync(file.path, 'utf8')).toBe(file.content);

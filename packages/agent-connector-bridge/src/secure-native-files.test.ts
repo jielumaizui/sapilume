@@ -217,8 +217,9 @@ describe('Windows Office sandbox cleanup failure boundary', () => {
           throw Object.assign(new Error('native cleanup contention'), { code: WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED });
         }
       });
-      await vi.runAllTimersAsync();
-      await expect(deletion).resolves.toBeUndefined();
+      const observed = Promise.allSettled([deletion]);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await expect(observed).resolves.toEqual([{ status: 'fulfilled', value: undefined }]);
       expect(attempts).toBe(42);
     } finally {
       vi.useRealTimers();
@@ -226,13 +227,22 @@ describe('Windows Office sandbox cleanup failure boundary', () => {
   });
 
   it('does not retry an untyped cleanup failure', async () => {
+    vi.useFakeTimers();
     let attempts = 0;
-    await expect(
+    const observed = Promise.allSettled([
       deleteWindowsOfficeSandboxProfileWithReleaseWait(() => {
         attempts += 1;
         throw new Error('foreign cleanup failure');
       }),
-    ).rejects.toThrow('foreign cleanup failure');
-    expect(attempts).toBe(1);
+    ]);
+    try {
+      await vi.advanceTimersByTimeAsync(25);
+      expect(attempts).toBe(1);
+      await expect(observed).resolves.toEqual([{ status: 'rejected', reason: expect.objectContaining({ message: 'foreign cleanup failure' }) }]);
+    } finally {
+      await vi.advanceTimersByTimeAsync(5_000);
+      await observed;
+      vi.useRealTimers();
+    }
   });
 });

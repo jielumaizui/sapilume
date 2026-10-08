@@ -164,14 +164,17 @@ describe('OpenClaw public SDK transcript history reader', () => {
       });
     }
 
-    const turns = openClawTurnsFromJsonl(
-      'transcript-a',
-      [
-        JSON.stringify({ type: 'session', version: 4, id: 'transcript-a', timestamp: '2026-09-04T00:00:00.000Z', cwd: 'D:/isolated' }),
-        ...records.map(line),
-      ].join('\n'),
-      liveControl(),
-    );
+    let turns!: ReturnType<typeof openClawTurnsFromJsonl>;
+    expect(() => {
+      turns = openClawTurnsFromJsonl(
+        'transcript-a',
+        [
+          JSON.stringify({ type: 'session', version: 4, id: 'transcript-a', timestamp: '2026-09-04T00:00:00.000Z', cwd: 'D:/isolated' }),
+          ...records.map(line),
+        ].join('\n'),
+        liveControl(),
+      );
+    }).not.toThrow();
 
     expect(records).toHaveLength(39_991);
     expect(turns).toHaveLength(180);

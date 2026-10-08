@@ -200,8 +200,9 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
       const support = core.stack.context.explain({ packId: pack.pack_id })?.decisionSupport;
       expect(support?.frame.standards.map((item) => item.revisionId)).toContain(target.revisionId);
       if (support?.block === null || support?.block === undefined) throw new Error('P5-07 block missing');
-      expect(
-        core.stack.agentRuntime.reportContextHandoff({
+      let reportContextHandoffResult1: ReturnType<typeof core.stack.agentRuntime.reportContextHandoff> | undefined;
+      expect(() => {
+        reportContextHandoffResult1 = core.stack.agentRuntime.reportContextHandoff({
           agentRegistrationId: connection.agentRegistrationId,
           connectorInstallationId,
           nativeSessionId: sessionId,
@@ -211,8 +212,9 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
           reportId: randomUUID(),
           handoff: 'REPORTED',
           observedAtMs: nowMs,
-        }),
-      ).toMatchObject({ handoff: 'REPORTED' });
+        });
+      }).not.toThrow();
+      expect(reportContextHandoffResult1).toMatchObject({ handoff: 'REPORTED' });
       expect(core.stack.context.recordDecisionRender({ packId: pack.pack_id, blockId: support.block.blockId, rendererGeneration: 1 })).toBe('RECORDED');
       const feedback = (text: string) =>
         core.stack.runFeedback.record({ userId, runId: result.record.runId, exposureId: result.delivery.exposureId, commandId: randomUUID(), text });
@@ -696,8 +698,9 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
     expect(support?.frame.deliveryPolicy).toMatchObject({ cadence: 'QUIET', expressionDepth: 'COMPACT' });
     const deliveries = new SqliteCognitionExternalEvidencePlanStore(core.stack.db);
     expect(deliveries.readDeliveredSituations(standard.revisionId, Date.now())).toEqual([]);
-    expect(
-      core.stack.agentRuntime.reportContextHandoff({
+    let reportContextHandoffResult2: ReturnType<typeof core.stack.agentRuntime.reportContextHandoff> | undefined;
+    expect(() => {
+      reportContextHandoffResult2 = core.stack.agentRuntime.reportContextHandoff({
         agentRegistrationId: connection.agentRegistrationId,
         connectorInstallationId,
         nativeSessionId,
@@ -707,8 +710,9 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
         reportId: randomUUID(),
         handoff: 'REPORTED',
         observedAtMs: Date.now(),
-      }),
-    ).toMatchObject({ handoff: 'REPORTED' });
+      });
+    }).not.toThrow();
+    expect(reportContextHandoffResult2).toMatchObject({ handoff: 'REPORTED' });
     expect(deliveries.readDeliveredSituations(standard.revisionId, Date.now())).toMatchObject([
       { fidelity: 'HANDOFF_REPORTED', ownerFactRefs: [expect.stringMatching(/^AGENT_HANDOFF:/u)] },
     ]);
@@ -776,8 +780,9 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
       'Should I choose production dependency Alpha or Beta for a staging service? Check maintenance history and exit cost.',
     );
     if ('transient' in second || second.delivery.outcome !== 'PREPARED') throw new Error(`second situation was not prepared: ${JSON.stringify(second)}`);
-    expect(
-      core.stack.agentRuntime.reportContextHandoff({
+    let reportContextHandoffResult3: ReturnType<typeof core.stack.agentRuntime.reportContextHandoff> | undefined;
+    expect(() => {
+      reportContextHandoffResult3 = core.stack.agentRuntime.reportContextHandoff({
         agentRegistrationId: connection.agentRegistrationId,
         connectorInstallationId,
         nativeSessionId: secondSession,
@@ -787,8 +792,9 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
         reportId: randomUUID(),
         handoff: 'REPORTED',
         observedAtMs: Date.now(),
-      }),
-    ).toMatchObject({ outcome: 'RECORDED', handoff: 'REPORTED' });
+      });
+    }).not.toThrow();
+    expect(reportContextHandoffResult3).toMatchObject({ outcome: 'RECORDED', handoff: 'REPORTED' });
     expect(deliveries.readDeliveredSituations(standard.revisionId, Date.now())).toHaveLength(2);
     expect(core.stack.db.all('SELECT checkpoint_ordinal, result FROM cg_judgment_evidence_checkpoints')).toEqual([
       { checkpoint_ordinal: 2, result: 'PRECHECK_RECORDED' },
@@ -802,8 +808,9 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
       'Should I choose production dependency Alpha or Beta for an offline device? Check maintenance history and exit cost.',
     );
     if ('transient' in third || third.delivery.outcome !== 'PREPARED') throw new Error(`third situation was not prepared: ${JSON.stringify(third)}`);
-    expect(
-      core.stack.agentRuntime.reportContextHandoff({
+    let reportContextHandoffResult4: ReturnType<typeof core.stack.agentRuntime.reportContextHandoff> | undefined;
+    expect(() => {
+      reportContextHandoffResult4 = core.stack.agentRuntime.reportContextHandoff({
         agentRegistrationId: connection.agentRegistrationId,
         connectorInstallationId,
         nativeSessionId: thirdSession,
@@ -813,8 +820,9 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
         reportId: randomUUID(),
         handoff: 'REPORTED',
         observedAtMs: Date.now(),
-      }),
-    ).toMatchObject({ outcome: 'RECORDED', handoff: 'REPORTED' });
+      });
+    }).not.toThrow();
+    expect(reportContextHandoffResult4).toMatchObject({ outcome: 'RECORDED', handoff: 'REPORTED' });
     expect(core.stack.db.all('SELECT checkpoint_ordinal, result FROM cg_judgment_evidence_checkpoints ORDER BY checkpoint_ordinal')).toEqual([
       { checkpoint_ordinal: 2, result: 'PRECHECK_RECORDED' },
       { checkpoint_ordinal: 3, result: 'PUBLIC_QUERY_APPROVAL_REQUIRED' },
@@ -986,8 +994,9 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
       );
       if ('transient' in next || next.delivery.outcome !== 'PREPARED') throw new Error(`situation was not prepared: ${JSON.stringify(next)}`);
       additionalRuns.push(next.record.runId);
-      expect(
-        core.stack.agentRuntime.reportContextHandoff({
+      let reportContextHandoffResult5: ReturnType<typeof core.stack.agentRuntime.reportContextHandoff> | undefined;
+      expect(() => {
+        reportContextHandoffResult5 = core.stack.agentRuntime.reportContextHandoff({
           agentRegistrationId: connection.agentRegistrationId,
           connectorInstallationId,
           nativeSessionId: sessionId,
@@ -997,8 +1006,9 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
           reportId: randomUUID(),
           handoff: 'REPORTED',
           observedAtMs: Date.now(),
-        }),
-      ).toMatchObject({ handoff: 'REPORTED' });
+        });
+      }).not.toThrow();
+      expect(reportContextHandoffResult5).toMatchObject({ handoff: 'REPORTED' });
     }
     expect(deliveries.readDeliveredSituations(standard.revisionId, Date.now())).toHaveLength(9);
     expect(deliveries.readProgress(standard.revisionId, Date.now())).toMatchObject({

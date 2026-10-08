@@ -13,7 +13,17 @@ export function coverageSummaryDigest(summary) {
       path.replaceAll('\\', '/'),
       Object.entries(metrics)
         .sort(([left], [right]) => left.localeCompare(right, 'en-US'))
-        .map(([name, values]) => [name, Object.entries(values).sort(([left], [right]) => left.localeCompare(right, 'en-US'))]),
+        .map(([name, values]) => {
+          // Istanbul's flat and directory summaries differ only in this empty metric.
+          const emptyTruthiness =
+            name === 'branchesTrue' && values.total === 0 && values.covered === 0 && values.skipped === 0 && (values.pct === 'Unknown' || values.pct === 100);
+          return [
+            name,
+            Object.entries(values)
+              .map(([key, value]) => [key, emptyTruthiness && key === 'pct' ? 100 : value])
+              .sort(([left], [right]) => left.localeCompare(right, 'en-US')),
+          ];
+        }),
     ])
     .sort(([left], [right]) => left.localeCompare(right, 'en-US'));
   return createHash('sha256').update(JSON.stringify(entries)).digest('hex');

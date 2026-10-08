@@ -621,13 +621,15 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
   });
 
   it('keeps Embedding and Reranker profiles independently verified, active and granted', async () => {
-    const embedding = await service.saveModelProfile({
+    const savingEmbedding = service.saveModelProfile({
       role: 'EMBEDDING',
       endpointUrl: 'https://models.example.com/v1/embeddings',
       modelId: 'embed-synthetic',
       credential: { action: 'clear' },
       limits: { kind: 'EMBEDDING', dimension: 1536, timeoutMs: 30_000 },
     });
+    await expect(savingEmbedding).resolves.toMatchObject({ profileId: expect.any(String) });
+    const embedding = await savingEmbedding;
     expect(currentModelProfile('EMBEDDING')).toMatchObject({
       profileId: embedding.profileId,
       limits: { kind: 'EMBEDDING', dimension: 1536 },

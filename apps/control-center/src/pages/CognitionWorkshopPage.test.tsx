@@ -83,6 +83,7 @@ describe('Workshop continuous pagination ownership', () => {
         requestEnd();
       });
       const signal = mocks.cognitionOperations.mock.calls.find(([input]) => input.cursor === 'second')![1] as AbortSignal;
+      expect(signal).toBeInstanceOf(AbortSignal);
       expect(signal.aborted).toBe(false);
       await act(async () => {
         if (change === 'unmount') root.render(null);

@@ -1,6 +1,7 @@
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, toNamespacedPath } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import Database from 'better-sqlite3';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
@@ -243,6 +244,8 @@ it.runIf(process.platform === 'win32')('forces explicit wait and drain generatio
   const primaryFailures: unknown[] = [];
   try {
     vi.useFakeTimers();
+    // The imported monotonic clock must advance with the timer used by the checkpoint owner.
+    vi.spyOn(performance, 'now').mockImplementation(() => Date.now());
     database.enableWriteAheadLog();
     database.exec('CREATE TABLE payload (id INTEGER PRIMARY KEY)');
     database.checkpointWriteAheadLog();
@@ -278,11 +281,20 @@ it.runIf(process.platform === 'win32')('forces explicit wait and drain generatio
     truncateResult.resolve(checkpointResult());
     const failures: unknown[] = [...primaryFailures];
     try {
-      await (drain ?? database.drainWriteAheadLogCheckpoint());
+      const closing = Promise.allSettled([drain ?? database.drainWriteAheadLogCheckpoint()]);
+      // Cleanup advances the ordinary cadence even when the force-wake path under test is broken.
+      await vi.advanceTimersByTimeAsync(8_000);
+      const [result] = await closing;
+      if (result?.status === 'rejected') throw result.reason;
     } catch (error) {
       failures.push(error);
     }
-    for (const cleanup of [() => database.close(), () => removeTestDirectory(directory), () => vi.useRealTimers()]) {
+    for (const cleanup of [
+      () => database.close(),
+      () => removeTestDirectory(directory),
+      () => vi.mocked(performance.now).mockRestore(),
+      () => vi.useRealTimers(),
+    ]) {
       try {
         cleanup();
       } catch (error) {
@@ -411,7 +423,7 @@ it.runIf(process.platform === 'win32')('drain settles the completed generation p
     passiveResult.resolve(checkpointResult());
     await fence;
 
-    await database.drainWriteAheadLogCheckpoint();
+    await expect(database.drainWriteAheadLogCheckpoint()).resolves.toBeUndefined();
     expect(calls.map(({ mode }) => mode)).toEqual(['PASSIVE', 'TRUNCATE']);
     expect(calls.at(-1)).toEqual({ timeoutMs: 0, mode: 'TRUNCATE' });
   } catch (error) {

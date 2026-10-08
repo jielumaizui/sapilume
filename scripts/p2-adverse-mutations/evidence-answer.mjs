@@ -195,7 +195,12 @@ export const mutations = [
         signal: new AbortController().signal,
       });`,
     suite: 'src/support/read-models/global-discovery-read-model.test.ts',
-    expectedFailureTestPattern: 'feeds exact packaged evidence to the shared answer stage and returns its cited answer',
+    expectedFailureTestPattern:
+      'feeds exact packaged evidence to the shared answer stage and returns its cited answer|^(?:global discovery rea' +
+      'd model rechecks temporal expiry using the current clock at selection|global discovery read model rechecks tem' +
+      'poral expiry using the current clock at recheck|global discovery read model rechecks temporal expiry using the' +
+      ' current clock at return|global discovery read model rechecks temporal expiry using the current clock at valid' +
+      ')$',
   },
   {
     name: 'global Search answer keeps request cancellation identity',
@@ -223,7 +228,9 @@ export const mutations = [
       const adapter = this.adapter(binding.llm, credential.secret);`,
     suite: 'src/modules/context/evidence-answer-stage.test.ts',
     expectedFailureTestPattern:
-      'rechecks exact permission after asynchronous credential resolution and before egress|rechecks the executed retrieval binding after credential resolution and before egress',
+      'rechecks exact permission after asynchronous credential resolution and before egress|rechecks the executed ret' +
+      'rieval binding after credential resolution and before egress|^(?:EvidenceAnswerStage qualification and answer ' +
+      'boundary drops a late model result when the owner recheck is stale)$',
   },
   {
     name: 'Evidence Answer drops a stale result after remote egress',
@@ -276,8 +283,8 @@ export const mutations = [
   {
     name: 'Evidence Answer UI preserves structured abstain',
     target: 'apps/control-center/src/app/EvidenceAnswerResults.tsx',
-    search: ") : answer.kind === 'ABSTAIN' ? (",
-    replacement: ') : false ? (',
+    search: '<p role="status">{t(\'searchEvidenceAnswerAbstained\', locale)}</p>',
+    replacement: '<p role="status">A fabricated answer.</p>',
     package: '@sapilume/control-center',
     suite: 'src/app/EvidenceAnswerResults.test.tsx',
     expectedFailureTestPattern: 'does not invent an answer when the model abstains',

@@ -496,8 +496,8 @@ async function measureIsolatedImportSample(
   maxHealthLatencyMs: number;
   maxHealthResponseBytes: number;
 }> {
-  const root = mkdtempSync(join(tmpdir(), 'sapilume-source-import-sample-'));
-  if (process.platform === 'win32') roots.push(root);
+  const root = mkdtempSync(join(tmpdir(), `sapilume-source-import-${warmups === 0 ? 'cold' : 'hot'}-${ordinal}-`));
+  roots.push(root);
   const dataDir = join(root, 'data');
   const core = await startIsolatedCore(dataDir);
   try {
