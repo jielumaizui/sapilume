@@ -146,7 +146,18 @@ describe('read-only diagnostic SQLite child', () => {
         reasonCode: 'OK',
         observedWatermark: 0,
         durationMs: 1,
-        facts: { projectionRowCount: 4 },
+        facts: {
+          installationRows: 1,
+          bindingMismatchCount: 0,
+          watermarkRegressionCount: 0,
+          projectionRowCount: 4,
+          missingProjectionKindCount: 0,
+          readModelLagCount: 0,
+          failedProjectionCount: 0,
+          portableArchiveInconsistentCount: 0,
+          portablePinInconsistentCount: 0,
+          portableRestoreInconsistentCount: 0,
+        },
       }),
     ).toThrow();
     const db = openDatabase(join(request.dataRoot, 'sapilume.db'), 1_000);
@@ -172,6 +183,25 @@ describe('read-only diagnostic SQLite child', () => {
       status: 'WARN',
       reasonCode: 'READ_MODEL_LAGGING',
       facts: { readModelLagCount: 1 },
+    });
+  });
+
+  it('fails completed portable archives without publication facts', () => {
+    const { request } = harness();
+    const db = openDatabase(join(request.dataRoot, 'sapilume.db'), 1_000);
+    if (process.platform === 'win32') databases.push(db);
+    db.exec(`
+      INSERT INTO uc_users VALUES ('diagnostic-user', 'en', 'done', 1, 1);
+      INSERT INTO dl_portable_archive_operations (
+        operation_id, user_id, state, format_version, completed_items, total_items,
+        completed_bytes, total_bytes, cleanup_state, created_at_ms, expires_at_ms, updated_at_ms
+      ) VALUES ('diagnostic-archive', 'diagnostic-user', 'COMPLETED', 1, 0, 0, 0, 0, 'RELEASED', 1, 2, 1);
+    `);
+    db.close();
+    expect(executeDiagnosticSqliteCheck({ ...request, checkId: 'OWNER_INVARIANTS' })).toMatchObject({
+      status: 'FAIL',
+      reasonCode: 'OWNER_INVARIANT_FAILED',
+      facts: { portableArchiveInconsistentCount: 1, portablePinInconsistentCount: 0 },
     });
   });
 

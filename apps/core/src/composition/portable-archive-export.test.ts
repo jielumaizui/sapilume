@@ -269,15 +269,17 @@ describe('portable archive export coordinator', () => {
       platformPolicy: windowsPortableArchivePlatformPolicy,
     });
 
-    await subject.createPreview({
-      operationId: '6ee3c4fe-f1b9-4b04-8a70-72aa5e09f90b',
-      nowMs: 10,
-      expiresAtMs: 100,
-      runMutationExclusive: async (operation) => {
-        events.push(`exclusive:${suspensionDepth}`);
-        await operation();
-      },
-    });
+    await expect(
+      subject.createPreview({
+        operationId: '6ee3c4fe-f1b9-4b04-8a70-72aa5e09f90b',
+        nowMs: 10,
+        expiresAtMs: 100,
+        runMutationExclusive: async (operation) => {
+          events.push(`exclusive:${suspensionDepth}`);
+          await operation();
+        },
+      }),
+    ).resolves.toMatchObject({ operationId: '6ee3c4fe-f1b9-4b04-8a70-72aa5e09f90b' });
 
     expect(events).toEqual(['suspend', 'backup:1', 'identity:0', 'stage:0', 'suspend', 'exclusive:1', 'ready:1']);
     expect(maximumSuspensionDepth).toBe(1);

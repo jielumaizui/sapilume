@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import type { SourceFolderRecord } from './source-evidence-contract.js';
 
 export class SourceEvidenceStateCorrupt extends Error {
   readonly code = 'SOURCE_EVIDENCE_STATE_CORRUPT';
@@ -138,7 +137,7 @@ export class SourceFolderConflict extends Error {
 
 export function assertSourceFolderAncestry(
   folderId: string | null,
-  findFolder: (id: string) => Pick<SourceFolderRecord, 'parentFolderId'> | null | undefined,
+  findFolder: (id: string) => { readonly parentFolderId: string | null } | null | undefined,
   forbiddenFolderId: string | null = null,
 ): void {
   const visited = new Set<string>();

@@ -149,8 +149,18 @@ export const mutations = [
     search: "    checkId: 'OFFLINE_STATE', area: 'INSTALLATION', mode: 'OFFLINE', cost: 'SUMMARY',",
     replacement: "    checkId: 'OFFLINE_STATE', area: 'INSTALLATION', mode: 'ONLINE', cost: 'SUMMARY',",
     suite: 'src/composition/doctor.test.ts',
-    expectedFailureTestPattern:
-      'reports a stopped core and no gaps on a fresh data dir|reads only lifecycle, active-pair and native-service facts from the offline installation owner|emits the same bounded offline report as SCJ1 JSON and labels deep without opening SQLite',
+    expectedFailureTestPattern: [
+      'reports a stopped core and no gaps on a fresh data dir',
+      'reports recorded gap markers without opening any database',
+      'normalizes an unrenderable gap timestamp before either text or JSON output',
+      'does not report none when a gap file exists but is unreadable',
+      'does not disguise a damaged runtime descriptor as a normally stopped core',
+      'never reads the default Agent profile, even when it contains an invalid surface',
+      'reads only lifecycle, active-pair and native-service facts from the offline installation owner',
+      'survives a core restart: markers persist across core processes',
+      'formats a readable report through the CLI command path',
+      'emits the same bounded offline report as SCJ1 JSON and labels deep without opening SQLite',
+    ].join('|'),
   },
   {
     name: 'diagnostic child post-check cut attestation',
@@ -164,7 +174,8 @@ export const mutations = [
     name: 'diagnostic facts bind to exact check id',
     target: 'apps/core/src/support/diagnostic-sqlite-child.ts',
     search: "z.object({ ...responseBase, checkId: z.literal('QUICK_CHECK'), facts: DiagnosticQuickFactsSchema }).strict(),",
-    replacement: "z.object({ ...responseBase, checkId: z.literal('QUICK_CHECK'), facts: DiagnosticOwnerFactsSchema }).strict(),",
+    replacement:
+      "z.object({ ...responseBase, checkId: z.literal('QUICK_CHECK'), facts: z.union([DiagnosticQuickFactsSchema, DiagnosticOwnerFactsSchema]) }).strict(),",
     suite: 'src/support/diagnostic-sqlite-child.test.ts',
     expectedFailureTestPattern:
       'binds facts to the exact check and fails a missing canonical projection row|runs only the fixed check enum against the exact root/binding/watermark',
@@ -197,10 +208,9 @@ export const mutations = [
     name: 'owner invariant includes portable archive state',
     target: 'apps/core/src/support/diagnostic-sqlite-child.ts',
     search: '(SELECT COUNT(*) FROM dl_portable_archive_operations WHERE',
-    replacement: '(SELECT COUNT(*) FROM dl_portable_restore_operations WHERE',
+    replacement: '(SELECT 0 * COUNT(*) FROM dl_portable_archive_operations WHERE',
     suite: 'src/support/diagnostic-sqlite-child.test.ts',
-    expectedFailureTestPattern:
-      'runs only the fixed check enum against the exact root/binding/watermark|fails pins that outlive their operation-owned readable cut',
+    expectedFailureTestPattern: 'fails completed portable archives without publication facts',
   },
   {
     name: 'owner invariant names every canonical projection',

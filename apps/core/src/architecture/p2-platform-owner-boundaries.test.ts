@@ -667,7 +667,7 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(windowsNative).toContain('current_windows_token_sid<TOKEN_OWNER, TokenOwner>');
     expect(windowsNative).toContain('EqualSid(owner, default_owner.data())');
     expect(ownerEntries).toContain('GetFileInformationByHandleEx(directory, information_class');
-    expect(ownerEntries).toContain('information_class = FileIdBothDirectoryInfo;');
+    expect(ownerEntries).toContain('information_class = restart ? FileIdBothDirectoryRestartInfo : FileIdBothDirectoryInfo;');
     expect(ownerEntries).not.toMatch(/GetFinalPathNameByHandleW|FindFirstFileW|FindNextFileW/u);
   });
 

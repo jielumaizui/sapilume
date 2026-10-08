@@ -112,7 +112,7 @@ export const mutations = [
         {
           name: 'Windows Claude rollback restores the persisted hook structure',
           target: 'apps/core/src/adapters/claude-code/claude-code-hook-installer.ts',
-          search: '    this.settingsFiles.replace(settingsPath, content, `${JSON.stringify(next, null, 2)}\\n`);',
+          search: '    this.settingsFiles.replace(settingsPath, content, `${formatJson(next, (detail) => new ClaudeCodeHookInstallFailed(detail))}\\n`);',
           replacement: '    this.removeHooks();',
           suite: 'src/adapters/claude-code/claude-code-hook-installer.test.ts',
           testNamePattern: 'restores Windows hook positions, duplicates and empty events',

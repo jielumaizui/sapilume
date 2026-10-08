@@ -122,6 +122,7 @@ export function analyzePerformanceAndOfficeRules(sources) {
       /this\.repository\.insertEvidenceSpans\(\s*prepared\.spans\.map/.test(fileCommit) &&
       !/prepared\.spans\.(?:map|forEach)\([^\n]*insertEvidenceSpans\(\[/.test(fileCommit),
     exactQuoteOwner: (() => {
+      const exactQuoteMethod = sourceFacade.match(/(?:^|\n)  async resolveExactQuote\([\s\S]*?\n  \}/u)?.[0] ?? '';
       const deadlineYield = new RegExp(
         [
           'if \\(this\\.exactQuoteTimerTurn !== null && nowMs >= this\\.exactQuoteTimerTurnDeadlineMs\\) \\{[\\s\\S]{0,240}',
@@ -134,9 +135,9 @@ export function analyzePerformanceAndOfficeRules(sources) {
         /SMALL_BATCH_RECEIPTS = 64/.test(sourceProduction) &&
         /SMALL_BATCH_PAYLOAD_BYTES = 96 \* 1024/.test(sourceProduction) &&
         /EXACT_QUOTE_TIMER_TURN_BUDGET_MS = 8/.test(sourceFacade) &&
-        deadlineYield.test(sourceFacade) &&
-        /this\.exactQuoteTimerTurn = scheduler\.wait\(0\)\.then\(\(\) => \{\s*this\.exactQuoteTimerTurn = null;\s*\}\)/.test(sourceFacade) &&
-        !/scheduler\.yield\(\)/.test(sourceFacade)
+        deadlineYield.test(exactQuoteMethod) &&
+        /this\.exactQuoteTimerTurn = scheduler\.wait\(0\)\.then\(\(\) => \{\s*this\.exactQuoteTimerTurn = null;\s*\}\)/.test(exactQuoteMethod) &&
+        !/scheduler\.yield\(\)/.test(exactQuoteMethod)
       );
     })(),
     foregroundScheduling:
@@ -342,8 +343,10 @@ export function analyzeSourceOwnerRules(sources) {
         /retireDirectoryBinding/.test(directoryEngine) &&
         /DIRECTORY_SCAN_ERROR_ENTRY_DRIFT/.test(directoryEngine) &&
         /DIRECTORY_SCAN_ERROR_PARSER_FINGERPRINT/.test(directoryEngine) &&
-        /rawSegments/.test(directoryEngine) &&
-        /rawSegments/.test(directoryFs) &&
+        /const parent = anchor\.parent\(file\.parent\)/.test(directoryEngine) &&
+        /anchor\.valid\(\)/.test(directoryEngine) &&
+        /finally\s*\{\s*anchor\.close\(\)/.test(directoryEngine) &&
+        /new DirectoryScanAnchor\(root\)/.test(directoryFs) &&
         /normalize\('NFC'\)/.test(directoryFs) &&
         /seenInodes/.test(directoryFs) &&
         /readonly directorySync: SourceDirectorySync/.test(sourceFacade) &&

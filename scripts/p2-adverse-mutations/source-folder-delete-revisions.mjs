@@ -34,8 +34,10 @@ export const mutations = [
   {
     name: 'follow-up folder update accepts a stale CAS revision',
     target: 'apps/core/src/modules/source-evidence/source-evidence.ts',
-    search: '      if (current?.folderRevision !== input.expectedFolderRevision) throw new SourceFolderConflict();\n      if (input.parentFolderId !== null) {',
-    replacement: '      input.expectedFolderRevision = current?.folderRevision ?? input.expectedFolderRevision;\n      if (input.parentFolderId !== null) {',
+    search:
+      '      if (current?.folderRevision !== input.expectedFolderRevision) throw new SourceFolderConflict();\n      const folders = input.parentFolderId === null',
+    replacement:
+      '      if (current === null) throw new SourceFolderConflict();\n      input.expectedFolderRevision = current.folderRevision;\n      const folders = input.parentFolderId === null',
     suite: 'src/adapters/sqlite/global-source-evidence.test.ts',
     testNamePattern: 'returns each reparented child revision and retains real concurrent folder CAS conflicts',
   },

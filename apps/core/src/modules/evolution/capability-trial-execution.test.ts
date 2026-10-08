@@ -50,7 +50,7 @@ describe.runIf(capabilityRuntimePlatformSupported)('protected C experiment throu
     expect(store.capabilityTrialBinding(binding.permit_id, id, 'other-user')).toBeNull();
     const status = await loopbackHttp({ port: f.core.port, path: `/api/v1/capability-executions/${id}`, headers: f.readHeaders });
     expect(status.status).toBe(404);
-    await f.train();
+    await expect(f.train()).resolves.toBeUndefined();
     expect(db.get('SELECT state, purpose, output_source_id, output_artifact_ref FROM ac_executions WHERE execution_id = ?', id)).toMatchObject({
       state: 'SUCCEEDED',
       purpose: 'EVALUATE',

@@ -60,7 +60,7 @@ function diagnostics(): DiagnosticsReadModel {
         semanticRelations: 0,
       },
     },
-    recentActivity: [{ entryId: 'secret-entry', kind: 'OWNER_FAILED', summary: 'secret body', createdAtMs: 1 }],
+    recentActivity: [{ entryId: 'secret-entry', kind: 'OWNER_FAILED', summary: 'SECRET_BODY', createdAtMs: 1 }],
     readModels: Object.fromEntries(
       ['sources', 'workshop', 'hive', 'garden'].map((space) => [
         space,
@@ -160,7 +160,7 @@ describe('redacted support bundle', () => {
     const text = bytes.toString('utf8');
     expect(text).not.toContain('binding-secret-stable');
     expect(text).not.toContain('secret-entry');
-    expect(text).not.toContain('secret body');
+    expect(text).not.toContain('SECRET_BODY');
     expect(text).toContain('alias-');
     expect(fullCheck).toHaveBeenCalledOnce();
     expect(fullCheck).toHaveBeenCalledWith(controller.signal);

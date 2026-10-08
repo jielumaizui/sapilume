@@ -121,6 +121,17 @@ test('P1R-05 source mutations fail for zero-case runners, corpus drift and repla
   );
   assert.match(failures(perReadYield).join('\n'), /exact-quote scan path/);
 
+  const importYield = p1r05Fixture();
+  importYield['apps/core/src/modules/source-evidence/source-evidence.ts'] += '\nasync function importFile() { await scheduler.yield(); }\n';
+  assert.equal(analyzeSourceContract(importYield, () => true).exactQuoteOwner, true);
+
+  const quoteYield = p1r05Fixture();
+  quoteYield['apps/core/src/modules/source-evidence/source-evidence.ts'] = quoteYield['apps/core/src/modules/source-evidence/source-evidence.ts'].replace(
+    '  async resolveExactQuote(input) {',
+    '  async resolveExactQuote(input) {\n    await scheduler.yield();',
+  );
+  assert.match(failures(quoteYield).join('\n'), /exact-quote scan path/);
+
   const maintenanceCompetition = p1r05Fixture();
   maintenanceCompetition['apps/core/src/support/durable-work/durable-work-runner.ts'] = maintenanceCompetition[
     'apps/core/src/support/durable-work/durable-work-runner.ts'

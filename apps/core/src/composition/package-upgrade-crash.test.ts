@@ -490,27 +490,31 @@ describe('trusted package upgrade crash recovery', () => {
         }
         rmSync(artifact.manifestPath);
         expect(readdirSync(artifact.root)).toEqual([]);
-        expect(
-          lifecycleOperationArtifactState({
+        let cleanupState: ReturnType<typeof lifecycleOperationArtifactState> | undefined;
+        expect(() => {
+          cleanupState = lifecycleOperationArtifactState({
             descriptor: artifact,
             operationId: interruptedOperation.operationId,
             kind: interruptedOperation.kind,
             operationsRoot: interrupted.coordinatorPayload.roots.operationsRoot,
-          }),
-        ).toBe('CLEANING');
+          });
+        }).not.toThrow();
+        expect(cleanupState).toBe('CLEANING');
       }
-      await attestStableCoreActivation({
-        storePath: scenario.store.path,
-        generationsRoot: join(scenario.installationRoot, 'generations'),
-        backupRoot: scenario.input.backupRoot,
-        baton: scenario.baton,
-        pair: prepared.targetPair,
-        launchAttemptToken: null,
-        uiRoot: join(prepared.targetPair.executableRoot, prepared.targetPair.uiRootRelative),
-        nowMs: Date.now(),
-        service,
-        serviceDescriptor,
-      });
+      await expect(
+        attestStableCoreActivation({
+          storePath: scenario.store.path,
+          generationsRoot: join(scenario.installationRoot, 'generations'),
+          backupRoot: scenario.input.backupRoot,
+          baton: scenario.baton,
+          pair: prepared.targetPair,
+          launchAttemptToken: null,
+          uiRoot: join(prepared.targetPair.executableRoot, prepared.targetPair.uiRootRelative),
+          nowMs: Date.now(),
+          service,
+          serviceDescriptor,
+        }),
+      ).resolves.toBe(true);
       expect(scenario.store.readV3()).toMatchObject({
         launcherControl: { applicationBarrier: { mode: 'OPEN', reason: 'PACKAGE_ACTIVE' }, operationControl: null },
         coordinatorPayload: { currentOperation: null },
@@ -668,18 +672,20 @@ describe('trusted package upgrade crash recovery', () => {
             }),
           ).toBe('CLEANING');
         }
-        await attestStableCoreActivation({
-          storePath: scenario.store.path,
-          generationsRoot: join(scenario.installationRoot, 'generations'),
-          backupRoot: scenario.input.backupRoot,
-          baton: scenario.baton,
-          pair: scenario.previousPair,
-          launchAttemptToken: null,
-          uiRoot: join(scenario.previousPair.executableRoot, scenario.previousPair.uiRootRelative),
-          nowMs: Date.now(),
-          service,
-          serviceDescriptor,
-        });
+        await expect(
+          attestStableCoreActivation({
+            storePath: scenario.store.path,
+            generationsRoot: join(scenario.installationRoot, 'generations'),
+            backupRoot: scenario.input.backupRoot,
+            baton: scenario.baton,
+            pair: scenario.previousPair,
+            launchAttemptToken: null,
+            uiRoot: join(scenario.previousPair.executableRoot, scenario.previousPair.uiRootRelative),
+            nowMs: Date.now(),
+            service,
+            serviceDescriptor,
+          }),
+        ).resolves.toBe(true);
         expect(scenario.store.readV3()).toMatchObject({
           launcherControl: {
             applicationBarrier: { mode: 'OPEN', reason: 'PACKAGE_UPGRADE_ROLLED_BACK' },

@@ -11,6 +11,16 @@ import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import { nativeLockDurability } from './native-lock-durability.js';
 
+async function readOfflineReport(...args: Parameters<typeof runDoctor>) {
+  const report = runDoctor(...args);
+  await expect(report).resolves.toMatchObject({
+    schema: 'OFFLINE_DIAGNOSTIC_REPORT_V1',
+    mode: 'OFFLINE',
+    recentGapMarkers: expect.any(Array),
+  });
+  return report;
+}
+
 describe('sapilume doctor', () => {
   let dir: string;
 
@@ -23,7 +33,7 @@ describe('sapilume doctor', () => {
   });
 
   it('reports a stopped core and no gaps on a fresh data dir', async () => {
-    const report = await runDoctor(dir);
+    const report = await readOfflineReport(dir);
     expect(report.coreRunning).toBe(false);
     expect(report.coreError).toBeNull();
     expect(report.gapMarkerCount).toBe(0);
@@ -44,7 +54,7 @@ describe('sapilume doctor', () => {
       ].join('\n'),
     );
 
-    const report = await runDoctor(dir);
+    const report = await readOfflineReport(dir);
     expect(report.gapMarkerCount).toBe(3);
     expect(report.recentGapMarkers[0]).toMatchObject({ errorCode: 'CORE_UNREACHABLE' });
     expect(report.recentGapMarkers[2]).toMatchObject({ errorCode: 'GAP_MARKER_CORRUPT' });
@@ -63,7 +73,7 @@ describe('sapilume doctor', () => {
       ].join('\n'),
     );
 
-    const report = await runDoctor(dir);
+    const report = await readOfflineReport(dir);
     expect(report.recentGapMarkers).toEqual([
       { atMs: 0, eventKind: 'MINIMUM_EPOCH', errorCode: 'CORE_UNREACHABLE' },
       { atMs: MAXIMUM_RENDERABLE_UTC_EPOCH_MS, eventKind: 'MAXIMUM_EPOCH', errorCode: 'CORE_UNREACHABLE' },
@@ -79,7 +89,7 @@ describe('sapilume doctor', () => {
   it('does not report none when a gap file exists but is unreadable', async () => {
     mkdirSync(join(dir, 'platform-diagnostics.jsonl'));
 
-    const report = await runDoctor(dir);
+    const report = await readOfflineReport(dir);
     expect(report.gapMarkerCount).toBe(0);
     expect(report.gapMarkerError).toBe('GAP_MARKER_UNREADABLE');
   });
@@ -87,7 +97,7 @@ describe('sapilume doctor', () => {
   it('does not disguise a damaged runtime descriptor as a normally stopped core', async () => {
     writeFileSync(join(dir, 'control-center.runtime.json'), '{"broken":');
 
-    const report = await runDoctor(dir);
+    const report = await readOfflineReport(dir);
     expect(report.coreRunning).toBe(false);
     expect(report.coreError).toBe('RUNTIME_DESCRIPTOR_INVALID');
   });
@@ -99,7 +109,7 @@ describe('sapilume doctor', () => {
     const previous = process.env['CODEX_HOME'];
     process.env['CODEX_HOME'] = codexHome;
     try {
-      const report = await runDoctor(dir);
+      const report = await readOfflineReport(dir);
       expect(report).not.toHaveProperty('pluginInstalled');
       expect(report).not.toHaveProperty('pluginVersion');
       expect(report).not.toHaveProperty('mcpConfigured');
@@ -127,7 +137,7 @@ describe('sapilume doctor', () => {
     } finally {
       baton.release();
     }
-    const report = await runDoctor(dir, {
+    const report = await readOfflineReport(dir, {
       lifecycle: {
         storePath: join(controlRoot, 'installation-lifecycle.json'),
         runtimeDescriptorPath: join(controlRoot, 'runtime', 'control-center.runtime.json'),
@@ -157,8 +167,8 @@ describe('sapilume doctor', () => {
       join(dir, 'platform-diagnostics.jsonl'),
       JSON.stringify({ atMs: 1785000000000, eventKind: 'USER_PROMPT_SUBMITTED', errorCode: 'CORE_UNREACHABLE' }) + '\n',
     );
-    const before = await runDoctor(dir);
-    const after = await runDoctor(dir);
+    const before = await readOfflineReport(dir);
+    const after = await readOfflineReport(dir);
     expect(after.gapMarkerCount).toBe(before.gapMarkerCount);
   });
 
@@ -167,15 +177,18 @@ describe('sapilume doctor', () => {
       join(dir, 'platform-diagnostics.jsonl'),
       JSON.stringify({ atMs: 1785000000000, eventKind: 'USER_PROMPT_SUBMITTED', errorCode: 'CORE_UNREACHABLE' }) + '\n',
     );
-    const output = await executeDoctorCommand({ dataDir: dir, noOpen: true }, new FakePlatformAdapter(dir));
-    expect(output).toContain('core: not running');
+    const rendering = executeDoctorCommand({ dataDir: dir, noOpen: true }, new FakePlatformAdapter(dir));
+    await expect(rendering).resolves.toContain('core: not running');
+    const output = await rendering;
     expect(output).toContain('connector gaps: 1 recorded');
     expect(output).toContain('USER_PROMPT_SUBMITTED');
     expect(output).toContain('CORE_UNREACHABLE');
   });
 
   it('emits the same bounded offline report as SCJ1 JSON and labels deep without opening SQLite', async () => {
-    const output = await executeDoctorCommand({ dataDir: dir, noOpen: true, diagnosticsJson: true, diagnosticsDeep: true }, new FakePlatformAdapter(dir));
+    const rendering = executeDoctorCommand({ dataDir: dir, noOpen: true, diagnosticsJson: true, diagnosticsDeep: true }, new FakePlatformAdapter(dir));
+    await expect(rendering).resolves.toContain('OFFLINE_DIAGNOSTIC_REPORT_V1');
+    const output = await rendering;
     const report = JSON.parse(output) as { schema: string; mode: string; cost: string };
     expect(report).toMatchObject({ schema: 'OFFLINE_DIAGNOSTIC_REPORT_V1', mode: 'OFFLINE', cost: 'FULL' });
   });

@@ -139,6 +139,7 @@ export function p1r05Fixture() {
   ].join('\n');
   files['apps/core/src/modules/source-evidence/source-evidence.ts'] = [
     'const EXACT_QUOTE_TIMER_TURN_BUDGET_MS = 8;',
+    '  async resolveExactQuote(input) {',
     'if (this.exactQuoteTimerTurn !== null && nowMs >= this.exactQuoteTimerTurnDeadlineMs) {',
     '  await this.exactQuoteTimerTurn;',
     '}',
@@ -146,6 +147,7 @@ export function p1r05Fixture() {
     '  this.exactQuoteTimerTurnDeadlineMs = performance.now() + EXACT_QUOTE_TIMER_TURN_BUDGET_MS;',
     '  this.exactQuoteTimerTurn = scheduler.wait(0).then(() => { this.exactQuoteTimerTurn = null; });',
     '}',
+    '  }',
   ].join('\n');
   files['apps/core/src/support/durable-work/durable-work-runner.ts'] = [
     'start(intervalMs: number, options: StartOwnerWorkOptions = {}) {',

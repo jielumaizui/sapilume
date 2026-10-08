@@ -595,12 +595,14 @@ describe('portable staging restore', () => {
       sqliteBusyTimeoutMs: 1_000,
       nowMs: () => 20,
     });
-    const preview = await reexport.createPreview({
+    const preparingPreview = reexport.createPreview({
       operationId: '02a64b76-2f99-4d63-bfff-acde70dd5af0',
       userId: 'archive-user',
       nowMs: 20,
       expiresAtMs: 100,
     });
+    await expect(preparingPreview).resolves.toMatchObject({ operationId: '02a64b76-2f99-4d63-bfff-acde70dd5af0' });
+    const preview = await preparingPreview;
     const reexportPath = join(temporaryDirectory(), 'reexport.sappa');
     await reexport.export({
       operationId: preview.operationId,

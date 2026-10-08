@@ -188,11 +188,11 @@ describe('ClaudeCodeHookInstaller', () => {
     const installed = JSON.parse(readFileSync(settingsPath, 'utf8')) as Record<string, unknown>;
     writeFileSync(settingsPath, JSON.stringify({ ...installed, changedDuringInstall: true }));
     const recovered = new ClaudeCodeHookInstaller(claudeDir, expectation);
-    await recovered.restoreHooksState(state);
+    await expect(recovered.restoreHooksState(state)).resolves.toBeUndefined();
     expect(JSON.parse(readFileSync(settingsPath, 'utf8'))).toEqual({ ...before, changedDuringInstall: true });
     expect(await recovered.captureHooksState()).toBe(state);
     const restoredBytes = readFileSync(settingsPath, 'utf8');
-    await recovered.restoreHooksState(state);
+    await expect(recovered.restoreHooksState(state)).resolves.toBeUndefined();
     expect(readFileSync(settingsPath, 'utf8')).toBe(restoredBytes);
   });
 

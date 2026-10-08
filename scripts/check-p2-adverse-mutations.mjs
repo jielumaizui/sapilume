@@ -708,8 +708,8 @@ const inlineMutations = [
   {
     name: 'canonical JSON code-unit key order',
     target: 'apps/core/src/support/canonical-json.ts',
-    search: '      .sort()',
-    replacement: '      .sort((left, right) => left.localeCompare(right))',
+    search: '      if (!formatted) keys?.sort();',
+    replacement: '      if (!formatted) keys?.sort((left, right) => left.localeCompare(right));',
     suite: 'src/adapters/sqlite/global-cognition-quality.test.ts',
     expectedFailureTestPattern: 'uses UTF-16 code-unit canonical JSON and rejects unsupported values',
   },

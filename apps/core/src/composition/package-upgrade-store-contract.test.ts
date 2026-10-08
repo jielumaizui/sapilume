@@ -164,16 +164,18 @@ describe('package upgrade lifecycle store contract', () => {
               await expect(runIsolatedPackageUpgrade({ ...resumeInput, exactPolicyBytes: '{}' }, 'resume-rollback')).rejects.toThrow();
               expect(scenario.store.readV3()).toEqual(baseline);
               expect(readFileSync(descriptor.manifestPath)).toEqual(oldManifest);
-              await runIsolatedPackageUpgrade(resumeInput, 'resume-rollback');
+              await expect(runIsolatedPackageUpgrade(resumeInput, 'resume-rollback')).resolves.toBeUndefined();
             } else {
-              await finalizePackageUpgradeRollback({
-                storePath: scenario.store.path,
-                generationsRoot: dirname(scenario.input.dataGenerationsRoot),
-                backupRoot: scenario.input.backupRoot,
-                baton: scenario.baton,
-                operationId: operation.operationId,
-                nowMs: Date.now(),
-              });
+              await expect(
+                finalizePackageUpgradeRollback({
+                  storePath: scenario.store.path,
+                  generationsRoot: dirname(scenario.input.dataGenerationsRoot),
+                  backupRoot: scenario.input.backupRoot,
+                  baton: scenario.baton,
+                  operationId: operation.operationId,
+                  nowMs: Date.now(),
+                }),
+              ).resolves.toBeUndefined();
             }
             expect(scenario.store.readV3()).toMatchObject({
               launcherControl: { applicationBarrier: { mode: 'OPEN', reason: 'PACKAGE_UPGRADE_ROLLED_BACK' }, operationControl: null },
@@ -241,10 +243,10 @@ describe('package upgrade lifecycle store contract', () => {
               renameSync(preservedPath, interruptedPath);
             }
           }
-          operationArtifacts.removeLifecycleOperationArtifact(artifactInput);
+          expect(() => operationArtifacts.removeLifecycleOperationArtifact(artifactInput)).not.toThrow();
           expect(existsSync(descriptor.root)).toBe(false);
           expect(existsSync(artifactInput.descriptor.root)).toBe(false);
-          operationArtifacts.removeLifecycleOperationArtifact(artifactInput);
+          expect(() => operationArtifacts.removeLifecycleOperationArtifact(artifactInput)).not.toThrow();
           scenario.baton.release();
         } catch (error) {
           cleanupAndRethrow(error, 'legacy package migration fixture cleanup failed', [
