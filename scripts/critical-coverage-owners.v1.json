@@ -335,7 +335,7 @@
         "supportingSources": [
           {
             "path": "apps/core/src/test-support/database-checkpoint-process-drain-cases.ts",
-            "sourceSha256": "ad045de844c02ce9fa2f65f3bd9f3c984e06c8476a63a365c85bddd64b060f37"
+            "sourceSha256": "dfb6fa9d9629369a2f9843c8ad99729f1f93843f2643a7db5d7da1a9cd556f1a"
           }
         ],
         "testSourceSha256": "a3a7295f417c8b840efa22467d627939d51bdc1fa19404d44f91f3773b18752d",
@@ -359,7 +359,7 @@
     "evidence": [
       {
         "path": "apps/core/src/adapters/sqlite/database-integrity.test.ts",
-        "testSourceSha256": "08794e82f5959aaca7af79dc44c49849a6dce6b29ccdf06ad6db28b00d9e4e0c",
+        "testSourceSha256": "83a881d820e7647771281426068bf3d916e2953c2713c7d1e6e378787c5e2ca3",
         "testNamePatterns": [
           "validates a SQLite file outside the Core event loop$"
         ]
