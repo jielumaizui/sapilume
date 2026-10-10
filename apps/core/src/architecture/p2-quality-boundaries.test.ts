@@ -3,8 +3,7 @@ import { extname, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const repositoryRoot = resolve(import.meta.dirname, '../../../..');
-// CI checks out CRLF on Windows; source contracts compare logical lines.
-const read = (path: string): string => readFileSync(resolve(repositoryRoot, path), 'utf8').replace(/\r\n/gu, '\n');
+const read = (path: string): string => readFileSync(resolve(repositoryRoot, path), 'utf8');
 
 function productionSources(): string[] {
   const files: string[] = [];

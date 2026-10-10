@@ -1,6 +1,7 @@
 import { readdirSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 
 const repositoryRoot = resolve(import.meta.dirname, '..');
 const nativeRoot = join(repositoryRoot, 'packages', 'agent-connector-bridge', 'native');
@@ -17,18 +18,18 @@ function nativeSources(directory) {
   });
 }
 
-const mode = process.argv[2];
-if (mode !== '--check' && mode !== '--write') {
-  throw new Error('usage: node scripts/format-native-sources.mjs --check|--write');
-}
-
-function formatterOwner() {
-  if (process.platform === 'darwin') return { command: 'xcrun', prefix: ['clang-format'] };
-  if (process.platform === 'win32') {
-    const programFilesX86 = process.env['ProgramFiles(x86)'];
+export function formatterOwner(platform = process.platform, environment = process.env, locate = spawnSync) {
+  if (platform === 'darwin') return { command: 'xcrun', prefix: ['clang-format'] };
+  if (platform === 'win32') {
+    const installation = environment.VSINSTALLDIR;
+    if (installation !== undefined) {
+      if (!isAbsolute(installation)) throw new Error('Visual Studio owner root must be absolute');
+      return { command: join(installation, 'VC', 'Tools', 'Llvm', 'x64', 'bin', 'clang-format.exe'), prefix: [] };
+    }
+    const programFilesX86 = environment['ProgramFiles(x86)'];
     if (programFilesX86 === undefined) throw new Error('Visual Studio owner root is unavailable');
     const vswhere = join(programFilesX86, 'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
-    const located = spawnSync(vswhere, ['-latest', '-products', '*', '-find', 'VC\\Tools\\Llvm\\x64\\bin\\clang-format.exe'], {
+    const located = locate(vswhere, ['-latest', '-products', '*', '-find', 'VC\\Tools\\Llvm\\x64\\bin\\clang-format.exe'], {
       cwd: repositoryRoot,
       encoding: 'utf8',
     });
@@ -36,24 +37,31 @@ function formatterOwner() {
     if (command === undefined) throw new Error('pinned Visual Studio clang-format is unavailable');
     return { command, prefix: [] };
   }
-  throw new Error(`native formatting is unsupported on ${process.platform}`);
+  throw new Error(`native formatting is unsupported on ${platform}`);
 }
 
-const formatter = formatterOwner();
-const expectedVersion = expectedVersions[process.platform];
-const version = spawnSync(formatter.command, [...formatter.prefix, '--version'], { cwd: repositoryRoot, encoding: 'utf8' });
-const actualVersion = version.stdout?.trim() ?? '';
-if (version.status !== 0 || expectedVersion === undefined || actualVersion !== expectedVersion) {
-  throw new Error(`clang-format receipt mismatch: expected ${JSON.stringify(expectedVersion)}, got ${JSON.stringify(actualVersion)}`);
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const mode = process.argv[2];
+  if (mode !== '--check' && mode !== '--write') {
+    throw new Error('usage: node scripts/format-native-sources.mjs --check|--write');
+  }
+
+  const formatter = formatterOwner();
+  const expectedVersion = expectedVersions[process.platform];
+  const version = spawnSync(formatter.command, [...formatter.prefix, '--version'], { cwd: repositoryRoot, encoding: 'utf8' });
+  const actualVersion = version.stdout?.trim() ?? '';
+  if (version.status !== 0 || expectedVersion === undefined || actualVersion !== expectedVersion) {
+    throw new Error(`clang-format receipt mismatch: expected ${JSON.stringify(expectedVersion)}, got ${JSON.stringify(actualVersion)}`);
+  }
+
+  const files = nativeSources(nativeRoot).sort();
+  const argumentsForMode = mode === '--write' ? ['-i'] : ['--dry-run', '--Werror'];
+  const result = spawnSync(formatter.command, [...formatter.prefix, ...argumentsForMode, ...files], {
+    cwd: repositoryRoot,
+    encoding: 'utf8',
+    stdio: 'inherit',
+  });
+  if (result.status !== 0) process.exit(result.status ?? 1);
+
+  console.log(`SAPILUME_NATIVE_FORMAT_V1 ${mode.slice(2)} ${files.length} files`);
 }
-
-const files = nativeSources(nativeRoot).sort();
-const argumentsForMode = mode === '--write' ? ['-i'] : ['--dry-run', '--Werror'];
-const result = spawnSync(formatter.command, [...formatter.prefix, ...argumentsForMode, ...files], {
-  cwd: repositoryRoot,
-  encoding: 'utf8',
-  stdio: 'inherit',
-});
-if (result.status !== 0) process.exit(result.status ?? 1);
-
-console.log(`SAPILUME_NATIVE_FORMAT_V1 ${mode.slice(2)} ${files.length} files`);

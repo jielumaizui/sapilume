@@ -6,8 +6,82 @@ import { tmpdir } from 'node:os';
 import { join, posix, resolve, win32 } from 'node:path';
 import test from 'node:test';
 import { analyzePhysicalSourceText, analyzeSourceText, checkSourceQuality, normalizeRepoRelativePath } from './check-source-quality.mjs';
+import { formatterOwner } from './format-native-sources.mjs';
 
 const repositoryRoot = resolve(import.meta.dirname, '..');
+
+test('native formatter honors the selected Windows installation without changing Darwin ownership', () => {
+  const installation = join(tmpdir(), 'selected-vs');
+  const noDiscovery = () => assert.fail('an explicit owner must not invoke discovery');
+  assert.deepEqual(formatterOwner('win32', { VSINSTALLDIR: installation }, noDiscovery), {
+    command: join(installation, 'VC', 'Tools', 'Llvm', 'x64', 'bin', 'clang-format.exe'),
+    prefix: [],
+  });
+  assert.deepEqual(formatterOwner('darwin', { VSINSTALLDIR: installation }, noDiscovery), { command: 'xcrun', prefix: ['clang-format'] });
+  assert.throws(() => formatterOwner('win32', { VSINSTALLDIR: '' }, noDiscovery), /owner root must be absolute/u);
+  assert.throws(() => formatterOwner('win32', { VSINSTALLDIR: 'relative-owner' }, noDiscovery), /owner root must be absolute/u);
+  assert.throws(() => formatterOwner('linux', {}, noDiscovery), /unsupported/u);
+});
+
+test('native formatter uses Visual Studio discovery only when no installation was selected', () => {
+  const programFiles = join(tmpdir(), 'program-files');
+  const command = join(tmpdir(), 'discovered-vs', 'clang-format.exe');
+  const located = formatterOwner('win32', { 'ProgramFiles(x86)': programFiles }, (executable, args) => {
+    assert.equal(executable, join(programFiles, 'Microsoft Visual Studio', 'Installer', 'vswhere.exe'));
+    assert.deepEqual(args, ['-latest', '-products', '*', '-find', 'VC\\Tools\\Llvm\\x64\\bin\\clang-format.exe']);
+    return { status: 0, stdout: `${command}\r\n` };
+  });
+  assert.deepEqual(located, { command, prefix: [] });
+  assert.throws(() => formatterOwner('win32', {}, () => assert.fail('missing root')), /owner root is unavailable/u);
+  assert.throws(
+    () => formatterOwner('win32', { 'ProgramFiles(x86)': programFiles }, () => ({ status: 1, stdout: '' })),
+    /pinned Visual Studio clang-format is unavailable/u,
+  );
+});
+
+test('native formatter rejects an unavailable explicitly selected installation without a fallback', { skip: process.platform !== 'win32' }, () => {
+  const root = mkdtempSync(join(tmpdir(), 'sapilume-formatter-owner-'));
+  try {
+    const result = spawnSync(process.execPath, [join(repositoryRoot, 'scripts/format-native-sources.mjs'), '--check'], {
+      env: { ...process.env, VSINSTALLDIR: root },
+      encoding: 'utf8',
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /clang-format receipt mismatch/u);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('checks out identical LF text and unchanged binary bytes with Windows and POSIX Git defaults', () => {
+  for (const autocrlf of ['true', 'false']) {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-checkout-lines-'));
+    try {
+      const git = (...args) => {
+        const result = spawnSync('git', ['-c', `core.autocrlf=${autocrlf}`, ...args], { cwd: root, encoding: 'utf8' });
+        assert.equal(result.status, 0, `${result.stdout ?? ''}\n${result.stderr ?? ''}`);
+      };
+      git('init');
+      writeFileSync(join(root, '.gitattributes'), readFileSync(join(repositoryRoot, '.gitattributes')));
+      const files = new Map([
+        ['.node-version', Buffer.from('24.19.0\n')],
+        ['owner.ts', Buffer.from('export const owner = {\n  active: true,\n};\n')],
+        ['workflow.yml', Buffer.from('on:\n  workflow_dispatch:\n')],
+        ['registry.json', Buffer.from('{\n  "version": 1\n}\n')],
+        ['migration.sql', Buffer.from('SELECT 1;\n')],
+        ['native.cc', Buffer.from('int main() {\n  return 0;\n}\n')],
+        ['asset.bin', Buffer.from([0, 13, 10, 255, 1, 10])],
+      ]);
+      for (const [path, bytes] of files) writeFileSync(join(root, path), bytes);
+      git('add', '.');
+      for (const path of files.keys()) rmSync(join(root, path));
+      git('checkout-index', '--all');
+      for (const [path, bytes] of files) assert.deepEqual(readFileSync(join(root, path)), bytes, `${autocrlf}: ${path}`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
 
 test('can be imported without a direct-run argv path', () => {
   const moduleUrl = new URL('./check-source-quality.mjs', import.meta.url).href;
