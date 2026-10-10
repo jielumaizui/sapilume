@@ -1361,3 +1361,19 @@ Frozen product e471106046a867a583b8c0337fe1a65b72ace75c / blueprint f527a85cefb3
 The coverage failure was two stale reviewed test digests in scripts/critical-coverage-owners.v1.json after R2 assertion/fixture repairs: database-integrity.test.ts and database-checkpoint-process-drain-cases.ts. The actual modules passed 9 and 36 tests, respectively. Update only these two evidence hashes after semantic review; keep production digests, exact selectors, runtime platform selectors, and all checks unchanged. Associated validation: both SQLite files 45/45 PASS; coverage checker 12/12 PASS; all 32 alternate owners and 67 exact test patterns match current sources and actual R3 execution. A malformed PowerShell suite-array invocation ran zero tests and remains archived; corrected invocation passed. See r3-coverage-owner-repair.json and r3-coverage-owner-review.json.
 
 The successor must run fresh full Windows R4 under a newly frozen product/blueprint pair. Mac native execution remains NOT_RUN; shared contract review and Windows execution do not sign Mac. No remote CI, real data/model, push, cutover or release.
+
+## 2026-10-10 R4失败项关联修复（全量仍未闭合）
+
+- 基于产品26276b480b1a8b1f7e0b2363031e954ac5913a63恢复施工。用户确认解除暂停；本次不改变R4原始15/17 PASS、2 RED事实。
+- R4-02/R4-03：导出读取测试的64 MiB payload在200次变异读取下被spy保留，潜在12.5 GiB。现将该行为夹具约束为1 MiB，保留200引用及真实SQLite/返回内容/读取次数断言，移除强制64 MiB的旧架构测试约束。整组5变异KILLED，3文件84/84关联测试PASS；第一次遗漏旧架构约束造成的基线失败保留。
+- 冷导入：性能测试进程增加固定大小的GC计数/总时长/最长时长、CPU/RSS/直方图统计及逐样本ordinal/时间日志，Win/macOS共用，原预算和采样数不变；没有新增产品状态或生产实现。关联52/52 PASS。
+- 原backup-large前序和随后120冷样本均PASS，lag P99=82.733439ms、最大84.568447ms；此前260个诊断样本也未复现171ms，历史尖峰仍未定位，不能标已修复。未启动新全量。
+- 精确日志/源摘要/原失败见本机工作输出r4-repair-progress.json及r4-source-after-backup-diagnostic.json（C:/Users/41480/Documents/Codex/2026-10-07/ge/outputs），大型测试产物位于D:/sapilume-audit-20261008；桌面审核及根因报告已同步。Mac原生、远端CI、真实内容/模型、push/cutover/release均未执行。
+
+## 2026-10-10 R4文件准备调度的机制修复与关联验收
+
+- 原SourceFileCommitService.prepareSpans按128段固定等待，10MiB/5121段交替对照产生40次timer等待。已在原owner替换为4ms实际计算时间预算、在段间让出；不拆原子事务、不改变正文/段落/哈希，无第二实现。4ms不是整次导入或单段同步工作的硬上限。
+- 同机旧HEAD/新实现交替20对（另2对预热）：prepare中位616.376→38.437ms，等待40→2次、等待中位549.093→21.888ms；CPU中位均15ms，全部段落/哈希/正文一致。这是prepare阶段证据，不冒充HTTP全路径。
+- 真实HTTP冷/热各120样本及原3次热预热全部完成：耗时P50为137.398/135.597ms，lag P99为55.733/60.779ms，最大lag56.683/62.745ms；原150ms及耗时/RSS/内容/响应标准均不变，两项PASS。原R4历史171ms尖峰具体归因仍未证实，不反写原R4失败。
+- 正常关联三文件95项PASS；最终5组正常基线及7条变异全KILLED、原摘要恢复；最终Core类型检查、统一构建、7文件格式与6文件源码质量通过。首次便宜span变异超时已通过可控wait返回值修正测试；一次Core单独构建缺少development-executable前置失败，经统一构建补齐再串行运行。两次失败日志保留，未改阈值/分类。
+- 证据owner：本机任务outputs/r4-span-repair-evidence.json、r4-span-preparation-ab.json、r4-span-performance-observation.json及桌面Sapilume-R4关联修复与性能验证-2026-10-10.md；原R4分母保持782，新加入2条调度变异的后续候选须冻结784。关联PASS不等于新候选全量PASS；Mac原生NOT_RUN。下一步冻结新的产品/蓝图配对，从零执行完整Windows分母。

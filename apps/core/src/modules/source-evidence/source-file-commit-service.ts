@@ -1,3 +1,4 @@
+import { performance } from 'node:perf_hooks';
 import { scheduler } from 'node:timers/promises';
 import {
   type FileImportReceipt,
@@ -20,11 +21,12 @@ import {
 } from './source-evidence-values.js';
 import { type OfficeParsePort, SourceParserRegistry } from './source-parsers.js';
 
-const SPAN_PREPARATION_TIMER_TURN_BATCH_SIZE = 128;
+const SPAN_PREPARATION_SLICE_MS = 4;
 
 async function prepareSpans(canonical: Buffer) {
   const boundaries = paragraphBoundaries(canonical);
   const spans = [];
+  let sliceStartedAt = performance.now();
   for (let index = 0; index < boundaries.length; index += 1) {
     const boundary = boundaries[index]!;
     spans.push({
@@ -34,8 +36,11 @@ async function prepareSpans(canonical: Buffer) {
       lineStart: boundary.lineStart,
       lineEnd: boundary.lineEnd,
     });
-    if ((index + 1) % SPAN_PREPARATION_TIMER_TURN_BATCH_SIZE === 0 && index + 1 < boundaries.length) {
+    // Yield for actual work, not paragraph count: cheap spans should not pay
+    // repeated timer delays, while expensive spans must not wait for a batch.
+    if (index + 1 < boundaries.length && performance.now() - sliceStartedAt >= SPAN_PREPARATION_SLICE_MS) {
       await scheduler.wait(0);
+      sliceStartedAt = performance.now();
     }
   }
   return spans;

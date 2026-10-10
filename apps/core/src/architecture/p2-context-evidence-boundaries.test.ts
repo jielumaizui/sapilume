@@ -71,7 +71,6 @@ describe('P2-04C exact Context evidence ownership boundaries', () => {
     expect(composer).toContain('sourceEvidence.measureExportEvidenceSpans({');
     expect(composer).toContain('sourceEvidence.exportEvidenceSpans({');
     expect(oracle).toContain('measures export eligibility without BLOB reads and loads each selected content once');
-    expect(oracle).toContain('Buffer.alloc(64 * 1024 * 1024, 0x61)');
   });
 
   it('settles every human export resource and aggregates a cleanup failure behind the primary failure', () => {

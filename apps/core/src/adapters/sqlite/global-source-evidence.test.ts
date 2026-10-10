@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { scheduler } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -292,13 +293,53 @@ describe('global SourceEvidence owner', () => {
     expect(transactionStates).toEqual([true, true]);
   });
 
+  it.each(['darwin', 'win32'] as const)('prepares cheap file spans without fixed-count timer waits on %s', async (platform) => {
+    const { sourceEvidence } = harness(platform);
+    const text = Array.from({ length: 512 }, (_, index) => `paragraph ${index}`).join('\n\n');
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+    // Assert the scheduling decision even when a regression waits on every span.
+    const wait = vi.spyOn(scheduler, 'wait').mockResolvedValue(undefined);
+    try {
+      const prepared = await sourceEvidence.prepareFileIngestion({ ...fileCommand(text), fileName: 'notes.md', declaredMimeType: 'text/markdown' });
+      expect(wait).not.toHaveBeenCalled();
+      expect(prepared.spans).toHaveLength(512);
+      for (const span of prepared.spans) {
+        expect(span.quoteSha256).toBe(
+          createHash('sha256').update(prepared.command.canonicalBytes.subarray(span.startUtf8Byte, span.endUtf8Byte)).digest('hex'),
+        );
+      }
+    } finally {
+      wait.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
+  it.each(['darwin', 'win32'] as const)('yields during expensive file preparation before reaching a span-count batch on %s', async (platform) => {
+    const { sourceEvidence } = harness(platform);
+    const text = Array.from({ length: 8 }, (_, index) => `paragraph ${index}`).join('\n\n');
+    let elapsed = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (elapsed += 5));
+    const wait = vi.spyOn(scheduler, 'wait');
+    try {
+      const prepared = await sourceEvidence.prepareFileIngestion({ ...fileCommand(text), fileName: 'notes.md', declaredMimeType: 'text/markdown' });
+      expect(wait.mock.calls.length).toBeGreaterThan(0);
+      expect(prepared.spans).toHaveLength(8);
+      expect(prepared.command.canonicalBytes.toString('utf8')).toBe(text);
+    } finally {
+      wait.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
   it('measures export eligibility without BLOB reads and loads each selected content once', async () => {
     const { database, repository, sourceEvidence } = harness();
     const committed = await commitFileFixture(sourceEvidence, fileCommand('a'.repeat(200)));
     const revision = repository.findRevisionById(committed.sourceRevisionId)!;
     const evidence = repository.findEvidenceByRevision(committed.sourceRevisionId)!;
     const contentId = revision.contentId!;
-    const payload = Buffer.alloc(64 * 1024 * 1024, 0x61);
+    // Spies retain returned payloads even when a regression reads once per span.
+    // Keep that failure path bounded; call counts assert the batching contract.
+    const payload = Buffer.alloc(1024 * 1024, 0x61);
     database.run(
       `UPDATE se_content_objects SET sha256=?, byte_length=?, payload=? WHERE content_id=?`,
       createHash('sha256').update(payload).digest('hex'),

@@ -380,6 +380,9 @@ async function finishIsolatedCoreStartup(
       childRequest(child, { kind: 'read-lag' }, 'lag-result', (message) => {
         const value = message['p99Ms'];
         if (typeof value !== 'number') throw new Error('isolated Core returned invalid lag');
+        console.info(
+          JSON.stringify({ kind: 'isolated-core-lag', pid: child.pid, requestId: message['requestId'], p99Ms: value, diagnostics: message['diagnostics'] }),
+        );
         return value;
       }),
     readResidentBytes: () =>

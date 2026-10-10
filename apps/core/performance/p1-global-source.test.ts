@@ -3,34 +3,34 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, it } from 'vitest';
-import { runAllCleanups } from '../src/support/resource-cleanup.js';
 import { SqliteCognitionRepository } from '../src/adapters/sqlite/cognition-repository.js';
 import { EXCLUSIVE_SOURCE_CANDIDATE_PAGE_SQL, EXCLUSIVE_SOURCE_CTE } from '../src/adapters/sqlite/cognition-source-deletion-repository.js';
 import { SqliteDataLifecycleRepository } from '../src/adapters/sqlite/data-lifecycle-repository.js';
 import { openDatabase, type SqliteDatabase } from '../src/adapters/sqlite/database.js';
 import { runMigrations } from '../src/adapters/sqlite/migrations.js';
 import { SqliteSourceEvidenceRepository } from '../src/adapters/sqlite/source-evidence-repository.js';
+import { EXACT_QUOTE_CANDIDATES_SQL } from '../src/adapters/sqlite/source-evidence-sql.js';
 import {
   EXACT_QUOTE_CLAIM_DUE_SQL,
   EXACT_QUOTE_SMALL_BATCH_CANDIDATE_SELECT,
   EXACT_QUOTE_SMALL_BATCH_SETTLE_SQL,
 } from '../src/adapters/sqlite/source-exact-quote-index-repository.js';
-import { EXACT_QUOTE_CANDIDATES_SQL } from '../src/adapters/sqlite/source-evidence-sql.js';
 import { defaultMigrationsDir } from '../src/composition/paths.js';
 import { DataLifecycle } from '../src/modules/data-lifecycle/data-lifecycle.js';
 import { SourceEvidence } from '../src/modules/source-evidence/source-evidence.js';
 import type { SourceFileImportCommit } from '../src/modules/source-evidence/source-evidence-contract.js';
 import { GARDEN_SUMMARY_SQL, GardenSummaryReadModel } from '../src/support/read-models/garden-summary-read-model.js';
 import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
+import { runAllCleanups } from '../src/support/resource-cleanup.js';
 import { commitFileFixture } from '../src/test-support/source-evidence-fixture.js';
 import {
   expectLatency,
+  type IsolatedCore,
+  isolatedCoreResidentBytes,
+  type Metrics,
   measureConcurrentHttp,
   percentile,
-  isolatedCoreResidentBytes,
   startIsolatedCore,
-  type IsolatedCore,
-  type Metrics,
 } from './read-model-performance-harness.js';
 import { buildCanonicalSourceCorpus, canonicalSourceOwnerDigest, convergeCanonicalSourceDerivation } from './source-performance-fixture.js';
 
@@ -536,6 +536,7 @@ async function measureIsolatedImportSample(
     if (process.platform === 'win32') void samplingLoop.catch(() => undefined);
     let imported: Awaited<ReturnType<typeof importFile>>;
     let elapsedMs: number;
+    const sampleStartedAt = new Date().toISOString();
     try {
       await new Promise((resolve) => setTimeout(resolve, 60));
       const started = performance.now();
@@ -557,6 +558,20 @@ async function measureIsolatedImportSample(
     const lagMs = await core.readLagP99Ms();
     await core.close();
     verifyImportedSpans(dataDir, imported.body.sourceRevisionId, payload);
+    console.info(
+      JSON.stringify({
+        kind: 'source-import-sample',
+        ordinal,
+        warmups,
+        pid: core.child.pid,
+        startedAt: sampleStartedAt,
+        elapsedMs,
+        lagMs,
+        rssDeltaBytes: Math.max(0, peakRss - baselineRss),
+        responseBytes: imported.bytes.byteLength,
+        maxHealthLatencyMs: Math.max(...healthLatencies, 0),
+      }),
+    );
     return {
       elapsedMs,
       rssDeltaBytes: Math.max(0, peakRss - baselineRss),
