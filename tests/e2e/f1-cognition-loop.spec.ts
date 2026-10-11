@@ -727,7 +727,7 @@ test('direct cognition actions keep Source evidence, avoid a model call and show
     await expect(page.getByRole('button', { name: 'Allowed sources: 1. 1 allowed sources' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Candidate cognition: 0. 0 forming proposals' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Active cognition: 1. Traceable & reversible' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'AllowedInfluence: 0. Approved scope only' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Allowed influence: 0. Approved scope only' })).toBeVisible();
 
     await navigateTo(page, '/hive');
     const moc = page.getByRole('region', { name: 'Map of content', exact: true });
