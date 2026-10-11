@@ -1,4 +1,15 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, type KeyObject, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  createHmac,
+  createSecretKey,
+  hkdfSync,
+  type KeyObject,
+  randomBytes,
+  scrypt,
+  timingSafeEqual,
+} from 'node:crypto';
 import { PORTABLE_ARCHIVE_MAX_BYTES } from '../modules/data-lifecycle/portable-archive-limits.js';
 import { isPortableArchivePassphrase } from '../modules/data-lifecycle/portable-archive-passphrase.js';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
@@ -13,7 +24,7 @@ export interface PortableArchiveCryptoPolicy {
 }
 
 export const baselinePortableArchiveCryptoPolicy: PortableArchiveCryptoPolicy = {
-  protectBorrowedKey: (key) => key,
+  protectBorrowedKey: (key) => createSecretKey(key),
   protectDerivedKey: (derived) => derived,
   disposeKey: (key) => {
     if (Buffer.isBuffer(key)) key.fill(0);

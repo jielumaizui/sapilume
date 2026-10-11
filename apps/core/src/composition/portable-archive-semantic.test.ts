@@ -1,5 +1,5 @@
 import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -11,6 +11,7 @@ import { SqlitePortableArchiveRelationshipIndex } from '../adapters/sqlite/porta
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { windowsPortableArchiveCryptoPolicy } from './portable-archive-crypto-policy.js';
 import {
+  baselinePortableArchiveCryptoPolicy,
   type PortableArchiveCryptoPolicy,
   type PortableArchiveFrame,
   readPortableArchiveFrames,
@@ -707,6 +708,30 @@ describe('SAPPA01 semantic writer', () => {
     expect(Buffer.isBuffer(protectedKey)).toBe(false);
     expect(protectedKey).toMatchObject({ type: 'secret' });
     windowsPortableArchiveCryptoPolicy.disposeKey(protectedKey);
+  });
+
+  it.each([baselinePortableArchiveCryptoPolicy, windowsPortableArchiveCryptoPolicy])(
+    'reuses a native borrowed alias key without modifying caller bytes',
+    (policy) => {
+      const borrowed = Buffer.alloc(32, 0x5a);
+      const expected = createHmac('sha256', borrowed).update('portable-origin').digest('hex');
+      const protectedKey = policy.protectBorrowedKey(borrowed);
+      expect(Buffer.isBuffer(protectedKey)).toBe(false);
+      expect(protectedKey).toMatchObject({ type: 'secret' });
+      expect(borrowed).toEqual(Buffer.alloc(32, 0x5a));
+      borrowed.fill(0);
+      for (let index = 0; index < 3; index += 1) {
+        expect(createHmac('sha256', protectedKey).update('portable-origin').digest('hex')).toBe(expected);
+      }
+    },
+  );
+
+  it('continues to zero owned baseline derived-key buffers on disposal', () => {
+    const derived = Buffer.alloc(32, 0x5a);
+    const protectedKey = baselinePortableArchiveCryptoPolicy.protectDerivedKey(derived);
+    expect(protectedKey).toBe(derived);
+    baselinePortableArchiveCryptoPolicy.disposeKey(protectedKey);
+    expect(derived).toEqual(Buffer.alloc(32));
   });
 
   it('derives destination admission from the frozen format limits without accepting an impossible bound', () => {
