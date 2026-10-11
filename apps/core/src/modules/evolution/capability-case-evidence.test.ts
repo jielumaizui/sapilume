@@ -1,5 +1,5 @@
 import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
-import { randomInt, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { RunningCore } from '../../composition/root.js';
@@ -47,8 +47,9 @@ async function prepare(f: Fixture, corruptHiddenLabel = false) {
   const previous = store.find(attempt.learningAttemptId)!;
   f.core.stack.capabilityLearning.cancel(attempt.learningAttemptId, attempt.revision);
   for (let quantum = 0; quantum < 5; quantum += 1) f.core.stack.capabilityLearning.claimDue(Date.now(), 1);
-  const protocol = { ...template, evaluationId: randomUUID(), gapId: randomUUID(), generatorSeed: randomInt(1, 0x100000000) };
-  const cases = [...generateChangeAnalysisCases(protocol)];
+  // Reuse the seed to exercise exclusion of previously frozen roots deterministically.
+  const protocol = { ...template, evaluationId: randomUUID(), gapId: randomUUID() };
+  const cases = [...generateChangeAnalysisCases(protocol, (root) => repository.capabilityCaseGroupSeen(protocol.datasetId, root))];
   const targets = [cases.findIndex((item) => item.split === 'TRAINING'), cases.findIndex((item) => item.split === 'VERIFICATION')];
   const real: { input: Awaited<ReturnType<typeof source>>; label: Awaited<ReturnType<typeof source>>; item: CapabilityCase }[] = [];
   for (const [position, index] of targets.entries()) {
@@ -187,7 +188,7 @@ describe.runIf(capabilityRuntimePlatformSupported)('protected native SE case rea
     const nextProtocol = { ...p.protocol, evaluationId: randomUUID(), gapId: randomUUID() };
     const gap = p.repository.capabilityGap(f.core.stack.userControl.getState().userId, p.protocol.gapId)!;
     p.repository.saveCapabilityGap({ ...gap, gapId: nextProtocol.gapId, revision: 1, candidateCount: 0 }, 0);
-    const reused = [...generateChangeAnalysisCases({ ...nextProtocol, generatorSeed: randomInt(1, 0x100000000) })];
+    const reused = [...generateChangeAnalysisCases(nextProtocol, (root) => p.repository.capabilityCaseGroupSeen(nextProtocol.datasetId, root))];
     reused[reused.findIndex((item) => item.split === 'VERIFICATION')] = { ...hidden.item, caseId: randomUUID(), rootGroupId: randomUUID() };
     expect(() => p.repository.freezeCapabilityProtocol({ programmeId: gap.programmeId, protocol: nextProtocol, cases: reused })).toThrow(
       'CAPABILITY_CASE_GROUP_ALREADY_SEEN',

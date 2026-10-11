@@ -124,17 +124,19 @@ describe.skipIf(!formal)('Hermes native Windows Context handoff', () => {
       child.once('close', () => {
         closed = true;
       });
-      const deadline = Date.now() + 45_000;
+      const startedAt = Date.now();
+      const deadline = startedAt + 45_000;
       let receipt: ReturnType<typeof nativeHandoffReceipt>;
       while (Date.now() < deadline) {
         receipt = nativeHandoffReceipt(core);
         if (receipt !== undefined || closed) break;
         await new Promise((resolveWait) => setTimeout(resolveWait, 100));
       }
+      const nativeState = { closed, exitCode: child.exitCode, signalCode: child.signalCode, elapsedMs: Date.now() - startedAt };
       await resources.stopChild(child);
       const gapsFile = join(dataDir, 'platform-diagnostics.jsonl');
       const gaps = existsSync(gapsFile) ? readFileSync(gapsFile, 'utf8') : '';
-      expect(receipt, JSON.stringify({ gaps, nativeOutput: output })).toBeDefined();
+      expect(receipt, JSON.stringify({ gaps, nativeOutput: output, nativeState })).toBeDefined();
       assertWindowsNativeDecisionHandoff({ core, standardRevisionId: fixture.standardRevisionId, receipt: receipt! });
     }
   });
