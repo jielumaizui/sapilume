@@ -60,7 +60,7 @@ describe('Garden canonical summary presentation', () => {
       expect.objectContaining({ key: 'source', title: '授权来源', detail: '0 个可用来源' }),
       expect.objectContaining({ key: 'candidate', title: '候选认知', detail: '0 个待形成提案' }),
       expect.objectContaining({ key: 'active', title: '活跃认知', detail: '可追溯、可撤销' }),
-      expect.objectContaining({ key: 'influence', detail: '仅在批准范围内' }),
+      expect.objectContaining({ key: 'influence', title: '允许的影响', detail: '仅在批准范围内' }),
     ]);
     const details = gardenGrowthDetails({
       summary: idleSummary,
@@ -83,6 +83,7 @@ describe('Garden canonical summary presentation', () => {
     });
     expect(details.active).toMatchObject({ evidence: '0 个当前认知' });
     expect(details.influence).toMatchObject({
+      title: '允许的影响',
       evidence: '0 个可交付影响',
       state: '受限',
     });

@@ -3,11 +3,8 @@ import styles from './cognition-space.module.css';
 
 const COPY = {
   sources: {
-    zh: ['来源按时间与类型分段，只渲染当前窗口；完整数据仍由 Source owner 保存。', '条当前窗口记录'],
-    en: [
-      'Sources are segmented by time and type. Only the current window renders; the Source owner keeps the complete record.',
-      'records in the current window',
-    ],
+    zh: ['按时间与类型浏览来源，更多记录会随浏览分批装载。', '条当前窗口记录'],
+    en: ['Browse sources by time and type. More records load in batches as you browse.', 'records in the current window'],
   },
   workshop: {
     zh: ['操作按状态聚合；工作台一次展开一项操作，不把失败流程同成功流程拼接。', '项当前操作'],
@@ -17,11 +14,8 @@ const COPY = {
     ],
   },
   hive: {
-    zh: ['认知只在一个连续蜂巢中按视口装载；该视图是可重建投影，不是 Cognition 真值。', '个当前视口认知'],
-    en: [
-      'Cognition loads by viewport in one continuous Hive. This view is a rebuildable projection, never Cognition truth.',
-      'cognition items in this viewport',
-    ],
+    zh: ['在连续蜂巢中浏览当前认知；移动视图可查看其他区域。', '个当前视口认知'],
+    en: ['Browse current cognition in one continuous Hive. Move the view to explore other areas.', 'cognition items in this viewport'],
   },
 } as const;
 
@@ -47,7 +41,7 @@ export function SpaceDeliveryBanner({
     <>
       <div className={styles.deliveryBanner}>
         <span>
-          <b>{locale === 'zh' ? '真实能力 · 增量装载' : 'Live capability · incremental delivery'}</b>
+          <b>{locale === 'zh' ? '浏览与更新' : 'Browsing and updates'}</b>
           <br />
           {description}
         </span>
@@ -66,11 +60,11 @@ export function SpaceDeliveryBanner({
         </div>
         <div>
           <b>{locale === 'zh' ? '读取策略' : 'Read policy'}</b>
-          <span>{locale === 'zh' ? 'GET 不执行修复写入' : 'GET never performs repair writes'}</span>
+          <span>{locale === 'zh' ? '浏览不会更改已保存的内容' : 'Browsing does not change saved content'}</span>
         </div>
         <div>
           <b>{locale === 'zh' ? '装载范围' : 'Load scope'}</b>
-          <span>{locale === 'zh' ? '游标 / 视口分批' : 'Cursor / viewport batches'}</span>
+          <span>{locale === 'zh' ? '随浏览分批装载' : 'Loads in batches as you browse'}</span>
         </div>
       </div>
     </>

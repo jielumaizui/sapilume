@@ -109,6 +109,9 @@ test('representative pages, Inspector and restore Dialog have no serious accessi
       for (const [path, heading] of managementPages) {
         await navigateTo(page, path);
         await expect(page.getByRole('heading', { level: 1, name: heading, exact: true })).toBeVisible();
+        if (path === '/hive') {
+          await expect(page.getByText('The global cognition space has no usable cognition yet.', { exact: true })).toBeInViewport();
+        }
         await expectNoSeriousAccessibilityViolations(page, path);
       }
 

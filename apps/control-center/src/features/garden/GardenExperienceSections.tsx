@@ -169,7 +169,9 @@ export function GardenLowerPanels({
           <div>
             <b>{locale === 'zh' ? '认知处理与覆盖' : 'Cognition processing and coverage'}</b>
             <small>
-              {formingCount} forming · {cognition.technical.coveredSegments} covered · {cognition.technical.holeSegments} holes
+              {locale === 'zh'
+                ? `${formingCount} 项处理中 · ${cognition.technical.coveredSegments} 段已覆盖 · ${cognition.technical.holeSegments} 处缺口`
+                : `${formingCount} forming · ${cognition.technical.coveredSegments} covered · ${cognition.technical.holeSegments} holes`}
             </small>
           </div>
           <StatusBadge tone={formingCount === 0 ? 'healthy' : 'progress'}>
@@ -180,7 +182,9 @@ export function GardenLowerPanels({
           <div>
             <b>{locale === 'zh' ? '形成过程保持可追溯' : 'Formation stays traceable'}</b>
             <small>
-              {cognition.failedOperations} failed · {cognition.conflictOperations} conflict
+              {locale === 'zh'
+                ? `${cognition.failedOperations} 项失败 · ${cognition.conflictOperations} 项冲突`
+                : `${cognition.failedOperations} failed · ${cognition.conflictOperations} conflict`}
             </small>
           </div>
           <Link to={pathForRoute('workshop')}>{locale === 'zh' ? '查看形成过程' : 'View formation'}</Link>
@@ -199,7 +203,7 @@ export function GardenLowerPanels({
           </div>
         )}
         <Link className={styles.linkButton} to={pathForRoute('dataPrivacy')}>
-          DataUsePermission
+          {locale === 'zh' ? '管理数据使用许可' : 'Manage data-use permissions'}
         </Link>
       </section>
     </div>

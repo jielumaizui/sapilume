@@ -196,6 +196,8 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
         {readState.kind === 'failed' ? (
           <p role="alert">{typeof readState.error === 'string' ? readState.error : commandErrorText(readState.error, locale)}</p>
         ) : null}
+        {readState.kind === 'loading' ? <p role="status">{t('cognitionLoading', locale)}</p> : null}
+        {readState.kind === 'ready-empty' ? <p role="status">{t('cognitionEmptyHive', locale)}</p> : null}
         <HiveCanvas
           cells={rowsVisible ? cells : []}
           edges={rowsVisible ? (tile?.edges ?? []) : []}
@@ -215,8 +217,6 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
             {t('hiveRelationshipSummary', locale)}
           </p>
         ) : null}
-        {readState.kind === 'loading' ? <p role="status">{t('cognitionLoading', locale)}</p> : null}
-        {readState.kind === 'ready-empty' ? <p>{t('cognitionEmptyHive', locale)}</p> : null}
         <section aria-label={t('hiveAccessibleList', locale)}>
           <h2>{t('hiveAccessibleList', locale)}</h2>
           <ul className={space.accessibleList}>

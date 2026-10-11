@@ -47,7 +47,7 @@ export function gardenNodes(summary: GardenSummaryResponse, locale: 'zh' | 'en')
     {
       key: 'influence',
       step: '04 · LIGHT',
-      title: 'AllowedInfluence',
+      title: locale === 'zh' ? '允许的影响' : 'Allowed influence',
       detail: locale === 'zh' ? '仅在批准范围内' : 'Approved scope only',
       value: summary.deliverableInfluences,
     },
@@ -75,8 +75,8 @@ export function gardenGrowthDetails(input: {
       next: locale === 'zh' ? 'Agent 可按许可读取与摘要' : 'Agent may read and summarize when allowed',
       boundary:
         locale === 'zh'
-          ? '来源存在不等于任何 Agent 都可使用；DataUsePermission 仍需单独判断。'
-          : 'A source existing never means every Agent may use it; DataUsePermission is evaluated separately.',
+          ? '来源存在不等于任何 Agent 都可使用；数据使用许可仍需单独判断。'
+          : 'A source existing never means every Agent may use it; data-use permission is evaluated separately.',
     },
     candidate: {
       eyebrow: 'CANDIDATE NODE',
@@ -115,7 +115,7 @@ export function gardenGrowthDetails(input: {
     },
     influence: {
       eyebrow: 'ALLOWED INFLUENCE',
-      title: 'AllowedInfluence',
+      title: locale === 'zh' ? '允许的影响' : 'Allowed influence',
       description:
         locale === 'zh' ? '影响只在批准的 Agent、目的与时间边界内发生。' : 'Influence occurs only inside the approved Agent, purpose and temporal boundaries.',
       state: summary.deliverableInfluences === 0 ? input.limitedLabel : input.healthyLabel,
