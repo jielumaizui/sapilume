@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach } from 'vitest';
@@ -32,7 +32,7 @@ export function trackTemporaryDirectory(directory: string): string {
 }
 
 export function temporaryDirectory(prefix: string): string {
-  return trackTemporaryDirectory(mkdtempSync(join(tmpdir(), prefix)));
+  return trackTemporaryDirectory(realpathSync.native(mkdtempSync(join(tmpdir(), prefix))));
 }
 
 export function write(root: string, relativePath: string, content: string | Buffer): void {
