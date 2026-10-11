@@ -94,9 +94,17 @@ for (const shape of ['deep', 'broad']) {
           await expect(selector).toBeFocused();
         }
         await navigateTo(page, '/');
+        await expect(page.locator('[data-garden-hero]')).toBeVisible();
+        await expect(selector).toHaveCount(0);
         await page.goBack();
-        if (count <= 1_000) await expect(selector.locator('option')).toHaveCount(count + 1);
-        else await expect(selector).toContainText('Folder 09999');
+        const restoredName = count <= 1_000 ? 'Folder 00000' : 'Folder 09999';
+        if (count <= 1_000) {
+          await expect(selector.locator('option')).toHaveCount(count + 1);
+          await expect(selector).toHaveValue('folder-0');
+        } else await expect(selector).toContainText(restoredName);
+        await expect(page.getByLabel('Name', { exact: true })).toHaveValue(restoredName);
+        await page.reload();
+        await expect(page.getByLabel('Name', { exact: true })).toHaveValue(restoredName);
         expect(errors).toEqual([]);
       }, [() => context.close()]);
     });

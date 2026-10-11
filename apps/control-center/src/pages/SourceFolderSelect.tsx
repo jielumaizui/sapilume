@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, type RefObject, useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Dialog } from '../components/Dialog';
 import { VirtualWindow, virtualNavigationIndex } from '../components/VirtualWindow';
 import space from '../features/cognition-space/cognition-space.module.css';
@@ -60,11 +60,18 @@ export function SourceFolderSelect({
     onChange(next);
     setOpen(false);
   };
+  const navigate = (event: KeyboardEvent<HTMLSelectElement | HTMLButtonElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const next = virtualNavigationIndex(event.key, selectedIndex + 1, options.length + 1, 10);
+    if (next === null) return;
+    event.preventDefault();
+    onChange(next === 0 ? '' : options[next - 1]!.folder.folderId);
+  };
   if (options.length <= nativeOptionLimit) {
     return (
       <label>
         <span className={space.muted}>{label}</span>
-        <select value={value} ref={attachControl} onChange={(event) => onChange(event.target.value)}>
+        <select value={value} ref={attachControl} onKeyDown={navigate} onChange={(event) => onChange(event.target.value)}>
           <option value="">{emptyLabel}</option>
           {options.map(({ folder, depth }) => (
             <option key={folder.folderId} value={folder.folderId}>
@@ -92,12 +99,7 @@ export function SourceFolderSelect({
           setQuery('');
           setOpen(true);
         }}
-        onKeyDown={(event) => {
-          const next = virtualNavigationIndex(event.key, selectedIndex + 1, options.length + 1, 10);
-          if (next === null) return;
-          event.preventDefault();
-          onChange(next === 0 ? '' : options[next - 1]!.folder.folderId);
-        }}
+        onKeyDown={navigate}
       >
         <span id={`${id}-value`} title={selectedLabel}>
           {selectedLabel}

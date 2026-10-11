@@ -1,6 +1,7 @@
 import { hasAgentProvider } from '@sapilume/core/agent-connection-contract';
 import { type SourceFolder, type SourceLibraryResponse, SourceLibraryResponseSchema } from '@sapilume/core/control-center/sources-contract';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { commandErrorText } from '../api/command-error';
 import { sourcesClient } from '../api/sources-client';
 import { PageHeader } from '../components/PageHeader';
@@ -27,14 +28,14 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
   const locale = session?.userControl.locale ?? 'en';
   const [kind, setKind] = useState<'AGENT_CONVERSATION' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'WEB' | ''>('');
   const [coverage, setCoverage] = useState<'WAITING' | 'PROCESSED' | 'FAILED' | ''>('');
-  const [folderId, setFolderId] = useState('');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const folderId = searchParams.get('folder') ?? '';
   const [originAgentId, setOriginAgentId] = useState('');
   const [receivedAfter, setReceivedAfter] = useState('');
   const [receivedBefore, setReceivedBefore] = useState('');
   const [folderSnapshot, setFolders] = useState<{ revision: string; value: readonly SourceFolder[] } | null>(null);
   const [newFolderName, setNewFolderName] = useState('');
-  const [editFolderName, setEditFolderName] = useState('');
-  const [folderParentId, setFolderParentId] = useState('');
+  const [folderDraft, setFolderDraft] = useState<{ folderId: string; name: string; parentId: string } | null>(null);
   const [dataSnapshot, setData] = useState<{ revision: string; value: SourceLibraryResponse } | null>(null);
   const [queryFailure, setQueryError] = useState<{ revision: string; value: unknown } | null>(null);
   const [folderFailure, setFolderError] = useState<{ revision: string; value: unknown } | null>(null);
@@ -43,7 +44,10 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
   const [busy, setBusy] = useState(false);
   const [commandBusy, setCommandBusy] = useState(false);
   const folderCommand = useRef<AbortController | null>(null);
-  const selectedFolderId = useRef('');
+  const selectedFolderId = useRef(folderId);
+  useLayoutEffect(() => {
+    selectedFolderId.current = folderId;
+  }, [folderId]);
   const folderSelector = useRef<HTMLSelectElement | HTMLButtonElement>(null);
   const deletedFolderFocus = useRef<Element | null>(null);
   useLayoutEffect(() => {
@@ -175,12 +179,21 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
   const selectedFolder = folderTree.byId.get(folderId);
   const selectedFolderInvalid = folderTree.invalidIds.has(folderId);
   const validParentFolders = useMemo(() => validSourceFolderParents(folderTree, selectedFolder?.folderId ?? null), [folderTree, selectedFolder]);
+  const draft = folderDraft?.folderId === folderId ? folderDraft : null;
+  const editFolderName = draft?.name ?? selectedFolder?.displayName ?? '';
+  const folderParentId = draft?.parentId ?? selectedFolder?.parentFolderId ?? '';
   const selectFolder = (nextFolderId: string) => {
     selectedFolderId.current = nextFolderId;
-    const selected = folderTree.byId.get(nextFolderId);
-    setFolderId(nextFolderId);
-    setEditFolderName(selected?.displayName ?? '');
-    setFolderParentId(selected?.parentFolderId ?? '');
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        if (nextFolderId === '') next.delete('folder');
+        else next.set('folder', nextFolderId);
+        return next;
+      },
+      { replace: true },
+    );
+    setFolderDraft(null);
   };
   const createFolder = async () => {
     if (newFolderName.trim().length === 0 || folderCommand.current !== null) return;
@@ -368,7 +381,11 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
               <>
                 <label>
                   <span className={space.muted}>{locale === 'zh' ? '名称' : 'Name'}</span>
-                  <input value={editFolderName} maxLength={512} onChange={(event) => setEditFolderName(event.target.value)} />
+                  <input
+                    value={editFolderName}
+                    maxLength={512}
+                    onChange={(event) => setFolderDraft({ folderId, name: event.target.value, parentId: folderParentId })}
+                  />
                 </label>
                 <SourceFolderSelect
                   resetKey={cacheRevision}
@@ -377,7 +394,7 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
                   label={locale === 'zh' ? '上级文件夹' : 'Parent folder'}
                   emptyLabel={locale === 'zh' ? '顶层' : 'Top level'}
                   locale={locale}
-                  onChange={setFolderParentId}
+                  onChange={(parentId) => setFolderDraft({ folderId, name: editFolderName, parentId })}
                 />
                 <button
                   type="button"

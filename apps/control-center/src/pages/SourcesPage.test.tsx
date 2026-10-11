@@ -3,6 +3,7 @@
 import type { SourceFoldersResponse, SourceLibraryResponse } from '@sapilume/core/control-center/sources-contract';
 import { act, useLayoutEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiCommandError } from '../api/transport';
 import { sessionFixture } from '../test-support/session-fixture';
@@ -122,7 +123,12 @@ describe('SourcesPage read revision', () => {
     if (failures.length > 0) throw new AggregateError(failures, 'Sources fixture cleanup failed');
   });
 
-  const renderPage = () => root.render(<SourcesPage eyebrow="Sources" title="Sources" displayTitle="Sources" gardenPath="/" dataPrivacyPath="/data-privacy" />);
+  const renderPage = () =>
+    root.render(
+      <MemoryRouter>
+        <SourcesPage eyebrow="Sources" title="Sources" displayTitle="Sources" gardenPath="/" dataPrivacyPath="/data-privacy" />
+      </MemoryRouter>,
+    );
   const requestEnd = () => container.querySelector('[role="list"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
   const field = (name: string) => {
     const control = [...container.querySelectorAll('label')].find((label) => label.querySelector('span')?.textContent === name)?.querySelector('input, select');
@@ -149,6 +155,24 @@ describe('SourcesPage read revision', () => {
     mocks.sources.mockResolvedValue({ ...sourcePage(2, null), rows: [], totalCount: 0 });
     mocks.sourceFolders.mockResolvedValue({ folders: [folder, { ...folder, folderId: 'folder-2', displayName: 'Second folder' }] });
   };
+
+  it('handles native folder navigation without consuming modified shortcuts', async () => {
+    prepareFolders();
+    await act(async () => renderPage());
+    const selector = field('Folder');
+    for (const key of ['End', 'Home', 'ArrowDown', 'ArrowUp', 'PageDown', 'PageUp']) {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      await act(async () => selector.dispatchEvent(event));
+      expect(event.defaultPrevented).toBe(true);
+      expect(selector.value).toBe(['End', 'PageDown'].includes(key) ? 'folder-2' : key === 'ArrowDown' ? 'folder-1' : '');
+    }
+    for (const modifier of ['altKey', 'ctrlKey', 'metaKey', 'shiftKey']) {
+      const event = new KeyboardEvent('keydown', { key: 'End', [modifier]: true, bubbles: true, cancelable: true });
+      await act(async () => selector.dispatchEvent(event));
+      expect(event.defaultPrevented).toBe(false);
+      expect(selector.value).toBe('');
+    }
+  });
 
   it.each([100, 1_000, 10_000])(
     'renders and selects a %i-level folder tree without a stack or descendant-scan failure',
@@ -645,10 +669,10 @@ describe('SourcesPage read revision', () => {
       }
       const render = (changed: boolean) =>
         root.render(
-          <>
+          <MemoryRouter>
             <SourcesPage eyebrow="Sources" title="Sources" displayTitle="Sources" gardenPath="/" dataPrivacyPath="/data-privacy" />
             <ObserveCommit changed={changed} />
-          </>,
+          </MemoryRouter>,
         );
       await act(async () => {
         render(false);
