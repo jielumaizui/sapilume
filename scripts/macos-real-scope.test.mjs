@@ -149,6 +149,39 @@ test('binds P6 platform execution to the completed local candidate and never bor
   assert.throws(() => assertMacosPlatformCandidate(manifest, input.productCommit, tree), /exact current platform candidate/u);
 });
 
+test('admits only the latest P6 repair candidate and its exact tree', () => {
+  const original = { resulting_product_commit: 'a'.repeat(40), tested_product_tree: 'b'.repeat(40) };
+  const first = { resulting_product_commit: 'c'.repeat(40), product_tree: 'd'.repeat(40) };
+  const latest = { resulting_product_commit: 'e'.repeat(40), product_tree: 'f'.repeat(40) };
+  const manifest = {
+    status: {
+      current_product_head: latest.resulting_product_commit,
+      p6_execution: {
+        local_slice_status: { '07': 'IMPLEMENTED' },
+        local_slice_receipts: { '07': original },
+        repair_candidates: [first, latest],
+      },
+    },
+  };
+  const before = structuredClone(manifest);
+  assert.doesNotThrow(() => assertMacosPlatformCandidate(manifest, latest.resulting_product_commit, latest.product_tree));
+  assert.deepEqual(manifest, before);
+  for (const [commit, tree] of [
+    [original.resulting_product_commit, original.tested_product_tree],
+    [first.resulting_product_commit, first.product_tree],
+    [latest.resulting_product_commit, first.product_tree],
+  ]) {
+    assert.throws(() => assertMacosPlatformCandidate(manifest, commit, tree), /exact current platform candidate/u);
+  }
+  for (const repairs of [null, {}, [first, null], [first, { ...latest, product_tree: undefined }]]) {
+    const invalid = structuredClone(manifest);
+    invalid.status.p6_execution.repair_candidates = repairs;
+    assert.throws(() => assertMacosPlatformCandidate(invalid, latest.resulting_product_commit, latest.product_tree), /MACOS_REAL_SCOPE_INVALID/u);
+  }
+  manifest.status.p6_execution.local_slice_status['07'] = 'IN_PROGRESS';
+  assert.throws(() => assertMacosPlatformCandidate(manifest, latest.resulting_product_commit, latest.product_tree), /exact current platform candidate/u);
+});
+
 test('native Agent cell fails closed when its real CLI is absent, wrong, or unparseable', () => {
   const agent = buildMacosRealPlan(input).childProcesses[3];
   assert.equal(verifyMacosAgentVersion(agent, { status: 0, stdout: 'Claude Code 2.1.231\n', stderr: '' }), '2.1.231');

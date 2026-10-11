@@ -73,7 +73,7 @@ function runTotalGateCommand(runtime, command) {
     const result = runtime.pnpmResult(command, { timeoutMs: P1_GLOBAL_INVARIANTS_DEADLINE_MS });
     return processOutcome(result);
   }
-  const timeoutMs = process.platform === 'win32' ? localAggregateCommandTimeoutMs(command) : undefined;
+  const timeoutMs = localAggregateCommandTimeoutMs(command);
   return processOutcome(runtime.pnpmResult(command, { timeoutMs }));
 }
 

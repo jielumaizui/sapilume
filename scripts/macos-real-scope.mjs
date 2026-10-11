@@ -183,15 +183,26 @@ export function buildMacosRealPlan(input) {
 
 export function assertMacosPlatformCandidate(manifest, productCommit, productTree) {
   const execution = manifest.status?.p6_execution;
+  const repairs = execution?.repair_candidates === undefined ? [] : execution.repair_candidates;
+  if (!Array.isArray(repairs)) invalid('P6 repair candidates must be an ordered array');
+  const repaired = repairs.length > 0;
   const candidate =
     execution === undefined
       ? manifest.status?.p5_execution?.p5_09_tracks?.platform
       : execution.local_slice_status?.['07'] === 'IMPLEMENTED'
-        ? execution.local_slice_receipts?.['07']
+        ? repaired
+          ? repairs.at(-1)
+          : execution.local_slice_receipts?.['07']
         : undefined;
   const testedCommit = execution === undefined ? candidate?.tested_product_commit : candidate?.resulting_product_commit;
-  const testedTree = candidate?.tested_product_tree;
-  if (manifest.status?.current_product_head !== productCommit || testedCommit !== productCommit || testedTree !== productTree) {
+  const testedTree = repaired ? candidate?.product_tree : candidate?.tested_product_tree;
+  if (
+    !productCommitPattern.test(productCommit ?? '') ||
+    !productCommitPattern.test(productTree ?? '') ||
+    manifest.status?.current_product_head !== productCommit ||
+    testedCommit !== productCommit ||
+    testedTree !== productTree
+  ) {
     invalid('product SHA/tree is not the exact current platform candidate in the blueprint');
   }
 }

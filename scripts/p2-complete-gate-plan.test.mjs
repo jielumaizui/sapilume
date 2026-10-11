@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 
 import { localAggregateCommandTimeoutMs, runCompleteGatePlan } from './p2-complete-gate-plan.mjs';
 
@@ -10,6 +12,24 @@ test('complete local commands cover preparation and serial suites without wideni
   assert.ok(localAggregateCommandTimeoutMs(['test:e2e']) >= (15 + 15 + 89.5 + 15) * minute);
   for (const command of [['build'], ['test', '--filter', '@sapilume/core'], ['test:performance'], ['check:p1-global-invariants'], ['toString'], []]) {
     assert.equal(localAggregateCommandTimeoutMs(command), undefined);
+  }
+});
+
+test('the local gate gives serial suites their aggregate deadlines on both supported platforms', () => {
+  const source = readFileSync(new URL('./p2-06-local-gate.mjs', import.meta.url), 'utf8');
+  const declaration = source.match(/function runTotalGateCommand\(runtime, command\) \{[\s\S]*?\n\}/u)?.[0];
+  assert.ok(declaration, 'the actual local-gate command dispatcher must be present');
+  for (const platform of ['darwin', 'win32']) {
+    const dispatch = runInNewContext(`${declaration}; runTotalGateCommand`, {
+      process: { platform },
+      localAggregateCommandTimeoutMs,
+      processOutcome: (result) => result,
+    });
+    for (const command of [['test'], ['test:coverage'], ['test:e2e'], ['build']]) {
+      const result = dispatch({ pnpmResult: (args, options) => ({ args, timeoutMs: options.timeoutMs }) }, command);
+      assert.equal(result.args, command);
+      assert.equal(result.timeoutMs, localAggregateCommandTimeoutMs(command), `${platform}: ${command[0]}`);
+    }
   }
 });
 
