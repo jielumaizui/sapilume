@@ -123,7 +123,7 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-reading.spec.ts",
-        "testSourceSha256": "2d8f10782ddb08f7d97dc9fb5d78709cb7dda856edf7ef0d559aa2f775674979",
+        "testSourceSha256": "b966c81051f1561ea7b1aad66f0ac13f31d6a744a2a851169be55d06e4710bec",
         "testNamePatterns": [
           "a rejected language command does not create an optimistic local state$",
           "rerun state, stable address and language survive a core restart$",
@@ -138,7 +138,7 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-reading.spec.ts",
-        "testSourceSha256": "2d8f10782ddb08f7d97dc9fb5d78709cb7dda856edf7ef0d559aa2f775674979",
+        "testSourceSha256": "b966c81051f1561ea7b1aad66f0ac13f31d6a744a2a851169be55d06e4710bec",
         "testNamePatterns": [
           "a rejected language command does not create an optimistic local state$",
           "rerun state, stable address and language survive a core restart$",
@@ -149,16 +149,17 @@
     ]
   },
   "apps/control-center/src/features/garden/GardenExperienceSections.tsx": {
-    "sourceSha256": "f6700d13a592e99eeb0148ba47ad5a2361f1f2d19fd11e54d7973b2fe051f7f9",
+    "sourceSha256": "ffe77e71f4c6f486db79c17c61f73b623eaa0c689a5bc1eac54d1749c9dc72c2",
     "evidence": [
       {
         "path": "tests/e2e/control-center-reading.spec.ts",
-        "testSourceSha256": "2d8f10782ddb08f7d97dc9fb5d78709cb7dda856edf7ef0d559aa2f775674979",
+        "testSourceSha256": "b966c81051f1561ea7b1aad66f0ac13f31d6a744a2a851169be55d06e4710bec",
         "testNamePatterns": [
           "a rejected language command does not create an optimistic local state$",
           "rerun state, stable address and language survive a core restart$",
           "the detected Codex is enabled by default and the toggle persists$",
-          "needs attention, diagnostics and re-detect render and work$"
+          "needs attention, diagnostics and re-detect render and work$",
+          "Garden stays honest while browser-only appearance preferences persist$"
         ]
       }
     ]
@@ -168,7 +169,7 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-reading.spec.ts",
-        "testSourceSha256": "2d8f10782ddb08f7d97dc9fb5d78709cb7dda856edf7ef0d559aa2f775674979",
+        "testSourceSha256": "b966c81051f1561ea7b1aad66f0ac13f31d6a744a2a851169be55d06e4710bec",
         "testNamePatterns": [
           "a rejected language command does not create an optimistic local state$",
           "rerun state, stable address and language survive a core restart$",
@@ -261,7 +262,7 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-reading.spec.ts",
-        "testSourceSha256": "2d8f10782ddb08f7d97dc9fb5d78709cb7dda856edf7ef0d559aa2f775674979",
+        "testSourceSha256": "b966c81051f1561ea7b1aad66f0ac13f31d6a744a2a851169be55d06e4710bec",
         "testNamePatterns": [
           "a rejected language command does not create an optimistic local state$",
           "rerun state, stable address and language survive a core restart$",

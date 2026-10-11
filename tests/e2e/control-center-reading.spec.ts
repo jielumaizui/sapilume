@@ -146,6 +146,9 @@ test('Garden stays honest while browser-only appearance preferences persist', as
       await expect(page.getByText('grows in measured order.', { exact: true })).toBeVisible();
       await expect(page.getByRole('heading', { name: 'Cognition growth', exact: true })).toBeVisible();
       await expect(page.getByText('Formation stays traceable', { exact: true })).toBeVisible();
+      await expect(page.getByText(/^\d+ forming · \d+ covered · \d+ holes$/)).toBeVisible();
+      await expect(page.getByText(/^\d+ failed · \d+ conflict$/)).toBeVisible();
+      await expect(page.getByRole('link', { name: 'Manage data-use permissions', exact: true })).toHaveAttribute('href', '/data-privacy');
       await expect(page.locator('canvas[data-garden-canvas]')).toBeVisible();
       await expect(page.locator('[data-canvas-enhanced="true"]')).toHaveCount(1);
       await expect(page.locator('nav a[href="/sources"]')).toHaveCount(1);
@@ -187,6 +190,14 @@ test('Garden stays honest while browser-only appearance preferences persist', as
       await expect(page.getByText('grows in measured order.', { exact: true })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       expect(await htmlLang(page)).toBe('en');
+      await navigateTo(page, '/settings');
+      await page.getByRole('button', { name: '中文', exact: true }).click();
+      await navigateTo(page, '/');
+      await expect(page.getByText(/^\d+ 项处理中 · \d+ 段已覆盖 · \d+ 处缺口$/)).toBeVisible();
+      await expect(page.getByText(/^\d+ 项失败 · \d+ 项冲突$/)).toBeVisible();
+      await expect(page.getByRole('link', { name: '管理数据使用许可', exact: true })).toHaveAttribute('href', '/data-privacy');
+      await navigateTo(page, '/settings');
+      await page.getByRole('button', { name: 'English', exact: true }).click();
       if (process.platform !== 'win32') await context.close();
     },
     process.platform === 'win32' ? [() => context.close()] : [],
