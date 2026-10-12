@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -85,6 +86,21 @@ function assertNativeInstallations(plan) {
     throw new Error('MACOS_REAL_SCOPE_INVALID: native Agent root is not one isolated directory');
   }
   const nativeRoot = realpathSync.native(plan.nativeAgentRoot);
+  const dependencies = lstatSync(plan.openCodeDependencies.root);
+  const dependencyRelative = relative(nativeRoot, realpathSync.native(plan.openCodeDependencies.root));
+  if (
+    !dependencies.isDirectory() ||
+    dependencies.isSymbolicLink() ||
+    dependencyRelative === '' ||
+    dependencyRelative === '..' ||
+    dependencyRelative.startsWith(`..${sep}`) ||
+    isAbsolute(dependencyRelative)
+  ) {
+    throw new Error('MACOS_REAL_SCOPE_INVALID: OpenCode native dependencies escape the isolated installation');
+  }
+  const plugin = JSON.parse(readFileSync(join(plan.openCodeDependencies.root, 'node_modules/@opencode-ai/plugin/package.json'), 'utf8'));
+  if (plugin.version !== '1.18.18') throw new Error('MACOS_REAL_SCOPE_INVALID: OpenCode native plugin dependency version differs');
+
   for (const command of plan.childProcesses) {
     if (command.nativeExecutable === undefined) continue;
     const target = realpathSync.native(command.nativeExecutable);
@@ -131,6 +147,9 @@ const plan = buildMacosRealPlan({
   temporaryParent: tmpdir(),
   tempRoot: requiredEnvironment('SAPILUME_MACOS_REAL_TEMP_ROOT'),
   nativeAgentRoot: requiredEnvironment('SAPILUME_MACOS_REAL_AGENT_ROOT'),
+  openCodeDependenciesLockSha256: createHash('sha256')
+    .update(readFileSync(join(requiredEnvironment('SAPILUME_MACOS_REAL_AGENT_ROOT'), 'opencode', 'native-plugin-dependencies', 'package-lock.json')))
+    .digest('hex'),
   launchdLabel: requiredEnvironment('SAPILUME_MACOS_REAL_LAUNCHD_LABEL'),
 });
 
@@ -206,6 +225,8 @@ if (command.command === 'plan') {
         OPENCODE_CONFIG_DIR: join(profile, 'opencode'),
         CLINE_HOME: join(profile, 'cline'),
         SAPILUME_MACOS_REAL_TESTS: '1',
+        SAPILUME_MACOS_REAL_OPENCODE_DEPENDENCIES: plan.openCodeDependencies.root,
+        SAPILUME_MACOS_REAL_OPENCODE_DEPENDENCIES_LOCK_SHA256: plan.openCodeDependencies.lockSha256,
         SAPILUME_MACOS_REAL_TEMP_ROOT: plan.tempRoot,
         SAPILUME_MACOS_REAL_KEYCHAIN: plan.keychainPath,
         SAPILUME_MACOS_REAL_LAUNCHD_LABEL: plan.launchdLabel,

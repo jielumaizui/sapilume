@@ -77,6 +77,7 @@ export function buildMacosRealPlan(input) {
   const temporaryParent = absoluteMacosPath(input.temporaryParent, 'temporaryParent');
   const tempRoot = absoluteMacosPath(input.tempRoot, 'tempRoot');
   const nativeAgentRoot = absoluteMacosPath(input.nativeAgentRoot, 'nativeAgentRoot');
+  if (!/^[a-f0-9]{64}$/u.test(input.openCodeDependenciesLockSha256 ?? '')) invalid('OpenCode dependency lock digest is absent or invalid');
   const relativeRoot = relative(temporaryParent, tempRoot);
   if (
     relativeRoot.length < 1 ||
@@ -112,6 +113,10 @@ export function buildMacosRealPlan(input) {
     temporaryParent,
     tempRoot,
     nativeAgentRoot,
+    openCodeDependencies: {
+      root: join(nativeAgentRoot, 'opencode', 'native-plugin-dependencies'),
+      lockSha256: input.openCodeDependenciesLockSha256,
+    },
     keychainPath,
     launchdLabel,
     launchdTarget: `gui/${input.uid}/${launchdLabel}`,

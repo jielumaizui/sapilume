@@ -65,6 +65,16 @@ P5-09 修复 migration `0051_p5_relevance_model_settlement.sql` 在既有 Cognit
 
 P5-09 LLM 接入增补 `0052_llm_protocols.sql` 扩展现役 profile 的协议约束。Web 分别选择 OpenAI Chat Completions / Responses / Anthropic Messages 与 JSON Schema / JSON 模式；完整请求地址不自动改写，不自动切协议，全部结果仍经原业务校验。旧 profile 原样保留，导入恢复仍只形成未验证 candidate；Gemini 原生接口不在范围内。实施与独立验收状态见执行记录 §17.37 起。
 
+### macOS 原生门禁依赖
+
+`test:macos-real` 的 OpenCode 1.18.18 隔离安装还需在
+`$SAPILUME_MACOS_REAL_AGENT_ROOT/opencode/native-plugin-dependencies` 准备真实的
+`@opencode-ai/plugin@1.18.18` npm 安装（`package.json`、`package-lock.json` 和完整 `node_modules`）。
+使用隔离 npm 配置、官方 registry 和 `--ignore-scripts --no-audit --no-fund` 安装；保留锁文件，后续以 `npm ci` 重建。
+计划摘要绑定该锁文件的 SHA-256，执行前检查版本和目录边界。测试只把这三个对象复制到新的隔离配置目录，
+随后由原生 CLI 加载实际 Sapilume 插件并完成原有 60 秒交接断言。缺失前置依赖会失败，不在交接窗口内隐式下载安装；
+不使用当前用户缓存或配置。原生安装准备不代表平台门通过。
+
 ## F0 / F1 历史切片记录
 
 以下按当时切片记录能力与边界，保留用于追溯；旧 Project、合同版本、仅 status MCP 和尚无 consumer 等描述不代表当前 API。当前状态以上方状态行、实际代码及 `docs/p3-execution-record.md` 为准；P2 历史通过结果不能代签当前 SHA 的 P2 闭合证据。

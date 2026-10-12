@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { dirname, join } from 'node:path';
@@ -71,6 +72,25 @@ describe.skipIf(!formal)('OpenCode native macOS Context handoff', () => {
         },
       }),
     );
+    // Native SDK installation is a prerequisite, separate from the timed handoff.
+    const dependenciesRoot = process.env['SAPILUME_MACOS_REAL_OPENCODE_DEPENDENCIES'];
+    const lockSha256 = process.env['SAPILUME_MACOS_REAL_OPENCODE_DEPENDENCIES_LOCK_SHA256'];
+    if (!dependenciesRoot || !lockSha256 || dependenciesRoot !== join(dirname(executable), '..', 'native-plugin-dependencies')) {
+      throw new Error('OpenCode native dependencies are outside the exact isolated installation');
+    }
+    expect(
+      createHash('sha256')
+        .update(readFileSync(join(dependenciesRoot, 'package-lock.json')))
+        .digest('hex'),
+    ).toBe(lockSha256);
+    const pluginManifest = JSON.parse(readFileSync(join(dependenciesRoot, 'node_modules/@opencode-ai/plugin/package.json'), 'utf8')) as { version?: string };
+    expect(pluginManifest.version).toBe('1.18.18');
+    for (const directory of [configDir, join(xdgConfigDir, 'opencode')]) {
+      mkdirSync(directory, { recursive: true });
+      for (const leaf of ['package.json', 'package-lock.json', 'node_modules']) {
+        cpSync(join(dependenciesRoot, leaf), join(directory, leaf), { recursive: true });
+      }
+    }
     const password = `sapilume-opencode-${process.pid}`;
     execFileSync('/usr/bin/security', ['create-keychain', '-p', password, keychainPath]);
     execFileSync('/usr/bin/security', ['unlock-keychain', '-p', password, keychainPath]);
@@ -128,6 +148,7 @@ describe.skipIf(!formal)('OpenCode native macOS Context handoff', () => {
               OPENCODE_CONFIG_DIR: configDir,
               OPENCODE_MODELS_URL: `http://127.0.0.1:${modelCatalogPort}/api.json`,
               OPENCODE_DISABLE_DEFAULT_PLUGINS: '1',
+              npm_config_offline: 'true',
               SAPILUME_DATA_DIR: dataDir,
               SAPILUME_MACOS_REAL_TESTS: '1',
               SAPILUME_MACOS_REAL_TEMP_ROOT: tempRoot,

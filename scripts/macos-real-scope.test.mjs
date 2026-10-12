@@ -21,6 +21,7 @@ const input = {
   tempRoot: '/private/tmp/sapilume-macos-real-e559a954',
   nativeAgentRoot: '/private/tmp/sapilume-macos-real-agents-e559a954',
   launchdLabel: 'com.sapilume.core.test.e559a954',
+  openCodeDependenciesLockSha256: 'd'.repeat(64),
 };
 
 test('binds the exact product SHA, every macOS-real object and child executable to one deterministic plan digest', () => {
@@ -215,4 +216,16 @@ test('rejects a broad temporary root or a production launchd label', () => {
   assert.throws(() => buildMacosRealPlan({ ...input, nativeAgentRoot: '/Users/owner/.local/bin' }), /dedicated leaf/u);
   assert.throws(() => buildMacosRealPlan({ ...input, nativeAgentRoot: input.tempRoot }), /different from the temporary root/u);
   assert.throws(() => buildMacosRealPlan({ ...input, launchdLabel: 'com.sapilume.core' }), /test namespace/u);
+});
+
+test('binds prepared OpenCode native dependencies to the plan and rejects an absent lock digest', () => {
+  const plan = buildMacosRealPlan(input);
+  assert.deepEqual(plan.openCodeDependencies, {
+    root: macosPath.join(input.nativeAgentRoot, 'opencode', 'native-plugin-dependencies'),
+    lockSha256: input.openCodeDependenciesLockSha256,
+  });
+  assert.notEqual(buildMacosRealPlan({ ...input, openCodeDependenciesLockSha256: 'f'.repeat(64) }).planDigest, plan.planDigest);
+  for (const digest of [undefined, '', 'not-a-hash']) {
+    assert.throws(() => buildMacosRealPlan({ ...input, openCodeDependenciesLockSha256: digest }), /OpenCode dependency lock/);
+  }
 });
