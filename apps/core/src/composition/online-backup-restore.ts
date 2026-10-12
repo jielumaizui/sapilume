@@ -2,6 +2,7 @@ import type { BackupRestoreRoutes } from '../adapters/loopback-http/server.js';
 import { restorableDatabaseLogicalIssue } from '../adapters/sqlite/backup-restore-support.js';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
+import { recordActivityWithAttention } from '../support/activity-log-support.js';
 import type { ApplicationExclusiveAdmission } from '../support/request-quiescence.js';
 import { BackupProgressTracker } from './backup-progress.js';
 import {
@@ -18,7 +19,6 @@ import {
   stageRestoredDatabase,
 } from './backup-restore.js';
 import type { CoreStack } from './core-stack.js';
-import { recordActivityWithAttention } from './core-stack.js';
 import type { WebSessionBootstrap } from './web-session-bootstrap.js';
 
 interface LiveCoreStack {

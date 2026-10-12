@@ -202,3 +202,13 @@ export interface CoreStackDeps {
   readonly createLifecycle?: CoreStackLifecycleFactory | undefined;
   readonly readerCancellationSettlementMs?: number | undefined;
 }
+
+export class CoreStackStartupFailure extends Error {
+  constructor(
+    readonly coreStack: CoreStack,
+    cause: unknown,
+  ) {
+    super('CORE_STACK_STARTUP_FAILED', { cause });
+    this.name = 'CoreStackStartupFailure';
+  }
+}

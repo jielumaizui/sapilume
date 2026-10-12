@@ -6,7 +6,7 @@ import {
   runRestoreExclusive,
   unsafeRetirement,
 } from '../test-support/windows-online-backup-restore-test-support.js';
-import { CoreStackStartupFailure, type CoreStack } from './core-stack.js';
+import { type CoreStack, CoreStackStartupFailure } from './core-stack-contract.js';
 import { createOnlineBackupRestore } from './online-backup-restore.js';
 
 type WindowsRestoreHarness = ReturnType<typeof createWindowsRestoreHarness>;

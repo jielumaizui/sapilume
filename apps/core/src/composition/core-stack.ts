@@ -60,7 +60,7 @@ import { buildEvolutionStack } from './core-evolution-composition.js';
 import { buildP5Stack } from './core-p5-composition.js';
 import { bindP5DeliveryObservers, buildP5RunFeedback } from './core-p5-delivery-observers.js';
 import { buildConfigurationStack } from './core-stack-configuration.js';
-import type { CoreStack, CoreStackDeps } from './core-stack-contract.js';
+import { type CoreStack, type CoreStackDeps, CoreStackStartupFailure } from './core-stack-contract.js';
 import { createCoreStackLifecycle } from './core-stack-lifecycle.js';
 import { buildOwnerWorkRunner } from './core-stack-owner-work.js';
 import { buildContextModels } from './evidence-answer-composition.js';
@@ -79,7 +79,6 @@ import { createSourceExactQuoteOwner } from './source-exact-quote-index-composit
 import { buildSourceIngestion } from './source-ingestion-composition.js';
 import { SupportBundleService } from './support-bundle.js';
 
-export { recordActivityWithAttention } from '../support/activity-log-support.js';
 export type { CoreStack } from './core-stack-contract.js';
 
 const BASELINE_BEHAVIOR_DIGEST = behaviorPolicyDigest(BASELINE_BEHAVIOR_BUNDLE);
@@ -136,16 +135,6 @@ function prepareOwnerWork(input: {
   input.context.recoverExpiredClaims(nowMs);
   input.lexicalIndex.rebuildIfFailed(nowMs);
   input.sourceExactQuoteIndex.rebuildIfFailed(nowMs);
-}
-
-export class CoreStackStartupFailure extends Error {
-  constructor(
-    readonly coreStack: CoreStack,
-    cause: unknown,
-  ) {
-    super('CORE_STACK_STARTUP_FAILED', { cause });
-    this.name = 'CoreStackStartupFailure';
-  }
 }
 
 function startRetrievalWorker(stack: CoreStack, worker: ReturnType<typeof buildRetrievalStack>['worker']): CoreStack {
