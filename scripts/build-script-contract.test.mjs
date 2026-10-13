@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -76,4 +78,37 @@ test('P4 through P6 performance use the existing root and browser gates without 
   ]);
   assert.match(webPerformanceConfig, /testDir: '\.\/tests\/performance'/u);
   assert.doesNotMatch(webPerformanceConfig, /testMatch/u);
+});
+
+test('build and coverage source-map consumers reject hostile section offsets and preserve valid mappings', () => {
+  const webRequire = createRequire(new URL('../apps/control-center/package.json', import.meta.url));
+  const rootRequire = createRequire(import.meta.url);
+  const postcssRequire = createRequire(createRequire(webRequire.resolve('vite')).resolve('postcss'));
+  const magicastRequire = createRequire(createRequire(rootRequire.resolve('@vitest/coverage-v8')).resolve('magicast'));
+  for (const consumer of [postcssRequire, magicastRequire]) {
+    const result = spawnSync(
+      process.execPath,
+      [
+        '-e',
+        `
+        const assert = require('node:assert/strict');
+        const { SourceMapConsumer } = require(process.argv[1]);
+        const map = { version: 3, sources: ['input.js'], names: [], mappings: 'AAAA' };
+        const indexed = line => ({ version: 3, sections: [{ offset: { line, column: 0 }, map }] });
+        const valid = new SourceMapConsumer(indexed(0));
+        assert.equal(valid.originalPositionFor({ line: 1, column: 1 }).source, 'input.js');
+        const mappings = [];
+        valid.eachMapping(mapping => mappings.push(mapping));
+        assert.equal(mappings[0].originalLine, 1);
+        for (const offset of [1e12, Infinity, -1, 0.5]) {
+          assert.throws(() => new SourceMapConsumer(indexed(offset)), /offset/i);
+        }
+      `,
+        consumer.resolve('source-map-js'),
+      ],
+      { encoding: 'utf8', timeout: 3_000, maxBuffer: 16 * 1024 },
+    );
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+  }
 });

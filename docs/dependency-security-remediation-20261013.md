@@ -28,7 +28,7 @@ Status: IN_PROGRESS. No full-gate or native platform PASS claimed.
 | #82 | `@fastify/busboy` 2.1.1 | BLOCKED_UPSTREAM |
 | #81 | `@modelcontextprotocol/sdk` 1.30.0 | FIXED_LOCAL |
 | #80 | `smol-toml` 1.8.0 | FIXED_LOCAL |
-| #79 | `source-map-js` 1.2.1 | PENDING |
+| #79 | `source-map-js` 1.2.1 | FIXED_LOCAL |
 | #78 | `proxy-addr` 2.0.7 | FIXED_LOCAL |
 | #77 | `@fastify/busboy` 3.2.0 | FIXED_LOCAL |
 | #76 | `smol-toml` 1.8.0 | FIXED_LOCAL |
@@ -82,7 +82,9 @@ B TOML: smol-toml 1.9.0 replaces 1.8.0 without parser wrappers. Reviewed manifes
 
 C MCP: root test SDK and production Codex Connector SDK both use 1.32.1; Hono 4.13.7 and proxy-addr 2.0.8 are the only root instances. Normal SDK parent ranges resolve Express 5.3.0. Reviewed production stdio usage and lock graph; connector build PASS, connector 78 PASS / 3 existing platform skips, real Core/Context/capability/stdio integration 22 PASS. Local mirror/offline metadata initially retained proxy-addr 2.0.7; final graph resolved from fresh official npm metadata in an isolated manifest workspace.
 
-D source maps, E Cline and G OpenClaw: pending.
+D source maps: both PostCSS and magicast resolve source-map-js 1.2.2; reviewed parent-compatible Vite 7.3.7/PostCSS 8.5.30 resolution. Removed unused glob/nanoid overrides after confirming no glob consumer and nanoid 3.3.20 without overrides. Build and unchanged bundle budget PASS (initial JS gzip 142913 bytes); build/source-map contracts 6 PASS; connector coverage 78 PASS / 3 existing skips. Malicious indexed offsets are rejected by both real consumer paths; valid indexed mappings remain readable. Initial regression fixture incorrectly round-tripped an indexed consumer through an unrelated generator API; corrected to assert actual consumer mapping and offset validation, preserving the failure log.
+
+E Cline and G OpenClaw: pending.
 
 ## Final denominator
 
