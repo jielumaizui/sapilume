@@ -144,5 +144,206 @@
       "sha256": "b4f5fe354691970bd8cd55596bd0dc351b75bfed89467a420b56e72dc835caae",
       "advisories": {}
     }
+  },
+  "validation": {
+    "testedProductCommit": "243b181ec1f46d0b1860fb5afa29c69cd4a47c7c",
+    "testedProductTree": "81add1459c1df0693ccc2cd2de1c8b8278a5fb08",
+    "originalBlueprintCommit": "1bb0cc9c8632b7bb3df4195c3f2f5d426fb39306",
+    "standingCorrectedBlueprintCommit": "ff183b8a22acb5ecc41e404755bd0d08436c6439",
+    "platform": "darwin-arm64",
+    "node": "24.19.0",
+    "pnpm": "10.30.3",
+    "status": "COMPLETE_SEGMENTED_LOCAL_DENOMINATOR",
+    "originalAggregate": {
+      "status": "INTERRUPTED_BY_USER",
+      "exitCode": 130,
+      "passingCompletedStages": 14,
+      "failedStage": "stage-14:check:p2-standing",
+      "failure": "current product candidate does not match the latest P6 slice or repair candidate",
+      "interruptedStage": "stage-15:check:p1-global-invariants",
+      "unexecutedStage": "stage-16:check:p2-platform-reliability",
+      "finalAggregateReceipt": null
+    },
+    "stages": [
+      {
+        "ordinal": 0,
+        "command": "toolchain-preflight",
+        "finalStatus": "PASS",
+        "evidenceLog": "full-local-r1.log"
+      },
+      {
+        "ordinal": 1,
+        "command": "install --offline --frozen-lockfile",
+        "finalStatus": "PASS",
+        "evidenceLog": "full-local-r1.log"
+      },
+      {
+        "ordinal": 2,
+        "command": "check:source-quality",
+        "finalStatus": "PASS",
+        "evidenceLog": "full-local-r1.log"
+      },
+      {
+        "ordinal": 3,
+        "command": "build",
+        "finalStatus": "PASS",
+        "evidenceLog": "full-local-r1.log"
+      },
+      {
+        "ordinal": 4,
+        "command": "typecheck",
+        "finalStatus": "PASS",
+        "evidenceLog": "full-local-r1.log"
+      },
+      {
+        "ordinal": 5,
+        "command": "test",
+        "finalStatus": "PASS",
+        "evidenceLog": "full-local-r1.log"
+      },
+      {
+        "ordinal": 6,
+        "command": "test:e2e",
+        "finalStatus": "PASS",
+        "evidenceLog": "full-local-r1.log"
+      },
+      {
+        "ordinal": 7,
+        "command": "test:coverage",
+        "finalStatus": "PASS",
+        "evidenceLog": "full-local-r1.log"
+      },
+      {
+        "ordinal": 8,
+        "command": "test:performance",
+        "finalStatus": "PASS",
+        "evidenceLog": "full-local-r1.log"
+      },
+      {
+        "ordinal": 9,
+        "command": "test:p2-portable",
+        "finalStatus": "PASS",
+        "evidenceLog": "full-local-r1.log"
+      },
+      {
+        "ordinal": 10,
+        "command": "test:p2-lifecycle",
+        "finalStatus": "PASS",
+        "evidenceLog": "full-local-r1.log"
+      },
+      {
+        "ordinal": 11,
+        "command": "test:p2-restore",
+        "finalStatus": "PASS",
+        "evidenceLog": "full-local-r1.log"
+      },
+      {
+        "ordinal": 12,
+        "command": "test:p2-package",
+        "finalStatus": "PASS",
+        "evidenceLog": "full-local-r1.log"
+      },
+      {
+        "ordinal": 13,
+        "command": "test:p2-diagnostics",
+        "finalStatus": "PASS",
+        "evidenceLog": "full-local-r1.log"
+      },
+      {
+        "ordinal": 14,
+        "command": "check:p2-standing",
+        "finalStatus": "PASS",
+        "evidenceLog": "standing-r2.log"
+      },
+      {
+        "ordinal": 15,
+        "command": "check:p1-global-invariants",
+        "finalStatus": "PASS",
+        "evidenceLog": "resume-global-invariants-r2.log"
+      },
+      {
+        "ordinal": 16,
+        "command": "check:p2-platform-reliability",
+        "finalStatus": "PASS",
+        "evidenceLog": "resume-platform-reliability-r2.log"
+      }
+    ],
+    "rootTests": {
+      "corePassed": 3399,
+      "coreSkipped": 381,
+      "uiPassed": 623
+    },
+    "e2e": {
+      "passed": 129,
+      "skipped": 9
+    },
+    "coverage": "PASS including critical owners; same test counts as root",
+    "performance": {
+      "passedLeaves": 16,
+      "totalLeaves": 16,
+      "originalReceipt": "04-P6执行证据/P6-07/dependency-security-20261013/performance-receipt.json"
+    },
+    "globalInvariants": {
+      "passedBaselines": 342,
+      "killedBehaviorMutations": 593,
+      "rejectedCoveragePolicies": 3,
+      "allTargetsRestored": true
+    },
+    "platformReliability": {
+      "passedBaselines": 3,
+      "killedBehaviorMutations": 3,
+      "rejectedCoveragePolicies": 0,
+      "allTargetsRestored": true
+    },
+    "logs": {
+      "full-local-r1.log": {
+        "rawSha256": "e8ae39a5a1d330463dd9a9fdcf7119a5c3caeadf12cb554da0e049ebc639cd9d",
+        "rawBytes": 12533487,
+        "archive": "04-P6执行证据/P6-07/dependency-security-20261013/full-local-r1.log.gz",
+        "archiveSha256": "fdb335f66cd64c1c62aea4a0e95f5ef71668a6e2d33a9bf5afaf4a579f2cb3ef"
+      },
+      "resume-global-invariants-r2.log": {
+        "rawSha256": "7930f1ec91b3d4d21c320507352df4db58d4cf843ab02d7416aa072c8cf548ba",
+        "rawBytes": 16705131,
+        "archive": "04-P6执行证据/P6-07/dependency-security-20261013/resume-global-invariants-r2.log.gz",
+        "archiveSha256": "f68c6bff8247e05b9b2da0b418eeb64f97f99cca965ceffefa373173bfc40c4b"
+      },
+      "resume-platform-reliability-r2.log": {
+        "rawSha256": "f2cd4a9e1c22ff87d20ebb8b6e583fbcb2a28032a91b9840dc70225c9720c281",
+        "rawBytes": 63987,
+        "archive": "04-P6执行证据/P6-07/dependency-security-20261013/resume-platform-reliability-r2.log.gz",
+        "archiveSha256": "9b9145d59f22c995bbff7872d312213eab8978b41f13e999991ff3e0fc18b28f"
+      },
+      "standing-r2.log": {
+        "rawSha256": "3826e3a1aced54664c91c7de5267d1b47581e287f176be26c8ccb7efe47dd6bb",
+        "rawBytes": 5981,
+        "archive": "04-P6执行证据/P6-07/dependency-security-20261013/standing-r2.log.gz",
+        "archiveSha256": "5b34722eb042748ee5c76f4067192efd4b6c591ff71ff0cb35f5a65d80c9c6bd"
+      },
+      "http-boundary-smoke.log": {
+        "rawSha256": "aef45da555f397b262aa0b09ac97ce24b5f9b7e70c04b328a7169fba943a252d",
+        "rawBytes": 163,
+        "archive": "04-P6执行证据/P6-07/dependency-security-20261013/http-boundary-smoke.log.gz",
+        "archiveSha256": "d8e9ce975a7ef26efe5068e13bcbcc91129f30a411b9466d5f4eaae5f5391f71"
+      }
+    },
+    "httpBoundarySmoke": {
+      "status": "PASS",
+      "results": [
+        {
+          "boundaryLength": 8192,
+          "status": 400,
+          "elapsedMs": 4.490666999999803
+        },
+        {
+          "boundaryLength": 26,
+          "status": 200,
+          "elapsedMs": 11.293374999999969
+        }
+      ]
+    },
+    "nativeMacNineCells": "NOT_EXECUTED_REQUIRES_EXACT_SCOPE_AUTHORIZATION",
+    "windowsX64Native": "NOT_EXECUTED_NO_WINDOWS_HOST",
+    "clineBinary": "Npm graph remediation does not attest dependencies embedded inside the official compiled Bun executable."
   }
 }
