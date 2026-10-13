@@ -747,4 +747,53 @@ describe('Control Center loopback HTTP boundary', () => {
     expect(repeated.status).toBe(404);
     expect(JSON.parse(repeated.body)).toEqual({ error: { code: 'SOURCE_DELETION_TARGET_UNKNOWN' } });
   });
+  it('keeps multipart prototype headers and encoded line breaks bounded without losing valid imports', async () => {
+    const fixture = makeFixture();
+    const core = await startCore({
+      dataDir: fixture.dataDir,
+      uiDir: fixture.uiDir,
+      platform: fixture.platform,
+      port: await freePort(),
+      autoOpen: false,
+      ...ISOLATED_AGENT_PROBES,
+    });
+    runningCores.push(core);
+    const canonical = new URL(core.url);
+    const session = await bootstrapSession({
+      dataDir: fixture.dataDir,
+      platform: fixture.platform,
+      port: core.port,
+      canonicalHost: canonical.host,
+      canonicalOrigin: canonical.origin,
+    });
+    const cases = [
+      { name: 'prototype', header: '__proto__: value\r\nconstructor: value\r\n', filename: 'filename="valid.md"', status: 200 },
+      { name: 'line-break', header: '', filename: "filename*=UTF-8''bad%0D%0Aname.md", status: 400 },
+      { name: 'unicode-after-error', header: '', filename: "filename*=UTF-8''%E4%B8%AD%E6%96%87.md", status: 200 },
+    ];
+    for (const item of cases) {
+      const boundary = `sapilume-security-${item.name}`;
+      const body = [
+        `--${boundary}\r\nContent-Disposition: form-data; name="importRequestId"\r\n\r\n${item.name}`,
+        `--${boundary}\r\nContent-Disposition: form-data; name="mode"\r\n\r\nIMPORT_ONLY`,
+        `--${boundary}\r\n${item.header}Content-Disposition: form-data; name="file"; ${item.filename}\r\nContent-Type: text/markdown\r\n\r\n安全导入`,
+        `--${boundary}--\r\n`,
+      ].join('\r\n');
+      const response = await http({
+        port: core.port,
+        path: '/api/v1/sources/files',
+        method: 'POST',
+        headers: {
+          host: canonical.host,
+          origin: canonical.origin,
+          'x-sapilume-web-session': session.sessionToken,
+          'x-sapilume-csrf': session.csrfToken,
+          'content-type': `multipart/form-data; boundary=${boundary}`,
+        },
+        body,
+      });
+      expect(response.status, item.name).toBe(item.status);
+      if (item.status === 400) expect(JSON.parse(response.body)).toEqual({ error: { code: 'SOURCE_FILE_IMPORT_INVALID' } });
+    }
+  });
 });
