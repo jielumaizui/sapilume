@@ -1539,3 +1539,8 @@ R1 的架构 timeout/Hive 波动及 R2 Hermes handoff 失败仍为 `UNATTRIBUTED
 旧路径删除：目录预览 path-based 全量枚举被原 native 扫描取代；TASK_METHOD 四节点连续编号假设、固定输出/观察编号和无消费者 nested reserve/commit 方法退役；页面丢失响应时生成新 ID 或用新 revision 重写旧请求的路径删除。历史 portable 14/15 格式读取是档案兼容，不是恢复旧 Connector 生产双轨。
 
 本节记录修复候选，不宣称完整根门、当前候选原生平台或真实模型效益通过。针对性检查与完整本地验收分别在审查报告结算；先前候选的 Mac/Windows/依赖回执不能代签本次行为改变。所有模型验证使用合成输入与模拟服务；本轮未授权 push、付费模型、真实用户内容、原生 Keychain/launchd 或远端 Windows/CI、cutover/release。
+
+
+### 2026-10-14 对齐修复本地结算
+
+上述 12 项对齐问题及验收追加的 9 项根因组已修复，完整问题/删除证据/原始失败与后续验证范围见同一审查报告末节。生产行为最终改变为 `b3da4875f3623a422f2edf7ccf6dd9f1f1162cc4`；后续仅验证摘要、变异定位和测试 source alias 修复，最后验证候选 `424f13a4a7a9219765b6c0ca37250b20c788c525`。R2 完整本地门为 15/17，剩余验证问题经完整 E2E/coverage、通用及 P6 变异与最终 alias 聚焦检查分别闭合；不拼接不同 SHA 为一次完整 17/17。精确原始回执在蓝图 `04-P6执行证据/P6-07/design-code-alignment-20261013/`。当前原生平台、真实模型/用户、cutover/release 边界不变，本轮仅本地提交。
