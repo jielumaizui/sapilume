@@ -99,3 +99,8 @@ R2 后修复仅涉及 `critical-coverage-owners.v1.json` 的现役测试摘要�
 验证登记提交 `06f2ac202c6f9538e5f0200ab84acb26c813ed35` 上，coverage 的测试摘要错误已消除，Core/UI 覆盖率测试通过，但最终 checker 拒绝复用上一候选的 Playwright 回执；因此此轮 coverage 总入口仍 RED，须补当前候选完整 E2E。global invariants 完成通用 579 项变异（576 个行为 KILLED、3 个覆盖率策略按预期拒绝）及 P6 runtime 3 个行为变异，随后在 P6 validation 专项 preflight 发现新增 `select_context` TASK 分支令旧 M05 搜索片段不唯一。本轮 quality、standing PASS。
 
 追加 R3-01：`P6_M05_EXPERIMENT_PUBLISHES_PRODUCTION_RESULT` 必须绑定 emit_result 的生产发布判断，不能泛匹配任意 TASK 分支。已一次性复核 7 个 P6 专项共 17 个目标：仅此 1 个不唯一，其余 16 个唯一匹配，测试名称和原行为断言均仍有效。修复只扩展相邻源码定位，不改变注入效果、生产代码、断言或分母。此轮日志保留于蓝图 `validation-06f2ac20.json` 与关联压缩日志。
+
+
+固定候选 `28033e27cde0d6f7367c2906b9c9ea93d3208582` 的最终关联检查：完整 E2E 129 PASS / 9 既有条件 SKIP；完整 coverage Core 3437 PASS / 381 既有条件 SKIP、UI 634/634、关键覆盖率 30 个替代执行 owner PASS；P6 七组全部 17 个变异 KILLED、目标全部还原；quality、standing PASS。通用 579 个变异的成功回执仍绑定 `06f2ac20`，不拼接成新 SHA 的全门 PASS。原始记录见蓝图 `validation-28033e27.json`。
+
+追加 R3-02：末尾静态 global invariants 检出 `agent-connector-version` 新 leaf 缺 Vitest source alias，聚焦测试会解析到 dist。全量检查 workspace exports/alias 后补齐唯一缺失项，并删除指向已退役 `connector-contract.ts` 的悬空旧 alias；生产源码/版本值不变，不放宽不变量。该维护修复只影响测试解析，需静态不变量及自检、归档合同和 UI 聚焦回归；前述 E2E/coverage 回执保留在原候选，不因别名修复改写其 SHA。
