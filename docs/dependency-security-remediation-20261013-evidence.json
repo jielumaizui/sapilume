@@ -342,7 +342,130 @@
         }
       ]
     },
-    "nativeMacNineCells": "NOT_EXECUTED_REQUIRES_EXACT_SCOPE_AUTHORIZATION",
+    "nativeMacNineCells": {
+      "schema": "SAPILUME_MACOS_NATIVE_VALIDATION_RESULT_V1",
+      "recordedAt": "2026-10-13T10:28:49.280749+00:00",
+      "status": "PASS",
+      "exitCode": 0,
+      "testedProductCommit": "9c2b2a91b4e6e25ab6e05ff7bc881eeb0c86e2bd",
+      "testedProductTree": "7e1a4aae207c6b9657b88b0a289eb1be76d813dc",
+      "testedBlueprintCommit": "9c5f55812e3b9de6ad1d64d64b433918623de953",
+      "planDigest": "sha256:dd40a356ce87426d6ae169eb04322eb7c81b0a54bba82cb3abab0ba2ca7b1ecd",
+      "platform": "darwin-arm64",
+      "osVersion": "15.7.4",
+      "osBuild": "24G517",
+      "passedCells": 9,
+      "totalCells": 9,
+      "cells": [
+        {
+          "cell": "shared-preflight",
+          "status": "PASS",
+          "testSummary": [
+            "Test Files  1 passed (1)",
+            "Tests  5 passed (5)"
+          ],
+          "nativeVersion": null
+        },
+        {
+          "cell": "core-lifecycle-search-safety",
+          "status": "PASS",
+          "testSummary": [
+            "Test Files  12 passed (12)",
+            "Tests  123 passed | 7 skipped (130)"
+          ],
+          "nativeVersion": null
+        },
+        {
+          "cell": "control-center-render-a11y",
+          "status": "PASS",
+          "testSummary": [
+            "9 skipped",
+            "129 passed (16.8m)"
+          ],
+          "nativeVersion": null
+        },
+        {
+          "cell": "claude-code",
+          "status": "PASS",
+          "testSummary": [
+            "Test Files  5 passed (5)",
+            "Tests  53 passed | 11 skipped (64)"
+          ],
+          "nativeVersion": "2.1.231"
+        },
+        {
+          "cell": "codex",
+          "status": "PASS",
+          "testSummary": [
+            "Test Files  6 passed (6)",
+            "Tests  85 passed | 87 skipped (172)"
+          ],
+          "nativeVersion": "0.147.0"
+        },
+        {
+          "cell": "openclaw",
+          "status": "PASS",
+          "testSummary": [
+            "Test Files  5 passed (5)",
+            "Tests  166 passed (166)"
+          ],
+          "nativeVersion": "2026.9.9"
+        },
+        {
+          "cell": "hermes",
+          "status": "PASS",
+          "testSummary": [
+            "Test Files  5 passed (5)",
+            "Tests  28 passed | 32 skipped (60)"
+          ],
+          "nativeVersion": "0.20.0"
+        },
+        {
+          "cell": "opencode",
+          "status": "PASS",
+          "testSummary": [
+            "Test Files  5 passed (5)",
+            "Tests  34 passed (34)"
+          ],
+          "nativeVersion": "1.18.18"
+        },
+        {
+          "cell": "cline",
+          "status": "PASS",
+          "testSummary": [
+            "Test Files  5 passed (5)",
+            "Tests  43 passed (43)"
+          ],
+          "nativeVersion": "3.0.61"
+        }
+      ],
+      "browser": {
+        "passed": 129,
+        "skipped": 9,
+        "skipReason": "existing Windows-only native IndexedDB cases"
+      },
+      "cleanup": {
+        "tempRootAbsent": true,
+        "keychainAbsent": true,
+        "plistAbsent": true,
+        "launchdPrintExit": 113,
+        "launchdPrintOutput": "Bad request.\nCould not find service \"com.sapilume.core.test.dependency-20261013-r1\" in domain for user gui: 501\n"
+      },
+      "candidateTrackedFilesClean": true,
+      "logSha256": "4ffadd1de6ae936ac1dcfc43de07359f7d6d66643ac81c95417c37038c0e9780",
+      "logBytes": 111346,
+      "boundaries": [
+        "Isolated synthetic profiles only",
+        "Windows x64 native remains unverified",
+        "22 Cline npm upstream blockers remain open",
+        "Does not attest dependencies embedded in compiled Cline binary",
+        "No actual user profile/content, paid provider, push, remote CI, production signing, cutover or release"
+      ],
+      "planPath": "04-P6执行证据/P6-07/dependency-security-20261013/mac-native-r1-plan.json",
+      "resultPath": "04-P6执行证据/P6-07/dependency-security-20261013/mac-native-r1-result.json",
+      "logPath": "04-P6执行证据/P6-07/dependency-security-20261013/mac-native-r1-execute.log.gz",
+      "archiveSha256": "3014ea4185dced594a3743b8e0f67c701b60b9a8d649a2f6567a68a67b2d8575"
+    },
     "windowsX64Native": "NOT_EXECUTED_NO_WINDOWS_HOST",
     "clineBinary": "Npm graph remediation does not attest dependencies embedded inside the official compiled Bun executable."
   }

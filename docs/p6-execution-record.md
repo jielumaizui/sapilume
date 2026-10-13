@@ -1485,3 +1485,26 @@ The tested behavior candidate is `243b181ec1f46d0b1860fb5afa29c69cd4a47c7c`. R1'
 On resume, the complete global-invariant stage and final platform reliability stage each exited 0. All 17 local denominators therefore have passing segmented evidence on this same product candidate; this is not an unbroken aggregate PASS. Global invariants include 342 passing baselines, 593 killed behavior mutations and three rejected coverage policies across the main and seven P6 groups; final platform reliability killed three more. All source restoration hashes matched. The original standing RED and aggregate interruption are retained. The report and bounded evidence are `docs/dependency-security-remediation-20261013.md` and `docs/dependency-security-remediation-20261013-evidence.json`; raw logs are compressed in blueprint `04-P6执行证据/P6-07/dependency-security-20261013/` with digests.
 
 Formal current-candidate macOS nine-cell and Windows x64 native proof remain unexecuted; historical native receipts do not transfer. Mac ordinary tests and isolated official CLI smoke passed. Cline's five repaired npm locations do not attest packages embedded inside its compiled Bun binary. No actual user profile/content, paid provider, push, remote CI, production signing, cutover or release was used. This entry records local dependency remediation and upstream blockers, not global vulnerability elimination.
+
+
+## 2026-10-13 dependency candidate macOS native validation
+
+After the user approved the exact plan, the unchanged clean product `9c2b2a91b4e6e25ab6e05ff7bc881eeb0c86e2bd` (tree `7e1a4aae207c6b9657b88b0a289eb1be76d813dc`) with blueprint `9c5f55812e3b9de6ad1d64d64b433918623de953` completed one uninterrupted native Mac run: **9/9 cells PASS, exit 0**. Plan digest: `sha256:dd40a356ce87426d6ae169eb04322eb7c81b0a54bba82cb3abab0ba2ca7b1ecd`. This supersedes the pending Mac disposition above; historical local gate interruptions and Windows boundaries remain unchanged.
+
+| Cell | Passed tests | Existing skipped tests |
+| --- | ---: | ---: |
+| Shared preflight | 5 | 0 |
+| Core lifecycle/search safety | 123 | 7 |
+| Control Center rendering/accessibility | 129 | 9 |
+| Claude Code 2.1.231 | 53 | 11 |
+| Codex 0.147.0 | 85 | 87 |
+| OpenClaw 2026.9.9 | 166 | 0 |
+| Hermes 0.20.0 | 28 | 32 |
+| OpenCode 1.18.18 | 34 | 0 |
+| Cline 3.0.61 | 43 | 0 |
+
+The runner used macOS 15.7.4 ARM64 (24G517), locked Node 24.19.0 / pnpm 10.30.3, separate official Agent installations and synthetic profiles. No source/test/threshold changes or new skips were introduced. Existing skips belong to shared suites' platform conditions; they are not additional native Mac cell passes or Windows proof. The browser cell retained all 138 cases, including nine existing Windows-only skips, real Chrome zoom, accessibility, 10,000-entry/depth folder selectors and 30,000-row pagination.
+
+Cleanup was verified after exit: the exact temp root, dedicated keychain and plist were absent; `launchctl print gui/501/com.sapilume.core.test.dependency-20261013-r1` exited 113 with the service absent. The tested checkout remained clean. Raw log SHA-256: `4ffadd1de6ae936ac1dcfc43de07359f7d6d66643ac81c95417c37038c0e9780`. Plan, result, preparation/version records and compressed logs are archived in blueprint `04-P6执行证据/P6-07/dependency-security-20261013/`.
+
+This entry records exact-candidate Mac verification. Windows x64 native remains unverified; all 22 Cline upstream blockers remain open, and npm graph repairs do not attest dependencies embedded in the compiled Cline executable. No actual user profile/content, paid provider, push, remote CI, production signing, cutover or release was used. No production paths were replaced in this verification-only slice, so the old-path deletion ledger is not applicable.
