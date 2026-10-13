@@ -93,3 +93,9 @@ R1 后修复工作树验证：基础 source-only 6 文件 88 PASS / 10 既有平
 R2 原始日志与回执保存于蓝图同目录 `full-local-r2.json`、`full-local-r2.log.gz`。全局 adverse 行为集本轮 146 文件 PASS，但 mutation preflight 失败，因此其总门仍 RED；覆盖率的 Core/UI 用例与规则自检通过，但最终 evidence 校验失败，因此其总门仍 RED。
 
 R2 后修复仅涉及 `critical-coverage-owners.v1.json` 的现役测试摘要，以及原取消 mutation 的 search/replacement 位置；产品源码、schema、依赖和业务测试断言均未改变。最终维护验证按该影响范围，在新的固定提交上重跑完整 coverage 与 global invariants（包含全部 adverse 行为/变异），并检查 standing、源码质量与差异。R2 的性能/E2E等回执仍绑定 R2，不拼接为新提交的 17/17 汇总。
+
+### 最终受影响门检查：补齐专项定位与执行回执
+
+验证登记提交 `06f2ac202c6f9538e5f0200ab84acb26c813ed35` 上，coverage 的测试摘要错误已消除，Core/UI 覆盖率测试通过，但最终 checker 拒绝复用上一候选的 Playwright 回执；因此此轮 coverage 总入口仍 RED，须补当前候选完整 E2E。global invariants 完成通用 579 项变异（576 个行为 KILLED、3 个覆盖率策略按预期拒绝）及 P6 runtime 3 个行为变异，随后在 P6 validation 专项 preflight 发现新增 `select_context` TASK 分支令旧 M05 搜索片段不唯一。本轮 quality、standing PASS。
+
+追加 R3-01：`P6_M05_EXPERIMENT_PUBLISHES_PRODUCTION_RESULT` 必须绑定 emit_result 的生产发布判断，不能泛匹配任意 TASK 分支。已一次性复核 7 个 P6 专项共 17 个目标：仅此 1 个不唯一，其余 16 个唯一匹配，测试名称和原行为断言均仍有效。修复只扩展相邻源码定位，不改变注入效果、生产代码、断言或分母。此轮日志保留于蓝图 `validation-06f2ac20.json` 与关联压缩日志。

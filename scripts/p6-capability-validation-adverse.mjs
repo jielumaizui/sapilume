@@ -4,8 +4,9 @@ runP2SourceAdverseMutationGate([
   {
     name: 'P6_M05_EXPERIMENT_PUBLISHES_PRODUCTION_RESULT',
     target: 'apps/core/src/modules/action/action.ts',
-    search: "if (execution.purpose === 'TASK') {",
-    replacement: "if (execution.purpose === 'TASK' || execution.purpose === 'EVALUATE') {",
+    search: "if (execution.purpose === 'TASK') {\n          const sourceRefs = this.dependencies.capabilitySourceRefs;",
+    replacement:
+      "if (execution.purpose === 'TASK' || execution.purpose === 'EVALUATE') {\n          const sourceRefs = this.dependencies.capabilitySourceRefs;",
     compiled: true,
     suite: 'src/modules/evolution/capability-trial-execution.test.ts',
     testNamePattern: 'durably consumes the hidden group before dispatch',
