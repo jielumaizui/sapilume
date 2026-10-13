@@ -1,5 +1,9 @@
 # P6 施工执行记录
 
+> 阅读说明（2026-10-13 补充）：本文件保留各时点的施工与验收记录，正文中的“仍在施工”“未执行”“本轮授权”仅对所属时点和候选有效；后续结论不覆盖旧失败，旧授权不延续。顶部 standing 是受检投影，跨仓状态仍由蓝图 manifest 维护。
+>
+> 近期结果入口：[Mac 完整复验](#2026-10-13-macos-complete-revalidation-result)、[依赖整改本地分段证据](#2026-10-13-dependency-security-remediation)、[依赖候选 Mac 原生验证](#2026-10-13-dependency-candidate-macos-native-validation)、[历史 Windows D 盘 R3 补录](#2026-10-13-补录2026-10-11-d-盘-windows-r3-结果)。不同候选与平台分别阅读，不能拼成当前全平台 PASS。
+
 > 当前执行投影：`P6_LOCAL_IMPLEMENTED / P6_EXTERNAL_EVIDENCE_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0060 / CONNECTOR_V16`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
@@ -1508,3 +1512,19 @@ The runner used macOS 15.7.4 ARM64 (24G517), locked Node 24.19.0 / pnpm 10.30.3,
 Cleanup was verified after exit: the exact temp root, dedicated keychain and plist were absent; `launchctl print gui/501/com.sapilume.core.test.dependency-20261013-r1` exited 113 with the service absent. The tested checkout remained clean. Raw log SHA-256: `4ffadd1de6ae936ac1dcfc43de07359f7d6d66643ac81c95417c37038c0e9780`. Plan, result, preparation/version records and compressed logs are archived in blueprint `04-P6执行证据/P6-07/dependency-security-20261013/`.
 
 This entry records exact-candidate Mac verification. Windows x64 native remains unverified; all 22 Cline upstream blockers remain open, and npm graph repairs do not attest dependencies embedded in the compiled Cline executable. No actual user profile/content, paid provider, push, remote CI, production signing, cutover or release was used. No production paths were replaced in this verification-only slice, so the old-path deletion ledger is not applicable.
+
+
+## 2026-10-13 补录：2026-10-11 D 盘 Windows R3 结果
+
+本节补齐产品记录中 D 盘 R2 与后续 macOS 记录之间遗漏的结果。来源是独立蓝图 `04-P6执行证据/P6-07/p6-d-drive-r3-windows-result-20261011.md`（本次只读核验蓝图 HEAD `dbefda77c05b7c9f19796a078b6a2536dddb64c9`）。蓝图位置和获取方法见[架构导航](architecture.md)。这是历史事实补录，不是本轮重新执行的测试。
+
+R3 于 `2026-10-11T13:09:20.227Z` 完成，固定产品 `27ddd0fca19783cfdb084c4a05fd3ff31cad42e5` / tree `dc467de2a1c7844b78d156340ddb589d5b7b7380`，蓝图输入 `5c4486347ca2346ecf50cc349b87be4022df9ef5` / tree `2857b58343747ac7e56c669fad3b1c0f45e5b2d5`。R2 后用户已针对未归因的 Hermes 失败明确批准完整 R3；R2 节中的“等待选择、未开始 R3”保留为当时事实。
+
+- Windows 本地完整门：17 PASS / 0 RED / 0 BLOCKED；独立补充 5 文件、18 测试 PASS。
+- Windows **本地** shared preflight + 七个 suite：8/8 PASS；八项清理回执均通过，24 项 stage 回执校验通过，无残留受管进程。
+- E2E 138/138、根 coverage、performance 16/16 通过；490 个 baseline group 通过；784 项变异包含 781 KILLED、3 COVERAGE_REJECTED，全部恢复。后续 P6/static 门纳入同轮完整执行。
+- 原始结果索引 `D:/sapilume-validation-20261010/evidence/round-3-result.json`，SHA-256 `17b1ab9188b0fc9e500db6ff8c0c7013a4d0f08bdc735d935e4ae5778b49c06e`，报告记载其索引 197 个证据文件。本次读取已归档报告，未在 macOS 上重新校验异机原日志集合。
+
+R1 的架构 timeout/Hive 波动及 R2 Hermes handoff 失败仍为 `UNATTRIBUTED_NOT_CLAIMED_FIXED`；R3 未复现不能证明根因已修复。原预算、失败和 R2 日志不足保持不变。该结果只证明 `27ddd0fc` 的 Windows 本地候选，不代签之后的 macOS/依赖修复候选，也不是 hosted CI；当时 macOS 为 NOT_COMPLETED、hosted CI 为 NOT_RUN。真实用户、付费模型、cutover 和 release 不在该验收内。
+
+来源报告还记录了验收结束后单独授权的 main 快进与 GitHub push；这不改变 R3 的冻结输入，也不向当前文档任务授予 push 权限。

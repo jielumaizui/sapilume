@@ -1,0 +1,54 @@
+# 使用 Sapilume
+
+本指南描述当前源码入口；从源码首次使用前先完成[开发环境与构建](development.md)。当前无正式 Release，具体平台与候选验证范围见[文档导航](README.md)。
+
+## 安装和打开
+
+下列命令从已构建的产品仓库根目录执行，使用 Node 24.19.0；下面的 `node` 是已选择锁定版本的简写，亦可直接使用开发指南的 `LOCKED_NODE` 路径：
+
+```sh
+node apps/core/dist/main.js install
+node apps/core/dist/main.js open
+```
+
+`install` 会建立本机安装生命周期、系统安全凭据和用户级服务：macOS 使用 LaunchAgent，Windows x64 使用 Credential Manager 与每用户 Task Scheduler。首次 Core start 会自动打开一次 Control Center；以后通过 `open` 打开稳定本机地址，也可以收藏该地址。Core workspace 不提供 pnpm `sapilume` bin，不使用未定义的 `pnpm start` 或全局安装命令。
+
+安装前确认目标用户与数据目录。它会修改本机环境；仅从源码构建不会完成安装。
+
+## 首次配置
+
+1. 在设置中确认语言与外观，并查看系统状态。
+2. 在 Agents 页面查看原生 Agent 的探测、兼容性与接入状态。各 Agent 独立配置；接入开关不等于授权读取或远程发送所有内容。
+3. 在模型设置中分别配置需要的 LLM、Embedding、Reranker。合成 smoke 验证后才能激活；真实内容使用还需对应的数据用途授权。
+4. 在数据与隐私中检查各用途、来源和远程处理范围，再开始导入或采集。远程处理可能产生提供商费用。
+
+LLM 接入支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages；协议和 JSON Schema / JSON 输出模式需按提供商实际能力选择。填写完整请求地址，系统不自动改写地址或切换协议；Gemini 原生接口不在该实现范围。模型提案在 Workshop 审阅，不能把模型输出直接当成用户确认事实。
+
+## 日常工作
+
+- **Sources / 来源库**：查看和组织原始来源、文件及相关证据，更新或删除来源。
+- **Workshop / 认知工坊**：处理提案、判断标准、问题分析和复盘；按实际页面提示进行能力学习与激活。
+- **Hive / 认知蜂巢**：浏览关系并查看详情及证据来源。
+
+Agent 接入、数据用途撤权、RunStop、删除是不同操作。关闭接入不会自动删除历史；撤权阻止后续新用途，已接受的在途行为按合同结算。需要删除时使用明确的删除入口。
+
+## 诊断与恢复
+
+| 目的 | 入口 |
+| --- | --- |
+| 打开已安装界面 | `node apps/core/dist/main.js open` |
+| 离线诊断 | `node apps/core/dist/main.js doctor` |
+| 修复安装 | `node apps/core/dist/main.js repair` |
+| 管理备份 | Control Center「数据与隐私 → 备份与恢复」 |
+| Core 无法启动时恢复 | `node apps/core/dist/main.js restore --backup /absolute/path/to/backup` |
+| 卸载安装，保留数据 | `node apps/core/dist/main.js uninstall` |
+
+修复、恢复和卸载会改变本机安装或数据状态，不应作为自动排障的第一步。先读诊断结果、确认备份和目标范围；普通卸载保留用户数据。实际 reset / 删除数据另有计划与确认流程，不等同于卸载。
+
+常见问题：
+
+- 找不到 `apps/core/dist/main.js`：先按开发指南完成依赖安装与 `build`。
+- Agent 不可用：核对原生安装、版本和探测结果，不通过其他 Agent 或私有数据库兜底。
+- 模型未就绪或被拒绝：核对 profile 协议、smoke、激活状态和精确数据用途授权；不自动放宽权限。
+
+仍有问题时按 [SUPPORT.md](../SUPPORT.md) 提交脱敏复现；漏洞和敏感信息按 [SECURITY.md](../SECURITY.md) 处理。

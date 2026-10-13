@@ -1,5 +1,7 @@
 # Sapilume 全局认知空间与 Project 退出执行记录
 
+> 历史记录阅读说明（2026-10-13 补充）：下文的“当前”、施工顺序、授权和下一步均指各节记录时点及其精确候选，不是对新任务的指令或当前产品验收。旧 schema、合同、失败与回执按原样保留。现行入口见[根 README](../README.md)，阶段与证据位置见[文档导航](README.md)。
+
 > 当前效力（2026-08-13）：`HISTORICAL_FAILED_ROUTE / SUPERSEDED_BY_P1R / DO_NOT_EXECUTE / NON_GOVERNING`。本文冻结的是 2026-08-09 失败 GCS 路线的现场证据；现行实现已由 P1R-00—09、后续审计根修复和 SAPBK02 响应性根修复取代，见 `p1-global-refactor-execution-record.md`。
 > 原冻结点 standing：`GCS_00_VERIFIED / GCS_01_NOT_STARTED / GLOBAL_COGNITION_SPACE_NOT_IMPLEMENTED / REAL_DATA_MIGRATION_NOT_AUTHORIZED / CUTOVER_NOT_STARTED`；它不是当前产品 standing，不得据此继续 GCS-01—11。
 > 设计真值：`/Users/zhuwei/Desktop/sapilume系统蓝图`

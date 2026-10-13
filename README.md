@@ -1,143 +1,64 @@
-# Sapilume 代码仓库
+# Sapilume
+
+Sapilume 是个人认知系统：在用户授权下，把对话和文件保存为可追溯的来源，形成可修订的认知，并为后续任务提供上下文与判断支持。
+
+## 可以做什么
+
+- **来源库 Sources**：组织、阅读和管理来源，追溯原文与证据。
+- **认知工坊 Workshop**：审阅认知提案、维护判断标准、分析问题与复盘。
+- **认知蜂巢 Hive**：浏览认知关系，并回到对应来源。
+- **Agent 接入**：包含 Codex、Claude Code、OpenClaw、Hermes、OpenCode、Cline 的独立原生适配器；各 Agent 的能力和验证范围分别记录。
+- **用户控制**：管理数据用途、远程模型配置、备份恢复，以及有界的能力学习与复用。
+
+## 项目状态
+
+目前处于开发与验证阶段。P6 本地实现已完成，外部模型收益、持续真实使用、平台与发布证据分别结算；不能把本地测试通过理解为已经正式发布。
 
 > 当前执行投影：`P6_LOCAL_IMPLEMENTED / P6_EXTERNAL_EVIDENCE_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0060 / CONNECTOR_V16`
-> 历史P5-09平台轨状态：`IN_PROGRESS`。当前产品行为候选以蓝图`manifest.json`的`current_product_head`为准；P5-01—08已沿现役owner完成本地机制与全分母验收。历史C9产品`2b0ba3ff2264758d7c49151a4b011797d67c3e36`在冻结蓝图输入`e36c892caf20ef72856b756b99abd937fe69ad14`上的Windows 10 x64本机九项R2为9/9 PASS；C8 Mac与模型结果各自绑定历史候选，不能与新候选拼成同候选验收。本次审计整改改变行为树后，新候选的平台九项须独立重验；P5-09整体仍为IN_PROGRESS，真实Tavily/用户内容、push、cutover和release未由此代签。精确事实见蓝图manifest、C9回执及`docs/p5-execution-record.md`。P4-09的`SUPERSEDED_BY_USER`入口裁决与历史Windows x64 0/4 billing-blocked回执保持原样。
-
-> P3历史状态：P3-00—P3-06 已完成本地实现和完整验收，P3历史 standing：`P3_LOCAL_IMPLEMENTED / P3_07_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15`。P3-07 Windows x64 独立平台验证已在产品 `97930b2b0dec1896b819aac5784182a73d60de79` / tree `84eccee0c712a950c82c6bc24d01c19a52a1258f`、蓝图 `72ce073202b901dd96bdac0a13c804bb173200d4` / tree `a73eb8633f399cbcaa2014c30bc9fb0e5771602a` 的完整 R3 中 17/17 cell PASS；六 adapter 合同、shared bridge、Codex 真实 MCP stdio、六个隔离 native host、Codex real app-server 与 build/standing 均通过。该证据只覆盖本机 Windows 10.0.19045 OS/process x64 与记录的原生版本，不代签 macOS、当前用户真实 profile/内容或全局 `P3_PLATFORM_VERIFIED`。P2-06I Windows validation 仍是独立未闭合边界：Windows x64 是唯一正式支持目标，后续 remote 分母仍为同一 commit 的 1 个 x64 shared preflight + 六个 Agent 与 Core lifecycle 的 7 个 x64 suite，共 8 cells；至少一个 x64 物理机仍需独立授权与证据。production trust/signing、真实用户内容 Agent effect、真实远程内容、用户视觉签收、actual reset、cutover 与 release 继续保持独立边界。
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
 {"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_LOCAL_IMPLEMENTED","nextSlice":"P6_EXTERNAL_EVIDENCE_IN_PROGRESS","migrationRange":"0001-0060","connectorContract":"CONNECTOR_V16","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"IMPLEMENTED","02B":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
-> P1 最终代码树门禁记录：Connector `73/73`、Core `516/516`、Control Center `83/83`（合计 `672/672`）、Chromium `43/43`、global invariant `19/19`、完整审计门 `22/22`；P2-01A 后实测数字见 `docs/p2-execution-record.md`。
 
-## P6 当前施工
+此块是蓝图 `manifest.json` 的受检投影，不是第二状态来源。精确候选和验证边界见 [P6 执行记录](docs/p6-execution-record.md)与[依赖整改记录](docs/dependency-security-remediation-20261013.md)；历史阶段见[文档导航](docs/README.md)。
 
-P6-01 至 P6-07 已完成本地工程与完整性能验收：问题分析、QuickJS 学习与保护评价、能力激活复用、Codex 四个原生能力工具、TaskQuery、自适应检索、双结果表达与单问复盘，以及一次设置、有界自动学习、公开求证、历史经历、依赖维护、产品变更提案与实际学习流程程序。生产报告归 SourceEvidence，训练工件归 Evolution；真实模型收益尚无证据，20% 效率目标未被当前测量证明。事实及关联验证见 [P6 执行记录](docs/p6-execution-record.md)，精确候选 Mac 平台结果见同一执行记录；Windows 已按用户授权开展完整验证，R3 仍有失败，当前修复候选待完整复验；真实模型和长期使用证据仍独立未验证。
+## 开始使用
 
-## 普通使用说明
-
-E2E 主浏览器使用 Playwright Chromium，两条真实缩放路径使用已安装的 Google Chrome channel。首次运行前执行 `pnpm exec playwright install chromium` 并确保系统已安装 Google Chrome；共享 Playwright 前置检查会在任何 spec 开始前明确失败，不回退、跳过或自动安装。
-
-### 冷克隆本地门禁（macOS ARM64）
-
-先按 `scripts/node-toolchain-contract.mjs` 的 URL、字节数和 SHA-256 下载 Node 24.19.0、pnpm 10.30.3、Node 24.19.0 headers 三个公开归档。下列变量均指向**本次克隆独立保存的绝对路径**；`bootstrap-node-toolchain.mjs` 与 `run-locked-pnpm.mjs` 会重新校验归档，不借用其他 checkout 的 `.sapilume-toolchains`。Windows x64 使用合同中的 Windows Node 归档、headers 和 import library，以及相同 runner 的 `--node-import-library` 参数。
+已有本机安装时，从源码仓库打开 Control Center：
 
 ```sh
-NODE_ARCHIVE=/absolute/path/to/node-v24.19.0-darwin-arm64.tar.xz
-PNPM_ARCHIVE=/absolute/path/to/pnpm-10.30.3.tgz
-HEADERS_ARCHIVE=/absolute/path/to/node-v24.19.0-headers.tar.gz
-COLD_ROOT=/absolute/path/to/isolated-cold-run
-mkdir -p "$COLD_ROOT/home" "$COLD_ROOT/cache" "$COLD_ROOT/store"
-HOME="$COLD_ROOT/home" XDG_CACHE_HOME="$COLD_ROOT/cache" node scripts/bootstrap-node-toolchain.mjs --archive "$NODE_ARCHIVE" --pnpm-archive "$PNPM_ARCHIVE"
-LOCKED_NODE="$PWD/.sapilume-toolchains/node-v24.19.0-pnpm-10.30.3-darwin-arm64/runtime/bin/node"
-HOME="$COLD_ROOT/home" XDG_CACHE_HOME="$COLD_ROOT/cache" "$LOCKED_NODE" scripts/run-locked-pnpm.mjs --node-archive "$NODE_ARCHIVE" --node-headers-archive "$HEADERS_ARCHIVE" --allow-frozen-lockfile-fetch -- install --frozen-lockfile --store-dir "$COLD_ROOT/store"
-codex --version # PATH 上须有 Codex CLI >= 0.142.0；Core 原生安装测试只使用隔离 CODEX_HOME
-HOME="$COLD_ROOT/home" XDG_CACHE_HOME="$COLD_ROOT/cache" "$LOCKED_NODE" scripts/run-locked-pnpm.mjs --node-archive "$NODE_ARCHIVE" --node-headers-archive "$HEADERS_ARCHIVE" -- run test
-HOME="$COLD_ROOT/home" XDG_CACHE_HOME="$COLD_ROOT/cache" "$LOCKED_NODE" scripts/run-locked-pnpm.mjs --node-archive "$NODE_ARCHIVE" --node-headers-archive "$HEADERS_ARCHIVE" -- run test:performance
+node apps/core/dist/main.js open
 ```
 
-根 `test` 和 `test:performance` 在构建或子门开始前检查这些前置；缺失时单次报 `ROOT_TEST_PREREQUISITE_BLOCKED`。运行根 `test` 时不要全局设置 `SAPILUME_NO_AUTO_OPEN=1`，它会改变自动打开测试的预期；E2E fixture 会自行设置隔离值。Core 的 workspace 包不声明 `sapilume` pnpm bin；开发命令直接使用下文的 `node apps/core/dist/main.js`，安装后的稳定入口由安装生命周期管理。
+首次从源码使用，请先完成[开发环境准备](docs/development.md)，再按[使用指南](docs/usage.md)安装和配置。仓库没有发布版的一键安装承诺；安装会建立本机服务与安全凭据。
 
-- 安装：`node apps/core/dist/main.js install`（macOS 使用 LaunchAgent；Windows x64 本地实现使用 Credential Manager 与每用户 Task Scheduler task，并在首次 Core start 自动打开一次 Control Center）。新的 8-cell Windows x64 remote CI 与 x64 Windows-real 尚未取得绿色证据；Windows ARM64 不在支持面或 CI 分母内。不得把本地门禁当作当前用户 Windows 安装授权。
-- 打开：`node apps/core/dist/main.js open`（浏览器打开稳定本机地址，可收藏）。
-- 诊断：`node apps/core/dist/main.js doctor`（离线可读）。
-- 备份/恢复：Control Center「数据与隐私 → 备份与恢复」区；Core 无法启动时用 `node apps/core/dist/main.js restore --backup FILE`。
-- 修复：`node apps/core/dist/main.js repair`；卸载：`node apps/core/dist/main.js uninstall`（保留用户数据目录）。
-- 本机验收基线与 F1 输入见 `docs/f0-local-acceptance-2026-08-05.md`。
+原生平台实现包括 macOS 与 Windows x64；具体系统、CPU、Agent 版本及候选验证范围以对应回执为准。Windows ARM64 不支持，Linux 没有可用的生产平台适配器。
 
-覆盖率验收使用同一锁定 runner，先执行 `test:e2e`，再执行 `test:coverage`。覆盖率检查核对生产文件分母、同候选源码/平台和具体测试执行结果；被引用的浏览器测试未执行、跳过或结果过期都会失败，不能用测试文件中的断言文字代替。两步内部均走现役构建 owner，实际受测构建摘要保存在执行结果中。本地总门已按此依赖顺序执行，分母不减。
+## 开发与协作
 
-本目录是 Sapilume 产品代码的独立本地 Git 仓库。架构、完整系统设计、路线图、P1-F0 Connector 详细设计和实施计划不复制到这里，其权威版本位于：
+使用锁定的 Node 24.19.0 / pnpm 10.30.3。构建、测试和冷克隆步骤集中在[开发指南](docs/development.md)，修改及提交要求见 [CONTRIBUTING.md](CONTRIBUTING.md)。AI 编码助手先读 [AGENTS.md](AGENTS.md)。
 
-`/Users/zhuwei/Desktop/sapilume系统蓝图`
+| 目录 | 用途 |
+| --- | --- |
+| `apps/core` | 唯一有状态 Core、领域模块、平台适配器与本机 HTTP 服务 |
+| `apps/control-center` | React / Vite 管理界面 |
+| `apps/*-connector` | 六个 Agent 的独立原生连接器 |
+| `packages/contracts`、`packages/agent-connector-bridge` | 跨进程契约与共享无业务状态桥接 |
+| `db/global-migrations` | 当前全局数据库的前向迁移 |
+| `scripts`、`tests` | 构建、门禁、浏览器及平台验证 |
+| `docs` | 使用与开发指南、文档导航、历史执行证据 |
 
-当前仓库内容：
+## 冷克隆本地门禁
 
-- `apps/core`：唯一常驻业务状态 owner；八 Module 通过窄 port 组合，Core 是 global SQLite 的唯一业务写入进程，受控 Context worker 使用只读连接；Fastify loopback、DataLifecycle、SourceEvidence、Cognition、Context、AgentRuntime、Support 与 launcher/platform adapter 均不建立第二业务状态 owner；
-- `apps/control-center`：React + Vite 总控；单一 Session snapshot owner、vertical typed client、诚实 Lumen Garden、Agents/Data & Privacy/Settings/System，以及 Sources/Workshop/Hive 三阅读面、统一 Inspector、双语、主题、可访问性和 IndexedDB DisplayCache；
-- `db/global-migrations`：活动 `sapilume-global-v1` forward-only schema family 与 checksum ledger；`0001`—`0007` 是 global baseline 与 P1 owner/read-model 合同，`0008`—`0011` 依次交付 DataUseScopeV2、SourceRepresentation、NativeLocator 与目录绑定，`0012` 是 per-Agent conversation history，`0013` 是 human-readable export，`0014` 是 role-aware remote model profile，`0015` 是 exact remote model DataUse contract，`0016` 是 Embedding profile 与可重建 local sqlite-vec generation，`0017` 是 Context-owned hybrid retrieval trace，`0018` 是 Cognition-owned episode 与严格 coverage window contract，`0019` 是 Cognition-owned consolidation operation 与 immutable cut contract，`0020` 是 bounded semantic relations 与现有 head owner 内的原子多头合并合同，`0021` 是 typed/versioned Cognition quality facts 与可重建 Workshop/NeedsAttention/Hive/MOC 投影合同，`0022` 将每个 model receipt 唯一绑定到 operation/round，并把 interpretation 绑定到同一 successful call，`0023` 把 Context retrieval trace 升级为可验证的 eligibility snapshot，并记录 lexical/vector/relation lane 与拒绝/降级原因，`0024` 开放 RERANKER limits、修复 live vector exact grant generation，并把 remote rerank outcome/receipt 原子并入同一 immutable trace，`0025` 为 Context pack item 增加诚实的 evidence availability 状态与 normalized exact EvidenceSpan 收据，禁止新 live item 伪装历史或复制 quote，`0026` 增 actual vector execution receipt、content-free Evidence Answer qualification 与 ContextPack claim/citation receipt，`0027` 把原生历史读取拆成独立 exact grant 并记录 stream/range digest、字节数和 observation generation，`0028` 固化 Connector v14 continuity cursor/gap，`0029` 持久化 portable archive operation，`0030` 将 SQLite 安装投影绑定到 lifecycle installation/data generation，`0031` 持久化 portable restore operation 并保持 owner truth 与可重建派生投影分离，`0032` 将缺少 capability receipt 的 verified/active model profile 前向降级为待重新验证的 candidate。旧 Project migration 只在 `db/legacy-project-history` 作历史证据，运行时不注册、不读取、不迁移；
-- `db/global-migrations/0033_durable_conversation_acceptance_order.sql`：将 ConnectorTurn 接收序号移入永久 SourceEvidence owner，保留 allocator highwater，并对不可恢复的历史顺序显式标记 unknown；`0034_p3_run_context_history.sql` 持久 native Run、Context Exposure 与精确事实关联；`0035_p3_run_feedback.sql` 加入 exact 用户反馈用途与 Run 关联；`0036_p3_run_user_controls.sql` 加入唯一 end command 与三个有界 dismissal reason，且完整保留 Run 索引与子表引用；
-- `db/global-migrations/0037_p4_feedback_context_facts.sql`：为多Run结果反馈保留原Source与命令身份，为Context Pack固定期限并记录有界selection frame；`0038_p4_context_evolution.sql`支持首个本机Context Evolution闭环；`0039_p4_context_remote_evaluation.sql`保存完整Context远程对照的模型事实与attempt；`0040_p4_cognition_evolution.sql`记录CG策略冻结、逐轮attempt及guidance评价事实；`0041_p4_model_route_activation.sql`记录原UC的LLM来源、CG/CT在途切换栅栏及EV路线绑定；`0042_p4_nudge_target.sql`在原EV表扩充真实提示频率target、展示和观察事实；`0043_p5_judgment_standard.sql`为直接用户结构化判断标准加入1:1 revision payload与proposal-only便携 companion；`0044_p5_evidence_proposal_and_gap.sql`只增加标准requirement的EvidenceGap owner并复用原proposal companion；`0045_p5_decision_support.sql`保存Context判断支持与受控渲染回执、UserControl共享干预预算；`0046_p5_judgment_feedback.sql`保存唯一反馈Run来源及Cognition不可变exact signal/reference；`0047_p5_judgment_review.sql`沿原 owner 保存主动复盘机会、exact 回答、受控 render 与 finding/gap；`0048_p5_external_search_admission.sql`保存用户授权的 query 与有界发送准入，`0049_p5_external_evidence_operation.sql`保存 SourceEvidence 搜索/抓取 operation 及独立结算所需身份，`0050_p5_decision_delivery_policy.sql`保存受限 V2 交付策略及一次性用户包络；切片验收分别见`docs/p4-execution-record.md`与`docs/p5-execution-record.md`；
-- `apps/codex-connector`：Hook/MCP 两个无业务状态 v15 bridge，不打开 SQLite；与 Claude Code、OpenClaw、Hermes、OpenCode、Cline 的独立 producer 共用 v15 wire，ConnectorTurn/Inbox 的唯一持久 owner 仍是 SourceEvidence；
-- `tests/e2e` 与 `apps/core/performance`：分别沿临时 Core/SQLite/credential broker/真实 Chromium 验证产品路径，并以 10 MiB、300k Source、exact-index 与 Sources read-model 独立/联动收敛、32 并发 exact quote、50k cascade、5,000 Cognition、250k projection backlog、200k Hive、Garden summary 与可杀只读 Context child 固定真实责任分母；默认门不触碰当前用户数据或真实 Keychain/LaunchAgent。
+根测试提示前置条件缺失时，按[开发指南的冷克隆本地门禁](docs/development.md#冷克隆本地门禁)准备锁定工具链、headers、CLI 与浏览器。首次构建从该指南前面的环境准备开始。
 
-P5-09 修复 migration `0051_p5_relevance_model_settlement.sql` 在既有 Cognition relevance attempt 上保存模型结算与结算时间；不新增 owner、表或索引，关系判断与 gap 结算仍独立。当前修复与验收状态见 `docs/p5-execution-record.md` §17.23。
+## 文档与帮助
 
-P5-09 LLM 接入增补 `0052_llm_protocols.sql` 扩展现役 profile 的协议约束。Web 分别选择 OpenAI Chat Completions / Responses / Anthropic Messages 与 JSON Schema / JSON 模式；完整请求地址不自动改写，不自动切协议，全部结果仍经原业务校验。旧 profile 原样保留，导入恢复仍只形成未验证 candidate；Gemini 原生接口不在范围内。实施与独立验收状态见执行记录 §17.37 起。
+- [文档导航](docs/README.md)：设计真值、实施计划和验收记录的位置。
+- [架构与代码导航](docs/architecture.md)：模块边界与蓝图阅读入口。
+- [使用与故障诊断](docs/usage.md)、[问题反馈](SUPPORT.md)。
+- [安全问题报告](SECURITY.md)。
 
-### macOS 原生门禁依赖
+## 许可
 
-`test:macos-real` 的 OpenCode 1.18.18 隔离安装还需在
-`$SAPILUME_MACOS_REAL_AGENT_ROOT/opencode/native-plugin-dependencies` 准备真实的
-`@opencode-ai/plugin@1.18.18` npm 安装（`package.json`、`package-lock.json` 和完整 `node_modules`）。
-使用隔离 npm 配置、官方 registry 和 `--ignore-scripts --no-audit --no-fund` 安装；保留锁文件，后续以 `npm ci` 重建。
-计划摘要绑定该锁文件的 SHA-256，执行前检查版本和目录边界。测试只把这三个对象复制到新的隔离配置目录，
-随后由原生 CLI 加载实际 Sapilume 插件并完成原有 60 秒交接断言。缺失前置依赖会失败，不在交接窗口内隐式下载安装；
-不使用当前用户缓存或配置。原生安装准备不代表平台门通过。
-
-## F0 / F1 历史切片记录
-
-以下按当时切片记录能力与边界，保留用于追溯；旧 Project、合同版本、仅 status MCP 和尚无 consumer 等描述不代表当前 API。当前状态以上方状态行、实际代码及 `docs/p3-execution-record.md` 为准；P2 历史通过结果不能代签当前 SHA 的 P2 闭合证据。
-
-F0-01 的长期 bootstrap credential 只由 Platform Adapter 的 `SecureCredentialStore` 持有；浏览器通过一次性 open ticket 换取显式 Web session Header，凭据保存在包含端口的同源 `localStorage`，可供稳定书签和同源多标签页使用，但不会像 Cookie 一样被浏览器自动发送到同主机的其他端口。产品路径不创建或读取旧 `control-center.bootstrap`。Core 在成功取得安全凭据后只精确 unlink 该旧目录项，异常文件类型 fail-closed。自动测试使用临时 data-dir 与内存 SecureCredentialStore，不触碰当前用户默认 Sapilume data-dir 或真实 Keychain。
-
-F0-02 边界：UserControl 只写 `uc_*`，DataLifecycle 只写 `dl_*`；`UserControlAccessPort` 与 `DataEligibilityPort` 已建立，撤权以 generation 前瞻生效；尚无 consumer 的 RunStop、Deletion、LifecycleParticipant 与数据用途授权开关未创建（真实授权随 F1 consumer 开放）。
-
-F0-03 边界：Catalog 只列 Codex；Registration（UserControl 持久身份）、Preference（用户期望）与 ObservedState（gateway 内存观测，不落库）三者分离；首次部署已检测且兼容才默认 ENABLED，之后任何同步/重启都不自动打开；IDE-only 报 INCOMPATIBLE 不伪报支持；probe 按 surface 隔离失败并按 best-surface 仲裁。读取 `~/.codex` 配置的 Plugin/Hook 探测归属 F0-04；Binding、AgentSession、`lag_*` 表、bridge 与 NeedsAttention 均不在本切片。
-
-F0-04 边界：`packages/contracts` 只承载跨进程 wire 合同（当前 connector contract v8、runtime descriptor schema v2 与 Keychain service/account 命名）；`apps/codex-connector` 是两个无状态 bridge（`sapilume-codex --hook|--mcp`），不打开 SQLite、不持久化、stdout 只有 Hook 响应、永远 fail-open；插件安装/修复/卸载只走 `codex plugin marketplace add/remove` 与 `codex plugin add/remove` 官方命令，渲染绝对路径进 Sapilume 自有 marketplace 目录，不直接改 Codex 配置；插件探测纯文件只读（config.toml + cache），生产路径不 spawn codex；MCP 只暴露 content-free 的 `connector_status`，不是采集旁路。Hook codec 不读取或解析 transcript。非结束 Hook 只向 Core 注册经过正向验证的 Codex 宿主 PID + canonical start marker；bridge 同时接受 shell 保留和 shell `exec` 后 Codex 成为直接父进程两种真实拓扑，且只读 `pid/ppid/lstart/comm`，不读可能含 prompt 的 argv。Stop 永远只是 observation，不能由 `stop_hook_active`、quiet period 或 synthetic SessionEnd 猜结束。
-
-F0-05 边界：`uc_local_agent_bindings` 只存 binding 元数据与 secret 的 SHA-256 指纹，secret 只存 Keychain、不进 URL/命令行/日志；`lag_agent_sessions` 存 generation 与 native session last-seen；bootstrap（InstallationBootstrapCredential）与 exchange（Binding token）分路，无全局 principal 总闸门；generation 只在 core 重启或 rebind 时递增，resume/compact/并发会话不递增；binding 建立经 per-agent 串行段防止并发首握分裂 Keychain 与 DB 指纹；secret 丢失或指纹失配自动修复，installation 冲突必须用户在 Control Center 确认 rebind；关闭开关只终止 session 与新交换，不发 RunStop、不删历史，重开免重绑；bridge 的 core kickstart 只有一次有界尝试。
-
-F0-06 边界：exchange 边界是无正文的 preflight（bridge 在提取/规范化/哈希/持久化任何正文前先问资格），拒绝不留 turn identity/正文/digest/可逆摘要；内容事件缺 native turn id 直接 CODEX_NATIVE_TURN_ID_MISSING；ProjectResolution 只认显式 native-session/cwd 映射与 registration 默认项目，冲突即 AMBIGUOUS、无映射无默认即 UNBOUND，悬挂默认 fail-closed 不 fallback；PROJECT_AMBIGUOUS/PROJECT_UNBOUND 由 core 注册表提供双语文案并经 Hook systemMessage 告知用户；目录映射经全守卫浏览器路由与 Agents 行管理（native_session 映射的 UI 归属后续切片）；GapMarker 有界轮转且无正文，`sapilume doctor` 离线可读。
-
-F0-07 边界：`ConnectorTurn` 是 installation/native session/native turn/Project/permission/deletion/Stop 序号的唯一 owner；`se_*`（Source/SourceRevision/ContentObject）归 SourceEvidence，`lag_connector_inbox` 本身就是短期耐久 acceptance 与重试 owner，`dl_deletion_*`/`dl_lifecycle_*` 归 DataLifecycle。不存在复制 Inbox 状态的 `app_durable_jobs` 第二状态机。acceptance 与 turn/Stop 序号在一个事务内冻结，drain 在同事务内复查 deletion barrier；撤权前瞻（撤权前已接受可排空、之后拒绝）；tombstone 阻止迟到正文复活；SourceEvidence 在短期 Inbox receipt 清理后继续拥有长期幂等；Stop identity 绑定 bridge request，`stop_cycle` 由 ConnectorTurn 单调分配；payload 在 commit/discard/终态即清，Inbox 不成第二正文库。
-
-F0-08 边界：`ar_*` 归 AgentRuntime；RunCoordinationRecord 只在 CONTEXT_DELIVERY 获准时创建，capture-only 或双关闭的 turn 不留持久元数据；Context seam 使用判别联合和跨字段 schema 约束 content/identity/outcome（F0 为空，F1 接 Context owner 不改 Hook）；构建先完成、run+receipt 单事务落库、并发输家读冻结结果；撤权后重放返回冻结结果（前瞻不追溯）；RunStop 返回 UNSUPPORTED_BY_CONNECTOR 真实能力限制并落记录；删除 source 经 LifecycleParticipant 传播到 ar_*。
-
-F0-09 边界：`app_activity_log`/`app_needs_attention` 是支持层（最小摘要、无正文无秘密、保留上限 1000）；GapMarker 启动时投影为 Needs Attention（逐行容错、rename-aside 原子化、成功握手后自动 resolve）；`sapilume doctor` 离线报告进程/端口/插件/GapMarker 且不开 SQLite；`sapilume open` 失败时输出完整 doctor 报告；Diagnostics/Needs Attention 区收口、Agents 区提供重新检测与目录映射；插件 repair 编排只经隔离 CODEX_HOME 测试，真实 profile 安装动作留 F0-12；所有 reason/issue code 有双语文本、影响与首选动作。
-
-F0-10 边界：备份为 AES-256-GCM 整体加密归档（密钥只在本机 Keychain 固定 account，Binding/Web secret 永不入归档）；快照经 VACUUM 物理清除已删正文；恢复先 staging 校验（格式/密钥/完整性/schema 版本）并把旧 schema 迁移到当前，再在同步临界区内合并当前安全状态（权限以当前库为准、删除屏障取 MAX、tombstone 并集、installation/settings/web session 以当前为准）；当前库不可读时必须显式确认 `RESTORE_MAY_REINTRODUCE_OLD_DATA` 且恢复为默认拒绝；文件切换经 adoptStagedDatabase 内聚回滚，启动时恢复崩溃窗口并清扫 scratch；托管备份轮转有界；CLI `restore` 覆盖 core 无法启动的离线路径。
-
-F0-11 边界：macOS 参考安装布局全部绝对路径；LaunchAgent 只经 `launchctl bootstrap/bootout` 管理（plist 0700/0600），Plugin/Marketplace 只经官方 Codex CLI 注册与移除；external change inventory 逐项记录精确对象与恢复动作（中途崩溃经 probe 补记）；installer/repair/uninstall 编排均有对偶，卸载不删除用户数据目录；健康等待比对 launchd pid 与 runtime 描述符 pid，外部 core 占用时明确报错；`repair` 即使发现 plist/路径未漂移，也会在确认健康 Core 确属该 LaunchAgent 后 kickstart 一次，使可变 runtime 文件的修复真正进入运行进程；若本次已重装 LaunchAgent 则不重复重启。
-
-F0-12 边界：当前用户真实 profile、`com.sapilume.core` LaunchAgent、确定性 Keychain account 与保留的数据目录已按授权完成复验。真实 `codex exec` 0.146.0 不发 SessionEnd，Core 因此拥有有界、内存态、批量 `ps` 的精确宿主退出观察；真实 SessionEnd 到达时撤销 watch，宿主退出只关闭仍活跃的对应 native session。watcher 故障只在连续故障期内去重，持久投影失败会重试，完整健康轮次或最后一个 watch 被真实 SessionEnd 撤销后结束故障期；后续同类故障会重新进入 Needs Attention。当前参考机已观察同一次普通受信任 ephemeral 执行的 active native ref `0 → 1 → 0`，doctor 无新增 GapMarker，watcher failure 为 0；数据用途保持 revoked generation 1，Project/Source/Revision/Inbox/Tombstone 均为 0。F0 Web 五路由、真实 Chrome 150% 缩放及跨页/重启串联 27/27 通过；最终单元/集成为 571/571。证据与历史性能基线见 `docs/f0-local-acceptance-2026-08-05.md`。
-
-F1-01 边界：通用 Source（`source_kind` + 不透明 lineage key）与 ConnectorTurn 事实分离到 `se_conversation_sources`；每条已提交 revision 形成一个 Evidence（USER/AGENT_GENERATED，Stop 永不成为用户陈述）与覆盖完整正文的 canonical UTF-8 半开字节 span（quote SHA-256 读取时逐字节复核，UTF-16 offset 不能冒充）；Project 是采集时事实：旧行由现代引用共同校验、缺失侧经仍存 Inbox receipt 交叉证据回填，无法唯一回填即 `LEGACY_PROJECT_UNRESOLVED`（可读但 eligibleForCognition/Context=false），跨 Project lineage 拆分并以 `se_source_aliases` 保留旧身份，绝不猜默认 Project；SourceEvidence 公开入口为 `captureConversation` 与 `read(EXACT_SPANS|AROUND_REVISION|AFTER_COVERAGE)`，Gateway 经 `application/source-ingestion` 提交，旧 conversation-only 写入口已删除。文件导入、模型、Cognition 与 Context 尚不可用（后续切片）。
-
-F1-02 边界：DataUsePermission 从全局开关深化为 scoped grant（`dl_data_use_grants` + 每用途 generation epoch `dl_data_use_generations`），四种用途（对话采集/Context 提供/手动文件导入/认知模型处理）独立、默认拒绝；检查同时匹配 use kind/user/可选 Agent/Project/Source/operation/processing location/provider/profile generation，无匹配即拒，grant 集合变化递增该用途 epoch，DeletionGeneration 是独立计数器且删除 barrier 无条件优先；F0 granted 行迁为 user-wide active grant、revoked 行无 active grant，`dl_data_use_permissions` 旧表与旧写路径已删除。Connector contract 原子升级到 v9：handshake 不再复制全局 `dataUses`，preflight/exchange 每次由 Core 以完整 scope 判权，bridge 不缓存资格。手动文件导入经 `POST /api/v1/sources/files`（Session Header+CSRF+Project+importRequestId+mode+`@fastify/multipart` 有界流式），只收 UTF-8 `.txt`/`.md`、≤生效上限（默认 10 MiB），只去 BOM 其他字节不动，原始与 canonical digest/byte length/transform code 入 `se_file_sources`，路径不落库不写日志；点击导入即创建 operation-scoped grant，同一 importRequestId 重放返回同一 Source，同 bytes 不同请求共享 content object 但保留两个 Source；`IMPORT_AND_DISTILL` 在 F1-02 返回 `MODEL_PIPELINE_NOT_AVAILABLE` 且不创建假 MODEL work（真实分块管线已于 F1-06 开放）。ConfigurationCatalog（typed composition facade，无万能 setter）本切片只登记 `file.max_size_mib`，响应含 saved/effective/default/unit/range/hard boundary/owner/apply mode/revision，expected revision + owner typed command 原子保存，失败保留旧 effective 并记录无正文 revision。LLM candidate profile 可创建/编辑但不能未 smoke 激活（F1-04），secret 只进 SecureCredentialStore，SQLite 只存 credential ref/fingerprint。backup/restore 同切片改为 scoped grants + per-use generation：current grant 集合替换 staging（引用悬挂的 grant 直接丢弃并再推进 epoch）、每 use kind 取更强 generation、revoked/无 active grant 不被旧 backup 扩大、current 不可读时 staging 每用途取高于 backup 最大值的新 generation 且 active grant 集合为空。Settings 与 Data & Privacy 只呈现真实可用的 grant/config/profile candidate，无 Embedding/Reranker 控件。模型处理、cognition 与 Context 在 F1-02 尚不可用（后续切片）。
-
-F1-03 边界：owner-local durable work 收口为三条调度 lane——CAPTURE（`lag_connector_inbox` 自身是真值）、MODEL（`cg_operations`，本切片尚无 consumer，registry 为空且无空表假 handler）、MAINTENANCE（`dl_lifecycle_operations` 与各投影 owner receipt）；Support runner 只经 `OwnerWorkParticipant` port（claimDue/renew/execute/failClaim）推进 owner 状态，`OwnerWorkClaim` 只含 owner/opaque work ID/claim token/lease/deadline，不复制正文、业务状态、grant 副本或第二 receipt，不存在通用 job 表或第二状态机。ConnectorInbox 全部状态迁移改为 claim token 原子 CAS，业务结果与 complete/retry/terminal 由 owner 在同一事务提交，成功返回时仍为 running 属 invariant failure；重启只在 CoreStack 重建时回收过期 lease，错误/过期 token 不得续租、完成或失败其他 claim。三 lane 独立 timer/AbortController/concurrency（MODEL 固定 1），一个 lane 异常不停止另两个 lane。`LifecycleOperation` 前向演进为通用代数：`DELETE_SOURCE` 只接受 `SOURCE_ID` + canonical source_id 并拥有 DeletionGeneration/Tombstone，`REVOKE_USE` 只接受 `DATA_USE_SCOPE` 且只递增 permission generation 不创建 tombstone；`FORGET/CORRECT/CHANGE_SCOPE` 是 Cognition command（后续切片），绝不创建 LifecycleOperation；旧 `TURN_SCOPED/LEGACY_UNSCOPED` 复合 target key 原样保留并继续由 `sourceTargetKey` 解析，可一一映射的旧 tombstone 只另写 `se_source_aliases` reference，不猜 source_id。`composition/core-stack.ts` 是所有 DB-bound owner 的唯一重建函数，初次启动、atomic restore switch 后与 staging reconciliation 使用同一 `lifecycle-participant-registry`（connector-capture/agent-runtime/source-evidence/DataLifecycle 四真实 participant）；`composition/deletion-projection.ts` 固定 array 与 backup/restore 的跨域清理 SQL 已删除。文件 Source 删除、REVOKE_USE 生产路径与 Cognition command 尚不可用（后续切片）。
-
-F1-04 边界：Cognition 在 `modules/cognition/cognition-model-port.ts` 定义 CognitionModelPort（不含厂商 SDK 类型），首个生产实现是 `adapters/cognition-model/openai-compatible-adapter.ts`：profile 保存完整 `/v1/chat/completions` URL（拒绝 query/fragment/userinfo），`localhost`/`127.0.0.1`/`::1` literal 为 LOCAL、其他一律 REMOTE 且只允许 HTTPS；非流式 POST（`model`/`messages`/`response_format.type=json_schema`/temperature=0/`max_tokens`=声明输出预算），只读 `choices[0].message.content`，先 JSON parse 再 Zod 校验 batch 并做引用窗口检查（模型只可引用请求列出的 span/revision ID）；只有 profile 引用 credential 时才发 `Authorization: Bearer`，secret 只在 SecureCredentialStore，错误对象不含 prompt/model body；`redirect: 'manual'` 不跟随 redirect，无 provider/external Agent fallback；一次逻辑调用共用 3 次 outbound 总预算、repair 最多 1 次并计入，429/408/5xx/网络中断/deadline 是有界 transient（operation owner 统一 retry），其他 4xx 与非法输出是明确失败。profile 状态机 `CANDIDATE_UNVERIFIED → VERIFIED → ACTIVE` 落在 0020 表契约（无新 migration）：smoke 只发内置合成 span/revision 文本，成功写 verification receipt（state=verified、generation CAS、smoke timestamp 存 `updated_at_ms`、capability 由同 generation 声明预算派生），不递增 generation；任一可编辑字段变化回到 unverified 且 generation+1；activation 只检查 generation/同 generation receipt/AUTO capability floor（`min(16384, context−1024−2048) ≥ 512`，否则 `MODEL_CONTEXT_CAPABILITY_INSUFFICIENT`），CAS 保证 exactly one active，失败保留旧 active，不创建 DataUse grant；REMOTE active 无精确 grant 时提示 `MODEL_PERMISSION_REQUIRED`。ConfigurationCatalog 同切片注册并真实消费 `cognition.model.timeout_ms`（1000—120000，hard 120000，NEXT_OPERATION），adapter 每次调用读有效值。S-4 闭合：model-processing grant 必须命名精确 processingLocation/providerId（=profile identity）/profileGeneration 且与当前 profile 真值一致，通配或失配在 route 层拒绝；S-5 闭合：ProfileFingerprintPort 已在 composition 接线。Settings 模型卡真实走通 candidate→smoke→activate（3px sky 语义条 + 文字/图标状态），错误就地显示，secret 不回显，REMOTE grant 可一键精确授予，无 Embedding/Reranker 控件。本切片以本地 contract server 证明 wire（合成输入）；真实 endpoint 验收、真实 MODEL work（`cg_operations`/MODEL participant）与 Cognition 真值属 F1-05/F1-11。
-
-F0-01—F0-12 的现代码与当前参考机验收均已收口；F0 不代表 Cognition/自动蒸馏/用户文件/多类型 Agent/Windows 安装已实现。
-F1-05 边界：显式 Cognition 命令纵向闭环已接通——浏览器 `POST /api/v1/cognition-commands`（Session Header+CSRF+Project+idempotencyKey）与 Codex MCP `cognition_command`/`cognition_command_status`（v10 新内部内容路由，只接受 Binding credential，bootstrap/browser credential 一律 401 fail closed，bridge 用 `agentBindingCredentialAccount(dataDir,'codex')` 计算确定性 Keychain account 读 Binding secret，missing/wrong fail closed 并引导 repair，account/secret 不进任何 response/日志/参数）统一经 `application/application-command-router.ts` 汇入同一个 `Cognition.submit`，channel/request ID 不进 Proposal identity（Hook/MCP 同义竞态收敛为一条认知）。migration `0022` 建立 `cg_triggers`/`cg_operations`（MODEL work 唯一耐久状态/claim/lease/retry，claim token 原子 CAS，重启只回收过期 lease）/`cg_explicit_commands`（最终结果唯一投影，通知最多主动交付一次，无第二结果表）/`cg_interpretations`/`cg_proposals`（proposal identity 唯一去重真值：source revision+规范化 span set+statement digest+type+effective scope+temporal validity）/`cg_cognitions`/`cg_revisions`/`cg_revision_evidence`/`cg_model_calls`（只 ID/预算/时延/状态/错误码，无正文）。固定状态机 RECEIVED→WAITING_FOR_EVIDENCE(≤30s 有界)/TARGET_RESOLVED→INTERPRETING→RETRY_PENDING/APPLYING→COMPLETED|NEEDS_TARGET|NEEDS_SCOPE|BLOCKED_MODEL_SETUP|BLOCKED_PERMISSION|CONFLICT|FAILED|DISCARDED_DELETED_GENERATION；终态映射 MODEL_SETUP_REQUIRED/MODEL_PERMISSION_REQUIRED/CONFLICT_RETRY_REQUIRED/REFUSED 均非成功并带下一动作引导（userAction 双语）。Target 优先级固定：明确 EvidenceRef→唯一 exact quote（byte/hash 复核的子 span，唯一命中才解析，歧义 NEEDS_TARGET）→（F1-06 有界最近 reply/topic）；MCP 不猜 native session（只用明确 EvidenceRef、唯一 quote、Core 解析的 cwd Project hint，hint 不可解析即 NEEDS_SCOPE）；command/target/context span 分开。模型只可引用请求列出的 span/revision（adapter 窗口检查+owner 复核），非法 JSON/未知 ID/type/scope 零写入；模型调用在事务外，提交事务重新检查 Evidence/Span、deletion generation（barrier 无条件优先，模型调用前/中/提交前均检查）、冻结 permission snapshot（未 claim work 重新判权不开始、已冻结 snapshot 前瞻排空）、proposal identity 与 head CAS（identity 冲突收敛 NO_CHANGE）。七种 CognitionType、source-role cap（文件永不成为 UserDirective、Agent 内容需显式用户命令确认、F1 无 OperationalLearning）、scope ceiling（F1-05 不创建 USER_GLOBAL，安全窄化 PROJECT 返回 SAVED_WITH_LIMITS）、AllowedInfluence 交集从第一天进入 schema；重复/语义 reinforcement 属 F1-06，correction/scope/contradiction relation 属 F1-07。v10 wire 枚举 CORRECT/FORGET/CHANGE_SCOPE 但 F1-05 的 UI/MCP description 不宣传，手工构造固定返回无落库 OPERATION_NOT_AVAILABLE（且不创建 LifecycleOperation）。Cognition lifecycle participant 覆盖 delete 扫描（在途 operation 丢弃为 DISCARDED_DELETED_GENERATION+REFUSED）；同切片注册并真实消费 `cognition.interpretation.max_rounds`（1—3 hard 3）/`cognition.model.total_attempts`/`cognition.model.structured_repair`（adapter 每次构造读有效值）/`cognition.model.concurrency`（MODEL lane 固定 1）。F1-02 文件 Evidence 可被明确 DISTILL 引用（DOCUMENT 只出 source-asserted WorldClaim 等）；`IMPORT_AND_DISTILL` mode 与 UI 继续关闭（API 仍 MODEL_PIPELINE_NOT_AVAILABLE），model 未配置/未授权时保留 Evidence 并显示 MODEL_SETUP_REQUIRED/MODEL_PERMISSION_REQUIRED。自动 coverage、语义去重、Context 与三空间尚不可用（后续切片）。
-F1-06 边界：lexical dedupe 基础与自动增量覆盖已接通——migration `0023` 建立 `cg_distillation_states`（耐久 subject tagged union：ConversationStreamRef=Agent+installation+native session+Project，FileDistillationRef=sourceRevisionId；任一成员变化开新 stream）/`cg_coverage_segments`（实际 SourceRevision/EvidenceSpan refs+sequence range+overlap+hole；EXPLICIT segment 永不推进 AUTOMATIC cursor）/`cg_revision_parents`（REINFORCEMENT 写入，SUPERSEDES 仅枚举待 F1-10）/Support-owned 可重建 `app_cognition_fts`+watermark+work receipts。去重前置先闭合：scope/type/time 预过滤+FTS 最多 8 候选共用同一 CognitionRelationCandidatePort；exact duplicate→NO_CHANGE；语义 reinforcement（模型把复述归一到同一 canonical statement）→immutable successor+parent link+合并 evidence+head CAS；FTS watermark 落后时 operation 有界重试/fail closed（applying+next_run 原地重试，不再消耗模型轮次），绝不以 statement digest 假装语义去重，候选全部回 owner 真值复核。canonical commit 只写 revision 真值并同事务写 content-free projection receipt；MAINTENANCE worker 异步推进 FTS/watermark，失败不回滚 canonical truth 但 candidate fail closed 并进 NeedsAttention（LEXICAL_PROJECTION_STALE），重启重建不复活被删内容。自动覆盖：完整 ConnectorTurn 是 primary unit，Stop 提交同事务唤醒下一段 automatic work，只有 prompt 无 Stop 记 OPEN_TAIL；worker 按 active model 输入预算（distillation.target_input_tokens AUTO=min(16384, window−system−output)，5 个 distillation.* key 本切片注册、范围校验并在 Settings 展示（AUTO 显示有效数字；`max_parallel_chunks` F1 固定 1、管线结构性串行，无生产 consumer））合并连续完整 turns——禁止固定条数；相邻窗口最多重叠前一窗口最后一个完整 turn（context only）；单 turn 超预算只沿已存在 EvidenceSpan/段落边界切分（段落 sub-span 由 SourceEvidence 按 exact-quote 同一 owner 模式惰性创建），不可切分即 HOLE（CHUNK_EXCEEDS_BUDGET）不按任意字符截断；模型/结构失败记 HOLE/WAITING，不推进连续覆盖；窗口 Cognition 结果+WindowContentResult+coverage 同一 Cognition 事务提交；新 SourceRevision 只继承仍指向未变 Evidence 的 coverage。dedupe 与 token-safe chunk 通过后同切片开放 IMPORT_AND_DISTILL（API+UI），大文件复用同一 DISTILL operation 按 canonical paragraph span 顺序分块，不整文件直送模型；已捕获用户消息中的 explicit-intent（中英固定前缀）汇入同一个 Cognition.submit（HOOK channel，按 event identity 幂等），target 落到同 Project 有界最近 Agent reply。MODEL priority 固定 explicit(100)>manual file(50)>automatic(10)，不抢占已开始请求。Settings 模型卡新增 LOCAL 精确 grant 入口（本机处理按 profile identity+generation 授权，此前 UI 只覆盖 REMOTE）。Diagnostics 以普通语言显示待处理/处理中/失败/空尾，processor version、coverage/hole、lexical watermark 只在技术详情。本切片不实现 semantic episode、远距离 consolidation、P2 merge、revision relation（F1-07）与 Context（F1-08）。
-
-
-F1-07 边界：revision relation、scope variant 与 semantic conflict 已收口——migration `0024` 建立 `cg_semantic_relations`（已验证的 revision↔revision 关系行，CHECK 仅 `NARROWS|CONTRADICTS`、禁止自指与重复三元组）并把模型的关系判断（`relation_kind`/`relation_revision_id` 可空对）持久化进 `cg_interpretations`。F1-06 空转的 `candidateRevisions` 已接入模型请求：请求时按目标 span 文本经同一 Support lexical candidate port 召回（type 未判置 null、`COMPATIBLE` scope 并集=本 Agent∪项目级、≤8、不同 Project/他 Agent 永不出现），每个候选回 owner 复核（current head/ACTIVE/未删除/basis 无删除 barrier）才进 request；模型只判断请求列出的候选（adapter 窗口外引用一次 repair 后明确失败），owner 在提交前逐条验证 claim——SAME 收敛为 reinforcement（digest 不同也成立，canonical statement 保留、basis 合并、immutable successor+REINFORCEMENT parent）、PROJECT→同 Project PROJECT_AGENT 的 scoped variant 写成 `NARROWS` 关系行且两侧都 active、明显 WorldClaim 冲突写成 `CONTRADICTS` 关系行并存（两侧仍 `SOURCE_ASSERTED_UNVERIFIED`）、显式命令确认 auto-derived 时在同一 cognition ID 上创建 confirmation revision（assertion 升 `USER_CONFIRMED`）；类型/scope 不符的 claim 一律丢弃为零关系写入。head 更新仍 CAS；同窗口批内收敛同一 cognition 的后续 apply 由 decision 级 semantic rebase 就地重读 moved head、重判 digest/barrier 后继续，每次 operation commit 的预算真实消费 `cognition.semantic_rebase.max`（本切片注册，默认 2、0—2、hard 2、NEXT_OPERATION），耗尽或 head 不再收敛即回滚整个窗口并进入明确 `conflict` 终态（`CONFLICT_RETRY_REQUIRED`），绝不 last-write-wins。固定小接口 `CognitionReadPort`（`readCurrent`+`currentWatermark`）落地：`cg_cognitions.current_revision_id` 是唯一 current-head 真值，无 current projection 表；canonical commit 仍同事务只写 content-free projection receipt，FTS worker 失败不回滚已提交 Cognition；watermark 落后时请求时候选召回在模型调用前即有界重试/fail closed（不再浪费模型轮次）。lifecycle 排除扩展到关系/候选/read port 三读径：basis 进 barrier 的 head 立即不被召回、不被 reinforce、不被 `readCurrent` 返回。`cg_revision_parents` 的 SUPERSEDES 保持只定义不写入，CORRECT/FORGET/CHANGE_SCOPE 仍 `OPERATION_NOT_AVAILABLE` 零写入；F1-06 归档的 `ConversationStreamWindow.truncated` 死字段已删除。Diagnostics 认知段新增 conflict 计数与 semantic relations 技术计数。Context module、relation 读口消费与 CORRECT 语义属后续切片。
-
-F1-08 边界：真实 Context 已接到 Codex Hook 的获准 turn——migration `0025` 由 Context 独占 `ct_context_packs`、items、decisions 和 owner-local maintenance receipts；`taskText`/cwd 只在内存提词，绝不进入 snapshot、SQLite 或工作 receipt。Gateway 先作 scoped DataUse/deletion 判定；Context 再按 Project 与本 Agent scope 有界 FTS、Cognition current-head/watermark 复核、确定性 scope/type/influence 过滤、稳定排序和 2200 chars/20 items 预算，生成带原因的 frozen pack。Context 与 AgentRuntime 在同一 SQLite transaction 内按 pack→run/delivery 写入，任一失败回滚、并发重复读取 winner；compact/replay 强制 `runId + nativeTurnId + packIdentity` 三元组，删除立即令受影响 pack 不可重放。`context.*` 四项配置均有真实 consumer（NEXT_RUN/HOT）；v11 Connector contract 删除 `EMPTY_NO_CONSUMER`，对真实交付要求完整 frozen content/identity/run/explanation summary，v10 bridge 被明确拒绝。Context 从未调用模型、未直读 `cg_*`，且没有 packId-only 或空 Context 回退路径；完整浏览器解释与管理体验仍属 F1-09，真实 Codex 效果与性能门属 F1-11。
-
-F1-09 边界：三认知空间已作为正式 Control Center 路由交付——migration `0026` 只创建可重建的 `app_read_model_*` 显示投影和 owner-local MAINTENANCE receipt，绝不复制 Source/Cognition 正文、grant、Tombstone 或 secret。`/sources`、`/workshop` 和 `/hive` 分别经 SourceEvidence/Cognition owner 复核详情，使用 cursor/固定虚拟窗口、视口 tile/Canvas2D 与键盘读屏等价列表；原生 IndexedDB 是带 installation/Project/watermark/generation/layout version 的可丢弃 cache，首页零大空间预取。Hive 的远关系沿稳定 axial BFS 六边形边界高亮，fit/回到选中项随真实画布尺寸工作。Sources DELETE route 在本切片仍严格零写入 `OPERATION_NOT_AVAILABLE`，UI 不展示删除，correction/revoke/delete/restore race 保留给 F1-10。
-
-开始任何实现前，完整阅读：
-
-1. `/Users/zhuwei/Desktop/sapilume系统蓝图/README.md`
-2. `/Users/zhuwei/Desktop/sapilume系统蓝图/AGENTS.md`
-3. `/Users/zhuwei/Desktop/sapilume系统蓝图/00-入口与当前架构/2026-08-03-Sapilume逻辑架构基线-v2.2.md`
-4. `/Users/zhuwei/Desktop/sapilume系统蓝图/CONTEXT.md`
-5. `/Users/zhuwei/Desktop/sapilume系统蓝图/02-P2详细设计/2026-08-17-Sapilume-P2可信认知与本地可靠性详细设计-v5.md`
-6. `/Users/zhuwei/Desktop/sapilume系统蓝图/03-P2实施计划/2026-08-17-Sapilume-P2可信认知与本地可靠性实施计划-v5.md`
-7. `/Users/zhuwei/Desktop/sapilume系统蓝图/01-完整系统设计/2026-08-04-Sapilume完整系统设计-v1.md`
-8. `/Users/zhuwei/Desktop/sapilume系统蓝图/01-完整系统设计/2026-08-04-Sapilume完整能力与阶段路线图-v1.md`
-9. `/Users/zhuwei/Desktop/sapilume系统蓝图/01-完整系统设计/2026-08-05-Sapilume-Web统一设计系统与三认知空间详细设计-v1.md`
-10. `/Users/zhuwei/Desktop/sapilume系统蓝图/02-P1详细设计/2026-08-04-Sapilume-P1-F0-Codex-Connector详细设计-v1.md`
-11. `/Users/zhuwei/Desktop/sapilume系统蓝图/02-P1详细设计/2026-08-05-Sapilume-P1-F1核心认知闭环详细设计-v1.md`
-12. `/Users/zhuwei/Desktop/sapilume系统蓝图/03-P1实施计划/2026-08-06-Sapilume-P1-F1实施计划-v1.md`
-13. 本仓库 `AGENTS.md`、`docs/f0-local-acceptance-2026-08-05.md`、`docs/f1-execution-record.md`、实际源码、migration 和测试。
-
-每个切片完成后更新本文件的状态行与内容清单。
-
-0034 是 P3-01 的 forward-only migration：Run-first 身份、Exposure 历史、精确事实关联、Run 删除与恢复隔离共同进入 canonical owner；Connector v15 的六 producer、Core consumer 与最小任务历史 UI 同一切片收口。P3-02 不新增 migration 或 connector 版本，只在 Codex 既有 MCP server 增加 `request_run_context`，按 Run 冻结最多两次显式 refresh，并继续由同一个 AgentRuntime、Context、permission、session 与 delete owner 结算。具体命令、分母和未运行边界见 `docs/p3-execution-record.md`。
+本仓库尚未声明项目许可证。`package.json` 的 `private: true` 用于防止意外发布 npm 包，不是许可证。许可证由项目所有者决定，本文不授予额外使用权限。

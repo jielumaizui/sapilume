@@ -1,5 +1,8 @@
 # Sapilume P2 执行记录
 
+> 历史记录阅读说明（2026-10-13 补充）：下文的“当前”、施工顺序、授权和下一步均指各节记录时点及其精确候选，不是对新任务的指令或当前产品验收。旧 schema、合同、失败与回执按原样保留。现行入口见[根 README](../README.md)，阶段与证据位置见[文档导航](README.md)。
+> 部分历史产品/蓝图 Git 对象在当前两个本地仓库不可用，具体身份及核验局限见[全仓文档审计](documentation-audit-20261013.md#历史-git-引用的可核验边界)；不据此替换原 SHA 或改写结果。
+
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（当前 P2 详细设计、实施计划与完整执行交接），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
 > 当前 standing：`P2_06I_WINDOWS_VALIDATION_IN_PROGRESS / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0033 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing --blueprint-root <absolute-path>` 先记录显式蓝图根 identity receipt，再反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
@@ -1912,7 +1915,7 @@ standing：`P2_06A_PLATFORM_OWNER_CONVERGENCE_CLOSED / NEXT_SLICE_NOT_STARTED / 
 - 没有读取或修改当前用户 Agent profile/hook/plugin/MCP、Keychain、LaunchAgent/Windows startup；没有运行 macOS-real、Windows-real、actual reset、真实远程内容、真实用户内容 Agent effect、portable restore、cutover、release 或 push。P2-06A 的合成文件路径全部为测试临时目录。
 - 下一依赖切片为 P2-06B：Windows 整机 Core lifecycle。它必须用独立 Win10/11 × x64/ARM64 native owner、完整 credential/startup/file security 和 remote CI 交付；macOS service、PowerShell wrapper 或 fail-open fallback 都不能充当实现。portable、upgrade、diagnostics 及其 trust/lifecycle owner 保持后续独立切片。
 
-# 2026-09-12 `acd2158` complete-denominator diagnosis and gate-owner repair
+## 2026-09-12 `acd2158` complete-denominator diagnosis and gate-owner repair
 
 产品 `acd2158870ab8bbaf76f98389e5ba3d075035ae7` / 蓝图 `d118e95858e560c8d0e112db0b1ea7b47479cb89` 的正式运行在 Stage 1—6 PASS 后，被外层 Windows PowerShell 5.1 执行器中断：执行器把原生 stdout/stderr 合并到同一重定向，并在 `$ErrorActionPreference='Stop'` 下运行；Node 对同时存在的 `NO_COLOR` 与 `FORCE_COLOR` 输出 benign warning 后，PowerShell 将原生 stderr 提升为 `NativeCommandError` 并终止 owner。原日志 334026 bytes、SHA-256 `EF2639505A1C975C866042B6F7E911F0207043FEDD95B2F84C13180D04786045`；该运行整体保持 RED，不把后续补齐结果拼装为正式 PASS。
 
@@ -1922,7 +1925,7 @@ standing：`P2_06A_PLATFORM_OWNER_CONVERGENCE_CLOSED / NEXT_SLICE_NOT_STARTED / 
 
 小范围验证仅覆盖本次 owner 家族：语法检查、complete-plan/performance-plan 11/11行为测试、目标文件Biome、platform reliability静态契约均PASS；`check:p2-platform-reliability` PASS，其中CLI 89/89、静态mutation 296/296、通用adverse mutation 3/3、Windows adverse mutation 7/7，最终Job Object cleanup为0。首次focused组件调用因没有把已验证Node artifacts作为`run-locked-pnpm.mjs`显式参数传入，在测试主体前以缺少`headers-required-for-native-build`退出；修正调用参数后的上述PASS是focused evidence，不是正式总门PASS。
 
-# 2026-09-12 `df98371` complete local gate RED root-cause disposition
+## 2026-09-12 `df98371` complete local gate RED root-cause disposition
 
 产品 `df98371493bdd33dc89bc4594f82aa1d32a7e64e` / tree `c7aa745084ff98b760baa699907fd1c0b8cd1efd` 与蓝图 `45edaf82faaf55c8be195f161dbd36c67ec39a57` 的正式 D 盘总门于 2026-09-12 20:02:25 +08:00 启动、23:00:55 完成，外层执行器正常完成且 exit `1`。完整分母 receipt 为 `17/17` 已执行、`15 PASS / 2 RED / 0 BLOCKED`：Stage 8 `test:performance` RED，Stage 14 `check:p2-standing` RED，其余 Stage 0—7、9—13、15—16 全部 PASS。Windows performance V2 receipt 完成全部 12 个 leaf：`11 PASS / 1 RED / 0 BLOCKED / notExecuted=[]`，唯一 RED 为 `test:performance:p1-global:source`；所有后续可执行项均按 R-059 继续并完成，证明完整分母 owner 已按设计工作。本轮整体永久为 RED，不因下述归因、focused 检查或未来新 SHA 运行而改写。
 
@@ -1944,7 +1947,7 @@ Stage 14 receipt 收到的路径是 `C:\Users\41480\Desktop\sapilume缁崵绮
 
 本轮问题账本为 `2 total / 2 diagnosed / 1 executor repair / 0 product repair / 0 threshold change / 0 unresolved`。当前只允许提交本执行记录、同步蓝图候选绑定并对新执行器的 shell/path/receipt 合同和 standing 做小范围验证；不在该步骤启动完整总门、不 push、不触发 remote 1+7。Windows x64 物理机、当前候选 Mac 真值、production trust/signing、真实内容、视觉签收、actual reset、cutover 与 release 仍 pending，总体保持 `P2_I_NOT_CLOSED`。
 
-# 2026-09-13 GATE-087：末尾 Windows 性能叶 blocker 传播修复
+## 2026-09-13 GATE-087：末尾 Windows 性能叶 blocker 传播修复
 
 产品 `8ba29a9aa4f3d14aa394bad20189af8d0bbba2ee` / tree `f62f6c87d5d76d7e764f8a40d3f2d99423f7dd4b` 与蓝图 `f2067d979d144b3c05dc33d4857098f670ee2142` / tree `15aca70ee631714048a32e39b2fe0f3c00847fcb` 的新正式 D 盘总门已于 2026-09-13 00:01:52—03:00:04 +08:00 完成，V3 外层执行器 exit `0`。产品完整 plan 为 `17/17 PASS / 0 RED / 0 BLOCKED`；Windows performance V2 receipt 为 `12/12 PASS`、`notExecuted=[]`、`failures=[]`、`blocker=null`；Stage 14 standing 与 Stage 16 platform reliability 均 PASS。stdout `621699` bytes / SHA-256 `B518F17FC13FD0962F9BA21B77A30A1D9AE018F930D3C57A1A3FF4E0F11E8F85`，stderr `17244` bytes / SHA-256 `BF55A0B40059747790AFCCE446739B43FF1C4937DAC57F7438EFBF4F552C9D36`，exit receipt SHA-256 `CECC9FC9D8B81B3E7B3722631F7667CB0E4A37EE35659B543EB7FA39B60C0E15`。该 PASS 只绑定上述产品/蓝图 SHA。
 

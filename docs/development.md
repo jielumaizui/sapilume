@@ -1,0 +1,146 @@
+# 开发与验证
+
+面向从源码构建和维护 Sapilume 的协作者。日常操作见[使用指南](usage.md)，工程与授权规则见 [AGENTS.md](../AGENTS.md)。以下命令均从产品仓库根目录执行。
+
+## 环境准备
+
+- 锁定 Node 24.19.0、pnpm 10.30.3；版本与归档身份由 [node-toolchain-contract.mjs](../scripts/node-toolchain-contract.mjs)、[.node-version](../.node-version)和 [package.json](../package.json)维护。
+- 使用 Git 克隆后，准备本克隆自己的工具链和依赖；不要借用其他 checkout 的 `.sapilume-toolchains`。
+- 原生依赖构建还需对应系统的 C/C++ 编译工具；Windows 构建环境见 [Windows shared preflight](../.github/workflows/p2-windows-shared-preflight.yml)。
+- 正式根测试要求 PATH 中存在 Codex CLI ≥0.142.0。浏览器测试需要 Playwright Chromium 和系统 Google Chrome。
+- 架构/行为修改还需访问独立蓝图，见[架构导航](architecture.md)。
+
+先准备可运行这些 ESM 脚本的 Node；建议直接使用下述锁定版本。bootstrap 会在本克隆发布并校验独立工具链，后续构建由该工具链执行。获取归档元数据可执行：
+
+```sh
+node --input-type=module -e 'import { nodeArtifactFor, nodeImportLibraryArtifactFor, PNPM_ARTIFACT, NODE_HEADERS_ARTIFACT } from "./scripts/node-toolchain-contract.mjs"; console.log(JSON.stringify({node:nodeArtifactFor(process.platform,process.arch),pnpm:PNPM_ARTIFACT,headers:NODE_HEADERS_ARTIFACT,...(process.platform === "win32" ? {importLibrary:nodeImportLibraryArtifactFor(process.platform,process.arch)} : {})},null,2))'
+```
+
+按输出的官方 URL 下载对应归档并保存绝对路径；bootstrap/runner 会验证合同中的 SHA-256 等身份。不要使用未校验的镜像文件替代。
+
+## 从冷克隆构建
+
+先按上面的官方 URL 下载归档，按元数据的 `name` 保存文件名，并保留绝对路径；bootstrap/runner 会验证 SHA-256 等身份。以下 macOS ARM64 示例先安装和构建，不要求先跑完整验收：
+
+```sh
+NODE_ARCHIVE=/absolute/path/to/node-v24.19.0-darwin-arm64.tar.xz
+PNPM_ARCHIVE=/absolute/path/to/pnpm-10.30.3.tgz
+HEADERS_ARCHIVE=/absolute/path/to/node-v24.19.0-headers.tar.gz
+COLD_ROOT=/absolute/path/to/isolated-cold-run
+mkdir -p "$COLD_ROOT/cache" "$COLD_ROOT/store"
+XDG_CACHE_HOME="$COLD_ROOT/cache" node scripts/bootstrap-node-toolchain.mjs --archive "$NODE_ARCHIVE" --pnpm-archive "$PNPM_ARCHIVE"
+LOCKED_NODE="$PWD/.sapilume-toolchains/node-v24.19.0-pnpm-10.30.3-darwin-arm64/runtime/bin/node"
+XDG_CACHE_HOME="$COLD_ROOT/cache" "$LOCKED_NODE" scripts/run-locked-pnpm.mjs --node-archive "$NODE_ARCHIVE" --node-headers-archive "$HEADERS_ARCHIVE" --allow-frozen-lockfile-fetch -- install --frozen-lockfile --store-dir "$COLD_ROOT/store"
+"$LOCKED_NODE" scripts/run-locked-pnpm.mjs --node-archive "$NODE_ARCHIVE" --node-headers-archive "$HEADERS_ARCHIVE" -- run build
+```
+
+macOS x64 的工具链选用元数据中对应架构的归档与目录；它的可构建性不代表已取得独立平台验收。上述缓存/存储目录只是开发工具隔离，不代表用户 profile、凭据或系统服务隔离。
+
+### Windows x64（PowerShell）
+
+准备同一版本的 Windows runtime、pnpm、headers 及 import library。**官方 library URL 以 `node.lib` 结尾，但本地必须保存为合同中的 `node-v24.19.0-win-x64-node.lib`**，runner 同时检查文件名和内容。C/C++ 工具与原生构建要求见上方 shared preflight。
+
+```powershell
+$NodeArchive = 'D:\artifacts\node-v24.19.0-win-x64.zip'
+$PnpmArchive = 'D:\artifacts\pnpm-10.30.3.tgz'
+$HeadersArchive = 'D:\artifacts\node-v24.19.0-headers.tar.gz'
+$ImportLibrary = 'D:\artifacts\node-v24.19.0-win-x64-node.lib'
+node scripts/bootstrap-node-toolchain.mjs --archive $NodeArchive --pnpm-archive $PnpmArchive
+$LockedNode = Join-Path $PWD '.sapilume-toolchains/node-v24.19.0-pnpm-10.30.3-win32-x64/runtime/node.exe'
+& $LockedNode scripts/run-locked-pnpm.mjs --node-archive $NodeArchive --node-headers-archive $HeadersArchive --node-import-library $ImportLibrary --allow-frozen-lockfile-fetch -- install --frozen-lockfile --store-dir 'D:\sapilume-store'
+& $LockedNode scripts/run-locked-pnpm.mjs --node-archive $NodeArchive --node-headers-archive $HeadersArchive --node-import-library $ImportLibrary -- run build
+```
+
+示例路径需替换为本克隆实际路径。后续 Windows 命令继续保留三项 runtime/headers/library 参数，不直接照抄 POSIX 变量语法。
+
+## 构建与日常检查
+
+构建成功后可做类型检查，或进入[使用指南](usage.md)。macOS 使用同一 runner：
+
+```sh
+"$LOCKED_NODE" scripts/run-locked-pnpm.mjs --node-archive "$NODE_ARCHIVE" --node-headers-archive "$HEADERS_ARCHIVE" -- run typecheck
+```
+
+下表用 `pnpm` 简写；正式验收用上述 runner 将 `-- run build` 换成相应脚本，保留归档参数。
+
+| 命令 | 用途与前提 |
+| --- | --- |
+| `pnpm build` | 通过现役构建 owner 构建十个 workspace package；生成 contracts 等运行时 `dist` |
+| `pnpm typecheck` | workspace strict 类型检查及 E2E 类型检查 |
+| `pnpm check:source-quality` | 格式、lint 与源码质量检查；不要用整仓 format 修无关文件 |
+| `pnpm test` | 根前置检查、构建、构建契约与各包测试；不等于全部浏览器/性能/平台门 |
+| `pnpm test:e2e` | 构建应用与稳定 runtime 后跑浏览器关键路径 |
+| `pnpm test:coverage` | 覆盖率检查；须先在同候选执行 `test:e2e`，过期或缺失浏览器结果会失败 |
+| `pnpm test:performance` | 完整根性能门，包含 P2 lifecycle child；child 必须继承已验证 headers |
+| `pnpm check:p1-global-invariants` | 活动源码/schema/import graph 不变量与对应 adverse/mutation 检查 |
+| `pnpm check:p2-standing --blueprint-root /absolute/path/to/blueprint` | 明确指定蓝图 Git 根，校验候选绑定、入口状态、迁移和 Connector 合同 |
+| `pnpm check:p2-06-local --blueprint-root /absolute/path/to/blueprint` | 本地聚合验收；参数、工具链前置与 stage 分母见 [runner](../scripts/p2-06-local-gate.mjs) |
+
+完整脚本列表以 [package.json](../package.json) 为准。针对性修复先跑关联检查，候选稳定后再跑任务要求的完整分母；不要以一个子门代替聚合门。
+
+## 浏览器与专项测试
+
+依赖安装完成后，首次运行浏览器门前通过同一 runner 执行：
+
+```sh
+"$LOCKED_NODE" scripts/run-locked-pnpm.mjs --node-archive "$NODE_ARCHIVE" --node-headers-archive "$HEADERS_ARCHIVE" -- exec playwright install chromium
+```
+
+另需安装系统 Google Chrome：两条真实缩放路径使用 `channel: 'chrome'`。共享 global setup 缺失时直接失败，不自动安装、跳过或回退。E2E 使用临时目录并自行设置 `SAPILUME_NO_AUTO_OPEN=1`；不要全局设置该变量运行根 `test`。Agents E2E 核验本机真实探测结果，也要求 Codex CLI。
+
+`test:p2-lifecycle` / `test:performance:p2-lifecycle` 使用同一锁定工具链，覆盖 lifecycle owner/adverse 与 1000 corpus。`test:performance:p1-global:web` 使用真实 Chromium、1000 项 canonical corpus、3 次 warmup 和 30 次采样，包含可访问性、DOM、长任务与 HTTP 字节；不使用标题过滤或直接 seed 最终投影缩减分母。
+
+## 冷克隆本地门禁
+
+需要完整测试时，先完成上述构建及浏览器准备，并确认 PATH 中 `codex --version` 为 ≥0.142.0。macOS 示例：
+
+```sh
+"$LOCKED_NODE" scripts/run-locked-pnpm.mjs --node-archive "$NODE_ARCHIVE" --node-headers-archive "$HEADERS_ARCHIVE" -- run test
+"$LOCKED_NODE" scripts/run-locked-pnpm.mjs --node-archive "$NODE_ARCHIVE" --node-headers-archive "$HEADERS_ARCHIVE" -- run test:performance
+```
+
+Windows 用上文 PowerShell 调用形式，保留 `--node-import-library`。根入口缺少工具链、headers 或所需 CLI 时会报 `ROOT_TEST_PREREQUISITE_BLOCKED`；应修复前置条件，不当作产品测试已执行或已通过。不要全局设置 `SAPILUME_NO_AUTO_OPEN=1` 运行根 `test`，E2E fixture 自行设置隔离值。两条命令仍不等于完整 `check:p2-06-local`、原生平台或远端验收。
+
+测试夹具中的 HTTPS 证书与信任范围见 [loopback-https/README.txt](../apps/core/test-fixtures/loopback-https/README.txt)。这些证书不用于实际服务配置。
+
+## 原生平台验证
+
+普通测试采用隔离数据/profile，不等于真实平台验收。不要直接执行当前用户的安装、Keychain/launchd、远端 CI 或物理 Windows 操作；先遵循 [AGENTS.md](../AGENTS.md) 的精确对象授权。
+
+macOS ARM64 正式九单元入口为 `pnpm test:macos-real`，默认拒绝执行。在干净精确候选的隔离 worktree 中设置：
+
+- `SAPILUME_MACOS_REAL_BLUEPRINT_ROOT`
+- `SAPILUME_MACOS_REAL_PRODUCT_COMMIT`
+- `SAPILUME_MACOS_REAL_TEMP_ROOT`
+- `SAPILUME_MACOS_REAL_AGENT_ROOT`
+- `SAPILUME_MACOS_REAL_LAUNCHD_LABEL`
+
+先执行 `pnpm test:macos-real plan`，报告候选/蓝图 SHA、隔离 Agent、临时 Keychain/launchd 对象及 plan digest。取得该范围授权后，才执行 `SAPILUME_ALLOW_MACOS_REAL_TESTS=1 pnpm test:macos-real execute --plan-digest <digest>`。正常退出、失败和 SIGINT/SIGTERM 均由 runner 清理专用对象；文档结果提交不混入受测 checkout。
+
+### macOS 原生门禁依赖
+
+`test:macos-real` 的 OpenCode 1.18.18 隔离安装还需在
+`$SAPILUME_MACOS_REAL_AGENT_ROOT/opencode/native-plugin-dependencies` 准备真实的
+`@opencode-ai/plugin@1.18.18` npm 安装（`package.json`、`package-lock.json` 和完整 `node_modules`）。
+使用隔离 npm 配置、官方 registry 和 `--ignore-scripts --no-audit --no-fund` 安装；保留锁文件，后续以 `npm ci` 重建。
+计划摘要绑定该锁文件的 SHA-256，执行前检查版本和目录边界。测试只把这三个对象复制到新的隔离配置目录，
+随后由原生 CLI 加载实际 Sapilume 插件并完成原有 60 秒交接断言。缺失前置依赖会失败，不在交接窗口内隐式下载安装；
+不使用当前用户缓存或配置。原生安装准备不代表平台门通过。
+
+Windows x64 的 remote orchestrator 是 [p2-windows-validation.yml](../.github/workflows/p2-windows-validation.yml)：同 commit 的一个 shared preflight 通过后展开六 Agent 与 Core lifecycle 七个 suite，共八 cells；至少一个 x64 实机证据另行结算。Windows ARM64 不受支持，不创建本地 Windows VM。
+
+## 本地手动运行
+
+构建后，开发前台入口为：
+
+```sh
+"$LOCKED_NODE" apps/core/dist/main.js dev serve --data-dir /absolute/path/to/development-data --no-open
+```
+
+runner 仅为其子进程选择工具链，不修改当前 shell 的 PATH。手工运行使用上文 `LOCKED_NODE`（Windows 为 `& $LockedNode`）；使用指南的 `node` 简写同样要求已选择 Node 24.19.0。Core workspace 不提供 pnpm `sapilume` bin，安装后的稳定入口由安装生命周期管理。
+
+这个 CLI 使用真实平台适配器；`--data-dir` 只选择数据目录，**不代表隔离 Keychain 或 Agent profile**。AI 自动验证应使用已有隔离测试 fixtures；手动运行前明确所用环境和授权。安装后的稳定使用入口见[使用指南](usage.md)。
+
+## 如何报告验证结果
+
+记录命令、候选 SHA/tree、蓝图输入、平台、PASS/FAIL/SKIP/BLOCKED 及日志。缺少前置记 BLOCKED；保留失败根命令，之后分段通过不改写原结果。文档修改先检查链接、脚本存在性与 standing；不因文档通过而重签产品平台证据。
