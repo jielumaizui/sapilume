@@ -1,3 +1,5 @@
+export { ProblemEpisodePageSchema, ProblemAssociationReceiptSchema } from '../../../modules/cognition/problem-association.js';
+export type { CorrectProblemAssociation } from '../../../modules/cognition/problem-association.js';
 import { ProductChangeViewSchema } from '../../../modules/evolution/product-change-proposal.js';
 
 export type { ProductChangeContinuation, ProductChangeView } from '../../../modules/evolution/product-change-proposal.js';

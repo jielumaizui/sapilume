@@ -52,6 +52,7 @@ export interface ProblemAnalysisRequest {
 }
 export interface ProblemAnalysisModelPort {
   analyze(request: ProblemAnalysisRequest, options: CognitionModelCallOptions): Promise<ProblemAnalysisResult>;
+  inferTask?(request: import('./task-inference.js').TaskInferenceRequest, options: CognitionModelCallOptions): Promise<unknown>;
 }
 export interface ActionModelSnapshot {
   readonly profileId: string;

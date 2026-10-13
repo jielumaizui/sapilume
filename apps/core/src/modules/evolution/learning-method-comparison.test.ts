@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
+import { capabilityRuntimeFingerprint } from '../../../dist/adapters/capability-runtime/quickjs-runtime.js';
 import type { RunningCore } from '../../composition/root.js';
 import { startCapabilityLearningHttpFixture, syntheticCapabilityBuild } from '../../test-support/capability-learning-http-fixture.js';
 import { syntheticLearningMethodBuild } from '../../test-support/learning-method-fixture.js';
@@ -183,7 +184,16 @@ it(
     expect(db.get('SELECT count(*) AS count FROM se_sources')).toEqual(sourceCount);
     expect(db.get('SELECT count(*) AS count FROM cg_problem_episodes')).toEqual({ count: 0 });
     expect(db.get("SELECT count(*) AS count FROM ev_work WHERE state = 'CLAIMED'")).toEqual({ count: 0 });
-    expect((await f.read(id)).learningMethod).toMatchObject({
+    expect(
+      (await f.read(id)).learningMethod,
+      JSON.stringify({
+        frozenRuntime: protocol.runtimeDigest,
+        currentRuntime: capabilityRuntimeFingerprint(),
+        frozenSchema: protocol.schemaVersion,
+        currentSchema: db.get('SELECT schema_version FROM sl_schema_metadata'),
+        budget: protocol.budget,
+      }),
+    ).toMatchObject({
       state: 'QUALIFIED',
       completedTrainingAttempts: 6,
       completedAttempts: 24,

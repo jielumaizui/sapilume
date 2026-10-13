@@ -1,3 +1,4 @@
+import { problemAssociationCurrent } from './problem-episode-associations.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { ProblemSourceRefSchema } from '../../modules/cognition/problem-thread.js';
 import { readCapabilityCaseInput } from '../../modules/evolution/capability-case-evidence.js';
@@ -313,10 +314,12 @@ export class SqliteEvolutionRepositoryCapability extends SqliteEvolutionReposito
   capabilityGapInputCurrent(gap: CapabilityGap): boolean {
     return gap.episodes.every(
       (episode) =>
+        problemAssociationCurrent(this.db, episode.episodeId) &&
         this.db.get(
           `SELECT 1 FROM cg_problem_episodes AS episode
       JOIN cg_problem_threads AS problem ON problem.problem_id = episode.problem_id
-      WHERE episode.episode_id = ? AND episode.problem_id = ? AND episode.execution_id IS ? AND episode.revision = ? AND problem.user_id = ?`,
+      WHERE episode.association_valid = 1 AND episode.episode_id = ? AND episode.problem_id = ?
+      AND episode.execution_id IS ? AND episode.revision = ? AND problem.user_id = ?`,
           episode.episodeId,
           episode.problemId,
           episode.executionId,
@@ -567,7 +570,7 @@ export class SqliteEvolutionRepositoryCapability extends SqliteEvolutionReposito
         protocol === null ||
         candidate === null ||
         item === undefined ||
-        (item.split === 'TRAINING' && (input.arm !== 'C' || input.repeatIndex !== 0)) ||
+        (item.split === 'TRAINING' && input.arm !== 'C') ||
         (item.split === 'CONFIRMATION' && input.arm !== 'C') ||
         !Number.isInteger(input.repeatIndex) ||
         input.repeatIndex < 0 ||

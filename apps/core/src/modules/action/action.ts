@@ -1,34 +1,35 @@
-import { baselineAnalysisResult, methodAnalysisResult, serializeAnalysisResult } from './analysis-result.js';
-import { readActionEvidence } from './action-evidence.js';
-import type { ProblemSourceRef } from '../cognition/problem-thread.js';
-import { resultViewEvidenceValid, resultValueAtPointer } from './result-view.js';
 import { createHash } from 'node:crypto';
-import type { ActionWorkStore, FrozenActionExecution, ProblemExecutionPort } from './action-persistence-port.js';
+import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 import type { OwnerWorkClaim, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
+import type { CognitionModelCallOptions } from '../cognition/cognition-model-port.js';
+import type { ProblemSourceRef } from '../cognition/problem-thread.js';
 import type { Context } from '../context/context.js';
-import type { SourceEvidence } from '../source-evidence/source-evidence.js';
-import type { SourceCapabilityOutput } from '../source-evidence/source-capability-output.js';
-import { BASELINE_GRAPH, BASELINE_METHOD_DIGEST, BASELINE_METHOD_VERSION, BASELINE_BUDGET } from './action-contract.js';
 import {
-  buildProblemAnalysisRequest,
-  ProblemAnalysisResultSchema,
+  type CapabilityDependencyRef,
+  type CapabilityRevision,
+  capabilityDigest,
+  type JsonSchemaSubset,
+  matchesJsonSchema,
+} from '../evolution/capability-revision.js';
+import { evolutionBudgetWaitReason } from '../evolution/evolution-model-attempt-persistence-contract.js';
+import type { SourceCapabilityOutput } from '../source-evidence/source-capability-output.js';
+import type { SourceEvidence } from '../source-evidence/source-evidence.js';
+import { BASELINE_BUDGET, BASELINE_GRAPH, BASELINE_METHOD_DIGEST, BASELINE_METHOD_VERSION } from './action-contract.js';
+import { readActionEvidence } from './action-evidence.js';
+import type { ActionExperimentPort } from './action-experiment-port.js';
+import { type ActionMethodPort, CAPABILITY_COMPUTATION_BUDGET, TEMPORARY_METHOD_VERSION } from './action-method-port.js';
+import type { ActionWorkStore, FrozenActionExecution, ProblemExecutionPort } from './action-persistence-port.js';
+import { baselineAnalysisResult, methodAnalysisResult, serializeAnalysisResult } from './analysis-result.js';
+import {
   type ActionModelAccess,
   type ActionModelSnapshot,
+  buildProblemAnalysisRequest,
   type ProblemAnalysisRequest,
+  ProblemAnalysisResultSchema,
 } from './problem-analysis-model.js';
-import { canonicalJsonScj1 } from '../../support/canonical-json.js';
-import {
-  capabilityDigest,
-  matchesJsonSchema,
-  type CapabilityRevision,
-  type CapabilityDependencyRef,
-  type JsonSchemaSubset,
-} from '../evolution/capability-revision.js';
-import { CAPABILITY_COMPUTATION_BUDGET, TEMPORARY_METHOD_VERSION, type ActionMethodPort } from './action-method-port.js';
-import type { ActionExperimentPort } from './action-experiment-port.js';
-import type { CognitionModelCallOptions } from '../cognition/cognition-model-port.js';
 import type { PureComputationPort, PureJsonExecutionResult } from './pure-computation.js';
-import { evolutionBudgetWaitReason } from '../evolution/evolution-model-attempt-persistence-contract.js';
+import { resultValueAtPointer, resultViewEvidenceValid } from './result-view.js';
+import { taskInferenceRequest, validateTaskInferenceResult } from './task-inference.js';
 
 interface ActionDependencies {
   readonly store: ActionWorkStore;
@@ -182,6 +183,8 @@ export class Action {
         if (problem?.question === null || problem === null || problem.goalSourceRevisionId === null || problem.goalEvidenceSpanId === null)
           throw new Error('ACTION_PROBLEM_UNAVAILABLE');
         const pack = await this.dependencies.context.prepareWorkshop({
+          executionNodeId: execution.stepCursor,
+          executionStepAttempt: this.dependencies.store.stepAttempt(claim),
           userId: execution.userId,
           commandId: problem.commandId,
           problemId: execution.problemId,
@@ -216,6 +219,7 @@ export class Action {
           const output = this.dependencies.outputs.record({
             executionId: execution.executionId,
             nodeId: 4,
+            outputKind: 'OBSERVATION',
             userId: execution.userId,
             text: result.question,
             methodVersion: execution.methodVersion,
@@ -284,10 +288,38 @@ export class Action {
   private async executeMethod(claim: OwnerWorkClaim, execution: FrozenActionExecution, signal: AbortSignal): Promise<void> {
     const methods = this.dependencies.methods;
     const computation = this.dependencies.computation;
-    const revision = methods?.current(execution);
+    const rootRevision = methods?.current(execution);
+    let revision = rootRevision;
     if (methods === undefined || computation === undefined || revision === null || revision === undefined) throw new Error('ACTION_METHOD_UNAVAILABLE');
-    const node = revision.specification.workflow[execution.stepCursor - 1];
-    if (node?.nodeId !== execution.stepCursor) throw new Error('ACTION_NODE_INVALID');
+    let offset = 0;
+    let parentNode: Extract<import('../evolution/capability-revision.js').GeneratedCapabilitySpec['workflow'][number], { kind: 'invoke_capability' }> | null =
+      null;
+    let methodInput = () => methods.input(execution);
+    if (execution.stepCursor > 12) {
+      const parentIndex = Math.floor((execution.stepCursor - 13) / 12);
+      const parent = rootRevision!.specification.workflow[parentIndex];
+      if (parent?.kind !== 'invoke_capability') throw new Error('ACTION_DEPENDENCY_GRAPH_INVALID');
+      parentNode = parent;
+      const ref = rootRevision!.specification.dependencies!.find((item) => item.revisionId === parent.dependencyRevisionId);
+      if (ref === undefined) throw new Error('ACTION_DEPENDENCY_GRAPH_INVALID');
+      revision = this.dependency(execution, rootRevision!, ref);
+      offset = 12 + parentIndex * 12;
+      methodInput = () => {
+        const input = parent.input.nodeId === 1 ? methods.input(execution) : methods.output(execution, parent.input.nodeId);
+        if (input === null) throw new Error('ACTION_DEPENDENCY_INPUT_INVALID');
+        return input;
+      };
+    }
+    const localNode = revision.specification.workflow[execution.stepCursor - offset - 1];
+    if (localNode === undefined) throw new Error('ACTION_NODE_INVALID');
+    const node = {
+      ...localNode,
+      nodeId: localNode.nodeId + offset,
+      ...('input' in localNode ? { input: { nodeId: localNode.input.nodeId + offset } } : {}),
+      next: localNode.next === null ? null : localNode.next + offset,
+      ...('branch' in localNode && localNode.branch !== undefined ? { branch: { ...localNode.branch, next: localNode.branch.next + offset } } : {}),
+    } as typeof localNode;
+    if (node.nodeId !== execution.stepCursor) throw new Error('ACTION_NODE_INVALID');
     if (node.kind === 'emit_result') {
       const artifactRef = this.dependencies.store.stepRef(execution.executionId, node.input.nodeId);
       const output = methods.output(execution, node.input.nodeId);
@@ -300,12 +332,23 @@ export class Action {
         throw new Error('ACTION_METHOD_OUTPUT_INVALID');
       this.dependencies.transact(() => {
         this.current(claim, signal);
+        if (parentNode !== null) {
+          const childResult = methods.record({
+            execution,
+            nodeId: node.nodeId,
+            stepAttempt: this.dependencies.store.stepAttempt(claim),
+            inputDigest: createHash('sha256').update(output).digest('hex'),
+            result: { status: 'INPUT_READY', outputJson: output },
+          });
+          this.dependencies.store.advance(claim, parentNode.nodeId, childResult);
+          return;
+        }
         if (execution.purpose === 'TASK') {
           const sourceRefs = this.dependencies.capabilitySourceRefs;
           if (sourceRefs === undefined) throw new Error('ACTION_METHOD_LINEAGE_UNAVAILABLE');
           const outputRef = this.dependencies.outputs.record({
             executionId: execution.executionId,
-            nodeId: 6,
+            nodeId: node.nodeId,
             userId: execution.userId,
             text: serializeAnalysisResult(methodAnalysisResult(JSON.parse(output), revision, execution, node.input.nodeId), 1024 * 1024),
             methodVersion: execution.methodVersion,
@@ -334,7 +377,7 @@ export class Action {
     const stepAttempt = this.dependencies.store.stepAttempt(claim);
     if (stepAttempt < 1 || stepAttempt > CAPABILITY_COMPUTATION_BUDGET.maxComputeAttempts) throw new Error('ACTION_COMPUTATION_ATTEMPTS_EXHAUSTED');
     if (node.kind === 'read_evidence') {
-      const outputJson = methods.input(execution);
+      const outputJson = methodInput();
       if (!matchesJsonSchema(JSON.parse(outputJson) as unknown, revision.specification.inputSchema)) throw new Error('ACTION_METHOD_INPUT_INVALID');
       this.dependencies.transact(() => {
         this.current(claim, signal);
@@ -345,15 +388,19 @@ export class Action {
           inputDigest: execution.inputCutDigest,
           result: {
             status: 'INPUT_READY',
-            outputJson: methods.inputReference(execution),
+            outputJson: offset === 0 ? methods.inputReference(execution) : outputJson,
           },
         });
         this.dependencies.store.advance(claim, node.next, artifactRef);
       });
       return;
     }
-    const inputJson = node.input.nodeId === 1 ? methods.input(execution) : methods.output(execution, node.input.nodeId);
+    const inputJson = node.input!.nodeId === offset + 1 ? methodInput() : methods.output(execution, node.input!.nodeId);
     if (inputJson === null) throw new Error('ACTION_COMPUTATION_INPUT_UNAVAILABLE');
+    if (node.kind === 'select_context' || node.kind === 'request_observation' || (node.kind === 'infer' && revision.role === 'TASK_METHOD')) {
+      await this.executeTaskNode(claim, execution, signal, node, inputJson, methodInput(), stepAttempt);
+      return;
+    }
     if (node.kind === 'infer' || node.kind === 'submit_candidate' || node.kind === 'run_training_trial') {
       const learner = methods.learner;
       if (revision.role !== 'LEARNING_METHOD' || execution.purpose !== 'TRAIN' || execution.trainingPermitId === null || learner === undefined)
@@ -387,7 +434,17 @@ export class Action {
       const ref = revision.specification.dependencies!.find((item) => item.revisionId === node.dependencyRevisionId)!;
       const child = this.dependency(execution, revision, ref);
       if (canonicalJsonScj1(node.outputSchema) !== canonicalJsonScj1(child.specification.outputSchema)) throw new Error('ACTION_DEPENDENCY_OUTPUT_INVALID');
-      const outputJson = await this.invoke(claim, execution, revision, child, inputJson, signal);
+      if (!matchesJsonSchema(JSON.parse(inputJson) as unknown, child.specification.inputSchema)) throw new Error('ACTION_DEPENDENCY_INPUT_INVALID');
+      const childOffset = 12 + (node.nodeId - 1) * 12;
+      const final = childOffset + child.specification.workflow.length;
+      const outputJson = methods.output(execution, final);
+      if (outputJson === null || this.dependencies.store.stepRef(execution.executionId, final) === null) {
+        this.dependencies.transact(() => {
+          this.current(claim, signal);
+          this.dependencies.store.enterDependency(claim, childOffset + 1);
+        });
+        return;
+      }
       this.dependencies.transact(() => {
         this.current(claim, signal);
         const artifactRef = methods.record({
@@ -493,83 +550,158 @@ export class Action {
           deadlineMs: Date.now() + remaining,
         });
     if (!omitted) this.dependencies.store.settleComputation(claim, nodeId, attemptNo, result.elapsedMs);
+    if (this.dependencies.store.computationElapsedMs(execution.executionId) >= CAPABILITY_COMPUTATION_BUDGET.maxComputeTotalMs)
+      throw new Error('ACTION_COMPUTATION_BUDGET_EXHAUSTED');
     return result.status === 'COMPLETED' && !matchesJsonSchema(JSON.parse(result.outputJson) as unknown, outputSchema)
       ? { status: 'FAILED', code: 'INVALID_OUTPUT', elapsedMs: result.elapsedMs, resources: result.resources }
       : result;
   }
 
-  private async invoke(
+  private async executeTaskNode(
     claim: OwnerWorkClaim,
     execution: FrozenActionExecution,
-    parent: CapabilityRevision,
-    child: CapabilityRevision,
-    inputJson: string,
     signal: AbortSignal,
-  ): Promise<string> {
+    node: {
+      kind: string;
+      nodeId: number;
+      next: number | null;
+      instruction?: string;
+      outputSchema?: JsonSchemaSubset;
+      questionPath?: string;
+      branch?: { path: string; equals: unknown; next: number } | undefined;
+    },
+    inputJson: string,
+    evidenceJson: string,
+    stepAttempt: number,
+  ): Promise<void> {
     const methods = this.dependencies.methods!;
-    if (child.role !== 'TASK_METHOD') throw new Error('ACTION_DEPENDENCY_ROLE_INVALID');
-    if (!matchesJsonSchema(JSON.parse(inputJson) as unknown, child.specification.inputSchema)) throw new Error('ACTION_DEPENDENCY_INPUT_INVALID');
-    const outputs = new Map<number, string>();
-    for (const node of child.specification.workflow) {
-      this.current(claim, signal);
-      const ref = parent.specification.dependencies!.find((item) => item.revisionId === child.revisionId)!;
-      this.dependency(execution, parent, ref);
-      const globalNodeId = 12 + (execution.stepCursor - 1) * 12 + node.nodeId;
-      const saved = methods.output(execution, globalNodeId);
-      if (saved !== null && this.dependencies.store.stepRef(execution.executionId, globalNodeId) !== null) {
-        outputs.set(node.nodeId, saved);
-        continue;
-      }
-      const value = node.kind === 'read_evidence' ? inputJson : outputs.get(node.input.nodeId);
-      if (value === undefined || node.kind === 'invoke_capability') throw new Error('ACTION_DEPENDENCY_GRAPH_INVALID');
-      if (
-        node.kind === 'emit_result' &&
-        (!matchesJsonSchema(JSON.parse(value) as unknown, child.specification.outputSchema) ||
-          !resultViewEvidenceValid(JSON.parse(value) as unknown, child.specification.view, methods.evidenceCount(execution)))
-      )
-        throw new Error('ACTION_DEPENDENCY_OUTPUT_INVALID');
-      let completed = false;
-      for (let retry = 0; retry < CAPABILITY_COMPUTATION_BUDGET.maxComputeAttempts; retry += 1) {
-        const attemptNo = this.dependencies.transact(() => {
-          this.current(claim, signal);
-          return this.dependencies.store.reserveNestedStep(claim, globalNodeId);
+    let outputJson: string;
+    let accepted = false;
+    let taskAttemptId: string | null = null;
+    if (node.kind === 'infer') {
+      if (node.instruction === undefined || node.outputSchema === undefined) throw new Error('ACTION_INFERENCE_INPUT_INVALID');
+      if (execution.purpose !== 'TASK' && !this.dependencies.experiments!.prepareModel(claim, execution)) return;
+      const request = taskInferenceRequest(node.instruction, inputJson, node.outputSchema);
+      const sourceIds =
+        execution.purpose === 'TASK' ? execution.currentRefs.map((ref) => ref.sourceId) : this.dependencies.experiments!.modelSourceIds(execution);
+      const access = await this.dependencies.resolveModel(execution.modelSnapshot, sourceIds);
+      if (access.adapter.inferTask === undefined) throw new Error('ACTION_INFERENCE_UNAVAILABLE');
+      const inputDigest = createHash('sha256').update(canonicalJsonScj1(request)).digest('hex');
+      let attemptId: string | null = null;
+      const options =
+        execution.purpose !== 'TASK'
+          ? this.dependencies.experiments!.modelOptions(claim, execution, access, signal, inputDigest)
+          : {
+              signal,
+              deadlineMs: Math.min(claim.deadlineMs, Date.now() + access.timeoutMs),
+              attempt: {
+                beforeSend: () =>
+                  this.dependencies.transact(() => {
+                    this.current(claim, signal);
+                    if (!access.isCurrent()) throw new Error('PROBLEM_ANALYSIS_ACCESS_CHANGED');
+                    attemptId = this.dependencies.store.reserveModel(claim, {
+                      nodeId: node.nodeId,
+                      inputDigest,
+                      profileId: access.snapshot.profileId,
+                      profileGeneration: access.snapshot.profileGeneration,
+                      permissionId: access.permissionId,
+                      permissionGeneration: access.permissionGeneration,
+                    });
+                    this.dependencies.store.sent(claim, attemptId);
+                  }),
+                settle: (usage: unknown) => {
+                  if (attemptId === null) throw new Error('ACTION_MODEL_ATTEMPT_MISSING');
+                  this.dependencies.store.recordUsage(attemptId, usage);
+                },
+              },
+            };
+      const result = await access.adapter.inferTask(request, options);
+      outputJson = validateTaskInferenceResult(result, node.outputSchema);
+      taskAttemptId = attemptId;
+      accepted = true;
+    } else if (node.kind === 'select_context') {
+      // Experiment arms have an empty production cognition cut: no production lookup, pack or exposure is created.
+      let content = '';
+      if (execution.purpose === 'TASK') {
+        const problem = this.dependencies.problems.find(execution.problemId, execution.userId);
+        if (problem?.question == null || problem.goalSourceRevisionId === null || problem.goalEvidenceSpanId === null)
+          throw new Error('ACTION_PROBLEM_UNAVAILABLE');
+        const pack = await this.dependencies.context.prepareWorkshop({
+          executionNodeId: execution.stepCursor,
+          executionStepAttempt: this.dependencies.store.stepAttempt(claim),
+          userId: execution.userId,
+          commandId: problem.commandId,
+          problemId: execution.problemId,
+          executionId: execution.executionId,
+          inputCutDigest: execution.inputCutDigest,
+          permissionId: execution.permissionId,
+          permissionGeneration: execution.permissionGeneration,
+          goalSourceRevisionId: problem.goalSourceRevisionId,
+          goalEvidenceSpanId: problem.goalEvidenceSpanId,
+          inputEvidenceSpanIds: execution.currentRefs.map((ref) => ref.evidenceSpanId),
+          taskText: problem.question,
+          maxItems: 12,
+          outputBudgetChars: 2200,
+          deadlineMs: performance.now() + 5000,
+          signal,
         });
-        const result =
-          node.kind === 'compute'
-            ? await this.compute(claim, globalNodeId, attemptNo, execution, child, node.programId, node.outputSchema, value, signal)
-            : { status: 'INPUT_READY' as const, outputJson: value };
+        this.current(claim, signal);
+        const prepared = this.dependencies.context.workshopContent(pack.packId, execution.executionId);
+        if (prepared === null) throw new Error('ACTION_CONTEXT_UNAVAILABLE');
+        content = prepared;
+      }
+      outputJson = canonicalJsonScj1({ context: content });
+    } else {
+      if (node.kind !== 'request_observation' || node.questionPath === undefined) throw new Error('ACTION_NODE_INVALID');
+      const question = resultValueAtPointer(JSON.parse(inputJson), node.questionPath);
+      if (typeof question !== 'string' || question.trim().length === 0 || question.length > 2000) throw new Error('ACTION_OBSERVATION_QUESTION_INVALID');
+      if (execution.purpose === 'TASK' && !this.dependencies.store.observationAnswered(execution.executionId, node.nodeId)) {
         this.dependencies.transact(() => {
-          this.current(claim, signal, true);
-          this.dependency(execution, parent, ref, true);
-          const artifactRef = methods.record({
-            execution,
-            nodeId: globalNodeId,
-            stepAttempt: attemptNo,
-            inputDigest: createHash('sha256').update(value).digest('hex'),
-            result,
+          this.current(claim, signal);
+          const output = this.dependencies.outputs.record({
+            executionId: execution.executionId,
+            nodeId: node.nodeId,
+            outputKind: 'OBSERVATION',
+            userId: execution.userId,
+            text: question,
+            methodVersion: execution.methodVersion,
+            methodDigest: execution.methodDigest,
+            inputCutDigest: execution.currentCutDigest,
+            inputRefs: execution.currentRefs,
+            permissionGeneration: execution.permissionGeneration,
+            deletionGeneration: execution.deletionGeneration,
           });
-          this.dependencies.store.commitNestedStep(
-            claim,
-            globalNodeId,
-            attemptNo,
-            artifactRef,
-            result.status === 'COMPLETED' || result.status === 'INPUT_READY',
-          );
+          this.dependencies.problems.requestObservation({
+            problemId: execution.problemId,
+            executionId: execution.executionId,
+            requestRef: output.evidenceSpanId,
+            sourceRevisionId: output.sourceRevisionId,
+            nowMs: Date.now(),
+          });
+          this.dependencies.store.waitForObservation(claim, output.evidenceSpanId, node.nodeId);
         });
-        if (result.status === 'COMPLETED' || result.status === 'INPUT_READY') {
-          outputs.set(node.nodeId, result.outputJson);
-          completed = true;
-          break;
-        }
-        if (['CANCELLED', 'PLATFORM_UNAVAILABLE', 'RESOURCE_LIMIT', 'RESOURCE_OBSERVATION_FAILED', 'TERMINATION_UNCONFIRMED'].includes(result.code)) break;
+        return;
       }
-      if (!completed) throw new Error('ACTION_NESTED_COMPUTATION_FAILED');
-      if (this.dependencies.store.computationElapsedMs(execution.executionId) >= CAPABILITY_COMPUTATION_BUDGET.maxComputeTotalMs)
-        throw new Error('ACTION_COMPUTATION_BUDGET_EXHAUSTED');
+      const evidence = execution.purpose === 'TASK' ? this.readEvidence(execution) : (JSON.parse(evidenceJson) as { evidence: unknown }).evidence;
+      outputJson = canonicalJsonScj1({ evidence, observation: execution.purpose === 'TASK' ? 'AVAILABLE' : 'UNAVAILABLE' });
     }
-    const result = outputs.get(child.specification.workflow.length);
-    if (result === undefined) throw new Error('ACTION_DEPENDENCY_OUTPUT_INVALID');
-    return result;
+    this.dependencies.transact(() => {
+      this.current(claim, signal, accepted);
+      if (accepted && execution.purpose === 'TASK') {
+        if (taskAttemptId === null) throw new Error('ACTION_MODEL_ATTEMPT_MISSING');
+        this.dependencies.store.commitTaskInference(claim, taskAttemptId, outputJson);
+      }
+      const artifact = methods.record({
+        execution,
+        nodeId: node.nodeId,
+        stepAttempt,
+        inputDigest: createHash('sha256').update(inputJson).digest('hex'),
+        ...(accepted ? { acceptedStep: true as const } : {}),
+        result: { status: 'INPUT_READY', outputJson },
+      });
+      if (node.next === null) throw new Error('ACTION_NODE_INVALID');
+      this.dependencies.store.advance(claim, methodNext({ ...node, next: node.next }, JSON.parse(outputJson)), artifact);
+    });
   }
 
   private async infer(claim: OwnerWorkClaim, execution: FrozenActionExecution, signal: AbortSignal): Promise<void> {

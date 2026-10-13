@@ -1,11 +1,12 @@
 import { modelProfileCredentialService } from '@sapilume/contracts/credential-account';
 import { ProblemAnalysisJsonAdapter } from '../adapters/remote-model/problem-analysis-json-adapter.js';
-import type { ActionModelSnapshot, ActionModelAccess } from '../modules/action/problem-analysis-model.js';
+import type { ActionModelAccess, ActionModelSnapshot } from '../modules/action/problem-analysis-model.js';
 import { PROBLEM_ANALYSIS_PROMPT_VERSION } from '../modules/action/problem-analysis-model.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
-import { freezeModelInputPermissions, modelInputPermissionsCurrent } from '../modules/data-lifecycle/model-input-permission.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
+import { freezeModelInputPermissions, modelInputPermissionsCurrent } from '../modules/data-lifecycle/model-input-permission.js';
 import type { UserControl } from '../modules/user-control/user-control.js';
+import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { modelDestinationFingerprint } from '../support/model-destination-fingerprint.js';
 import type { CoreStackDeps } from './core-stack-contract.js';
 
@@ -38,7 +39,7 @@ export function buildActionModelResolver(input: {
   const resolve = async (expected: ActionModelSnapshot | null, sourceIds: readonly string[]): Promise<ActionModelAccess> => {
     if (expected === null) throw new Error('PROBLEM_ANALYSIS_PROFILE_REQUIRED');
     const current = snapshot();
-    if (JSON.stringify(current) !== JSON.stringify(expected)) throw new Error('PROBLEM_ANALYSIS_PROFILE_CHANGED');
+    if (canonicalJsonScj1(current) !== canonicalJsonScj1(expected)) throw new Error('PROBLEM_ANALYSIS_PROFILE_CHANGED');
     const profile = input.userControl.listCognitionModelProfiles().find((p) => p.profileId === expected.profileId)!;
     if (profile.limits.kind !== 'LLM') throw new Error('PROBLEM_ANALYSIS_PROFILE_CHANGED');
     const scope = exactDataUseScope({
@@ -58,7 +59,7 @@ export function buildActionModelResolver(input: {
     const isCurrent = () => {
       const latest = snapshot();
       return (
-        JSON.stringify(latest) === JSON.stringify(expected) &&
+        canonicalJsonScj1(latest) === canonicalJsonScj1(expected) &&
         sourceIds.every(input.sourceAllowed) &&
         modelInputPermissionsCurrent(input.dataLifecycle, userId, permissions)
       );

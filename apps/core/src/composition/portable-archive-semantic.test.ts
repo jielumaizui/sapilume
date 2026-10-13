@@ -1,3 +1,4 @@
+import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
 import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { createHash, createHmac } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -414,7 +415,7 @@ async function writeGraphRecords(records: readonly PortableOwnerRecord[]): Promi
           databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 32 },
           restoreEpoch: 0,
         },
-        connectorVersion: 15,
+        connectorVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
       }),
       relationships,
       write: async () => {},
@@ -521,7 +522,7 @@ async function minimalSemanticArchive(cryptoPolicy?: PortableArchiveCryptoPolicy
         databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: databaseSchemaVersion },
         restoreEpoch: 7,
       },
-      connectorVersion: 15,
+      connectorVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
     }),
     salt: CROSS_PLATFORM_SALT,
     archiveId: CROSS_PLATFORM_ARCHIVE_ID,
@@ -533,7 +534,11 @@ async function minimalSemanticArchive(cryptoPolicy?: PortableArchiveCryptoPolicy
   return Buffer.concat(parts);
 }
 
-async function encodeProducerFixture(archive: Buffer, producer: { readonly platform: 'darwin' | 'win32'; readonly arch: 'x64' | 'arm64' }): Promise<Buffer> {
+async function encodeProducerFixture(
+  archive: Buffer,
+  producer: { readonly platform: 'darwin' | 'win32'; readonly arch: 'x64' | 'arm64' },
+  connectorVersion = 14,
+): Promise<Buffer> {
   const decoded: PortableArchiveFrame[] = [];
   await readPortableArchiveFrames({
     chunks: [archive],
@@ -565,7 +570,7 @@ async function encodeProducerFixture(archive: Buffer, producer: { readonly platf
         if (frame.kind === 'ROOT_INDEX') {
           const root = JSON.parse(Buffer.from(frame.plaintext).toString('utf8')) as Record<string, unknown>;
           const compatibility = root.compatibility as Record<string, unknown>;
-          rootBytes = Buffer.from(canonicalJsonScj1({ ...root, compatibility: { ...compatibility, connectorVersion: 14 }, producer }), 'utf8');
+          rootBytes = Buffer.from(canonicalJsonScj1({ ...root, compatibility: { ...compatibility, connectorVersion }, producer }), 'utf8');
           yield { ...frame, plaintext: rootBytes };
           continue;
         }
@@ -597,6 +602,29 @@ async function encodeProducerFixture(archive: Buffer, producer: { readonly platf
 const CROSS_PLATFORM_SEMANTIC_MULTIPHASE_TEST_OPTIONS = process.platform === 'win32' ? { timeout: 7 * 5_000 } : {};
 
 describe('SAPPA01 semantic writer', () => {
+  it.each([14, 15, AGENT_CONNECTOR_CONTRACT_VERSION])('reads archived Connector %i metadata without enabling old runtime wire', async (connectorVersion) => {
+    const current = await minimalSemanticArchive(undefined, 31);
+    const roots: unknown[] = [];
+    await readPortableArchiveFrames({
+      chunks: [current],
+      passphrase: CROSS_PLATFORM_PASSPHRASE,
+      onFrame: async (frame) => {
+        if (frame.kind === 'ROOT_INDEX') roots.push(JSON.parse(Buffer.from(frame.plaintext).toString('utf8')));
+      },
+    });
+    expect(roots).toHaveLength(1);
+    expect(roots[0]).toMatchObject({ compatibility: { connectorVersion: AGENT_CONNECTOR_CONTRACT_VERSION } });
+    const archive = connectorVersion === AGENT_CONNECTOR_CONTRACT_VERSION ? current : await encodeProducerFixture(current, currentProducer(), connectorVersion);
+    await expect(
+      readPortableArchive({
+        chunks: [archive],
+        passphrase: CROSS_PLATFORM_PASSPHRASE,
+        inventory: new MemoryInventoryJournal(),
+        relationships: new MemoryRelationshipIndex(),
+      }),
+    ).resolves.toMatchObject({ databaseSchemaVersion: 31 });
+  });
+
   it('rejects every multi-node folder and collection cycle before archive publication', async () => {
     const cases = [
       graphRecords({
@@ -825,7 +853,7 @@ describe('SAPPA01 semantic writer', () => {
         databaseSchema: { family: 'SAPILUME_GLOBAL_V1' as const, version: 32 },
         restoreEpoch: 7,
       },
-      connectorVersion: 15 as const,
+      connectorVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
     });
 
     const rejectedWrites: Buffer[] = [];
@@ -918,7 +946,7 @@ describe('SAPPA01 semantic writer', () => {
           databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 29 },
           restoreEpoch: 0,
         },
-        connectorVersion: 15,
+        connectorVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
       }),
       salt: Buffer.alloc(32, 0x11),
       archiveId: Buffer.alloc(16, 0x22),
@@ -993,7 +1021,7 @@ describe('SAPPA01 semantic writer', () => {
             databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 29 },
             restoreEpoch: 0,
           },
-          connectorVersion: 15,
+          connectorVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
         }),
         relationships: new MemoryRelationshipIndex(),
         write: async () => {},
@@ -1036,7 +1064,7 @@ describe('SAPPA01 semantic writer', () => {
             databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 29 },
             restoreEpoch: 0,
           },
-          connectorVersion: 15,
+          connectorVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
         }),
         relationships: new MemoryRelationshipIndex(),
         write: async (value) => {
@@ -1101,7 +1129,7 @@ describe('SAPPA01 semantic writer', () => {
             databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 32 },
             restoreEpoch: 0,
           },
-          connectorVersion: 15,
+          connectorVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
         }),
         relationships: new MemoryRelationshipIndex(),
         write: async (value) => {
@@ -1178,7 +1206,7 @@ describe('SAPPA01 semantic writer', () => {
               databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 29 },
               restoreEpoch: 0,
             },
-            connectorVersion: 15,
+            connectorVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
           }),
           relationships,
           write: async (value) => {

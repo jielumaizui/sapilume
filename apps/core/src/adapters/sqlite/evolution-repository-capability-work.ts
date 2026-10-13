@@ -1,3 +1,4 @@
+import { problemAssociationCurrent, problemAssociationEvidence } from './problem-episode-associations.js';
 import { randomUUID } from 'node:crypto';
 import { type CapabilityCaseIdentity, CapabilityCaseIdentitySchema, type CapabilityTrial } from '../../modules/evolution/capability-evaluation-protocol.js';
 import type { CapabilityEpisodeFact, CapabilityRevisionCursor } from '../../modules/evolution/capability-gap-discovery.js';
@@ -93,7 +94,7 @@ export abstract class SqliteEvolutionRepositoryCapabilityWork extends SqliteEvol
       revision.source_id AS outcomeSourceId,outcome.evidence_source_revision_id AS outcomeRevisionId,outcome.evidence_span_id AS
         outcomeSpanId,
       CASE WHEN outcome.outcome_state = episode.outcome_state AND (outcome.outcome_state = execution.outcome_state
-        OR episode.origin_kind = 'HISTORY_EVIDENCE') THEN
+        OR episode.origin_kind = 'HISTORY_EVIDENCE' OR execution.problem_id <> episode.problem_id) THEN
         outcome.outcome_state ELSE 'UNKNOWN' END AS outcome,
       COALESCE(execution.state,'SUCCEEDED') AS state,execution.failure_code AS failureCode,execution.capability_revision_id AS methodRevisionId,
       (SELECT gap_id FROM cg_evidence_gaps WHERE user_evidence_span_id = problem.goal_evidence_span_id AND state IN
@@ -102,10 +103,12 @@ export abstract class SqliteEvolutionRepositoryCapabilityWork extends SqliteEvol
       FROM cg_problem_episodes AS episode JOIN cg_problem_threads AS problem ON problem.problem_id = episode.problem_id
       LEFT JOIN ac_executions AS execution ON execution.execution_id = episode.execution_id
       LEFT JOIN cg_problem_outcomes AS outcome ON outcome.command_id = (SELECT command_id FROM cg_problem_outcomes WHERE episode_id =
-        episode.episode_id ORDER BY accepted_revision DESC LIMIT 1)
+        episode.episode_id AND problem_id = episode.problem_id
+        AND association_command_id IS episode.association_command_id ORDER BY accepted_revision DESC LIMIT 1)
       LEFT JOIN se_source_revisions AS revision ON revision.source_revision_id = outcome.evidence_source_revision_id
       WHERE problem.user_id = ? AND ((execution.user_id = ? AND execution.purpose = 'TASK')
-        OR (episode.origin_kind = 'HISTORY_EVIDENCE' AND episode.history_origin_json IS NOT NULL)) AND problem.status <> 'CLOSED'
+        OR (episode.origin_kind = 'HISTORY_EVIDENCE' AND episode.history_origin_json IS NOT NULL))
+        AND problem.status <> 'CLOSED' AND episode.association_valid = 1
         AND problem.goal_source_id IS NOT NULL AND problem.goal_source_revision_id IS NOT NULL AND problem.goal_evidence_span_id IS
           NOT NULL
         AND problem.latest_episode_id = episode.episode_id
@@ -116,19 +119,24 @@ export abstract class SqliteEvolutionRepositoryCapabilityWork extends SqliteEvol
       problemClass ?? null,
       problemClass ?? null,
     );
-    return rows.map((row) => ({
-      ...row,
-      goal: { sourceId: row.goalSourceId, sourceRevisionId: row.goalRevisionId, evidenceSpanId: row.goalSpanId },
-      inputRefs: (JSON.parse(row.inputRefsJson) as CapabilityEpisodeFact['inputRefs']).map(({ sourceId, sourceRevisionId, evidenceSpanId }) => ({
-        sourceId,
-        sourceRevisionId,
-        evidenceSpanId,
-      })),
-      outcomeRef:
-        row.outcomeSourceId === null || row.outcomeRevisionId === null || row.outcomeSpanId === null
-          ? null
-          : { sourceId: row.outcomeSourceId, sourceRevisionId: row.outcomeRevisionId, evidenceSpanId: row.outcomeSpanId },
-    }));
+    return rows
+      .filter((row) => problemAssociationCurrent(this.db, row.episodeId))
+      .map((row) => ({
+        ...row,
+        goal: { sourceId: row.goalSourceId, sourceRevisionId: row.goalRevisionId, evidenceSpanId: row.goalSpanId },
+        inputRefs: [
+          ...(JSON.parse(row.inputRefsJson) as CapabilityEpisodeFact['inputRefs']),
+          ...[problemAssociationEvidence(this.db, row.episodeId)].filter((ref) => ref !== null),
+        ].map(({ sourceId, sourceRevisionId, evidenceSpanId }) => ({
+          sourceId,
+          sourceRevisionId,
+          evidenceSpanId,
+        })),
+        outcomeRef:
+          row.outcomeSourceId === null || row.outcomeRevisionId === null || row.outcomeSpanId === null
+            ? null
+            : { sourceId: row.outcomeSourceId, sourceRevisionId: row.outcomeRevisionId, evidenceSpanId: row.outcomeSpanId },
+      }));
   }
   automaticCapabilityGap(userId: string) {
     const row = this.db.get<{ gap_id: string }>(

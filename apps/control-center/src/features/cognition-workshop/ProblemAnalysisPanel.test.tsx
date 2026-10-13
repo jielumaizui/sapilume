@@ -2,7 +2,9 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ApiCommandOutcomeUnknown } from '../../api/transport';
 import { ProblemAnalysisPanel } from './ProblemAnalysisPanel';
+
 vi.mock('react-router', () => ({ useNavigate: () => vi.fn() }));
 const client = vi.hoisted(() => ({
   learn: vi.fn(),
@@ -223,4 +225,52 @@ it('shows applicability before selecting one activated method and renders its de
   expect(container.textContent).toContain('方法生成的分析');
   expect(container.querySelector('dd')?.textContent).toBe('2');
   expect(container.textContent).toContain('用户报告的效果：未知');
+});
+
+it.each(['continue', 'outcome'] as const)('recovers exact %s after committed state advances, without changing the answer role', async (kind) => {
+  const succeeded = {
+    ...waiting,
+    state: 'SUCCEEDED',
+    episodeId: 'episode-1',
+    observation: null,
+    output: { sourceId: 'output', sourceRevisionId: 'revision', evidenceSpanId: 'span', role: 'AGENT_GENERATED', text: 'Analysis' },
+  };
+  if (kind === 'outcome') client.status.mockResolvedValue(succeeded);
+  await openProblem();
+  await answer('问题已解决');
+  const receipts = new Map<string, string>();
+  client[kind].mockImplementation(async (_id, input) => {
+    if (!receipts.has(input.requestId)) {
+      receipts.set(input.requestId, JSON.stringify(input));
+      client.problem.mockResolvedValue({ ...problem, revision: 8 });
+      client.status.mockResolvedValue(succeeded);
+      throw new ApiCommandOutcomeUnknown('/api/v1/problems', new TypeError('response lost after commit'));
+    }
+    expect(receipts.get(input.requestId)).toBe(JSON.stringify(input));
+    return succeeded;
+  });
+  await act(async () => button(kind === 'continue' ? '保存观察并继续' : '保存结果反馈').click());
+  expect(container.querySelector('fieldset')?.disabled).toBe(true);
+  await act(async () => button('恢复上次提交结果').click());
+  expect(receipts.size).toBe(1);
+  expect(client[kind]).toHaveBeenCalledTimes(2);
+  if (kind === 'continue') expect(client.outcome).not.toHaveBeenCalled();
+});
+
+it('blocks changed learning inputs until the original accepted command is recovered', async () => {
+  await openProblem();
+  let accepted: unknown;
+  client.learn.mockImplementation(async (input) => {
+    if (!accepted) {
+      accepted = structuredClone(input);
+      throw new ApiCommandOutcomeUnknown('/api/v1/improvements/capability-learning-attempts', new TypeError('lost'));
+    }
+    expect(input).toEqual(accepted);
+    return { learningAttemptId: 'learning' };
+  });
+  await act(async () => button('学习新方法 · 训练预览').click());
+  expect(container.querySelector('fieldset')?.disabled).toBe(true);
+  await act(async () => button('恢复上次提交结果').click());
+  expect(client.learn).toHaveBeenCalledTimes(2);
+  expect(container.querySelector('fieldset')?.disabled).toBe(false);
 });

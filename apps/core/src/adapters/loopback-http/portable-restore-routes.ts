@@ -1,3 +1,4 @@
+import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
 import { PortableArchiveFileIdentityInvalid } from '../../composition/portable-archive-file-identity.js';
 import { PortableArchiveFormatError } from '../../composition/portable-archive-format.js';
 import { PortableArchiveRestoreError } from '../../composition/portable-archive-restore.js';
@@ -113,7 +114,7 @@ export function registerPortableRestoreRoutes(context: PortableRestoreRouteConte
           compatibility: {
             status: 'SUPPORTED',
             targetDatabaseSchemaVersion: result.targetDatabaseSchemaVersion,
-            connectorVersion: 15,
+            connectorVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
             ownerSegmentVersion: 1,
           },
           resources: {

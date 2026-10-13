@@ -1,10 +1,9 @@
-import { randomUUID } from 'node:crypto';
-import { createHash } from 'node:crypto';
-import { canonicalJson } from '../../support/canonical-json.js';
-import { readCapabilityCaseInput, readCapabilityCaseLabel, capabilityCaseSourceIds } from '../../modules/evolution/capability-case-evidence.js';
-import { ProblemSourceRefSchema } from '../../modules/cognition/problem-thread.js';
-import { scoreChangeAnalysisReport } from '../../modules/evolution/change-analysis-cases.js';
+import { createHash, randomUUID } from 'node:crypto';
 import type { ActionMethodPort } from '../../modules/action/action-method-port.js';
+import { ProblemSourceRefSchema } from '../../modules/cognition/problem-thread.js';
+import { capabilityCaseSourceIds, readCapabilityCaseInput, readCapabilityCaseLabel } from '../../modules/evolution/capability-case-evidence.js';
+import { scoreChangeAnalysisReport } from '../../modules/evolution/change-analysis-cases.js';
+import { canonicalJson } from '../../support/canonical-json.js';
 import { SqliteEvolutionRepositoryDecisionSupport } from './evolution-repository-decision-support.js';
 
 /** EV owns protected trial outputs, their independent scores and training-only feedback. */
@@ -141,20 +140,18 @@ export class SqliteEvolutionRepositoryCapabilityResults extends SqliteEvolutionR
   }
 
   capabilityTrainingFeedback(evaluationId: string) {
-    const results = new Map(
-      this.db
-        .all<{ case_id: string; result_json: string | null; score_json: string | null }>(
-          `SELECT trial.case_id, trial.result_json, trial.score_json FROM ev_capability_trial_results AS trial
-        JOIN ev_capability_cases AS cases ON cases.case_id = trial.case_id
-        WHERE trial.evaluation_id = ? AND cases.split = 'TRAINING' AND trial.arm = 'C' AND trial.repeat_index = 0 LIMIT 8`,
-          evaluationId,
-        )
-        .map((row) => [row.case_id, row]),
+    const results = this.db.all<{ case_id: string; result_json: string | null; score_json: string | null }>(
+      `SELECT trial.case_id, trial.result_json, trial.score_json FROM ev_capability_trial_results AS trial
+       JOIN ev_capability_cases AS cases ON cases.case_id = trial.case_id
+       WHERE trial.evaluation_id = ? AND cases.split = 'TRAINING' AND trial.arm = 'C'
+       ORDER BY trial.case_id, trial.repeat_index`,
+      evaluationId,
     );
-    if (results.size === 0) return [];
-    return this.trainingMaterials(evaluationId, true).flatMap((item) => {
-      const result = results.get(item.caseId);
-      if (result === undefined || item.inputJson === null || item.oracleJson === null) return [];
+    if (results.length === 0) return [];
+    const materials = new Map(this.trainingMaterials(evaluationId, true).map((item) => [item.caseId, item]));
+    return results.flatMap((result) => {
+      const item = materials.get(result.case_id);
+      if (item === undefined || item.inputJson === null || item.oracleJson === null) return [];
       const score = result.score_json === null ? null : (JSON.parse(result.score_json) as { score: number | null; reasonCode?: string });
       return [
         {

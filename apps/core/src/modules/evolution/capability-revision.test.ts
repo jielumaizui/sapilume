@@ -1,4 +1,4 @@
-import { randomUUID, createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
 import { syntheticCapabilityBuild } from '../../test-support/capability-learning-http-fixture.js';
 import { parseCapabilityBuildResult } from './capability-build-model.js';
@@ -75,4 +75,40 @@ it('binds programme source hashes and lineage identities in the immutable manife
   expect(CapabilityRevisionSchema.safeParse({ ...revision, programDigests: { count_evidence: 'b'.repeat(64) } }).success).toBe(false);
   expect(CapabilityRevisionSchema.safeParse({ ...revision, lineageRefs: ['same', 'same'] }).success).toBe(false);
   expect(CapabilityRevisionSchema.safeParse({ ...revision, hostGrant: 'self-authorized' }).success).toBe(false);
+});
+
+it('accepts forward conditional paths only when all required inputs dominate their consumers', () => {
+  const built = parseCapabilityBuildResult(syntheticCapabilityBuild());
+  if (built.kind !== 'BUILT') throw new Error('fixture');
+  const spec = built.specification;
+  const graph = {
+    ...spec,
+    workflow: [
+      { nodeId: 1, kind: 'read_evidence', next: 2 },
+      {
+        nodeId: 2,
+        kind: 'compute',
+        programId: 'count_evidence',
+        input: { nodeId: 1 },
+        outputSchema: spec.outputSchema,
+        next: 3,
+        branch: { path: '/count', equals: 1, next: 4 },
+      },
+      { nodeId: 3, kind: 'select_context', input: { nodeId: 1 }, next: 4 },
+      { nodeId: 4, kind: 'emit_result', input: { nodeId: 2 }, next: null },
+    ],
+  };
+  expect(GeneratedCapabilitySpecSchema.safeParse(graph).success).toBe(true);
+  expect(
+    GeneratedCapabilitySpecSchema.safeParse({
+      ...graph,
+      workflow: graph.workflow.map((node) => (node.nodeId === 4 ? { ...node, input: { nodeId: 3 } } : node)),
+    }).success,
+  ).toBe(false);
+  expect(
+    GeneratedCapabilitySpecSchema.safeParse({
+      ...graph,
+      workflow: graph.workflow.map((node) => (node.nodeId === 2 ? { ...node, branch: { path: '/count', equals: 1, next: 2 } } : node)),
+    }).success,
+  ).toBe(false);
 });

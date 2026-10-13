@@ -1,6 +1,9 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import type { ProblemSourceRef } from '../cognition/problem-thread.js';
+import type { CapabilityBuildSnapshot } from './capability-build-model.js';
 import {
+  CAPABILITY_DETERMINISTIC_MAX_MODEL_CALLS,
+  CAPABILITY_EVALUATION_MAX_MODEL_CALLS,
   CAPABILITY_PROTOCOL_PROMPT_VERSION,
   CAPABILITY_SELECTOR_VERSION,
   type CapabilityCase,
@@ -8,10 +11,10 @@ import {
   CapabilityProtocolSchema,
 } from './capability-evaluation-protocol.js';
 import { type CapabilityGap, CapabilityGapSchema } from './capability-gap.js';
-import type { CapabilityBuildSnapshot } from './capability-build-model.js';
 import { generateChangeAnalysisCases } from './change-analysis-cases.js';
 
 interface EvaluationRepository {
+  learningMethodProtocol(id: string): { effectEnvelope: CapabilityProtocol['effectEnvelope'] } | null;
   capabilitySchemaVersion(): number;
   capabilityCaseGroupSeen(datasetId: string, rootGroupId: string): boolean;
   capabilityIdentityForClass(programmeId: string, problemClass: string): string | null;
@@ -45,6 +48,12 @@ export class CapabilityEvaluation {
       initialLibrary: () => CapabilityProtocol['initialLibrary'];
     },
   ) {}
+
+  effectEnvelope(evaluationId: string | null): CapabilityProtocol['effectEnvelope'] {
+    const protocol = evaluationId === null ? null : this.dependencies.repository.capabilityProtocol(evaluationId);
+    if (protocol === null) throw new Error('CAPABILITY_PROTOCOL_UNAVAILABLE');
+    return protocol.effectEnvelope;
+  }
 
   initialLibrary(evaluationId: string | null): CapabilityProtocol['initialLibrary'] {
     return evaluationId === null ? [] : (this.dependencies.repository.capabilityProtocol(evaluationId)?.initialLibrary ?? []);
@@ -139,7 +148,16 @@ export class CapabilityEvaluation {
       this.hold(input.userId, gap.gapId, 'EXHAUSTED');
       return null;
     }
-    return this.freeze(gap.programmeId, gap, previous.model, previous.validUntilMs, previous.initialLibrary, previous.capabilityId, previous.comparison);
+    return this.freeze(
+      gap.programmeId,
+      gap,
+      previous.model,
+      previous.validUntilMs,
+      previous.initialLibrary,
+      previous.capabilityId,
+      previous.comparison,
+      previous.effectEnvelope,
+    );
   }
 
   hold(userId: string, gapId: string, state: 'BLOCKED' | 'EXHAUSTED'): void {
@@ -160,15 +178,25 @@ export class CapabilityEvaluation {
     initialLibrary: CapabilityProtocol['initialLibrary'],
     capabilityId = this.dependencies.repository.capabilityIdentityForClass(programmeId, gap.problemClass) ?? gap.gapId,
     comparison?: NonNullable<CapabilityProtocol['comparison']> & { readonly generatorSeed?: number },
+    previousEnvelope?: CapabilityProtocol['effectEnvelope'],
   ) {
     const nowMs = Date.now(),
       evaluationId = randomUUID();
     const dailyModelCalls = this.dependencies.dailyModelCalls();
-    // The current generated workflow is pure compute: C and its ablation need no model repeats.
-    const maxModelCalls = 1 + 20 * 3 * (2 + 1);
+    const outer = comparison === undefined ? null : this.dependencies.repository.learningMethodProtocol(comparison.outerEvaluationId);
+    if (comparison !== undefined && outer === null) throw new Error('LEARNING_METHOD_PROTOCOL_UNAVAILABLE');
+    const effectEnvelope =
+      previousEnvelope ??
+      outer?.effectEnvelope ??
+      (dailyModelCalls > 0 && Math.ceil(CAPABILITY_EVALUATION_MAX_MODEL_CALLS / dailyModelCalls) <= (validUntilMs - nowMs) / 86_400_000
+        ? 'BOUNDED_MODEL'
+        : 'DETERMINISTIC_ONLY');
+    const maxModelCalls = effectEnvelope === 'BOUNDED_MODEL' ? CAPABILITY_EVALUATION_MAX_MODEL_CALLS : CAPABILITY_DETERMINISTIC_MAX_MODEL_CALLS;
     const minimumDays = dailyModelCalls === 0 ? null : Math.ceil(maxModelCalls / dailyModelCalls);
     const protocol = CapabilityProtocolSchema.parse({
       version: 'CAPABILITY_PROTOCOL_V1',
+      candidateRepeatPolicy: 'EFFECT_KIND_V1',
+      effectEnvelope,
       evaluationId,
       gapId: gap.gapId,
       capabilityId,
@@ -200,7 +228,7 @@ export class CapabilityEvaluation {
               goal: comparison.goal,
             },
           }),
-      repeats: { A: 3, B: 3, C: 1, ABLATION: 1 },
+      repeats: { A: 3, B: 3, C: effectEnvelope === 'BOUNDED_MODEL' ? 3 : 1, ABLATION: effectEnvelope === 'BOUNDED_MODEL' ? 3 : 1 },
       budget: {
         maxModelCalls,
         maxTokens: maxModelCalls * this.dependencies.modelTokenLimit(model),

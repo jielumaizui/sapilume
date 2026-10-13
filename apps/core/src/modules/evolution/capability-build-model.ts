@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import type { CognitionModelCallOptions } from '../cognition/cognition-model-port.js';
-import { type GeneratedCapabilitySpec, GeneratedCapabilitySpecSchema } from './capability-revision.js';
+import { ForwardBranchSchema, type GeneratedCapabilitySpec, GeneratedCapabilitySpecSchema } from './capability-revision.js';
 import { type ProductChangeProposal, ProductChangeProposalSchema } from './product-change-proposal.js';
 
-export const CAPABILITY_BUILD_PROMPT_VERSION = 'CAPABILITY_BUILD_V4';
+export const CAPABILITY_BUILD_PROMPT_VERSION = 'CAPABILITY_BUILD_V5';
 export const CapabilityBuildSnapshotSchema = z
   .object({
     profileId: z.string().min(1).max(128),
@@ -11,7 +11,7 @@ export const CapabilityBuildSnapshotSchema = z
     destinationFingerprint: z.string().min(1).max(256),
     capabilityFingerprint: z.string().min(1).max(256),
     modelId: z.string().min(1).max(256),
-    promptVersion: z.literal(CAPABILITY_BUILD_PROMPT_VERSION),
+    promptVersion: z.string().min(1).max(128),
   })
   .strict();
 export type CapabilityBuildSnapshot = z.infer<typeof CapabilityBuildSnapshotSchema>;
@@ -36,12 +36,20 @@ When supplied, training examples contain inputJson and expectedJson for independ
 training examples. Implement the general method described by these
 examples; do not memorize their answers. The evaluator checks numeric comparisons, per-group changes, comparability and causality UNKNOWN for
 observational data. The first problem class is CHANGE_EXPLANATION_V1.
-When revisionFeedback is supplied, repair the previous method using only its structure failure or TRAINING results. A full eight-result feedback
+When revisionFeedback is supplied, repair the previous method using only its structure failure or TRAINING results.
+Full eight-group TRAINING feedback (up to three repeats per group)
 already supplies the repair material, so trainingExamples is empty. Never request hidden cases or labels.
 When producerInputJson is supplied, it is the current learner's bounded precheck or TRAINING feedback. Use it to organize the next construction;
 it grants no data access, evaluator control, hidden cases, activation or budget change.
-Training input is {evidence:[{alias,role,quote}]}, using the exact supplied evidence. Use a finite workflow of 3-12 sequential numbered nodes:
-first read_evidence, then compute or invoke_capability nodes, finally emit_result. Each next is the following nodeId; emit_result next is null. Each
+Training input is {evidence:[{alias,role,quote}]}, using the exact supplied evidence.
+Use a finite forward DAG of 3-12 numbered nodes: first read_evidence, finally emit_result.
+Obey the frozen effectEnvelope: DETERMINISTIC_ONLY forbids infer and dependencies containing infer;
+BOUNDED_MODEL permits at most two total infer calls across root and dependencies per execution.
+Use compute, invoke_capability, select_context, infer, request_observation between them. next selects a later node; emit_result next is null.
+compute/infer may branch with {path,equals,next}, reading only their output. Every input must be executed on every path to its consumer.
+select_context returns {context:string}; infer takes instruction and outputSchemaJson, preserving evidence roles and uncertainty.
+request_observation takes questionPath selecting one question from its input and returns {evidence:[{alias,role,quote}],observation:"AVAILABLE"|"UNAVAILABLE"}.
+In protected evaluation there is no user or production retrieval: context is empty and a missing observation stays UNAVAILABLE. Each
 compute/invoke/emit input refers to an earlier nodeId. For invoke_capability, select an exact dependencyRevisionId from availableCapabilities
 and declare its capabilityId/revisionId/digest in dependencies; supply outputSchemaJson matching that dependency. Dependencies have at most two
 workflow layers; a dependency cannot itself invoke a dependency. A compute programId must select a supplied program. Give each compute outputSchemaJson.
@@ -83,6 +91,7 @@ export const CapabilityBuildWireSchema = z.discriminatedUnion('kind', [
                     input: Input,
                     outputSchemaJson: SchemaJson,
                     next: Id,
+                    branch: ForwardBranchSchema.optional(),
                   })
                   .strict(),
                 z
@@ -92,6 +101,30 @@ export const CapabilityBuildWireSchema = z.discriminatedUnion('kind', [
                     dependencyRevisionId: z.string().uuid(),
                     input: Input,
                     outputSchemaJson: SchemaJson,
+                    next: Id,
+                  })
+                  .strict(),
+                z.object({ nodeId: Id, kind: z.literal('select_context'), input: Input, next: Id }).strict(),
+                z
+                  .object({
+                    nodeId: Id,
+                    kind: z.literal('infer'),
+                    input: Input,
+                    instruction: z.string().min(1).max(4000),
+                    outputSchemaJson: SchemaJson,
+                    next: Id,
+                    branch: ForwardBranchSchema.optional(),
+                  })
+                  .strict(),
+                z
+                  .object({
+                    nodeId: Id,
+                    kind: z.literal('request_observation'),
+                    input: Input,
+                    questionPath: z
+                      .string()
+                      .max(512)
+                      .regex(/^(|\/(?:[^~]|~[01])*)$/u),
                     next: Id,
                   })
                   .strict(),
@@ -126,7 +159,7 @@ export function parseCapabilityBuildResult(value: unknown): CapabilityBuildResul
       inputSchema: JSON.parse(inputSchemaJson) as unknown,
       outputSchema: JSON.parse(outputSchemaJson) as unknown,
       workflow: workflow.map((node) => {
-        if (node.kind !== 'compute' && node.kind !== 'invoke_capability') return node;
+        if (node.kind !== 'compute' && node.kind !== 'invoke_capability' && node.kind !== 'infer') return node;
         const { outputSchemaJson: encoded, ...step } = node;
         return { ...step, outputSchema: JSON.parse(encoded) as unknown };
       }),
@@ -135,6 +168,7 @@ export function parseCapabilityBuildResult(value: unknown): CapabilityBuildResul
 }
 
 export interface CapabilityBuildRequest {
+  readonly effectEnvelope: 'DETERMINISTIC_ONLY' | 'BOUNDED_MODEL';
   readonly producerInputJson?: string;
   readonly promptVersion: typeof CAPABILITY_BUILD_PROMPT_VERSION;
   readonly availableCapabilities?: readonly (import('./capability-revision.js').CapabilityDependencyRef & {
@@ -159,13 +193,21 @@ export interface CapabilityBuildRequest {
   };
 }
 export function buildCapabilityBuildRequest(
-  input: Omit<CapabilityBuildRequest, 'promptVersion' | 'trainingExamples'> & { readonly trainingExamples?: CapabilityBuildRequest['trainingExamples'] },
+  input: Omit<CapabilityBuildRequest, 'promptVersion' | 'trainingExamples' | 'effectEnvelope'> & {
+    readonly effectEnvelope?: CapabilityBuildRequest['effectEnvelope'];
+    readonly trainingExamples?: CapabilityBuildRequest['trainingExamples'];
+  },
 ): CapabilityBuildRequest {
-  const request: CapabilityBuildRequest = { ...input, trainingExamples: input.trainingExamples ?? [], promptVersion: CAPABILITY_BUILD_PROMPT_VERSION };
+  const request: CapabilityBuildRequest = {
+    ...input,
+    effectEnvelope: input.effectEnvelope ?? 'DETERMINISTIC_ONLY',
+    trainingExamples: input.trainingExamples ?? [],
+    promptVersion: CAPABILITY_BUILD_PROMPT_VERSION,
+  };
   if (
     (request.producerInputJson !== undefined && (Buffer.byteLength(request.producerInputJson) > 65_536 || !request.producerInputJson.startsWith('{'))) ||
     (request.revisionFeedback !== undefined &&
-      (request.revisionFeedback.trainingResults.length > 8 || !/^[A-Z][A-Z0-9_]{1,63}$/u.test(request.revisionFeedback.failureCode))) ||
+      (request.revisionFeedback.trainingResults.length > 24 || !/^[A-Z][A-Z0-9_]{1,63}$/u.test(request.revisionFeedback.failureCode))) ||
     (request.availableCapabilities?.length ?? 0) > 12 ||
     request.trainingExamples.length > 8 ||
     request.trainingExamples.some((item) => item.inputJson.length < 2 || item.expectedJson.length < 2) ||

@@ -1,19 +1,19 @@
 import {
   AUTONOMY_RECOMMENDED_BUDGET,
-  modelPurposesForProfileRole,
   type AutonomyEnvelope,
   type AutonomySetupView,
+  modelPurposesForProfileRole,
 } from '@sapilume/core/control-center/autonomy-contract';
 import type { ModelProfileView } from '@sapilume/core/control-center/user-control-contract';
 import { useCallback, useEffect, useState } from 'react';
 import { autonomyClient } from '../../api/autonomy-client';
-import { modelProfileClient } from '../../api/model-profile-client';
 import { commandErrorText } from '../../api/command-error';
+import { modelProfileClient } from '../../api/model-profile-client';
 import type { Locale } from '../../i18n';
 import { useSession } from '../../session/SessionProvider';
-import { ModelRolesPanel } from './ModelRolesPanel';
 import { AutonomySourceScope } from './AutonomySourceScope';
 import styles from './autonomy-setup.module.css';
+import { ModelRolesPanel } from './ModelRolesPanel';
 
 const initialEnvelope = (): AutonomyEnvelope => ({
   version: 'autonomy-envelope-v1',
@@ -38,6 +38,7 @@ export function AutonomySetupPanel({ locale }: { readonly locale: Locale }) {
   const [profiles, setProfiles] = useState<ModelProfileView[]>([]);
   const [busy, setBusy] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
+  const [needsReview, setNeedsReview] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const loadProfiles = useCallback(async (signal?: AbortSignal) => {
@@ -69,7 +70,7 @@ export function AutonomySetupPanel({ locale }: { readonly locale: Locale }) {
     setSaved(false);
   };
   const save = async () => {
-    if (view === null) return;
+    if (view === null || needsReview) return;
     setBusy(true);
     setError(null);
     setSaved(false);
@@ -88,6 +89,8 @@ export function AutonomySetupPanel({ locale }: { readonly locale: Locale }) {
       await refresh();
     } catch (failure) {
       setError(failure);
+      setConfirmed(false);
+      setNeedsReview(true);
     } finally {
       setBusy(false);
     }
@@ -286,12 +289,66 @@ export function AutonomySetupPanel({ locale }: { readonly locale: Locale }) {
         </label>
         <button
           type="button"
-          disabled={!confirmed || (draft.sourceScope.kind === 'SOURCE_SET' && draft.sourceScope.sourceIds.length === 0)}
+          disabled={needsReview || !confirmed || (draft.sourceScope.kind === 'SOURCE_SET' && draft.sourceScope.sourceIds.length === 0)}
           onClick={() => void save()}
         >
           {locale === 'zh' ? '保存并按选择工作' : 'Save and work within this scope'}
         </button>
       </fieldset>
+      {view === null ? null : (
+        <details>
+          <summary>{locale === 'zh' ? '当前已保存设置' : 'Currently saved settings'}</summary>
+          <p>
+            {locale === 'zh' ? '运行模式：' : 'Mode: '}
+            {view.mode === 'BOUNDED_AUTO'
+              ? locale === 'zh'
+                ? '有界自动'
+                : 'Bounded automatic'
+              : view.mode === 'ARRANGE_ONLY'
+                ? locale === 'zh'
+                  ? '只整理'
+                  : 'Arrange only'
+                : locale === 'zh'
+                  ? '暂停学习'
+                  : 'Learning paused'}
+          </p>
+          <p>
+            {locale === 'zh' ? '每天调用 / token / 计算毫秒：' : 'Daily calls / tokens / computation ms: '}
+            {view.envelope?.dailyModelCalls ?? 0} / {view.envelope?.dailyTokens ?? 0} / {view.envelope?.dailyComputeMs ?? 0}
+          </p>
+          <p>
+            {locale === 'zh' ? '已选 Agent / 模型：' : 'Selected Agents / models: '}
+            {view.envelope?.agentRegistrationIds.length ?? 0} / {view.envelope?.models.length ?? 0}
+          </p>
+        </details>
+      )}
+      {needsReview ? (
+        <div role="status">
+          <p>
+            {locale === 'zh'
+              ? '请先读取当前设置，核对后再确认保存。未保存的选择已保留。'
+              : 'Read the current settings and review them before confirming another save. Your draft is preserved.'}
+          </p>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true);
+              void autonomyClient
+                .read()
+                .then((current) => {
+                  setView(current);
+                  setNeedsReview(false);
+                  setConfirmed(false);
+                  setError(null);
+                }, setError)
+                .finally(() => setBusy(false));
+            }}
+          >
+            {locale === 'zh' ? '读取当前设置' : 'Read current settings'}
+          </button>
+        </div>
+      ) : null}
       {saved ? <p role="status">{locale === 'zh' ? '选择与实际授权已一起保存。' : 'Choices and actual permissions were saved together.'}</p> : null}
       {error === null ? null : <p role="alert">{commandErrorText(error, locale)}</p>}
     </section>

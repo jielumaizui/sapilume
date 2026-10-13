@@ -1,21 +1,26 @@
-import { CAPABILITY_SELECTOR_VERSION, CAPABILITY_PROTOCOL_PROMPT_VERSION } from './capability-evaluation-protocol.js';
-import { LEARNING_METHOD_BUILD_VERSION } from './learning-method-model.js';
-import type { LearningMethodRef } from './learning-method-contract.js';
 import { randomInt, randomUUID } from 'node:crypto';
 import type { SqliteEvolutionRepository } from '../../adapters/sqlite/evolution-repository.js';
-import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
 import { canonicalJsonScj1 } from '../../support/canonical-json.js';
+import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
 import type { CapabilityBuildSnapshot } from './capability-build-model.js';
+import {
+  CAPABILITY_DETERMINISTIC_MAX_MODEL_CALLS,
+  CAPABILITY_EVALUATION_MAX_MODEL_CALLS,
+  CAPABILITY_PROTOCOL_PROMPT_VERSION,
+  CAPABILITY_SELECTOR_VERSION,
+} from './capability-evaluation-protocol.js';
 import type { CapabilityLearningRepository } from './capability-learning-contract.js';
-import { LEARNER_TRAINING_FAMILIES, validateLearningMethodFacts, type LearningMethodFact } from './learning-method-facts.js';
+import type { LearningMethodRef } from './learning-method-contract.js';
+import { LEARNER_TRAINING_FAMILIES, type LearningMethodFact, validateLearningMethodFacts } from './learning-method-facts.js';
+import { LEARNING_METHOD_BUILD_VERSION } from './learning-method-model.js';
 import {
   assessLearningMethodProtocol,
+  type LearningMethodProtocol,
+  LearningMethodProtocolSchema,
   learningMethodContractCurrent,
   learningMethodSequence,
-  LearningMethodProtocolSchema,
-  type LearningMethodProtocol,
 } from './learning-method-protocol.js';
-import { LearningMethodComparisonViewSchema, type LearningMethodActivationView } from './learning-method-view.js';
+import { type LearningMethodActivationView, LearningMethodComparisonViewSchema } from './learning-method-view.js';
 
 /** The fixed outer evaluator owns selection; the generated learner has no reference to this port. */
 export class LearningMethodEvaluation {
@@ -86,7 +91,9 @@ export class LearningMethodEvaluation {
     validateLearningMethodFacts(input.facts);
     const now = Date.now(),
       daily = this.dependencies.dailyModelCalls(),
-      maxModelCalls = 1 + 6 * 3 + 24 * 3 * 181,
+      modelEnvelopeCalls = 1 + 6 * 3 + 24 * 3 * CAPABILITY_EVALUATION_MAX_MODEL_CALLS,
+      effectEnvelope = daily > 0 && Math.ceil(modelEnvelopeCalls / daily) <= (input.validUntilMs - now) / 86400000 ? 'BOUNDED_MODEL' : 'DETERMINISTIC_ONLY',
+      maxModelCalls = effectEnvelope === 'BOUNDED_MODEL' ? modelEnvelopeCalls : 1 + 6 * 3 + 24 * 3 * CAPABILITY_DETERMINISTIC_MAX_MODEL_CALLS,
       availableEvaluationSlots = this.dependencies.repository.availableEvaluationSlots(),
       minimumDays = daily === 0 ? null : Math.ceil(maxModelCalls / daily),
       seeds = new Set<number>(),
@@ -113,6 +120,7 @@ export class LearningMethodEvaluation {
       promptVersion: CAPABILITY_PROTOCOL_PROMPT_VERSION,
       learnerPromptVersion: LEARNING_METHOD_BUILD_VERSION,
       version: 'LEARNING_METHOD_PROTOCOL_V1',
+      effectEnvelope,
       evaluationId: randomUUID(),
       learningAttemptId: input.learningAttemptId,
       facts: input.facts,

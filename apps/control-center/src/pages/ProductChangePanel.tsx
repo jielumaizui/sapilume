@@ -9,6 +9,7 @@ import { Link } from 'react-router';
 import { capabilityClient } from '../api/capability-client';
 import { commandErrorText } from '../api/command-error';
 import { ProblemSourcePicker } from '../features/cognition-workshop/ProblemSourcePicker';
+import { useCommandRecovery } from '../hooks/useCommandRecovery';
 import type { Locale } from '../i18n';
 import styles from './improvements.module.css';
 
@@ -38,6 +39,7 @@ export function ProductChangePanel({
   const [outcome, setOutcome] = useState<'IMPLEMENTATION_REPORTED' | 'FAILED'>('IMPLEMENTATION_REPORTED');
   const [busy, setBusy] = useState(false),
     [error, setError] = useState<unknown | null>(null);
+  const recovery = useCommandRecovery();
   const text = (zh: string, en: string) => (locale === 'zh' ? zh : en);
   const view = detail.productChange;
   if (view === null) return null;
@@ -69,17 +71,18 @@ export function ProductChangePanel({
   const submit = async () => {
     if (busy || version.trim() === '' || summary.trim() === '' || refs.length === 0) return;
     setBusy(true);
+    const input = {
+      requestId: crypto.randomUUID(),
+      expectedRevision: detail.revision,
+      developmentVersion: version.trim(),
+      outcome,
+      summary: summary.trim(),
+      validationRefs: refs,
+    };
     try {
-      onUpdated(
-        await capabilityClient.linkProductChange(detail.learningAttemptId, {
-          requestId: crypto.randomUUID(),
-          expectedRevision: detail.revision,
-          developmentVersion: version.trim(),
-          outcome,
-          summary: summary.trim(),
-          validationRefs: refs,
-        }),
-      );
+      await recovery.run(async () => {
+        onUpdated(await capabilityClient.linkProductChange(detail.learningAttemptId, input));
+      });
       setError(null);
     } catch (failure) {
       setError(failure);
@@ -141,28 +144,45 @@ export function ProductChangePanel({
           {view.continuation.developmentVersion}: {view.continuation.summary}
         </p>
       )}
-      <h4>{text('关联开发结果', 'Link development result')}</h4>
-      <label className={styles.field}>
-        {text('开发版本', 'Development version')}
-        <input value={version} maxLength={128} disabled={busy} onChange={(event) => setVersion(event.target.value)} />
-      </label>
-      <label className={styles.field}>
-        {text('开发结果', 'Development outcome')}
-        <select value={outcome} disabled={busy} onChange={(event) => setOutcome(event.target.value as typeof outcome)}>
-          <option value="IMPLEMENTATION_REPORTED">{text('已实现，待独立验证', 'Implemented, independent validation pending')}</option>
-          <option value="FAILED">{text('未完成', 'Failed')}</option>
-        </select>
-      </label>
-      <label className={styles.field}>
-        {text('结果说明', 'Result summary')}
-        <textarea rows={3} value={summary} maxLength={600} disabled={busy} onChange={(event) => setSummary(event.target.value)} />
-      </label>
-      <ProblemSourcePicker purpose="VALIDATION" locale={locale} selected={refs} onChange={setRefs} disabled={busy} />
-      <div className={styles.actions}>
-        <button type="button" disabled={busy || version.trim() === '' || summary.trim() === '' || refs.length === 0} onClick={() => void submit()}>
-          {text('关联验证资料与结果', 'Link validation evidence and result')}
+      <fieldset className={styles.commandFields} disabled={busy || recovery.pending}>
+        <h4>{text('关联开发结果', 'Link development result')}</h4>
+        <label className={styles.field}>
+          {text('开发版本', 'Development version')}
+          <input value={version} maxLength={128} disabled={busy} onChange={(event) => setVersion(event.target.value)} />
+        </label>
+        <label className={styles.field}>
+          {text('开发结果', 'Development outcome')}
+          <select value={outcome} disabled={busy} onChange={(event) => setOutcome(event.target.value as typeof outcome)}>
+            <option value="IMPLEMENTATION_REPORTED">{text('已实现，待独立验证', 'Implemented, independent validation pending')}</option>
+            <option value="FAILED">{text('未完成', 'Failed')}</option>
+          </select>
+        </label>
+        <label className={styles.field}>
+          {text('结果说明', 'Result summary')}
+          <textarea rows={3} value={summary} maxLength={600} disabled={busy} onChange={(event) => setSummary(event.target.value)} />
+        </label>
+        <ProblemSourcePicker purpose="VALIDATION" locale={locale} selected={refs} onChange={setRefs} disabled={busy} />
+        <div className={styles.actions}>
+          <button type="button" disabled={busy || version.trim() === '' || summary.trim() === '' || refs.length === 0} onClick={() => void submit()}>
+            {text('关联验证资料与结果', 'Link validation evidence and result')}
+          </button>
+        </div>
+      </fieldset>
+      {recovery.pending ? (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            void recovery
+              .run()
+              .then(() => setError(null), setError)
+              .finally(() => setBusy(false));
+          }}
+        >
+          {text('恢复上次提交结果', 'Recover previous submission')}
         </button>
-      </div>
+      ) : null}
       {error === null ? null : <p role="alert">{commandErrorText(error, locale)}</p>}
     </section>
   );

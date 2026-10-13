@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import type { SourceEvidenceRepository } from './source-evidence-persistence-contract.js';
-import { sourceDigest, stableOriginKey, SourceEvidenceStateCorrupt } from './source-evidence-values.js';
 import type { ProblemSourceRef } from '../cognition/problem-thread.js';
+import type { SourceEvidenceRepository } from './source-evidence-persistence-contract.js';
+import { SourceEvidenceStateCorrupt, sourceDigest, stableOriginKey } from './source-evidence-values.js';
 
 export interface CapabilityOutputReceipt extends ProblemSourceRef {
   readonly executionId: string;
-  readonly nodeId: 4 | 6;
+  readonly nodeId: number;
   readonly methodVersion: string;
   readonly methodDigest: string;
   readonly inputCutDigest: string;
@@ -13,7 +13,7 @@ export interface CapabilityOutputReceipt extends ProblemSourceRef {
   readonly createdAtMs: number;
 }
 export interface CapabilityOutputReceiptPort {
-  find(executionId: string, nodeId: 4 | 6): CapabilityOutputReceipt | null;
+  find(executionId: string, nodeId: number): CapabilityOutputReceipt | null;
   insert(receipt: CapabilityOutputReceipt): void;
 }
 
@@ -27,6 +27,7 @@ export class SourceCapabilityOutput {
   record(
     input: Omit<CapabilityOutputReceipt, keyof ProblemSourceRef | 'createdAtMs'> & {
       readonly userId: string;
+      readonly outputKind?: 'OBSERVATION' | 'RESULT';
       readonly text: string;
       readonly permissionGeneration: number;
       readonly deletionGeneration: number;
@@ -47,7 +48,10 @@ export class SourceCapabilityOutput {
       originAgentId: null,
       connectorInstallationId: null,
       nativeSessionId: null,
-      organization: { displayName: input.nodeId === 4 ? 'Analysis observation question' : 'Generated problem analysis', observedPathHint: null },
+      organization: {
+        displayName: input.outputKind === 'OBSERVATION' ? 'Analysis observation question' : 'Generated problem analysis',
+        observedPathHint: null,
+      },
     });
     const contentId = this.repository.insertContentObject(sourceDigest(payload), payload);
     const revision = this.repository.insertRevision({

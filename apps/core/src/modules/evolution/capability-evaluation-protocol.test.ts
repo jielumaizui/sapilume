@@ -1,9 +1,22 @@
-import { expect, it } from 'vitest';
-import { capabilityProtocolFixture } from '../../test-support/capability-protocol-fixture.js';
-import { assessCapabilityProtocol, validateCapabilityCaseSplit } from './capability-evaluation-protocol.js';
-import { changeAnalysisOracle, generateChangeAnalysisCases, scoreChangeAnalysis, scoreChangeAnalysisReport } from './change-analysis-cases.js';
-import { ChangeAnalysisInputSchema } from './change-analysis-cases.js';
 import { randomUUID } from 'node:crypto';
+import { expect, it } from 'vitest';
+import { syntheticCapabilityBuild } from '../../test-support/capability-learning-http-fixture.js';
+import { capabilityProtocolFixture } from '../../test-support/capability-protocol-fixture.js';
+import { parseCapabilityBuildResult } from './capability-build-model.js';
+import {
+  assessCapabilityProtocol,
+  CAPABILITY_EVALUATION_MAX_MODEL_CALLS,
+  capabilityProtocolForCandidate,
+  validateCapabilityCaseSplit,
+} from './capability-evaluation-protocol.js';
+import type { CapabilityRevision } from './capability-revision.js';
+import {
+  ChangeAnalysisInputSchema,
+  changeAnalysisOracle,
+  generateChangeAnalysisCases,
+  scoreChangeAnalysis,
+  scoreChangeAnalysisReport,
+} from './change-analysis-cases.js';
 
 it('freezes four structural families, eight training groups and fresh twenty/ten splits independently of UUIDs', () => {
   const { protocol, cases } = capabilityProtocolFixture();
@@ -191,4 +204,65 @@ it.each(['TIME_ALIGNMENT', 'UNIT_CONVERSION', 'GROUP_MIXTURE'] as const)('change
       expect(expected.comparison.delta).toBeCloseTo(sum(input.after) - sum(input.before), 6);
     } else expect(expected.comparison).toEqual({ before: null, after: null, delta: null });
   }
+});
+
+it('derives deterministic versus transitive model repetitions from the frozen structural rule without changing budgets', () => {
+  const { protocol } = capabilityProtocolFixture();
+  const before = JSON.stringify(protocol);
+  const built = parseCapabilityBuildResult(syntheticCapabilityBuild());
+  if (built.kind !== 'BUILT') throw new Error('Expected method');
+  const revision: CapabilityRevision = {
+    role: 'TASK_METHOD',
+    capabilityId: randomUUID(),
+    revisionId: randomUUID(),
+    parentRevisionId: null,
+    specification: built.specification,
+    programDigests: {},
+    producerCutRef: 'a'.repeat(64),
+    learningAttemptId: randomUUID(),
+    lineageRefs: [],
+    runtimeContract: 'JSON_PURE_V1',
+    digestContract: 'CANONICAL_JSON_V1',
+    createdAtMs: 1,
+  };
+  const model: CapabilityRevision = {
+    ...revision,
+    revisionId: randomUUID(),
+    specification: {
+      ...built.specification,
+      workflow: [
+        { nodeId: 1, kind: 'read_evidence', next: 2 },
+        { nodeId: 2, kind: 'infer', input: { nodeId: 1 }, instruction: 'Analyze evidence', outputSchema: built.specification.outputSchema, next: 3 },
+        { nodeId: 3, kind: 'emit_result', input: { nodeId: 2 }, next: null },
+      ],
+    },
+  };
+  const nested: CapabilityRevision = {
+    ...revision,
+    revisionId: randomUUID(),
+    specification: {
+      ...built.specification,
+      workflow: [
+        { nodeId: 1, kind: 'read_evidence', next: 2 },
+        {
+          nodeId: 2,
+          kind: 'invoke_capability',
+          input: { nodeId: 1 },
+          dependencyRevisionId: model.revisionId,
+          outputSchema: built.specification.outputSchema,
+          next: 3,
+        },
+        { nodeId: 3, kind: 'emit_result', input: { nodeId: 2 }, next: null },
+      ],
+    },
+  };
+  expect(capabilityProtocolForCandidate(protocol, revision, () => null).repeats).toEqual({ A: 3, B: 3, C: 1, ABLATION: 1 });
+  for (const candidate of [model, nested]) {
+    const derived = capabilityProtocolForCandidate(protocol, candidate, (id) => (id === model.revisionId ? model : null));
+    expect(derived.repeats).toEqual({ A: 3, B: 3, C: 3, ABLATION: 3 });
+    expect(derived.budget).toEqual(protocol.budget);
+  }
+  expect(capabilityProtocolForCandidate(protocol, nested, () => null).repeats.C).toBe(3);
+  expect(JSON.stringify(protocol)).toBe(before);
+  expect(CAPABILITY_EVALUATION_MAX_MODEL_CALLS).toBe(649);
 });

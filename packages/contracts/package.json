@@ -43,6 +43,10 @@
     "./cognition-command-contract": {
       "types": "./src/cognition-command-contract.ts",
       "import": "./dist/cognition-command-contract.js"
+    },
+    "./agent-connector-version": {
+      "types": "./src/agent-connector-version.ts",
+      "import": "./dist/agent-connector-version.js"
     }
   },
   "scripts": {

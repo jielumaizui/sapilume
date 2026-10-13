@@ -5,7 +5,9 @@ import {
   type CapabilityCaseIdentity,
   type CapabilityProtocol,
   type CapabilityTrial,
+  capabilityProtocolForCandidate,
 } from './capability-evaluation-protocol.js';
+import type { CapabilityRevision } from './capability-revision.js';
 import type { CapabilityTrialExecution } from './capability-trial-execution.js';
 import type { LearningMethodEvaluation } from './learning-method-evaluation.js';
 
@@ -16,6 +18,8 @@ interface CapabilityEvaluationWorkRepository {
   renewEvaluationClaim(workId: string, claimToken: string, leaseUntilMs: number): boolean;
   capabilityEvaluationForClaim(claim: OwnerWorkClaim): string | null;
   releaseCapabilityEvaluation(claim: OwnerWorkClaim): void;
+  capabilityEvaluationCandidate(evaluationId: string): { candidateId: string } | null;
+  capabilityTrialMethod(revisionId: string): CapabilityRevision | null;
   capabilityProtocol(evaluationId: string): CapabilityProtocol | null;
   learningMethodProtocol(evaluationId: string): import('./learning-method-protocol.js').LearningMethodProtocol | null;
   isLearningMethodTrainingLeaf(evaluationId: string): boolean;
@@ -27,7 +31,8 @@ interface CapabilityEvaluationWorkRepository {
 
 export function capabilityEvaluationSequence(protocol: CapabilityProtocol, cases: readonly CapabilityCaseIdentity[]) {
   const sequence: { caseId: string; arm: CapabilityArm; repeatIndex: number }[] = [];
-  for (const item of cases.filter((row) => row.split === 'TRAINING')) sequence.push({ caseId: item.caseId, arm: 'C', repeatIndex: 0 });
+  for (const item of cases.filter((row) => row.split === 'TRAINING'))
+    for (let repeatIndex = 0; repeatIndex < protocol.repeats.C; repeatIndex += 1) sequence.push({ caseId: item.caseId, arm: 'C', repeatIndex });
   const orders: readonly (readonly CapabilityArm[])[] = [
     ['A', 'B', 'C'],
     ['B', 'C', 'A'],
@@ -74,7 +79,13 @@ export class CapabilityEvaluationWork implements OwnerWorkParticipant {
         this.learningMethods.execute(claim, signal);
         return;
       }
-      const protocol = this.repository.capabilityProtocol(evaluationId);
+      const frozenProtocol = this.repository.capabilityProtocol(evaluationId);
+      const candidate = this.repository.capabilityEvaluationCandidate(evaluationId);
+      const revision = candidate === null ? null : this.repository.capabilityTrialMethod(candidate.candidateId);
+      const protocol =
+        frozenProtocol === null || revision === null
+          ? null
+          : capabilityProtocolForCandidate(frozenProtocol, revision, (id) => this.repository.capabilityTrialMethod(id));
       if (protocol === null || !this.trials.evaluationCurrent(evaluationId)) {
         this.repository.settleCapabilityProtocol(claim, 'INVALIDATED', { reasonCode: 'CAPABILITY_EVALUATION_DEPENDENCY_CHANGED' });
         return;
@@ -106,21 +117,25 @@ export class CapabilityEvaluationWork implements OwnerWorkParticipant {
       }
       const trainingIds = new Set(cases.filter((row) => row.split === 'TRAINING').map((row) => row.caseId));
       const training = results.filter((row) => trainingIds.has(row.caseId));
+      const trainingComplete = training.length === 8 * protocol.repeats.C;
+      const trainingScores = [...trainingIds].map(
+        (caseId) => training.filter((row) => row.caseId === caseId).reduce((sum, row) => sum + row.score!, 0) / protocol.repeats.C,
+      );
       if (
-        training.length === 8 &&
-        (training.some((row) => row.criticalFailure) || training.reduce((total, row) => total + row.score!, 0) / 8 < protocol.minimumTrainingScore)
+        trainingComplete &&
+        (training.some((row) => row.criticalFailure) || trainingScores.reduce((total, score) => total + score, 0) / 8 < protocol.minimumTrainingScore)
       ) {
         this.repository.settleCapabilityProtocol(claim, 'FAIL', {
           reasonCode: 'TRAINING_FAILED',
           usage,
           trainingGroups: 8,
-          correctTrainingGroups: training.filter((row) => row.score === 1).length,
+          correctTrainingGroups: trainingScores.filter((score) => score >= protocol.minimumTrainingScore).length,
         });
         this.learning.revise(evaluationId, 'TRAINING_FAILED');
         return;
       }
       const sequence = capabilityEvaluationSequence(protocol, cases);
-      if (training.length === 8 && this.repository.isLearningMethodTrainingLeaf(evaluationId)) {
+      if (trainingComplete && this.repository.isLearningMethodTrainingLeaf(evaluationId)) {
         this.repository.settleCapabilityProtocol(claim, 'PASS', { state: 'TRAINING_ONLY', trainingGroups: 8, usage });
         return;
       }

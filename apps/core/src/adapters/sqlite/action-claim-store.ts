@@ -14,11 +14,13 @@ export abstract class SqliteActionClaimStore extends SqliteActionStepStore {
 
   claimDue(lane: OwnerWorkLane, nowMs: number, limit: number, leaseMs: number): readonly OwnerWorkClaim[] {
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('ACTION_CLAIM_LIMIT_INVALID');
-    const learnerModelNode = `EXISTS (SELECT 1 FROM ev_training_permits AS permit
-      JOIN ev_capability_bodies AS body ON body.revision_id = permit.capability_revision_id
-      WHERE permit.execution_id = ac_executions.execution_id AND permit.permit_kind = 'LEARNER'
-        AND body.role = 'LEARNING_METHOD' AND body.content_state = 'AVAILABLE'
-        AND json_extract(body.manifest_json,'$.specification.workflow[' || (step_cursor-1) || '].kind') = 'infer')`;
+    const rootManifest = `COALESCE((SELECT manifest_json FROM ev_capability_bodies WHERE revision_id=ac_executions.capability_revision_id
+      AND content_state='AVAILABLE'),
+      (SELECT temporary_method_json FROM ev_capability_trial_results WHERE execution_id=ac_executions.execution_id))`;
+    const learnerModelNode = `(CASE WHEN step_cursor <= 12 THEN json_extract(${rootManifest},'$.specification.workflow[' || (step_cursor-1) || '].kind')
+      ELSE (SELECT json_extract(child.manifest_json,'$.specification.workflow[' || ((step_cursor-13)%12) || '].kind') FROM ev_capability_bodies AS child
+        WHERE child.revision_id=json_extract(${rootManifest},'$.specification.workflow[' || ((step_cursor-13)/12) || '].dependencyRevisionId')
+        AND child.content_state='AVAILABLE') END IS 'infer')`;
     return this.db.transaction(() => {
       const rows = this.db.all<{ execution_id: string; step_cursor: number; input_cut_digest: string }>(
         `SELECT execution_id, step_cursor, input_cut_digest FROM ac_executions

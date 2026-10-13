@@ -38,8 +38,8 @@ describe('migration 0048 P5 external search local admission', () => {
         destinationFingerprint: { mode: 'ANY' },
       }),
     );
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60]);
-    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 60 });
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62]);
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 62 });
     expect(database.get("SELECT state FROM dl_data_use_grants WHERE permission_id = 'grant-old'")).toEqual({ state: 'granted' });
     expect(
       database.all<{ use_kind: string; current_generation: number }>(

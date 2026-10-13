@@ -1,9 +1,9 @@
-import { SqliteEvolutionRepositoryEvaluation } from './evolution-repository-evaluation.js';
+import { EvolutionBudgetUnavailable, evolutionBudgetWaitReason } from '../../modules/evolution/evolution-model-attempt-persistence-contract.js';
 import type { EvolutionAttemptIdentity } from '../../modules/evolution/evolution-persistence-contract.js';
+import { autonomyModelSelected } from '../../modules/user-control/autonomy-envelope.js';
 import { ModelDestinationPolicySchema } from '../../modules/user-control/user-control-contract.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
-import { EvolutionBudgetUnavailable, evolutionBudgetWaitReason } from '../../modules/evolution/evolution-model-attempt-persistence-contract.js';
-import { autonomyModelSelected } from '../../modules/user-control/autonomy-envelope.js';
+import { SqliteEvolutionRepositoryEvaluation } from './evolution-repository-evaluation.js';
 
 function utcDay(nowMs: number): string {
   return new Date(nowMs).toISOString().slice(0, 10);
@@ -171,7 +171,7 @@ export class SqliteEvolutionRepositoryModelAttempts extends SqliteEvolutionRepos
         ? `SELECT programme.budget_day, programme.budget_attempts, programme.budget_tokens FROM ac_executions AS execution
          LEFT JOIN ev_capability_trial_results AS trial ON trial.execution_id = execution.execution_id
          LEFT JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = trial.evaluation_id
-         LEFT JOIN ev_training_permits AS permit ON permit.execution_id = execution.execution_id AND permit.permit_kind = 'LEARNER'
+         LEFT JOIN ev_training_permits AS permit ON permit.execution_id = execution.execution_id
          LEFT JOIN ev_learning_attempts AS learning ON learning.learning_attempt_id = permit.learning_attempt_id
          JOIN ev_programme AS programme ON programme.programme_id = COALESCE(evaluation.programme_id,learning.programme_id) WHERE execution.execution_id = ?`
         : `SELECT programme.budget_day, programme.budget_attempts, programme.budget_tokens FROM ev_work AS work
@@ -205,12 +205,17 @@ export class SqliteEvolutionRepositoryModelAttempts extends SqliteEvolutionRepos
       LEFT JOIN ev_evaluations AS learning_evaluation ON learning_evaluation.evaluation_id = learning.evaluation_id
       WHERE execution.execution_id = ? AND execution.state = 'RUNNING' AND execution.claim_token = ? AND execution.lease_until_ms > ?
         AND execution.restore_epoch = (SELECT restore_epoch FROM sl_schema_metadata WHERE metadata_id = 1)
-        AND ((execution.purpose = 'EVALUATE' AND trial.score_json IS NULL AND evaluation.state = 'RUNNING' AND evaluation.valid_until_ms > ?)
-          OR (execution.purpose = 'TRAIN' AND permit.permit_kind = 'LEARNER' AND learning.state = 'TRAINING'
-            AND learning.execution_id = execution.execution_id AND method.role = 'LEARNING_METHOD' AND method.content_state = 'AVAILABLE'
-            AND json_extract(learning.method_ref_json,'$.capabilityRevisionId') = method.revision_id
-            AND json_extract(learning.method_ref_json,'$.digest') = method.manifest_digest
-            AND (learning.evaluation_id IS NULL OR (learning_evaluation.state = 'PROPOSING' AND learning_evaluation.valid_until_ms > ?))))`,
+        AND ((execution.purpose IN ('TRAIN','EVALUATE') AND trial.score_json IS NULL AND evaluation.state = 'RUNNING' AND evaluation.valid_until_ms > ?)
+          OR (execution.purpose = 'TRAIN' AND learning.state = 'TRAINING'
+            AND method.content_state = 'AVAILABLE' AND method.manifest_digest = execution.method_digest
+            AND method.revision_id = execution.capability_revision_id
+            AND ((permit.permit_kind = 'LEARNER' AND learning.execution_id = execution.execution_id AND method.role = 'LEARNING_METHOD'
+              AND json_extract(learning.method_ref_json,'$.capabilityRevisionId') = method.revision_id
+              AND json_extract(learning.method_ref_json,'$.digest') = method.manifest_digest)
+              OR (permit.permit_kind <> 'LEARNER' AND method.role = 'TASK_METHOD'))
+            AND (learning.evaluation_id IS NULL OR (learning_evaluation.state IN ('PROPOSING','QUEUED','RUNNING')
+              AND (permit.permit_kind <> 'LEARNER' OR learning_evaluation.state = 'PROPOSING')
+              AND learning_evaluation.valid_until_ms > ?))))`,
         id,
         claimToken,
         nowMs,
@@ -264,7 +269,7 @@ export class SqliteEvolutionRepositoryModelAttempts extends SqliteEvolutionRepos
              programme.budget_day, programme.budget_attempts, programme.budget_tokens
            FROM ac_executions AS execution LEFT JOIN ev_capability_trial_results AS trial ON trial.execution_id = execution.execution_id
            LEFT JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = trial.evaluation_id
-           LEFT JOIN ev_training_permits AS permit ON permit.execution_id = execution.execution_id AND permit.permit_kind = 'LEARNER'
+           LEFT JOIN ev_training_permits AS permit ON permit.execution_id = execution.execution_id
            LEFT JOIN ev_learning_attempts AS learning ON learning.learning_attempt_id = permit.learning_attempt_id
            JOIN ev_programme AS programme ON programme.programme_id = COALESCE(evaluation.programme_id,learning.programme_id) WHERE execution.execution_id = ?`
           : `SELECT programme.programme_id, COALESCE(evaluation.evaluation_id, learning.evaluation_id) AS evaluation_id, learning.learning_attempt_id,
@@ -405,7 +410,7 @@ export class SqliteEvolutionRepositoryModelAttempts extends SqliteEvolutionRepos
       const attempt = this.db.get<{ budget_day: string; reserved_tokens: number | null; programme_id: string }>(
         `SELECT attempt.budget_day, attempt.reserved_tokens, COALESCE(evaluation.programme_id, learning.programme_id) AS programme_id
          FROM ev_model_attempts AS attempt LEFT JOIN ev_work AS work ON work.work_id = attempt.work_id
-         LEFT JOIN ev_training_permits AS permit ON permit.execution_id = attempt.action_execution_id AND permit.permit_kind = 'LEARNER'
+         LEFT JOIN ev_training_permits AS permit ON permit.execution_id = attempt.action_execution_id
          LEFT JOIN ev_learning_attempts AS learning ON learning.learning_attempt_id = COALESCE(work.learning_attempt_id,permit.learning_attempt_id)
          LEFT JOIN ev_capability_trial_results AS trial ON trial.execution_id = attempt.action_execution_id
          LEFT JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = COALESCE(work.evaluation_id, trial.evaluation_id)

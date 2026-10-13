@@ -377,3 +377,83 @@ it.each(['MISSING_GOAL', 'OUTSIDE_GOAL'] as const)('keeps question wording local
   expect(current.state).toBe('DISMISSED');
   expect(core.stack.capabilityCommands.readProblem(problem.problemId)?.status).toBe('OPEN');
 });
+
+it('reviews the corrected question without changing the original execution outcome or reviving an old association', async () => {
+  const { core, create, accept, run } = await startCapabilityHttpFixture(roots, cores);
+  enable(core);
+  const from = await create('Original question');
+  const to = await create('Correct question');
+  const execution = await accept(from.problemId);
+  await run();
+  const episode = core.stack.db.get<{ episode_id: string; revision: number }>(
+    'SELECT episode_id, revision FROM cg_problem_episodes WHERE execution_id = ?',
+    execution.executionId,
+  )!;
+  const correct = (fromId: string, toId: string) => {
+    const revision = core.stack.db.get<{ revision: number }>('SELECT revision FROM cg_problem_episodes WHERE episode_id = ?', episode.episode_id)!.revision;
+    return core.stack.capabilityCommands.associations.correct({
+      requestId: randomUUID(),
+      episodeId: episode.episode_id,
+      fromProblemId: fromId,
+      toProblemId: toId,
+      expectedEpisodeRevision: revision,
+      expectedFromProblemRevision: core.stack.capabilityCommands.readProblem(fromId)!.revision,
+      expectedToProblemRevision: core.stack.capabilityCommands.readProblem(toId)!.revision,
+      explanation: 'The experience belongs to this question.',
+    });
+  };
+  const correction = correct(from.problemId, to.problemId);
+  const card = core.stack.judgmentReviews.listPresentable(Date.now())[0]!;
+  expect(card.target).toMatchObject({ problemId: to.problemId, episodeId: episode.episode_id });
+  expect(card.questionIntent?.evidenceRefs).toContain(correction.evidence.evidenceSpanId);
+  const offered = present(core, card);
+  core.stack.judgmentReviewCommands.captureAnswer({
+    opportunityId: card.opportunityId,
+    expectedGeneration: offered.generation,
+    commandId: randomUUID(),
+    text: '已解决',
+  });
+  expect(core.stack.capabilityCommands.readProblem(to.problemId)?.status).toBe('RESOLVED');
+  expect(core.stack.capabilityCommands.readStatus('WORKSHOP', execution.executionId)?.outcomeState).toBe('UNKNOWN');
+  correct(to.problemId, from.problemId);
+  correct(from.problemId, to.problemId);
+  expect(core.stack.judgmentReviews.targetReadable(card.opportunityId)).toBe(false);
+  expect(core.stack.judgmentReviews.listPresentable(Date.now())).toEqual([]);
+  expect(core.stack.judgmentReviews.list()).toHaveLength(1);
+  expect(core.stack.capabilityCommands.readProblem(to.problemId)?.status).toBe('OPEN');
+});
+
+it('does not reuse an old question answer as a follow-up for the corrected association', async () => {
+  const { core, create, accept, run } = await startCapabilityHttpFixture(roots, cores);
+  enable(core);
+  const from = await create('Original question');
+  const to = await create('Correct question');
+  const execution = await accept(from.problemId);
+  await run();
+  const card = core.stack.judgmentReviews.listPresentable(Date.now())[0]!;
+  const offered = present(core, card);
+  core.stack.judgmentReviewCommands.captureAnswer({
+    opportunityId: card.opportunityId,
+    expectedGeneration: offered.generation,
+    commandId: randomUUID(),
+    text: '不知道',
+  });
+  await run(1);
+  const episode = core.stack.db.get<{ episode_id: string; revision: number }>(
+    'SELECT episode_id, revision FROM cg_problem_episodes WHERE execution_id = ?',
+    execution.executionId,
+  )!;
+  core.stack.capabilityCommands.associations.correct({
+    requestId: randomUUID(),
+    episodeId: episode.episode_id,
+    fromProblemId: from.problemId,
+    toProblemId: to.problemId,
+    expectedEpisodeRevision: episode.revision,
+    expectedFromProblemRevision: core.stack.capabilityCommands.readProblem(from.problemId)!.revision,
+    expectedToProblemRevision: core.stack.capabilityCommands.readProblem(to.problemId)!.revision,
+    explanation: 'The experience belongs to this question.',
+  });
+  expect(core.stack.judgmentReviews.targetReadable(card.opportunityId)).toBe(false);
+  expect(core.stack.judgmentReviews.listPresentable(Date.now())).toEqual([]);
+  expect(core.stack.judgmentReviews.list()).toHaveLength(1);
+});

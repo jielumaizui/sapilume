@@ -130,6 +130,8 @@ export class SourceDirectorySync implements OwnerWorkParticipant {
     const { canonical, rootDev, rootIno } = this.canonicalizeRoot(input.rootPath);
     const stats = await previewDirectoryTree({
       rootPath: canonical,
+      rootDev,
+      rootIno,
       maxBytes: this.fileCommits.fileMaxSizeBytes(),
       maxEntries: DIRECTORY_PREVIEW_MAX_ENTRIES,
       supportedExtensions: new Set(SOURCE_IMPORT_FORMATS.map((format) => format.fileExtension)),

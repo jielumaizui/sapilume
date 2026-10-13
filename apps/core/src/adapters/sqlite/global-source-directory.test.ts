@@ -20,8 +20,8 @@ import '../../test-support/global-source-directory-pagination-cases.js';
 // Windows cannot make a directory unreadable from Node: chmod has no DACL
 // semantics and DACL denies are not enforceable for this host's token. The
 // unreadable-subtree test therefore injects the exact enumeration failure the
-// scan walker must survive through its native directory port. Preview keeps
-// its read-only fs/promises path. Both fault switches are normally disarmed.
+// scan walker and preview must survive through their shared native directory port.
+// Both fault switches are normally disarmed.
 const unreadableEnumeration = vi.hoisted(() => ({ armed: false, reads: 0, abortAfterRead: null as AbortController | null }));
 const enumerationBoundary = vi.hoisted(() => ({ afterIo: null as ((kind: 'read' | 'stat', path: string) => void) | null }));
 const openScanHandles = vi.hoisted(() => new Set<unknown>());
@@ -44,6 +44,8 @@ vi.mock('../../platform/directory-scan.js', async (importOriginal) => {
       page: (handle: import('../../platform/directory-scan.js').DirectoryScanHandle) => {
         if (unreadableEnumeration.armed && handle.path.split(/[\\/]/u).pop() === 'sealed') throw new Error('EPERM: injected directory enumeration failure');
         const result = actual.directoryScan.page(handle);
+        unreadableEnumeration.reads += 1;
+        unreadableEnumeration.abortAfterRead?.abort(new Error('directory preview replaced during enumeration'));
         enumerationBoundary.afterIo?.('read', handle.path);
         return result;
       },
@@ -59,20 +61,6 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return {
     ...actual,
-    readdir: ((path: unknown, options?: unknown) => {
-      unreadableEnumeration.reads += 1;
-      if (unreadableEnumeration.armed && String(path).split(/[\\/]/u).pop() === 'sealed') {
-        const error = new Error(`EPERM: operation not permitted, scandir '${String(path)}'`) as NodeJS.ErrnoException;
-        error.code = 'EPERM';
-        return Promise.reject(error);
-      }
-      const result = (actual.readdir as (path: unknown, options?: unknown) => Promise<unknown>)(path, options);
-      return result.then((entries) => {
-        unreadableEnumeration.abortAfterRead?.abort(new Error('directory preview replaced during enumeration'));
-        enumerationBoundary.afterIo?.('read', String(path));
-        return entries;
-      });
-    }) as typeof actual.readdir,
     lstat: ((path: unknown, options?: unknown) => {
       return (actual.lstat as (path: unknown, options?: unknown) => Promise<unknown>)(path, options).then((stats) => {
         enumerationBoundary.afterIo?.('stat', String(path));

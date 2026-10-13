@@ -3,13 +3,13 @@ import type { SqliteDatabase } from './database.js';
 
 export class SqliteCapabilityOutputStore implements CapabilityOutputReceiptPort {
   constructor(private readonly db: SqliteDatabase) {}
-  find(executionId: string, nodeId: 4 | 6): CapabilityOutputReceipt | null {
+  find(executionId: string, nodeId: number): CapabilityOutputReceipt | null {
     const row = this.db.get<{
       sourceId: string;
       sourceRevisionId: string;
       evidenceSpanId: string;
       executionId: string;
-      nodeId: 4 | 6;
+      nodeId: number;
       methodVersion: string;
       methodDigest: string;
       inputCutDigest: string;

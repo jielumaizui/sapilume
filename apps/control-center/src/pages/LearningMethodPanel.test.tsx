@@ -1,11 +1,13 @@
 // @vitest-environment happy-dom
+
+import type { CapabilityLearningView, LearningMethodOpportunity, ProblemThread } from '@sapilume/core/control-center/capability-contract';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { CapabilityLearningView, LearningMethodOpportunity, ProblemThread } from '@sapilume/core/control-center/capability-contract';
 import { capabilityClient } from '../api/capability-client';
-import { LearningMethodPanel } from './LearningMethodPanel';
+import { ApiCommandOutcomeUnknown } from '../api/transport';
 import { CapabilityLearningDetail } from './CapabilityLearningDetail';
+import { LearningMethodPanel } from './LearningMethodPanel';
 
 const navigation = vi.hoisted(() => vi.fn());
 vi.mock('react-router', () => ({ useNavigate: () => navigation }));
@@ -152,6 +154,84 @@ it('activates only the qualified learner revision and refreshes its current slot
     expect(activate).toHaveBeenCalledWith(candidateId, expect.objectContaining({ evaluationId, expectedSlotRevision: 2 }));
     expect(view.container.textContent).toContain('已用于后续方法构建');
     expect(view.container.textContent).not.toContain('预览已不可读取');
+  } finally {
+    await view.close();
+  }
+});
+
+it.each(['create', 'learn', 'rejected-learn'] as const)('recovers %s without duplicating the saved goal or accepted attempt', async (failureAt) => {
+  vi.spyOn(capabilityClient, 'learningMethodOpportunity').mockResolvedValue(opportunity());
+  const result = detail();
+  const problem = { problemId: result.problemId, goalSourceId: 'source', goalSourceRevisionId: 'revision', goalEvidenceSpanId: 'span' } as ProblemThread;
+  const creates = new Map<string, string>(),
+    learns = new Map<string, string>();
+  let failed = false;
+  const create = vi.spyOn(capabilityClient, 'create').mockImplementation(async (input) => {
+    const json = JSON.stringify(input);
+    if (creates.has(input.requestId)) expect(creates.get(input.requestId)).toBe(json);
+    creates.set(input.requestId, json);
+    if (failureAt === 'create' && !failed) {
+      failed = true;
+      throw new ApiCommandOutcomeUnknown('/api/v1/problems', new TypeError('response lost'));
+    }
+    return problem;
+  });
+  const learn = vi.spyOn(capabilityClient, 'learn').mockImplementation(async (input) => {
+    if (failureAt === 'rejected-learn' && !failed) {
+      failed = true;
+      throw new Error('admission rejected before commit');
+    }
+    const json = JSON.stringify(input);
+    if (learns.has(input.requestId)) expect(learns.get(input.requestId)).toBe(json);
+    learns.set(input.requestId, json);
+    if (failureAt === 'learn' && !failed) {
+      failed = true;
+      throw new ApiCommandOutcomeUnknown('/api/v1/improvements/capability-learning-attempts', new TypeError('response lost'));
+    }
+    return result;
+  });
+  const view = await mount(<LearningMethodPanel locale="en" epoch={0} />);
+  try {
+    const button = (label: string) => [...view.container.querySelectorAll('button')].find((item) => item.textContent === label)!;
+    await act(async () => {
+      const input = view.container.querySelector('textarea')!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Check time windows');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => button('Improve learning workflow').click());
+    if (failureAt !== 'rejected-learn') expect(view.container.querySelector('fieldset')?.disabled).toBe(true);
+    await act(async () => button(failureAt === 'rejected-learn' ? 'Improve learning workflow' : 'Recover previous submission').click());
+    expect(creates.size).toBe(1);
+    expect(learns.size).toBe(1);
+    expect(create).toHaveBeenCalledTimes(failureAt === 'create' ? 2 : 1);
+    expect(learn).toHaveBeenCalledTimes(failureAt === 'create' ? 1 : 2);
+    expect(navigation).toHaveBeenCalledWith(`/improvements?learning=${result.learningAttemptId}`);
+  } finally {
+    await view.close();
+  }
+});
+
+it('replays an uncertain rollback with its original slot revision', async () => {
+  vi.spyOn(capabilityClient, 'learningMethodOpportunity').mockResolvedValue({
+    ...opportunity(),
+    currentMethod: { kind: 'LEARNED', capabilityRevisionId: 'method', digest: 'a'.repeat(64) },
+  } as LearningMethodOpportunity);
+  const receipts = new Map<string, string>();
+  const rollback = vi.spyOn(capabilityClient, 'rollbackLearningMethod').mockImplementation(async (input) => {
+    if (!receipts.has(input.commandId)) {
+      receipts.set(input.commandId, JSON.stringify(input));
+      throw new ApiCommandOutcomeUnknown('/api/v1/improvements/learning-methods/rollback', new TypeError('lost'));
+    }
+    expect(receipts.get(input.commandId)).toBe(JSON.stringify(input));
+    return { slotRevision: 1, currentMethod: opportunity().currentMethod };
+  });
+  const view = await mount(<LearningMethodPanel locale="en" epoch={0} />);
+  try {
+    const button = (label: string) => [...view.container.querySelectorAll('button')].find((item) => item.textContent === label)!;
+    await act(async () => button('Roll back learning workflow').click());
+    await act(async () => button('Recover previous submission').click());
+    expect(receipts.size).toBe(1);
+    expect(rollback).toHaveBeenCalledTimes(2);
   } finally {
     await view.close();
   }

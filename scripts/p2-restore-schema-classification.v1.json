@@ -1,6 +1,6 @@
 {
   "schema": "P2_RESTORE_SCHEMA_CLASSIFICATION_V1",
-  "schemaVersion": 60,
+  "schemaVersion": 62,
   "objects": [
     {
       "objectName": "ac_continuation_cuts",
@@ -738,6 +738,15 @@
       "owner": "Cognition",
       "predicate": "CURRENT_BUILD_SINGLETON",
       "action": "RECOMPUTE_FROM_RESTORED_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_problem_association_revisions",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
       "parentVirtualTable": null
     },
     {

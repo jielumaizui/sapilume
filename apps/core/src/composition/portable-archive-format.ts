@@ -129,7 +129,7 @@ function assertSafeInteger(value: number, maximum: number): void {
 
 function passphraseBytes(passphrase: string): Buffer {
   if (!isPortableArchivePassphrase(passphrase)) invalid();
-  return Buffer.from(passphrase, 'utf8');
+  return Buffer.from(passphrase.normalize('NFC'), 'utf8');
 }
 
 function exactBase64url(value: string, length: number): Buffer {

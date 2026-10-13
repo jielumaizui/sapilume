@@ -295,7 +295,8 @@ export type UserCommandTypedKind =
   | 'EXTERNAL_SEARCH_REQUEST_V1'
   | 'PROBLEM_GOAL_V1'
   | 'PROBLEM_OBSERVATION_V1'
-  | 'PROBLEM_OUTCOME_V1';
+  | 'PROBLEM_OUTCOME_V1'
+  | 'PROBLEM_ASSOCIATION_V1';
 
 /** SourceEvidence persistence seam, including its projection watermark and change receipt integration. */
 export interface SourceEvidenceRepository extends SourceDirectoryRepository, SourceHistoryRepository {

@@ -64,8 +64,8 @@ it('preserves completed findings and accepted analysis, while invalidating only 
   const analysis = database.get(`SELECT * FROM cg_judgment_review_opportunities WHERE opportunity_id = 'review-2'`);
   const finding = database.get(`SELECT * FROM cg_judgment_review_findings`);
   const contextPack = database.get<Record<string, unknown>>(`SELECT * FROM ct_context_packs WHERE pack_id = 'pack-old'`);
-  expect(runMigrations(database, defaultMigrationsDir)).toEqual([57, 58, 59, 60]);
-  expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 60 });
+  expect(runMigrations(database, defaultMigrationsDir)).toEqual([57, 58, 59, 60, 61, 62]);
+  expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 62 });
   expect(
     database.all(`SELECT state, reason, generation, next_eligible_at_ms FROM cg_judgment_review_opportunities
     WHERE opportunity_id IN ('review-0', 'review-1') ORDER BY opportunity_id`),

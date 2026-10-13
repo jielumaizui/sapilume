@@ -1,3 +1,4 @@
+import { problemAssociationEvidence } from '../adapters/sqlite/problem-episode-associations.js';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import type { SqliteCognitionProblemStore } from '../adapters/sqlite/cognition-problem-store.js';
 import type { SqliteActionExecutionStore } from '../adapters/sqlite/action-execution-store.js';
@@ -19,18 +20,20 @@ export function bindReviewTasks(input: {
   readonly sources: SourceEvidence;
   readonly userId: () => string;
 }) {
-  const current = (target: TaskTarget): boolean => {
+  const current = (target: TaskTarget, evidenceRefs?: readonly string[]): boolean => {
     const problem = input.problems.find(target.problemId, input.userId());
     const episode = input.problems.episode(target.episodeId, target.problemId);
     const execution = input.actions.frozen(target.executionId);
+    const association = problemAssociationEvidence(input.database, target.episodeId);
+    const associationMatches = association === null || evidenceRefs === undefined || evidenceRefs.includes(association.evidenceSpanId);
     return (
+      associationMatches &&
       problem !== null &&
       problem.status !== 'CLOSED' &&
       problem.latestEpisodeId === target.episodeId &&
       episode?.execution_id === target.executionId &&
       execution?.purpose === 'TASK' &&
       execution.state === 'SUCCEEDED' &&
-      execution.problemId === target.problemId &&
       hasCapabilityExecution(input.database, { ...execution, allowCompleted: true })
     );
   };
@@ -46,7 +49,14 @@ export function bindReviewTasks(input: {
           executionId: row.execution_id,
         };
         if (!current(target)) return [];
-        const refs = [row.goal_evidence_span_id, ...(row.prior_answer_ref === null ? [] : [row.prior_answer_ref])];
+        const association = problemAssociationEvidence(input.database, row.episode_id);
+        // A prior answer belongs to its frozen association, not to a later correction.
+        if (row.prior_answer_ref !== null && !current(target, JSON.parse(row.prior_intent_json ?? '{}').evidenceRefs ?? [])) return [];
+        const refs = [
+          row.goal_evidence_span_id,
+          ...(association === null ? [] : [association.evidenceSpanId]),
+          ...(row.prior_answer_ref === null ? [] : [row.prior_answer_ref]),
+        ];
         const spans = input.sources.read({ mode: 'EXACT_SPANS', purpose: 'USER_INSPECTION', evidenceSpanIds: refs }).spans;
         if (spans.length !== refs.length || spans.some((span) => span.role !== 'USER' || !span.eligibleForCognition)) return [];
         const intent = {
@@ -76,7 +86,9 @@ export function bindReviewTasks(input: {
       const evidence = { sourceId: span.sourceId, sourceRevisionId: span.sourceRevisionId, evidenceSpanId };
       const outcomeState = explicitProblemOutcome(span.quote);
       input.problems.recordOutcome({ commandId, ...target, expectedProblemRevision: problem.revision, outcomeState, evidence, nowMs });
-      input.actions.recordOutcome(target.executionId, outcomeState, nowMs, evidence);
+      // CG owns the corrected association; AC retains the original execution goal.
+      if (input.actions.frozen(target.executionId)?.problemId === target.problemId)
+        input.actions.recordOutcome(target.executionId, outcomeState, nowMs, evidence);
     },
   });
 }

@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { CAPABILITY_COMPUTATION_BUDGET } from '../../modules/action/action-method-port.js';
+import type { FrozenActionExecution } from '../../modules/action/action-persistence-port.js';
+import { PROBLEM_ANALYSIS_PROMPT_VERSION } from '../../modules/action/problem-analysis-model.js';
+import { CAPABILITY_BUILD_PROMPT_VERSION } from '../../modules/evolution/capability-build-model.js';
 import type {
   CapabilityLearningRepository,
   LearningAttempt,
   LearningPermit,
   LearningTrainingChild,
 } from '../../modules/evolution/capability-learning-contract.js';
-import type { FrozenActionExecution } from '../../modules/action/action-persistence-port.js';
 import { type CapabilityRevision, CapabilityRevisionSchema, capabilityDigest } from '../../modules/evolution/capability-revision.js';
 import { canonicalJson, canonicalJsonScj1 } from '../../support/canonical-json.js';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
@@ -93,7 +95,7 @@ export abstract class SqliteCapabilityLearningExecutions extends SqliteCapabilit
       digest,
       attempt.learningAttemptId,
       canonicalJsonScj1(attempt.modelSnapshot),
-      revision.role === 'LEARNING_METHOD' ? 'LEARNING_METHOD_BUILD_V1' : 'CAPABILITY_BUILD_V4',
+      revision.role === 'LEARNING_METHOD' ? 'LEARNING_METHOD_BUILD_V1' : CAPABILITY_BUILD_PROMPT_VERSION,
       revision.createdAtMs,
       protocol?.validUntilMs ?? revision.createdAtMs + 7 * 86_400_000,
     );
@@ -262,7 +264,7 @@ export abstract class SqliteCapabilityLearningExecutions extends SqliteCapabilit
       budgetJson: canonicalJsonScj1(CAPABILITY_COMPUTATION_BUDGET),
       inputCutJson: canonicalJsonScj1(attempt.inputCut),
       inputCutDigest: attempt.inputCutDigest,
-      modelSnapshot: null,
+      modelSnapshot: { ...attempt.modelSnapshot, promptVersion: PROBLEM_ANALYSIS_PROMPT_VERSION },
       restoreEpoch: attempt.inputCut.restoreEpoch,
       permissionId: input.permissionId,
       permissionGeneration: input.permissionGeneration,

@@ -4,6 +4,7 @@ import type { Dispatch, SetStateAction } from 'react';
 import { capabilityClient } from '../api/capability-client';
 import { evolutionClient } from '../api/evolution-client';
 import primitives from '../components/primitives.module.css';
+import { useCommandRecovery } from '../hooks/useCommandRecovery';
 import { evolutionPolicyValueText, evolutionReasonText, evolutionText, nudgeRatingKey } from '../i18n/evolution';
 import styles from './improvements.module.css';
 import { ProductChangeProposalLink } from './ProductChangePanel';
@@ -156,22 +157,7 @@ export function EvaluationDetail({
               ? '启用本地执行；每次任务按所选来源检查数据用途。远程模型调用需单独授权并计费。'
               : 'Enable local execution; each task checks data use for selected sources. Remote calls require separate permission and incur costs.'}
           </p>
-          <button
-            type="button"
-            disabled={busy || !detail.capability.canActivate}
-            onClick={() =>
-              void mutate(() =>
-                capabilityClient.activate(detail.capability!.candidateId, {
-                  commandId: crypto.randomUUID(),
-                  evaluationId: detail.evaluation.evaluationId,
-                  expectedSlotRevision: detail.capability!.slotRevision,
-                  expectedUcChoiceRevision: detail.capability!.ucChoiceRevision,
-                }),
-              )
-            }
-          >
-            {detail.capability.active ? (locale === 'zh' ? '已启用' : 'Enabled') : locale === 'zh' ? '启用此能力' : 'Enable this capability'}
-          </button>
+          <CapabilityActivation capability={detail.capability} evaluationId={detail.evaluation.evaluationId} busy={busy} mutate={mutate} locale={locale} />
         </div>
       ) : null}
       <p>
@@ -559,5 +545,53 @@ export function EvaluationDetail({
         </button>
       ) : null}
     </section>
+  );
+}
+
+function CapabilityActivation({
+  capability,
+  evaluationId,
+  busy,
+  mutate,
+  locale,
+}: {
+  capability: NonNullable<EvolutionEvaluationDetailResponse['capability']>;
+  evaluationId: string;
+  busy: boolean;
+  mutate: Mutate;
+  locale: Locale;
+}) {
+  const recovery = useCommandRecovery();
+  return (
+    <button
+      type="button"
+      disabled={busy || (!recovery.pending && !capability.canActivate)}
+      onClick={() =>
+        void mutate(() => {
+          const candidateId = capability.candidateId;
+          const input = {
+            commandId: crypto.randomUUID(),
+            evaluationId: evaluationId,
+            expectedSlotRevision: capability.slotRevision,
+            expectedUcChoiceRevision: capability.ucChoiceRevision,
+          };
+          return recovery.run(async () => {
+            await capabilityClient.activate(candidateId, input);
+          });
+        })
+      }
+    >
+      {recovery.pending
+        ? locale === 'zh'
+          ? '恢复上次提交结果'
+          : 'Recover previous submission'
+        : capability.active
+          ? locale === 'zh'
+            ? '已启用'
+            : 'Enabled'
+          : locale === 'zh'
+            ? '启用此能力'
+            : 'Enable this capability'}
+    </button>
   );
 }

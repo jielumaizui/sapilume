@@ -4,13 +4,14 @@
  * share that one rule without importing Node crypto into the Control Center.
  */
 export function isPortableArchivePassphrase(value: unknown): value is string {
-  if (typeof value !== 'string' || value.normalize('NFC') !== value || value.includes('\0')) return false;
+  if (typeof value !== 'string' || value.includes('\0')) return false;
+  const normalized = value.normalize('NFC');
   let scalarCount = 0;
   let utf8Bytes = 0;
-  for (let index = 0; index < value.length; index += 1) {
-    const codeUnit = value.charCodeAt(index);
+  for (let index = 0; index < normalized.length; index += 1) {
+    const codeUnit = normalized.charCodeAt(index);
     if (codeUnit >= 0xd800 && codeUnit <= 0xdbff) {
-      const next = value.charCodeAt(index + 1);
+      const next = normalized.charCodeAt(index + 1);
       if (Number.isNaN(next) || next < 0xdc00 || next > 0xdfff) return false;
       index += 1;
       utf8Bytes += 4;

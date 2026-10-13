@@ -1,13 +1,14 @@
-import { SqliteActionComputationStore } from './action-computation-store.js';
-import { invalidateExperimentalAction } from './action-experimental-invalidation.js';
-import { decodeActionExecution, type ExecutionRow } from './action-execution-read.js';
-import type { ActionWorkStore, FrozenActionExecution, FrozenInputCut } from '../../modules/action/action-persistence-port.js';
 import { randomUUID } from 'node:crypto';
-import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
+import type { ActionExecution } from '../../modules/action/action-contract.js';
+import { TASK_METHOD_MODEL_CALL_LIMIT } from '../../modules/action/action-method-port.js';
+import type { ActionWorkStore, FrozenActionExecution, FrozenInputCut } from '../../modules/action/action-persistence-port.js';
 import type { ActionModelSnapshot, ProblemAnalysisResult } from '../../modules/action/problem-analysis-model.js';
 import type { ProblemSourceRef } from '../../modules/cognition/problem-thread.js';
-import type { ActionExecution } from '../../modules/action/action-contract.js';
+import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
 import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import { SqliteActionComputationStore } from './action-computation-store.js';
+import { decodeActionExecution, type ExecutionRow } from './action-execution-read.js';
+import { invalidateExperimentalAction } from './action-experimental-invalidation.js';
 import type { SqliteDatabase } from './database.js';
 
 /** Action owns frozen execution identity and CAS transitions. */
@@ -287,7 +288,14 @@ export class SqliteActionExecutionStore extends SqliteActionComputationStore imp
           : { nativeRequest: JSON.parse(continuation.native_request_json) as NonNullable<FrozenInputCut['nativeRequest']> }),
       inputCutDigest: row.input_cut_digest,
       currentRefs:
-        continuation === undefined ? initialCut.refs : [...initialCut.refs, ...(JSON.parse(continuation.source_refs_json) as FrozenInputCut['refs'])],
+        continuation === undefined
+          ? initialCut.refs
+          : [
+              ...initialCut.refs,
+              ...this.db
+                .all<{ source_refs_json: string }>('SELECT source_refs_json FROM ac_continuation_cuts WHERE execution_id = ? ORDER BY sequence', executionId)
+                .flatMap((cut) => JSON.parse(cut.source_refs_json) as FrozenInputCut['refs']),
+            ],
       currentCutDigest: continuation?.cut_digest ?? row.input_cut_digest,
       permissionId: row.permission_id,
       permissionGeneration: row.permission_generation,
@@ -452,9 +460,11 @@ export class SqliteActionExecutionStore extends SqliteActionComputationStore imp
   }): void {
     this.db.run(
       `INSERT INTO ac_continuation_cuts (cut_id, execution_id, sequence, parent_cut_digest, payload_digest,
-      permission_id, permission_generation, request_id, request_ref, source_refs_json, cut_digest, created_at_ms, native_request_json)
-      VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      permission_id, permission_generation, request_id, request_ref, source_refs_json, cut_digest, created_at_ms, native_request_json, parent_cut_id)
+      VALUES (?, ?, (SELECT COALESCE(MAX(sequence),0)+1 FROM ac_continuation_cuts WHERE execution_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+        (SELECT cut_id FROM ac_continuation_cuts WHERE execution_id = ? ORDER BY sequence DESC LIMIT 1))`,
       randomUUID(),
+      input.executionId,
       input.executionId,
       input.parentCutDigest,
       input.payloadDigest,
@@ -466,6 +476,7 @@ export class SqliteActionExecutionStore extends SqliteActionComputationStore imp
       input.cutDigest,
       input.nowMs,
       input.nativeRequest === undefined ? null : JSON.stringify(input.nativeRequest),
+      input.executionId,
     );
     const changed = this.db.run(
       `UPDATE ac_executions SET change_seq = (SELECT COALESCE(MAX(change_seq),0)+1 FROM ac_executions), state = 'RUNNING', observation_request_ref = NULL,
@@ -523,7 +534,7 @@ export class SqliteActionExecutionStore extends SqliteActionComputationStore imp
   reserveModel(
     claim: OwnerWorkClaim,
     input: {
-      nodeId: 3 | 5;
+      nodeId: number;
       inputDigest: string;
       profileId: string;
       profileGeneration: number;
@@ -541,7 +552,7 @@ export class SqliteActionExecutionStore extends SqliteActionComputationStore imp
       claim.workId,
       claim.claimToken,
     );
-    if (used >= 2 || reserved === undefined || reserved.attempt_no > 2) throw new Error('ACTION_MODEL_BUDGET_EXHAUSTED');
+    if (used >= TASK_METHOD_MODEL_CALL_LIMIT || reserved === undefined || reserved.attempt_no > 2) throw new Error('ACTION_MODEL_BUDGET_EXHAUSTED');
     const attemptId = randomUUID();
     this.db.run(
       `INSERT INTO ac_model_attempts (attempt_id, execution_id, node_id, attempt_no, input_digest,
@@ -612,8 +623,53 @@ export class SqliteActionExecutionStore extends SqliteActionComputationStore imp
     this.advance(claim, result.kind === 'NEEDS_OBSERVATION' ? 4 : 6, attemptId);
   }
 
-  waitForObservation(claim: OwnerWorkClaim, requestRef: string): void {
-    this.advance(claim, 5, requestRef);
+  commitTaskInference(claim: OwnerWorkClaim, attemptId: string, outputJson: string): void {
+    if (!this.owns(claim) || Buffer.byteLength(outputJson) > 1024 * 1024) throw new Error('ACTION_CLAIM_STALE');
+    if (
+      this.db.run(
+        "UPDATE ac_model_attempts SET state='RESULT_COMMITTED', result_json=?, settled_at_ms=? WHERE attempt_id=? AND execution_id=? AND state='SENT'",
+        outputJson,
+        Date.now(),
+        attemptId,
+        claim.workId,
+      ).changes !== 1
+    )
+      throw new Error('ACTION_MODEL_RESULT_CONFLICT');
+    this.db.run("UPDATE ac_execution_steps SET state='RESERVED' WHERE execution_id=? AND claim_token=? AND state='SENT'", claim.workId, claim.claimToken);
+  }
+  observationAnswered(executionId: string, nodeId: number): boolean {
+    return (
+      this.db.get(
+        `SELECT 1 FROM ac_continuation_cuts AS cut JOIN se_capability_output_receipts AS receipt
+      ON receipt.evidence_span_id=cut.request_ref AND receipt.execution_id=cut.execution_id
+      WHERE cut.execution_id=? AND receipt.node_id=?`,
+        executionId,
+        nodeId,
+      ) !== undefined
+    );
+  }
+  enterDependency(claim: OwnerWorkClaim, next: number): void {
+    if (!this.owns(claim)) throw new Error('ACTION_CLAIM_STALE');
+    this.db.run(
+      "UPDATE ac_execution_steps SET state='READY',claim_token=NULL WHERE execution_id=? AND claim_token=? AND state='RESERVED'",
+      claim.workId,
+      claim.claimToken,
+    );
+    this.db.run(
+      `UPDATE ac_executions SET change_seq=(SELECT COALESCE(MAX(change_seq),0)+1 FROM ac_executions),step_cursor=?,
+      claim_token=NULL,lease_until_ms=NULL,due_at_ms=?,revision=revision+1,updated_at_ms=?
+      WHERE execution_id=? AND claim_token=?`,
+      next,
+      Date.now(),
+      Date.now(),
+      claim.workId,
+      claim.claimToken,
+    );
+  }
+
+  waitForObservation(claim: OwnerWorkClaim, requestRef: string, next = 5): void {
+    if (next === this.frozen(claim.workId)?.stepCursor) this.enterDependency(claim, next);
+    else this.advance(claim, next, requestRef);
     this.db.run(
       `UPDATE ac_executions SET change_seq = (SELECT COALESCE(MAX(change_seq),0)+1 FROM ac_executions), state = 'WAITING_OBSERVATION',
   observation_request_ref = ?,

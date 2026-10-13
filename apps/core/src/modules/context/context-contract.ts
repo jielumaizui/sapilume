@@ -1,22 +1,22 @@
-import type { ContextQueryBinding } from './context-query-binding-contract.js';
+import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
 import type { AllowedInfluence, CognitionType } from '../cognition/cognition-domain-contract.js';
 import type { ModelAttemptObserver } from '../cognition/cognition-model-port.js';
+import type { JudgmentStandardView } from '../cognition/judgment-standard-view.js';
 import type { EvidenceSpanView } from '../source-evidence/source-evidence-contract.js';
-import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
+import type { ContextModelCallStore } from './context-model-call-observer.js';
+import type { ContextQueryBinding } from './context-query-binding-contract.js';
+import type { DecisionSituation } from './decision-situation.js';
+import type { DecisionSupportExplanation } from './decision-support-receipt.js';
+import type { DecisionSupportBlock, DecisionSupportSelection } from './decision-support-selection.js';
 import type {
+  EvaluationQaQualificationCaseInput,
+  EvaluationQaQualificationPlan,
+  EvaluationQaQualificationSaveInput,
   EvidenceAnswer,
   EvidenceAnswerModelIdentityKind,
   EvidenceQaQualificationStatus,
-  EvaluationQaQualificationPlan,
-  EvaluationQaQualificationCaseInput,
-  EvaluationQaQualificationSaveInput,
 } from './evidence-answer-contract.js';
-import type { ContextModelCallStore } from './context-model-call-observer.js';
-import type { JudgmentStandardView } from '../cognition/judgment-standard-view.js';
-import type { DecisionSituation } from './decision-situation.js';
-import type { DecisionSupportBlock, DecisionSupportSelection } from './decision-support-selection.js';
-import type { DecisionSupportExplanation } from './decision-support-receipt.js';
 
 export const CONTEXT_RENDERER_VERSION = 'global-context-v5';
 export const CONTEXT_HARD_TIMEOUT_MS_DEFAULT = 1500;
@@ -100,6 +100,8 @@ export interface ContextRequest {
 }
 
 export interface WorkshopContextRequest {
+  readonly executionNodeId: number;
+  readonly executionStepAttempt: number;
   readonly userId: string;
   readonly commandId: string;
   readonly problemId: string;

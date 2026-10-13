@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
+import type { CognitionModelCallOptions } from '../cognition/cognition-model-port.js';
+import type { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import {
   buildCapabilityBuildRequest,
@@ -9,13 +11,12 @@ import {
   type CapabilityBuildRequest,
   type CapabilityBuildSnapshot,
 } from './capability-build-model.js';
-import type { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
 import type { CapabilityEvaluation } from './capability-evaluation.js';
+import { capabilityHasModelEffects } from './capability-evaluation-protocol.js';
 import type { CapabilityLearningRepository, LearningAttempt } from './capability-learning-contract.js';
 import { type CapabilityRevision, GeneratedCapabilitySpecSchema, GeneratedLearningMethodSpecSchema } from './capability-revision.js';
 import type { EvolutionAttemptIdentity } from './evolution-model-attempt-persistence-contract.js';
 import { buildLearningMethodRequest } from './learning-method-model.js';
-import type { CognitionModelCallOptions } from '../cognition/cognition-model-port.js';
 
 interface ProducerDependencies {
   readonly repository: CapabilityLearningRepository;
@@ -58,12 +59,13 @@ export class CapabilityCandidateProducer {
             trainingResults: previous.evaluationId === null ? [] : this.dependencies.evaluation.trainingFeedback(previous.evaluationId),
           };
     const request = buildCapabilityBuildRequest({
+      effectEnvelope: this.dependencies.evaluation.effectEnvelope(attempt.evaluationId),
       question: this.dependencies.evaluation.comparisonGoal(attempt.evaluationId) ?? evidence[0]!.quote,
       evidence,
       availableCapabilities: library.capabilities,
       ...(producerInputJson === undefined ? {} : { producerInputJson }),
       trainingExamples:
-        attempt.evaluationId === null || revisionFeedback?.trainingResults.length === 8
+        attempt.evaluationId === null || (revisionFeedback?.trainingResults.length ?? 0) >= 8
           ? []
           : this.dependencies.evaluation.trainingExamples(attempt.evaluationId),
       ...(revisionFeedback === undefined ? {} : { revisionFeedback }),
@@ -232,7 +234,7 @@ export class CapabilityCandidateProducer {
     if (expectedClass !== null && specification.problemClass !== expectedClass) throw new Error('CAPABILITY_PROBLEM_CLASS_MISMATCH');
     const previous = attempt.retryOfLearningAttemptId === null ? null : repository.find(attempt.retryOfLearningAttemptId);
     const capabilityId = repository.protocolCapabilityId(attempt.evaluationId) ?? attempt.learningAttemptId;
-    return {
+    const revision: Extract<CapabilityRevision, { role: 'TASK_METHOD' }> = {
       capabilityId,
       revisionId: randomUUID(),
       parentRevisionId: previous?.candidateId ?? library.find((item) => item.capabilityId === capabilityId)?.revisionId ?? null,
@@ -248,6 +250,12 @@ export class CapabilityCandidateProducer {
       digestContract: 'CANONICAL_JSON_V1',
       createdAtMs: Date.now(),
     };
+    if (
+      this.dependencies.evaluation.effectEnvelope(attempt.evaluationId) === 'DETERMINISTIC_ONLY' &&
+      capabilityHasModelEffects(revision, (id) => repository.storedRevision(id))
+    )
+      throw new Error('CAPABILITY_EFFECT_ENVELOPE_EXCEEDED');
+    return revision;
   }
 
   async executeBuiltin(claim: OwnerWorkClaim, signal: AbortSignal): Promise<void> {

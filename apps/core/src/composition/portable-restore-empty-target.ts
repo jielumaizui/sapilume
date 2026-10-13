@@ -58,7 +58,7 @@ function registry(path: string): readonly ClassificationEntry[] {
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) reject();
   const root = parsed as Record<string, unknown>;
-  if (root.schema !== 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1' || root.schemaVersion !== 60 || !Array.isArray(root.objects)) reject();
+  if (root.schema !== 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1' || root.schemaVersion !== 62 || !Array.isArray(root.objects)) reject();
   const seen = new Set<string>();
   return Object.freeze(
     root.objects.map((value) => {
@@ -98,7 +98,7 @@ function count(database: SqliteDatabase, objectName: string): number {
 
 function assertSeed(database: SqliteDatabase, entry: ClassificationEntry, rowCount: number): void {
   if (entry.objectName === 'sl_schema_migrations') {
-    if (rowCount !== 60 || database.get<{ version: number }>('SELECT MAX(version) AS version FROM sl_schema_migrations')?.version !== 60) reject();
+    if (rowCount !== 62 || database.get<{ version: number }>('SELECT MAX(version) AS version FROM sl_schema_migrations')?.version !== 62) reject();
     return;
   }
   if (entry.objectName === 'sl_schema_metadata') {
@@ -106,7 +106,7 @@ function assertSeed(database: SqliteDatabase, entry: ClassificationEntry, rowCou
       SELECT schema_family AS family, payload_kind AS kind, schema_version AS version
       FROM sl_schema_metadata WHERE metadata_id = 1
     `);
-    if (rowCount !== 1 || JSON.stringify(value) !== JSON.stringify({ family: 'sapilume-global-v1', kind: 'RUNTIME', version: 60 })) reject();
+    if (rowCount !== 1 || JSON.stringify(value) !== JSON.stringify({ family: 'sapilume-global-v1', kind: 'RUNTIME', version: 62 })) reject();
     return;
   }
   if (entry.objectName === 'dl_data_use_generations') {

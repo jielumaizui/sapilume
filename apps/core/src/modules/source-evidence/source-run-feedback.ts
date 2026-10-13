@@ -188,7 +188,7 @@ export class SourceRunFeedback {
 
   findProblemCommand(
     userId: string,
-    kind: 'PROBLEM_GOAL' | 'PROBLEM_OBSERVATION' | 'PROBLEM_OUTCOME',
+    kind: 'PROBLEM_GOAL' | 'PROBLEM_OBSERVATION' | 'PROBLEM_OUTCOME' | 'PROBLEM_ASSOCIATION',
     commandId: string,
   ): { readonly record: RunFeedbackSourceRecord; readonly revisionSeq: number } | null {
     return this.findVersionedCommand(userId, kind, commandId);
@@ -338,6 +338,7 @@ export class SourceRunFeedback {
     readonly judgmentReviewAnswerId?: string;
     readonly externalSearchApprovalId?: string;
     readonly externalSearchRequestId?: string;
+    readonly problemAssociationCommandId?: string;
     readonly problemGoalCommandId?: string;
     readonly problemObservationCommandId?: string;
     readonly problemOutcomeCommandId?: string;
@@ -357,6 +358,7 @@ export class SourceRunFeedback {
         input.judgmentReviewAnswerId,
         input.externalSearchApprovalId,
         input.externalSearchRequestId,
+        input.problemAssociationCommandId,
         input.problemGoalCommandId,
         input.problemObservationCommandId,
         input.problemOutcomeCommandId,
@@ -417,6 +419,11 @@ export class SourceRunFeedback {
       typedIdentity = input.externalSearchRequestId;
       typedOrigin = 'EXTERNAL_SEARCH_REQUEST';
       previous = this.findExternalSearchRequest(input.userId, input.externalSearchRequestId);
+    } else if (input.problemAssociationCommandId !== undefined) {
+      typedKind = 'PROBLEM_ASSOCIATION_V1';
+      typedIdentity = input.problemAssociationCommandId;
+      typedOrigin = 'PROBLEM_ASSOCIATION';
+      previous = this.findProblemCommand(input.userId, 'PROBLEM_ASSOCIATION', input.problemAssociationCommandId);
     } else if (input.problemGoalCommandId !== undefined) {
       typedKind = 'PROBLEM_GOAL_V1';
       typedIdentity = input.problemGoalCommandId;
@@ -440,6 +447,7 @@ export class SourceRunFeedback {
       'JUDGMENT_REVIEW_ANSWER_V1',
       'EXTERNAL_SEARCH_APPROVAL_V1',
       'EXTERNAL_SEARCH_REQUEST_V1',
+      'PROBLEM_ASSOCIATION_V1',
       'PROBLEM_GOAL_V1',
       'PROBLEM_OBSERVATION_V1',
       'PROBLEM_OUTCOME_V1',
@@ -514,27 +522,29 @@ export class SourceRunFeedback {
             nativeSessionId: null,
             organization: {
               displayName:
-                input.judgmentStandardCommandId !== undefined
-                  ? 'Judgment standard command'
-                  : input.judgmentReviewAnswerId !== undefined
-                    ? 'Judgment review answer'
-                    : input.externalSearchApprovalId !== undefined
-                      ? 'External search authorization'
-                      : input.externalSearchRequestId !== undefined
-                        ? 'External evidence request'
-                        : input.problemGoalCommandId !== undefined
-                          ? 'Problem goal'
-                          : input.problemObservationCommandId !== undefined
-                            ? 'Problem observation'
-                            : input.problemOutcomeCommandId !== undefined
-                              ? 'Problem outcome'
-                              : input.correctionId !== undefined
-                                ? 'Cognition correction'
-                                : input.controlledInputId !== undefined
-                                  ? 'Controlled Context input'
-                                  : input.nudgeFeedbackId === undefined
-                                    ? 'Run feedback'
-                                    : 'Improvement feedback',
+                input.problemAssociationCommandId !== undefined
+                  ? 'Problem association correction'
+                  : input.judgmentStandardCommandId !== undefined
+                    ? 'Judgment standard command'
+                    : input.judgmentReviewAnswerId !== undefined
+                      ? 'Judgment review answer'
+                      : input.externalSearchApprovalId !== undefined
+                        ? 'External search authorization'
+                        : input.externalSearchRequestId !== undefined
+                          ? 'External evidence request'
+                          : input.problemGoalCommandId !== undefined
+                            ? 'Problem goal'
+                            : input.problemObservationCommandId !== undefined
+                              ? 'Problem observation'
+                              : input.problemOutcomeCommandId !== undefined
+                                ? 'Problem outcome'
+                                : input.correctionId !== undefined
+                                  ? 'Cognition correction'
+                                  : input.controlledInputId !== undefined
+                                    ? 'Controlled Context input'
+                                    : input.nudgeFeedbackId === undefined
+                                      ? 'Run feedback'
+                                      : 'Improvement feedback',
               observedPathHint: null,
             },
           })

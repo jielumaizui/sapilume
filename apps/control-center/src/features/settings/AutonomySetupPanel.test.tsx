@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiCommandOutcomeUnknown } from '../../api/transport';
 import { AutonomySetupPanel } from './AutonomySetupPanel';
 
 const mocks = vi.hoisted(() => ({ read: vi.fn(), configure: vi.fn(), modelProfilesOverview: vi.fn(), refresh: vi.fn() }));
@@ -139,6 +140,25 @@ describe('one explicit continuous-work setup', () => {
     expect(container.textContent).toContain('Waiting for an active model');
     expect(saveButton()).toHaveProperty('disabled', true);
     expect(mocks.configure).not.toHaveBeenCalled();
+  });
+
+  it('reads committed settings after a lost save without silently regranting the draft', async () => {
+    await render();
+    await act(async () => checkbox('LLM ·').click());
+    await act(async () => checkbox('I confirm').click());
+    mocks.configure.mockImplementationOnce(async (input) => {
+      mocks.read.mockResolvedValue({ ...initial, revision: 4, programmeRevision: 5, envelope: input.envelope });
+      throw new ApiCommandOutcomeUnknown('/api/v1/autonomy', new TypeError('lost after commit'));
+    });
+    await act(async () => saveButton().click());
+    expect(saveButton().disabled).toBe(true);
+    await act(async () => [...container.querySelectorAll('button')].find((item) => item.textContent === 'Read current settings')!.click());
+    expect(mocks.configure).toHaveBeenCalledTimes(1);
+    expect(checkbox('LLM ·').checked).toBe(true);
+    expect(checkbox('I confirm').checked).toBe(false);
+    await act(async () => checkbox('I confirm').click());
+    await act(async () => saveButton().click());
+    expect(mocks.configure).toHaveBeenLastCalledWith(expect.objectContaining({ expectedRevision: 4, expectedProgrammeRevision: 5 }));
   });
 
   it('clears automatic activation when learning or validated use is withdrawn and removes a deselected model', async () => {

@@ -1,3 +1,4 @@
+import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
 import { createHash } from 'node:crypto';
 
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
@@ -223,7 +224,7 @@ export interface PortableArchiveWritePlan {
   readonly inventory: PortableArchiveInventoryJournal;
   readonly producer: { readonly platform: 'darwin' | 'win32'; readonly arch: 'x64' | 'arm64' };
   readonly cut: PortableArchiveCut;
-  readonly connectorVersion: 15;
+  readonly connectorVersion: typeof AGENT_CONNECTOR_CONTRACT_VERSION;
 }
 
 export class PortableArchiveSemanticError extends Error {

@@ -1,22 +1,58 @@
 import { z } from 'zod';
-import { CognitionModelPermanentFailure } from '../../modules/cognition/cognition-model-port.js';
 import {
-  ProblemAnalysisResultSchema,
   PROBLEM_ANALYSIS_PROMPT,
   PROBLEM_ANALYSIS_PROMPT_VERSION,
   type ProblemAnalysisModelPort,
   type ProblemAnalysisRequest,
+  ProblemAnalysisResultSchema,
 } from '../../modules/action/problem-analysis-model.js';
+import {
+  TASK_INFERENCE_PROMPT,
+  TASK_INFERENCE_VERSION,
+  type TaskInferenceRequest,
+  taskInferenceRequest,
+  validateTaskInferenceResult,
+} from '../../modules/action/task-inference.js';
 import type { CognitionModelCallOptions } from '../../modules/cognition/cognition-model-port.js';
+import { CognitionModelPermanentFailure } from '../../modules/cognition/cognition-model-port.js';
 import type { EvidenceAnswerJsonAdapterConfig } from './evidence-answer-json-adapter.js';
-import { assertRemoteModelTransportConfig } from './remote-model-transport.js';
 import { postLlmJson } from './llm-json-client.js';
+import { assertRemoteModelTransportConfig } from './remote-model-transport.js';
 
 const WireSchema = z.object({ result: ProblemAnalysisResultSchema }).strict();
 const JSON_SCHEMA = z.toJSONSchema(WireSchema);
 export class ProblemAnalysisJsonAdapter implements ProblemAnalysisModelPort {
   constructor(private readonly config: EvidenceAnswerJsonAdapterConfig) {
     assertRemoteModelTransportConfig(config);
+  }
+
+  async inferTask(request: TaskInferenceRequest, options: CognitionModelCallOptions): Promise<unknown> {
+    if (request.version !== TASK_INFERENCE_VERSION) throw new Error('ACTION_INFERENCE_VERSION_INVALID');
+    taskInferenceRequest(request.instruction, request.inputJson, request.outputSchema);
+    const envelope = await postLlmJson(
+      this.config,
+      {
+        model: this.config.modelId,
+        messages: [
+          { role: 'system', content: TASK_INFERENCE_PROMPT },
+          { role: 'user', content: JSON.stringify(request) },
+        ],
+        outputTokens: this.config.outputBudgetTokens,
+        schema: {
+          name: 'sapilume_task_inference',
+          schema: { type: 'object', properties: { result: request.outputSchema }, required: ['result'], additionalProperties: false },
+        },
+      },
+      options,
+      this.config.inputBudgetTokens,
+    );
+    if (envelope.responseCount !== 1 || Buffer.byteLength(envelope.content) > 1024 * 1024) throw new Error('ACTION_INFERENCE_OUTPUT_INVALID');
+    const parsed: unknown = JSON.parse(envelope.content);
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed) || Object.keys(parsed).length !== 1 || !Object.hasOwn(parsed, 'result'))
+      throw new Error('ACTION_INFERENCE_OUTPUT_INVALID');
+    const result = (parsed as { result: unknown }).result;
+    validateTaskInferenceResult(result, request.outputSchema);
+    return result;
   }
 
   async analyze(request: ProblemAnalysisRequest, options: CognitionModelCallOptions) {

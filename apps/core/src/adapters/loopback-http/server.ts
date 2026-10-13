@@ -1,3 +1,4 @@
+import { registerProblemAssociationRoutes } from './problem-association-routes.js';
 import { registerCapabilityLearningRoutes } from './capability-learning-routes.js';
 import { registerAutonomyRoutes } from './autonomy-routes.js';
 import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs';
@@ -274,6 +275,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   registerPortableRestoreRoutes(controlCenterRoutes);
   registerWorkshopRoutes(controlCenterRoutes);
   registerCapabilityRoutes(controlCenterRoutes);
+  registerProblemAssociationRoutes(controlCenterRoutes);
   registerCapabilityLearningRoutes(controlCenterRoutes);
   registerJudgmentRoutes(controlCenterRoutes);
   registerHiveRoutes(controlCenterRoutes);

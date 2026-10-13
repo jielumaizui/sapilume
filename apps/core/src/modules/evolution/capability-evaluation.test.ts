@@ -1,9 +1,10 @@
-import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
 import { rmSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
+import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
 import type { RunningCore } from '../../composition/root.js';
 import { startCapabilityLearningHttpFixture } from '../../test-support/capability-learning-http-fixture.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
+import { CAPABILITY_DETERMINISTIC_MAX_MODEL_CALLS } from './capability-evaluation-protocol.js';
 
 const roots: string[] = [],
   cores: RunningCore[] = [];
@@ -17,7 +18,16 @@ describe.runIf(capabilityRuntimePlatformSupported)('fixed capability evaluation 
     const f = await startCapabilityLearningHttpFixture(roots, cores);
     const problem = await f.create();
     const { attempt, command } = await f.learn(problem);
+    const frozenProtocol = f.core.stack.db.get<{ protocol_json: string }>('SELECT protocol_json FROM ev_capability_protocols')!.protocol_json;
+    expect(JSON.parse(frozenProtocol)).toMatchObject({
+      candidateRepeatPolicy: 'EFFECT_KIND_V1',
+      effectEnvelope: 'DETERMINISTIC_ONLY',
+      repeats: { C: 1, ABLATION: 1 },
+      budget: { maxModelCalls: CAPABILITY_DETERMINISTIC_MAX_MODEL_CALLS },
+    });
+    expect(f.core.stack.db.get('SELECT count(*) AS count FROM ev_capability_bodies')).toEqual({ count: 0 });
     await f.generate();
+    expect(f.core.stack.db.get<{ protocol_json: string }>('SELECT protocol_json FROM ev_capability_protocols')!.protocol_json).toBe(frozenProtocol);
     await f.train();
     const db = f.core.stack.db;
     const sourceCount = db.get('SELECT count(*) AS count FROM se_sources');

@@ -38,7 +38,7 @@ function assertFreshStagingDatabase(database: SqliteDatabase): void {
     SELECT schema_family AS family, payload_kind AS kind, schema_version AS version, restore_epoch AS epoch
     FROM sl_schema_metadata WHERE metadata_id = 1
   `);
-  if (JSON.stringify(metadata) !== JSON.stringify({ family: 'sapilume-global-v1', kind: 'RUNTIME', version: 60, epoch: 0 })) {
+  if (JSON.stringify(metadata) !== JSON.stringify({ family: 'sapilume-global-v1', kind: 'RUNTIME', version: 62, epoch: 0 })) {
     throw new Error('PORTABLE_STAGING_SCHEMA_INVALID');
   }
   if (
@@ -233,7 +233,7 @@ export async function restorePortableArchiveToStaging(input: {
       signal,
     });
     signal.throwIfAborted();
-    if (archive.databaseSchemaVersion < 29 || archive.databaseSchemaVersion > 60) {
+    if (archive.databaseSchemaVersion < 29 || archive.databaseSchemaVersion > 62) {
       throw new Error('PORTABLE_ARCHIVE_SCHEMA_UNSUPPORTED');
     }
     sourceEvidence.finalize(archive.cutCreatedAtMs);

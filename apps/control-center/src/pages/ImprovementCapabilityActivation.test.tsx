@@ -1,19 +1,22 @@
 // @vitest-environment happy-dom
+
+import { EvolutionEvaluationDetailResponseSchema } from '@sapilume/core/control-center/evolution-contract';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { EvolutionEvaluationDetailResponseSchema } from '@sapilume/core/control-center/evolution-contract';
 import { capabilityClient } from '../api/capability-client';
 import { evolutionClient } from '../api/evolution-client';
+import { ApiCommandOutcomeUnknown } from '../api/transport';
 import { evolutionText } from '../i18n/evolution';
 import { EvaluationDetail } from './ImprovementEvaluationDetail';
 
-it('submits one explicit capability activation with the displayed slot and UC revisions', async () => {
+it.each([false, true])('submits exact capability activation; response lost=%s', async (lost) => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const candidateId = crypto.randomUUID(),
     capabilityId = crypto.randomUUID(),
     evaluationId = crypto.randomUUID();
   const activate = vi.spyOn(capabilityClient, 'activate').mockResolvedValue({ candidateId, capabilityId, evaluationId, slotRevision: 8, ucChoiceRevision: 12 });
+  if (lost) activate.mockRejectedValueOnce(new ApiCommandOutcomeUnknown('/api/v1/improvements/capabilities', new TypeError('lost after commit')));
   const behaviorActivate = vi.spyOn(evolutionClient, 'activate');
   const detail = EvolutionEvaluationDetailResponseSchema.parse({
     evaluation: {
@@ -68,8 +71,12 @@ it('submits one explicit capability activation with the displayed slot and UC re
           loadMoreUnits={async () => undefined}
           overview={null}
           mutate={async (operation) => {
-            await operation();
-            return true;
+            try {
+              await operation();
+              return true;
+            } catch {
+              return false;
+            }
           }}
           label={(key) => evolutionText(key, 'en')}
           stateLabel={(state) => state}
@@ -84,7 +91,12 @@ it('submits one explicit capability activation with the displayed slot and UC re
     const button = Array.from(container.querySelectorAll('button')).find((item) => item.textContent === 'Enable this capability')!;
     expect(button.disabled).toBe(false);
     await act(async () => button.click());
-    expect(activate).toHaveBeenCalledOnce();
+    if (lost) {
+      const original = structuredClone(activate.mock.calls[0]);
+      await act(async () => [...container.querySelectorAll('button')].find((item) => item.textContent === 'Recover previous submission')!.click());
+      expect(activate.mock.calls[1]).toEqual(original);
+    }
+    expect(activate).toHaveBeenCalledTimes(lost ? 2 : 1);
     expect(activate).toHaveBeenCalledWith(candidateId, { commandId: expect.any(String), evaluationId, expectedSlotRevision: 7, expectedUcChoiceRevision: 11 });
     expect(behaviorActivate).not.toHaveBeenCalled();
     detail.capability!.canActivate = false;

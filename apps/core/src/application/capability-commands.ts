@@ -15,7 +15,7 @@ import {
   ReportProblemOutcomeSchema,
 } from '../modules/action/action-contract.js';
 import { readActionEvidence } from '../modules/action/action-evidence.js';
-import { CAPABILITY_COMPUTATION_BUDGET } from '../modules/action/action-method-port.js';
+import { CAPABILITY_COMPUTATION_BUDGET, TASK_METHOD_MODEL_CALL_LIMIT } from '../modules/action/action-method-port.js';
 import { readAnalysisResult } from '../modules/action/analysis-result.js';
 import { explicitProblemOutcome } from '../modules/cognition/explicit-problem-outcome.js';
 import { type CreateProblem, CreateProblemSchema, type ProblemSourceRef } from '../modules/cognition/problem-thread.js';
@@ -24,9 +24,11 @@ import { dataUseGrantCovers, exactDataUseScope } from '../modules/data-lifecycle
 import { type CapabilityRevision, capabilityDigest } from '../modules/evolution/capability-revision.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import { ProblemAssociations } from './problem-associations.js';
 
 /** Shared commands from accepted USER goals to Cognition problems and Action. */
 export class CapabilityCommands {
+  readonly associations: ProblemAssociations;
   constructor(
     private readonly dependencies: {
       readonly db: SqliteDatabase;
@@ -49,7 +51,9 @@ export class CapabilityCommands {
       readonly storedCapabilityRevision: (revisionId: string) => CapabilityRevision | null;
       readonly modelSnapshot: () => import('../modules/action/problem-analysis-model.js').ActionModelSnapshot | null;
     },
-  ) {}
+  ) {
+    this.associations = new ProblemAssociations(dependencies);
+  }
 
   createProblem(callerKey: string, raw: CreateProblem, acceptedGoal?: ProblemSourceRef) {
     const input = CreateProblemSchema.parse(raw);
@@ -278,10 +282,17 @@ export class CapabilityCommands {
         methodVersion: selected?.revision.revisionId ?? BASELINE_METHOD_VERSION,
         methodDigest: selected === null ? BASELINE_METHOD_DIGEST : capabilityDigest(selected.revision),
         graphJson: selected === null ? canonicalJsonScj1(BASELINE_GRAPH) : '[]',
-        budgetJson: canonicalJsonScj1(selected === null ? BASELINE_BUDGET : CAPABILITY_COMPUTATION_BUDGET),
+        budgetJson: canonicalJsonScj1(selected === null ? BASELINE_BUDGET : { ...CAPABILITY_COMPUTATION_BUDGET, modelCalls: TASK_METHOD_MODEL_CALL_LIMIT }),
         inputCutJson,
         inputCutDigest,
-        modelSnapshot: selected === null ? this.dependencies.modelSnapshot() : null,
+        modelSnapshot:
+          selected === null ||
+          [
+            selected.revision,
+            ...(selected.revision.specification.dependencies ?? []).map((ref) => this.dependencies.storedCapabilityRevision(ref.revisionId)),
+          ].some((revision) => revision === null || revision.specification.workflow.some((node) => node.kind === 'infer'))
+            ? this.dependencies.modelSnapshot()
+            : null,
         restoreEpoch,
         permissionId: grant.permissionId,
         permissionGeneration: grant.generation,
@@ -401,12 +412,7 @@ export class CapabilityCommands {
       const problem = problems.find(problemId, userId);
       const episode = problems.episode(input.episodeId, problemId);
       const execution = actions.find(input.executionId, userId, callerKey === 'WORKSHOP' ? undefined : `${userId}:${callerKey}`);
-      if (
-        problem?.revision !== input.expectedProblemRevision ||
-        episode?.execution_id !== input.executionId ||
-        execution?.problemId !== problemId ||
-        execution.state !== 'SUCCEEDED'
-      )
+      if (problem?.revision !== input.expectedProblemRevision || episode?.execution_id !== input.executionId || execution?.state !== 'SUCCEEDED')
         throw new Error('CAPABILITY_OUTCOME_BINDING_INVALID');
       const answer = this.captureProblemAnswer(userId, commandId, 'PROBLEM_OUTCOME_V1', input.answer, fingerprint);
       const outcomeState = explicitProblemOutcome(answer.text);
@@ -420,7 +426,7 @@ export class CapabilityCommands {
         evidence: answer.ref,
         nowMs: Date.now(),
       });
-      actions.recordOutcome(input.executionId, outcomeState, Date.now(), answer.ref);
+      if (execution.problemId === problemId) actions.recordOutcome(input.executionId, outcomeState, Date.now(), answer.ref);
       return outcomeView(problems.outcome(commandId)!);
     });
   }

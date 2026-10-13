@@ -2,16 +2,17 @@ import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { RunningCore, startCore } from '../../composition/root.js';
-import { SqliteActionExecutionStore } from '../../adapters/sqlite/action-execution-store.js';
-import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { CapabilityStatusSchema } from '../../adapters/loopback-http/contracts/capability.js';
+import { SqliteActionExecutionStore } from '../../adapters/sqlite/action-execution-store.js';
+import { SqliteConfigurationRepository } from '../../adapters/sqlite/configuration-repository.js';
+import { SqliteEvolutionRepository } from '../../adapters/sqlite/evolution-repository.js';
+import type { RunningCore, startCore } from '../../composition/root.js';
+import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { startCapabilityLearningHttpFixture, syntheticCapabilityBuild } from '../../test-support/capability-learning-http-fixture.js';
-import type { CapabilityDependencyRef } from '../evolution/capability-revision.js';
 import { freePort } from '../../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
-import { SqliteEvolutionRepository } from '../../adapters/sqlite/evolution-repository.js';
-import { SqliteConfigurationRepository } from '../../adapters/sqlite/configuration-repository.js';
+import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
+import type { CapabilityDependencyRef } from '../evolution/capability-revision.js';
 import { EvolutionConfiguration } from '../evolution/evolution-configuration.js';
 
 const productionStart = (await import('../../../dist/composition/root.js')).startCore as unknown as typeof startCore;
@@ -24,33 +25,64 @@ afterEach(async () => {
   for (const root of roots.splice(0).reverse()) rmSync(root, { recursive: true, force: true });
 });
 
-async function fixture() {
+async function fixture(model = false) {
   let dependency: CapabilityDependencyRef | null = null;
-  const f = await startCapabilityLearningHttpFixture(roots, cores, async () => {
-    const value = syntheticCapabilityBuild();
-    if (dependency === null) return value;
-    return {
-      kind: 'BUILT',
-      specification: {
-        ...value.specification,
-        title: 'Synthetic composition',
-        programs: [],
-        dependencies: [dependency],
-        workflow: [
-          { nodeId: 1, kind: 'read_evidence', next: 2 },
-          {
-            nodeId: 2,
-            kind: 'invoke_capability',
-            dependencyRevisionId: dependency.revisionId,
-            input: { nodeId: 1 },
-            outputSchemaJson: value.specification.outputSchemaJson,
-            next: 3,
-          },
-          { nodeId: 3, kind: 'emit_result', input: { nodeId: 2 }, next: null },
-        ],
-      },
-    };
-  });
+  const f = await startCapabilityLearningHttpFixture(
+    roots,
+    cores,
+    async () => {
+      const value = syntheticCapabilityBuild();
+      if (dependency === null)
+        return model
+          ? {
+              ...value,
+              specification: {
+                ...value.specification,
+                programs: [],
+                workflow: [
+                  { nodeId: 1, kind: 'read_evidence', next: 2 },
+                  {
+                    nodeId: 2,
+                    kind: 'infer',
+                    input: { nodeId: 1 },
+                    instruction: 'Count the provided evidence.',
+                    outputSchemaJson: value.specification.outputSchemaJson,
+                    next: 3,
+                  },
+                  { nodeId: 3, kind: 'emit_result', input: { nodeId: 2 }, next: null },
+                ],
+              },
+            }
+          : value;
+      return {
+        kind: 'BUILT',
+        specification: {
+          ...value.specification,
+          title: 'Synthetic composition',
+          programs: [],
+          dependencies: [dependency],
+          workflow: [
+            { nodeId: 1, kind: 'read_evidence', next: 2 },
+            {
+              nodeId: 2,
+              kind: 'invoke_capability',
+              dependencyRevisionId: dependency.revisionId,
+              input: { nodeId: 1 },
+              outputSchemaJson: value.specification.outputSchemaJson,
+              next: 3,
+            },
+            { nodeId: 3, kind: 'emit_result', input: { nodeId: 2 }, next: null },
+          ],
+        },
+      };
+    },
+    undefined,
+    undefined,
+    async (request) => {
+      const input = JSON.parse(request.inputJson);
+      return { count: input.evidence.length, aliases: input.evidence.map((item: { alias: string }) => item.alias) };
+    },
+  );
   const store = new SqliteActionExecutionStore(f.core.stack.db, new ReadModelStore(f.core.stack.db));
   const rowFor = (id: string) =>
     f.core.stack.db.get<{ candidate_id: string; evaluation_id: string }>(
@@ -75,7 +107,20 @@ async function fixture() {
     expect(result.status, result.body).toBe(200);
     return JSON.parse(result.body) as { capabilityId: string };
   };
-  const first = await f.learn(await f.create());
+  if (model)
+    f.core.stack.dataLifecycle.grantUse({
+      useKind: 'MODEL_PROCESSING',
+      userId: f.core.stack.userControl.getState().userId,
+      scope: exactDataUseScope({
+        processingLocation: 'REMOTE',
+        provider: f.active.profileId,
+        profileGeneration: f.active.generation,
+        modelRole: 'LLM',
+        modelPurpose: 'PROBLEM_ANALYSIS',
+        destinationFingerprint: f.active.destinationFingerprint,
+      }),
+    });
+  const first = await f.learn(await f.create(), randomUUID(), model ? 90 : undefined);
   await f.generate();
   await f.train();
   const child = rowFor(first.attempt.learningAttemptId);
@@ -86,7 +131,7 @@ async function fixture() {
     digest: f.core.stack.db.get<{ manifest_digest: string }>('SELECT manifest_digest FROM ev_capability_bodies WHERE candidate_id = ?', child.candidate_id)!
       .manifest_digest,
   };
-  const second = await f.learn(await f.create());
+  const second = await f.learn(await f.create(), randomUUID(), model ? 90 : undefined);
   await f.generate();
   await f.train();
   const parent = rowFor(second.attempt.learningAttemptId);
@@ -97,9 +142,14 @@ async function fixture() {
 }
 
 async function run(core: RunningCore, executionId: string) {
-  const work = core.stack.action.work('MAINTENANCE');
-  for (let index = 0; index < 3; index += 1) {
-    const claim = work.claimDue(Date.now(), 1)[0]!;
+  for (let index = 0; index < 7; index += 1) {
+    let work = core.stack.action.work('MAINTENANCE');
+    let claim = work.claimDue(Date.now(), 1)[0];
+    if (!claim) {
+      work = core.stack.action.work('MODEL');
+      claim = work.claimDue(Date.now(), 1)[0];
+    }
+    if (!claim) throw new Error('Missing nested claim');
     expect(claim.workId).toBe(executionId);
     await work.executeClaim(claim, new AbortController().signal);
   }
@@ -309,6 +359,7 @@ it('reopens actual Core after child commits and reuses the exact committed steps
     WHEN OLD.node_id = 2 AND NEW.state = 'RESULT_COMMITTED' AND
       (SELECT purpose FROM ac_executions WHERE execution_id = OLD.execution_id) = 'TASK'
     BEGIN SELECT RAISE(ABORT,'TEST_PARENT_INTERRUPTION'); END`);
+  for (let i = 0; i < 4; i++) await work.executeClaim(work.claimDue(Date.now(), 1)[0]!, new AbortController().signal);
   const claim = work.claimDue(Date.now(), 1)[0]!;
   await expect(work.executeClaim(claim, new AbortController().signal)).rejects.toThrow('TEST_PARENT_INTERRUPTION');
   const before = f.core.stack.db.all(
@@ -366,6 +417,7 @@ it('stops at the cumulative root computation limit without granting a child budg
     BEGIN UPDATE ac_execution_steps SET compute_elapsed_ms = 10000
       WHERE execution_id = NEW.execution_id AND node_id = NEW.node_id AND attempt_no = NEW.attempt_no; END`);
   const count = f.core.stack.db.get('SELECT count(*) AS count FROM dl_data_use_grants');
+  for (let i = 0; i < 2; i++) await work.executeClaim(work.claimDue(Date.now(), 1)[0]!, new AbortController().signal);
   const claim = work.claimDue(Date.now(), 1)[0]!;
   await expect(work.executeClaim(claim, new AbortController().signal)).rejects.toThrow('ACTION_COMPUTATION_BUDGET_EXHAUSTED');
   work.failClaim(claim, { errorCode: 'ACTION_COMPUTATION_BUDGET_EXHAUSTED' });
@@ -377,3 +429,23 @@ it('stops at the cumulative root computation limit without granting a child budg
   });
   f.core.stack.db.exec('DROP TRIGGER exhaust_root_budget');
 }, 30_000);
+
+it('executes a nested model node on the MODEL lane in the same TASK and shared physical-call budget', async () => {
+  const f = await fixture(true);
+  await f.activate(f.parent, 1);
+  const problem = await f.create();
+  const accepted = await f.post('/api/v1/capability-executions', {
+    requestId: randomUUID(),
+    problemId: problem.problemId,
+    inputRefs: [],
+    method: f.active.capabilityId,
+  });
+  expect(accepted.status, accepted.body).toBe(202);
+  const { executionId } = JSON.parse(accepted.body);
+  await run(f.core, executionId);
+  expect(f.store.frozen(executionId)?.state).toBe('SUCCEEDED');
+  expect(f.core.stack.db.all('SELECT node_id,state FROM ac_model_attempts WHERE execution_id=?', executionId)).toEqual([
+    { node_id: 26, state: 'RESULT_COMMITTED' },
+  ]);
+  expect(f.core.stack.db.get('SELECT COUNT(*) AS n FROM se_capability_output_receipts WHERE execution_id=?', executionId)).toEqual({ n: 1 });
+}, 30000);

@@ -1,3 +1,4 @@
+import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
 import { createHash, randomUUID } from 'node:crypto';
 
 import { SqliteCognitionPortableExportRepository } from '../adapters/sqlite/cognition-portable-export-repository.js';
@@ -504,7 +505,7 @@ export class PortableArchiveExportCoordinator {
               inventory: writerInventory,
               producer: this.platformPolicy.producer,
               cut,
-              connectorVersion: 15,
+              connectorVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
             };
           },
         });

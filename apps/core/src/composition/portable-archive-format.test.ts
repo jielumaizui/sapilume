@@ -156,13 +156,38 @@ async function* fragmented(bytes: Uint8Array): AsyncIterable<Uint8Array> {
 }
 
 describe('portable encrypted-frame primitive', () => {
-  it('shares exact NFC, scalar and UTF-8 passphrase admission with the browser contract', () => {
+  it('shares NFC normalization, scalar and UTF-8 passphrase admission with the browser contract', () => {
     expect(isPortableArchivePassphrase('a valid passphrase')).toBe(true);
     expect(isPortableArchivePassphrase('too short')).toBe(false);
     expect(isPortableArchivePassphrase('e\u0301'.repeat(6))).toBe(false);
+    expect(isPortableArchivePassphrase('e\u0301'.repeat(12))).toBe(true);
+    expect(isPortableArchivePassphrase('e\u0301'.repeat(512))).toBe(true);
+    expect(isPortableArchivePassphrase('e\u0301'.repeat(513))).toBe(false);
     expect(isPortableArchivePassphrase('\ud800'.repeat(12))).toBe(false);
     expect(isPortableArchivePassphrase('é'.repeat(512))).toBe(true);
     expect(isPortableArchivePassphrase('é'.repeat(513))).toBe(false);
+  });
+
+  it('uses identical NFC key bytes for composed and decomposed passwords without trimming spaces', async () => {
+    const composed = ` ${'é'.repeat(12)} `;
+    const decomposed = composed.normalize('NFD');
+    const encode = async (password: string) => {
+      const chunks: Buffer[] = [];
+      await writePortableArchiveFrames({
+        passphrase: password,
+        salt: Buffer.alloc(32, 0x11),
+        archiveId: Buffer.alloc(16, 0x22),
+        frames: frames(),
+        write: async (bytes) => {
+          chunks.push(Buffer.from(bytes));
+        },
+      });
+      return Buffer.concat(chunks);
+    };
+    const archive = await encode(composed);
+    expect(await encode(decomposed)).toEqual(archive);
+    await expect(readPortableArchiveFrames({ chunks: fragmented(archive), passphrase: decomposed, onFrame: async () => {} })).resolves.toBeDefined();
+    await expect(readPortableArchiveFrames({ chunks: fragmented(archive), passphrase: composed.trim(), onFrame: async () => {} })).rejects.toThrow();
   });
 
   it('matches the independent SAPPA01 reference vector in both directions', async () => {

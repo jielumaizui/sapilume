@@ -1,7 +1,7 @@
+import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
 import type { CapabilityRevision } from '../evolution/capability-revision.js';
 import type { FrozenActionExecution } from './action-persistence-port.js';
 import type { PureJsonExecutionResult } from './pure-computation.js';
-import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
 
 export interface LearnerNodeInput {
   readonly claim: OwnerWorkClaim;
@@ -16,8 +16,9 @@ export interface LearnerExecutionPort {
   runTrainingTrial(input: LearnerNodeInput): string | null;
 }
 
+export const TASK_METHOD_MODEL_CALL_LIMIT = 2;
 export const TEMPORARY_METHOD_VERSION = 'CAPABILITY_TEMPORARY_METHOD_V1';
-export const CAPABILITY_COMPUTATION_BUDGET = Object.freeze({ maxComputeAttempts: 2, maxComputeTotalMs: 10_000 });
+export const CAPABILITY_COMPUTATION_BUDGET = Object.freeze({ maxComputeAttempts: 2, maxComputeTotalMs: 10_000, modelCalls: TASK_METHOD_MODEL_CALL_LIMIT });
 
 /** The method owner supplies a pinned input and artifacts; Action executes the same finite workflow. */
 export interface ActionMethodPort {

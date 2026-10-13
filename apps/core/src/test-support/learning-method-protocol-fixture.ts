@@ -1,9 +1,9 @@
-import { CAPABILITY_SELECTOR_VERSION, CAPABILITY_PROTOCOL_PROMPT_VERSION } from '../modules/evolution/capability-evaluation-protocol.js';
-import { LEARNING_METHOD_BUILD_VERSION } from '../modules/evolution/learning-method-model.js';
 import { randomUUID } from 'node:crypto';
-import { capabilityProtocolFixture } from './capability-protocol-fixture.js';
-import { BUILTIN_LEARNING_METHOD } from '../modules/evolution/learning-method-ref.js';
+import { CAPABILITY_PROTOCOL_PROMPT_VERSION, CAPABILITY_SELECTOR_VERSION } from '../modules/evolution/capability-evaluation-protocol.js';
+import { LEARNING_METHOD_BUILD_VERSION } from '../modules/evolution/learning-method-model.js';
 import { LearningMethodProtocolSchema } from '../modules/evolution/learning-method-protocol.js';
+import { BUILTIN_LEARNING_METHOD } from '../modules/evolution/learning-method-ref.js';
+import { capabilityProtocolFixture } from './capability-protocol-fixture.js';
 
 /** Public synthetic groups for engineering tests; never formal model or user benefit evidence. */
 export function learningMethodProtocolFixture() {
@@ -14,6 +14,7 @@ export function learningMethodProtocolFixture() {
     promptVersion: CAPABILITY_PROTOCOL_PROMPT_VERSION,
     learnerPromptVersion: LEARNING_METHOD_BUILD_VERSION,
     version: 'LEARNING_METHOD_PROTOCOL_V1',
+    effectEnvelope: 'BOUNDED_MODEL',
     evaluationId: randomUUID(),
     learningAttemptId: randomUUID(),
     facts: Array.from({ length: 3 }, (_, index) => ({

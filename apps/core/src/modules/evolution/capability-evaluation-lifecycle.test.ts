@@ -1,8 +1,8 @@
-import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
 import { captureCurrentSecurityState, reconcileRestoredDatabase } from '../../adapters/sqlite/backup-restore-support.js';
 import { openDatabase } from '../../adapters/sqlite/database.js';
 import type { RunningCore } from '../../composition/root.js';
@@ -56,6 +56,17 @@ describe.runIf(capabilityRuntimePlatformSupported)('capability experiment invali
     const f = await startCapabilityLearningHttpFixture(roots, cores),
       db = f.core.stack.db;
     const { attempt } = await f.learn(await f.create());
+    const legacyProtocol = JSON.parse(db.get<{ protocol_json: string }>('SELECT protocol_json FROM ev_capability_protocols')!.protocol_json);
+    delete legacyProtocol.candidateRepeatPolicy;
+    delete legacyProtocol.effectEnvelope;
+    legacyProtocol.model.promptVersion = 'CAPABILITY_BUILD_V4';
+    const legacyJson = JSON.stringify(legacyProtocol);
+    // Seed a pre-upgrade database; restore its immutable guard before exercising recovery.
+    const immutable = db.get<{ sql: string }>("SELECT sql FROM sqlite_master WHERE name = 'ev_capability_protocol_immutable'")!.sql;
+    db.exec('DROP TRIGGER ev_capability_protocol_immutable');
+    db.run('UPDATE ev_capability_protocols SET protocol_json = ?, protocol_digest = ?', legacyJson, createHash('sha256').update(legacyJson).digest('hex'));
+    db.exec(immutable);
+    db.run("UPDATE ev_learning_attempts SET model_snapshot_json = json_set(model_snapshot_json, '$.promptVersion', 'CAPABILITY_BUILD_V4')");
     const frozen = db.get('SELECT protocol_json,protocol_digest FROM ev_capability_protocols');
     db.run('UPDATE sl_schema_metadata SET schema_version = schema_version + 1 WHERE metadata_id = 1');
     expect(f.core.stack.capabilityLearning.claimDue(Date.now(), 1)).toEqual([]);

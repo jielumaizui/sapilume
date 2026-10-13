@@ -1528,3 +1528,14 @@ R3 于 `2026-10-11T13:09:20.227Z` 完成，固定产品 `27ddd0fca19783cfdb084c4
 R1 的架构 timeout/Hive 波动及 R2 Hermes handoff 失败仍为 `UNATTRIBUTED_NOT_CLAIMED_FIXED`；R3 未复现不能证明根因已修复。原预算、失败和 R2 日志不足保持不变。该结果只证明 `27ddd0fc` 的 Windows 本地候选，不代签之后的 macOS/依赖修复候选，也不是 hosted CI；当时 macOS 为 NOT_COMPLETED、hosted CI 为 NOT_RUN。真实用户、付费模型、cutover 和 release 不在该验收内。
 
 来源报告还记录了验收结束后单独授权的 main 快进与 GitHub push；这不改变 R3 的冻结输入，也不向当前文档任务授予 push 权限。
+
+
+## 2026-10-13 蓝图与代码语义对齐修复候选
+
+用户要求先核对设计与真实代码、列齐问题、逐项修复并本地提交。冻结输入是产品 `dd0827e6bf9e5b03a1f54c06fd39807a2a872300` / 蓝图 `a8b57c788614ee92c318d35a62e89e90686c1b67`。完整清单、原始审查和验证过程见 [设计/代码审查](audits/20261013-design-code/README.md)。最初 11 项，沿 portable 预览追踪补列 FND-04，共 12 项；补充回归发现的跨消费者遗漏记录在各原问题下。
+
+修复回到现役 owner：目录预览复用 native 有界无跟随扫描，口令按规范 NFC 后派生；当前档案报告 Connector 16。生成 TASK_METHOD 支持七节点前向图、条件分支和按步恢复，沿 Action/Context/SE 原调用链执行，EV 预先冻结重复策略和预算包络。CG 新增用户明确纠正经历归属的事务，保留 AC 执行与独立经历身份，反馈与复盘绑定当次关联。浏览器未知命令重放冻结的 exact payload；自主设置先重读再审阅。Schema 0061/0062 为前向迁移，不改写原迁移。
+
+旧路径删除：目录预览 path-based 全量枚举被原 native 扫描取代；TASK_METHOD 四节点连续编号假设、固定输出/观察编号和无消费者 nested reserve/commit 方法退役；页面丢失响应时生成新 ID 或用新 revision 重写旧请求的路径删除。历史 portable 14/15 格式读取是档案兼容，不是恢复旧 Connector 生产双轨。
+
+本节记录修复候选，不宣称完整根门、当前候选原生平台或真实模型效益通过。针对性检查与完整本地验收分别在审查报告结算；先前候选的 Mac/Windows/依赖回执不能代签本次行为改变。所有模型验证使用合成输入与模拟服务；本轮未授权 push、付费模型、真实用户内容、原生 Keychain/launchd 或远端 Windows/CI、cutover/release。

@@ -64,12 +64,12 @@ export function hasCapabilityExecution(
     return false;
   }
   if (!Array.isArray(cut.refs) || cut.refs.length < 1 || cut.refs.length > 21) return false;
-  const continuation = db.get<{ source_refs_json: string; permission_id: string; permission_generation: number; cut_digest: string }>(
-    'SELECT source_refs_json, permission_id, permission_generation, cut_digest FROM ac_continuation_cuts WHERE execution_id = ? ORDER BY sequence DESC LIMIT 1',
+  const continuations = db.all<{ source_refs_json: string; permission_id: string; permission_generation: number; cut_digest: string }>(
+    'SELECT source_refs_json, permission_id, permission_generation, cut_digest FROM ac_continuation_cuts WHERE execution_id = ? ORDER BY sequence',
     request.executionId,
   );
   let currentRefs = cut.refs;
-  if (continuation !== undefined) {
+  for (const continuation of continuations) {
     const continuedGrant = db.get<{ user_id: string; use_kind: string; state: string; generation: number; scope_json: string }>(
       'SELECT user_id, use_kind, state, generation, scope_json FROM dl_data_use_grants WHERE permission_id = ?',
       continuation.permission_id,

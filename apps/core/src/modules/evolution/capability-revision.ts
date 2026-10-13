@@ -1,8 +1,8 @@
-import { ProblemSourceRefSchema } from '../cognition/problem-thread.js';
-import { ResultViewSpecSchema, type ResultViewSpec } from '../action/result-view.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { canonicalJson } from '../../support/canonical-json.js';
+import { type ResultViewSpec, ResultViewSpecSchema } from '../action/result-view.js';
+import { ProblemSourceRefSchema } from '../cognition/problem-thread.js';
 
 export type JsonSchemaSubset =
   | { type: 'object'; properties: Record<string, JsonSchemaSubset>; required: string[]; additionalProperties: false }
@@ -185,10 +185,28 @@ export const CapabilityDependencyRefSchema = z
   .strict();
 export type CapabilityDependencyRef = z.infer<typeof CapabilityDependencyRefSchema>;
 
-const WorkflowNodeSchema = z.discriminatedUnion('kind', [
+export const ForwardBranchSchema = z
+  .object({
+    path: z
+      .string()
+      .max(512)
+      .regex(/^(|\/(?:[^~]|~[01])*)$/u),
+    equals: z.union([z.string().max(400), z.number().finite(), z.boolean(), z.null()]),
+    next: NodeId,
+  })
+  .strict();
+export const WorkflowNodeSchema = z.discriminatedUnion('kind', [
   z.object({ nodeId: NodeId, kind: z.literal('read_evidence'), next: NodeId }).strict(),
   z
-    .object({ nodeId: NodeId, kind: z.literal('compute'), programId: ProgramId, input: ComputeInput, outputSchema: JsonSchemaSubsetSchema, next: NodeId })
+    .object({
+      nodeId: NodeId,
+      kind: z.literal('compute'),
+      programId: ProgramId,
+      input: ComputeInput,
+      outputSchema: JsonSchemaSubsetSchema,
+      next: NodeId,
+      branch: ForwardBranchSchema.optional(),
+    })
     .strict(),
   z
     .object({
@@ -197,6 +215,30 @@ const WorkflowNodeSchema = z.discriminatedUnion('kind', [
       dependencyRevisionId: z.string().uuid(),
       input: ComputeInput,
       outputSchema: JsonSchemaSubsetSchema,
+      next: NodeId,
+    })
+    .strict(),
+  z.object({ nodeId: NodeId, kind: z.literal('select_context'), input: ComputeInput, next: NodeId }).strict(),
+  z
+    .object({
+      nodeId: NodeId,
+      kind: z.literal('infer'),
+      input: ComputeInput,
+      instruction: z.string().min(1).max(4000),
+      outputSchema: JsonSchemaSubsetSchema,
+      next: NodeId,
+      branch: ForwardBranchSchema.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      nodeId: NodeId,
+      kind: z.literal('request_observation'),
+      input: ComputeInput,
+      questionPath: z
+        .string()
+        .max(512)
+        .regex(/^(|\/(?:[^~]|~[01])*)$/u),
       next: NodeId,
     })
     .strict(),
@@ -245,7 +287,7 @@ export const GeneratedCapabilitySpecSchema = z
         (node.kind === 'read_evidence' && index !== 0) ||
         (node.kind === 'emit_result' && !last) ||
         (node.kind !== 'emit_result' && last) ||
-        node.next !== (last ? null : index + 2)
+        (node.next !== null && (node.next <= node.nodeId || node.next > spec.workflow.length))
       )
         valid = false;
       if (node.kind !== 'read_evidence' && (node.input.nodeId >= node.nodeId || node.input.nodeId < 1)) valid = false;
@@ -257,24 +299,42 @@ export const GeneratedCapabilitySpecSchema = z
         if (!dependencies.has(node.dependencyRevisionId)) valid = false;
         invoked.add(node.dependencyRevisionId);
       }
-      if (node.kind === 'emit_result' && !['compute', 'invoke_capability'].includes(spec.workflow[node.input.nodeId - 1]?.kind ?? '')) valid = false;
+      if (node.kind === 'emit_result' && !['compute', 'invoke_capability', 'infer'].includes(spec.workflow[node.input.nodeId - 1]?.kind ?? '')) valid = false;
+      if ((node.kind === 'compute' || node.kind === 'infer') && node.branch !== undefined) {
+        const condition = schemaAtPointer(node.outputSchema, node.branch.path);
+        if (condition === null || !matchesJsonSchema(node.branch.equals, condition)) valid = false;
+      }
     }
-    if (spec.workflow[0]?.kind !== 'read_evidence' || used.size !== ids.size || invoked.size !== dependencies.size) valid = false;
+    if (spec.workflow[0]?.kind !== 'read_evidence' || used.size !== ids.size || invoked.size !== dependencies.size || !validForwardWorkflow(spec.workflow))
+      valid = false;
     if (!valid || Buffer.byteLength(canonicalJson(spec)) > 256 * 1024)
       context.addIssue({ code: 'custom', message: 'capability graph, schema, programme or view binding invalid' });
   });
+/** Every input must dominate its consumer on every admitted forward path. */
+export function validForwardWorkflow(
+  nodes: readonly { nodeId: number; kind: string; input?: { nodeId: number }; next: number | null; branch?: { next: number } | undefined }[],
+): boolean {
+  const parents = new Map<number, number[]>(),
+    dominators = new Map<number, Set<number>>();
+  for (const node of nodes) {
+    const incoming = parents.get(node.nodeId) ?? [];
+    if (node.nodeId !== 1 && incoming.length === 0) return false;
+    const shared = new Set(dominators.get(incoming[0] ?? 0) ?? []);
+    for (const parent of incoming.slice(1)) for (const id of shared) if (!dominators.get(parent)?.has(id)) shared.delete(id);
+    if (node.input !== undefined && !shared.has(node.input.nodeId)) return false;
+    shared.add(node.nodeId);
+    dominators.set(node.nodeId, shared);
+    for (const next of [node.next, node.branch?.next]) {
+      if (next == null) continue;
+      if (next <= node.nodeId || next > nodes.length) return false;
+      parents.set(next, [...(parents.get(next) ?? []), node.nodeId]);
+    }
+  }
+  return true;
+}
+
 export type GeneratedCapabilitySpec = z.infer<typeof GeneratedCapabilitySpecSchema>;
 
-const ForwardBranchSchema = z
-  .object({
-    path: z
-      .string()
-      .max(512)
-      .regex(/^(|\/(?:[^~]|~[01])*)$/u),
-    equals: z.union([z.string().max(400), z.number().finite(), z.boolean(), z.null()]),
-    next: NodeId,
-  })
-  .strict();
 const LearningNodeSchema = z.discriminatedUnion('kind', [
   z.object({ nodeId: NodeId, kind: z.literal('read_evidence'), next: NodeId }).strict(),
   z

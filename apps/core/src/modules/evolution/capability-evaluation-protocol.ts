@@ -1,9 +1,11 @@
 import { z } from 'zod';
+import { TASK_METHOD_MODEL_CALL_LIMIT } from '../action/action-method-port.js';
 import { ProblemSourceRefSchema } from '../cognition/problem-thread.js';
 import { CapabilityBuildSnapshotSchema } from './capability-build-model.js';
+import type { CapabilityRevision } from './capability-revision.js';
 
 export const CAPABILITY_SELECTOR_VERSION = 'P6_TASK_QUERY_SELECTOR_V2';
-export const CAPABILITY_PROTOCOL_PROMPT_VERSION = 'CAPABILITY_PROTOCOL_METHODS_V2';
+export const CAPABILITY_PROTOCOL_PROMPT_VERSION = 'CAPABILITY_PROTOCOL_METHODS_V3';
 
 export const CapabilityArmSchema = z.enum(['A', 'B', 'C', 'ABLATION']);
 export type CapabilityArm = z.infer<typeof CapabilityArmSchema>;
@@ -14,6 +16,8 @@ const Digest = z.string().regex(/^[a-f0-9]{64}$/u);
 export const CapabilityProtocolSchema = z
   .object({
     version: z.literal('CAPABILITY_PROTOCOL_V1'),
+    candidateRepeatPolicy: z.literal('EFFECT_KIND_V1'),
+    effectEnvelope: z.enum(['DETERMINISTIC_ONLY', 'BOUNDED_MODEL']),
     evaluationId: z.string().uuid(),
     gapId: z.string().uuid(),
     capabilityId: z.string().uuid(),
@@ -72,6 +76,39 @@ export const CapabilityProtocolSchema = z
       context.addIssue({ code: 'custom', message: 'protocol lifetime or initial library invalid' });
   });
 export type CapabilityProtocol = z.infer<typeof CapabilityProtocolSchema>;
+
+export const CAPABILITY_DETERMINISTIC_MAX_MODEL_CALLS = 181;
+
+/** Frozen before candidate generation: one build, training, all comparisons and fresh confirmation. */
+export const CAPABILITY_EVALUATION_MAX_MODEL_CALLS =
+  1 +
+  8 * 3 * TASK_METHOD_MODEL_CALL_LIMIT +
+  20 * 3 * (TASK_METHOD_MODEL_CALL_LIMIT + (1 + TASK_METHOD_MODEL_CALL_LIMIT) + 2 * TASK_METHOD_MODEL_CALL_LIMIT) +
+  10 * 3 * TASK_METHOD_MODEL_CALL_LIMIT;
+
+/** Structural classification only; missing or recursive dependencies cannot claim deterministic evidence. */
+export function capabilityHasModelEffects(revision: CapabilityRevision, resolve: (id: string) => CapabilityRevision | null, seen = new Set<string>()): boolean {
+  if (seen.has(revision.revisionId) || revision.role !== 'TASK_METHOD') return true;
+  const next = new Set(seen).add(revision.revisionId);
+  return revision.specification.workflow.some((node) => {
+    if (node.kind === 'infer') return true;
+    if (node.kind !== 'invoke_capability') return false;
+    const dependency = resolve(node.dependencyRevisionId);
+    return dependency === null || capabilityHasModelEffects(dependency, resolve, next);
+  });
+}
+
+/** Applies the predeclared rule without rewriting the frozen protocol or consulting scores. */
+export function capabilityProtocolForCandidate(
+  protocol: CapabilityProtocol,
+  revision: CapabilityRevision,
+  resolve: (id: string) => CapabilityRevision | null,
+): CapabilityProtocol {
+  const modelEffects = capabilityHasModelEffects(revision, resolve);
+  if (modelEffects && protocol.effectEnvelope === 'DETERMINISTIC_ONLY') throw new Error('CAPABILITY_EFFECT_ENVELOPE_EXCEEDED');
+  const repeats = modelEffects ? 3 : 1;
+  return { ...protocol, repeats: { ...protocol.repeats, C: repeats, ABLATION: repeats } };
+}
 
 export const CapabilityCaseIdentitySchema = z
   .object({

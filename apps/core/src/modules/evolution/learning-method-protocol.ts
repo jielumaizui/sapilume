@@ -1,10 +1,9 @@
 import { z } from 'zod';
 import { CapabilityBuildSnapshotSchema } from './capability-build-model.js';
-import { LearningMethodFactSchema, LEARNER_TRAINING_FAMILIES, validateLearningMethodFacts } from './learning-method-facts.js';
+import { CAPABILITY_PROTOCOL_PROMPT_VERSION, CAPABILITY_SELECTOR_VERSION, pairedBootstrapInterval } from './capability-evaluation-protocol.js';
 import { LearningMethodRefSchema } from './learning-method-contract.js';
+import { LEARNER_TRAINING_FAMILIES, LearningMethodFactSchema, validateLearningMethodFacts } from './learning-method-facts.js';
 import { LEARNING_METHOD_BUILD_VERSION } from './learning-method-model.js';
-import { CAPABILITY_SELECTOR_VERSION, CAPABILITY_PROTOCOL_PROMPT_VERSION } from './capability-evaluation-protocol.js';
-import { pairedBootstrapInterval } from './capability-evaluation-protocol.js';
 
 const Digest = z.string().regex(/^[a-f0-9]{64}$/u),
   Seed = z.number().int().min(1).max(0xffffffff);
@@ -19,6 +18,7 @@ const Gap = z
 export const LearningMethodProtocolSchema = z
   .object({
     version: z.literal('LEARNING_METHOD_PROTOCOL_V1'),
+    effectEnvelope: z.enum(['DETERMINISTIC_ONLY', 'BOUNDED_MODEL']),
     evaluationId: z.string().uuid(),
     learningAttemptId: z.string().uuid(),
     facts: z.array(LearningMethodFactSchema).min(3).max(6),

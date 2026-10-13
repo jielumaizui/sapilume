@@ -1,7 +1,7 @@
 import type { OwnerWorkClaim, OwnerWorkLane } from '../../support/durable-work/owner-work-contract.js';
+import type { ProblemSourceRef, ProblemThread } from '../cognition/problem-thread.js';
 import type { ActionExecution } from './action-execution-contract.js';
 import type { ActionModelSnapshot, ProblemAnalysisResult } from './problem-analysis-model.js';
-import type { ProblemSourceRef, ProblemThread } from '../cognition/problem-thread.js';
 
 export interface FrozenInputCut {
   readonly nativeRequest?: { readonly callerKey: string; readonly requestId: string };
@@ -54,18 +54,19 @@ export interface ActionWorkStore {
   computationElapsedMs(executionId: string): number;
   settleTerminal(claim: OwnerWorkClaim, state: 'FAILED' | 'INVALIDATED' | 'INTERRUPTED_UNKNOWN', code: string): void;
   advance(claim: OwnerWorkClaim, next: number, resultRef: string | null): void;
-  modelResult(executionId: string, nodeId: 3 | 5): ProblemAnalysisResult | null;
+  modelResult(executionId: string, nodeId: number): ProblemAnalysisResult | null;
   stepRef(executionId: string, nodeId: number): string | null;
-  waitForObservation(claim: OwnerWorkClaim, requestRef: string): void;
+  waitForObservation(claim: OwnerWorkClaim, requestRef: string, next?: number): void;
+  enterDependency(claim: OwnerWorkClaim, next: number): void;
+  observationAnswered(executionId: string, nodeId: number): boolean;
+  commitTaskInference(claim: OwnerWorkClaim, attemptId: string, outputJson: string): void;
   succeed(claim: OwnerWorkClaim, output: ProblemSourceRef): void;
   succeedExperimental(claim: OwnerWorkClaim, artifactRef: string): void;
   retryPureComputation(claim: OwnerWorkClaim, failureCode: string, artifactRef: string): void;
   stepAttempt(claim: OwnerWorkClaim): number;
-  reserveNestedStep(claim: OwnerWorkClaim, nodeId: number): number;
-  commitNestedStep(claim: OwnerWorkClaim, nodeId: number, attemptNo: number, resultRef: string, success: boolean): void;
   reserveModel(
     claim: OwnerWorkClaim,
-    input: { nodeId: 3 | 5; inputDigest: string; profileId: string; profileGeneration: number; permissionId: string; permissionGeneration: number },
+    input: { nodeId: number; inputDigest: string; profileId: string; profileGeneration: number; permissionId: string; permissionGeneration: number },
   ): string;
   sent(claim: OwnerWorkClaim, attemptId: string): void;
   recordUsage(attemptId: string, usage: unknown): void;

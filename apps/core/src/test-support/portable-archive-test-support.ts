@@ -1,3 +1,4 @@
+import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
 import { createHash } from 'node:crypto';
 import { createPortableArchivePlatformPolicy } from '../composition/portable-archive-platform-policy.js';
 import {
@@ -524,7 +525,7 @@ async function buildPortableTestArchive(
         databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 32 },
         restoreEpoch,
       },
-      connectorVersion: 15,
+      connectorVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
     }),
   });
   return Buffer.concat(parts);

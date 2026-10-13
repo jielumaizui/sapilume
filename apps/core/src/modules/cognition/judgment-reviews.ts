@@ -19,7 +19,7 @@ export interface ReviewTaskPort {
     readonly knownAnswer: boolean;
     readonly followUpCount: number;
   }[];
-  readonly current: (target: Extract<ReviewTarget, { kind: 'EPISODE' | 'EXECUTION' }>) => boolean;
+  readonly current: (target: Extract<ReviewTarget, { kind: 'EPISODE' | 'EXECUTION' }>, evidenceRefs: readonly string[]) => boolean;
   readonly knownAnswer: (target: Extract<ReviewTarget, { kind: 'EPISODE' | 'EXECUTION' }>) => boolean;
   readonly recordAnswer: (target: Extract<ReviewTarget, { kind: 'EPISODE' | 'EXECUTION' }>, evidenceSpanId: string, commandId: string, nowMs: number) => void;
 }
@@ -76,7 +76,8 @@ export class JudgmentReviews {
             item.target.episodeId === (candidate.target.kind === 'EPISODE' || candidate.target.kind === 'EXECUTION' ? candidate.target.episodeId : null) &&
             item.target.kind === candidate.target.kind,
         );
-        if (bound !== undefined && this.tasks.current(bound.target)) this.store.ensureTask({ ...bound, restoreEpoch: this.standards.restoreEpoch(), nowMs });
+        if (bound !== undefined && this.tasks.current(bound.target, bound.intent.evidenceRefs))
+          this.store.ensureTask({ ...bound, restoreEpoch: this.standards.restoreEpoch(), nowMs });
       }
     }
     return this.store
@@ -162,7 +163,11 @@ export class JudgmentReviews {
       const standard = opportunity.target.kind === 'JUDGMENT_REVISION' ? this.standards.activeReviewTarget(opportunity.target.judgmentRevisionId) : null;
       return standard?.projection.reviewDue === true && standard.projection.eligibility === 'ELIGIBLE';
     }
-    if ((opportunity.target.kind === 'EPISODE' || opportunity.target.kind === 'EXECUTION') && this.tasks?.current(opportunity.target) !== true) return false;
+    if (
+      (opportunity.target.kind === 'EPISODE' || opportunity.target.kind === 'EXECUTION') &&
+      this.tasks?.current(opportunity.target, opportunity.questionIntent?.evidenceRefs ?? []) !== true
+    )
+      return false;
     const trigger = this.sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'USER_INSPECTION', evidenceSpanIds: [opportunity.triggerRef] }).spans[0];
     return (
       trigger?.role === 'USER' &&
@@ -176,9 +181,11 @@ export class JudgmentReviews {
   }
 
   recordTaskAnswer(opportunityId: string, evidenceSpanId: string, commandId: string, nowMs: number): void {
-    const target = this.require(opportunityId).target;
+    const opportunity = this.require(opportunityId);
+    const target = opportunity.target;
     if (target.kind === 'EPISODE' || target.kind === 'EXECUTION') {
-      if (this.tasks === null || !this.tasks.current(target) || this.tasks.knownAnswer(target)) throw new Error('JUDGMENT_REVIEW_TARGET_INVALID');
+      if (this.tasks === null || !this.tasks.current(target, opportunity.questionIntent?.evidenceRefs ?? []) || this.tasks.knownAnswer(target))
+        throw new Error('JUDGMENT_REVIEW_TARGET_INVALID');
       this.tasks.recordAnswer(target, evidenceSpanId, commandId, nowMs);
     }
   }

@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
+import type { CorrectProblemAssociation } from '../../modules/cognition/problem-association.js';
 import type { ProblemSourceRef, ProblemThread } from '../../modules/cognition/problem-thread.js';
 import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import type { SqliteDatabase } from './database.js';
+import { correctProblemEpisodeAssociation, invalidateProblemAssociations, problemAssociationCurrent } from './problem-episode-associations.js';
 import { sourceExactRefAvailable } from './source-capability-lineage.js';
 
 interface ProblemRow {
@@ -31,17 +33,23 @@ function decode(db: SqliteDatabase, row: ProblemRow): ProblemThread {
       { sourceId: row.goal_source_id, sourceRevisionId: row.goal_source_revision_id, evidenceSpanId: row.goal_evidence_span_id },
       row.user_id,
     );
+  const associationAvailable = row.latest_episode_id === null || problemAssociationCurrent(db, row.latest_episode_id);
   const latest =
     row.status === 'RESOLVED'
       ? db.get<{ evidence_source_revision_id: string; evidence_span_id: string }>(
-          'SELECT evidence_source_revision_id, evidence_span_id FROM cg_problem_outcomes WHERE episode_id = ? ORDER BY accepted_revision DESC LIMIT 1',
+          `SELECT evidence_source_revision_id, evidence_span_id FROM cg_problem_outcomes WHERE episode_id = ? AND problem_id = ?
+           AND association_command_id IS (SELECT association_command_id FROM cg_problem_episodes WHERE episode_id = ?)
+           ORDER BY accepted_revision DESC LIMIT 1`,
+          row.latest_episode_id,
+          row.problem_id,
           row.latest_episode_id,
         )
       : undefined;
   const status = !goalAvailable
     ? 'CLOSED'
     : row.status === 'RESOLVED' &&
-        (latest === undefined ||
+        (!associationAvailable ||
+          latest === undefined ||
           !sourceExactRefAvailable(db, { sourceRevisionId: latest.evidence_source_revision_id, evidenceSpanId: latest.evidence_span_id }, row.user_id))
       ? 'OPEN'
       : row.status;
@@ -56,7 +64,7 @@ function decode(db: SqliteDatabase, row: ProblemRow): ProblemThread {
     goalEvidenceSpanId: row.goal_evidence_span_id,
     revision: row.revision,
     status,
-    latestEpisodeId: row.latest_episode_id,
+    latestEpisodeId: associationAvailable ? row.latest_episode_id : null,
     createdAtMs: row.created_at_ms,
     updatedAtMs: row.updated_at_ms,
   };
@@ -80,6 +88,10 @@ export class SqliteCognitionProblemStore {
       createdAtMs: nowMs,
     });
     this.onRevision(problemId, nowMs);
+  }
+
+  correctAssociation(input: CorrectProblemAssociation, commandId: string, evidence: ProblemSourceRef, nowMs: number) {
+    return correctProblemEpisodeAssociation(this.db, input, commandId, evidence, nowMs, (id, now) => this.publish(id, now));
   }
 
   findByCommand(commandId: string): ProblemThread | null {
@@ -187,6 +199,7 @@ export class SqliteCognitionProblemStore {
     const nowMs = Date.now();
     return this.db.transaction(() => {
       const changed = new Set<string>();
+      const associationsDone = invalidateProblemAssociations(this.db, operation.sourceId, nowMs, changed);
       const goals = this.db.all<{ problem_id: string }>(
         'SELECT problem_id FROM cg_problem_threads WHERE goal_source_id = ? ORDER BY problem_id LIMIT 25',
         operation.sourceId,
@@ -216,6 +229,8 @@ export class SqliteCognitionProblemStore {
       );
       for (const outcome of outcomes) {
         this.db.run("UPDATE cg_problem_outcomes SET outcome_state = 'UNKNOWN' WHERE command_id = ?", outcome.command_id);
+        const owner = this.db.get<{ problem_id: string }>('SELECT problem_id FROM cg_problem_episodes WHERE episode_id = ?', outcome.episode_id);
+        if (owner === undefined) continue;
         const latest = this.outcomeForEpisode(outcome.episode_id);
         this.db.run(
           'UPDATE cg_problem_episodes SET revision = revision + 1, outcome_state = ?, observability = ?, updated_at_ms = ? WHERE episode_id = ?',
@@ -230,9 +245,9 @@ export class SqliteCognitionProblemStore {
            ELSE status END WHERE problem_id = ?`,
           outcome.episode_id,
           latest,
-          outcome.problem_id,
+          owner.problem_id,
         );
-        changed.add(outcome.problem_id);
+        changed.add(owner.problem_id);
       }
       const affectedRevisions = `SELECT source_revision_id FROM se_capability_output_receipts AS output WHERE output.source_id = ?
         OR EXISTS (SELECT 1 FROM json_each(output.input_refs_json) AS ref WHERE json_extract(ref.value, '$.sourceId') = ?)`;
@@ -260,14 +275,15 @@ export class SqliteCognitionProblemStore {
         );
         changed.add(episode.problem_id);
       }
-      const requests = this.db.all<{ request_ref: string; problem_id: string }>(
-        `SELECT request_ref, problem_id FROM cg_problem_observation_requests
+      const requests = this.db.all<{ request_ref: string; problem_id: string; state: 'OPEN' | 'ANSWERED' }>(
+        `SELECT request_ref, problem_id, state FROM cg_problem_observation_requests
         WHERE state <> 'INVALIDATED' AND source_revision_id IN (${affectedRevisions}) ORDER BY request_ref LIMIT 25`,
         operation.sourceId,
         operation.sourceId,
       );
       for (const request of requests) {
         this.db.run("UPDATE cg_problem_observation_requests SET state = 'INVALIDATED', updated_at_ms = ? WHERE request_ref = ?", nowMs, request.request_ref);
+        if (request.state !== 'OPEN') continue;
         this.db.run(
           `UPDATE cg_problem_threads SET change_seq = (SELECT COALESCE(MAX(change_seq),0)+1 FROM cg_problem_threads), status = 'OPEN' WHERE
   problem_id = ? AND status = 'WAITING_EVIDENCE'`,
@@ -284,7 +300,7 @@ export class SqliteCognitionProblemStore {
         );
         this.publish(problemId, nowMs);
       }
-      return [goals, refs, outcomes, episodes, requests].every((batch) => batch.length < 25);
+      return associationsDone && [goals, refs, outcomes, episodes, requests].every((batch) => batch.length < 25);
     });
   }
 
@@ -341,8 +357,12 @@ export class SqliteCognitionProblemStore {
 
   private outcomeForEpisode(episodeId: string): 'SATISFIED' | 'UNSATISFIED' | 'UNKNOWN' {
     const row = this.db.get<{ outcome_state: 'SATISFIED' | 'UNSATISFIED' | 'UNKNOWN'; evidence_source_revision_id: string; evidence_span_id: string }>(
-      `SELECT outcome_state, evidence_source_revision_id, evidence_span_id FROM cg_problem_outcomes WHERE episode_id = ? ORDER BY
+      `SELECT outcome_state, evidence_source_revision_id, evidence_span_id FROM cg_problem_outcomes
+       WHERE episode_id = ? AND problem_id = (SELECT problem_id FROM cg_problem_episodes WHERE episode_id = ?)
+       AND association_command_id IS (SELECT association_command_id FROM cg_problem_episodes WHERE episode_id = ?) ORDER BY
        accepted_revision DESC LIMIT 1`,
+      episodeId,
+      episodeId,
       episodeId,
     );
     return row !== undefined && sourceExactRefAvailable(this.db, { sourceRevisionId: row.evidence_source_revision_id, evidenceSpanId: row.evidence_span_id })
@@ -351,6 +371,7 @@ export class SqliteCognitionProblemStore {
   }
 
   episode(episodeId: string, problemId: string) {
+    if (!problemAssociationCurrent(this.db, episodeId)) return null;
     return (
       this.db.get<{
         episode_id: string;
@@ -370,11 +391,12 @@ export class SqliteCognitionProblemStore {
       goal_evidence_span_id: string;
       goal_source_revision_id: string;
       prior_answer_ref: string | null;
+      prior_intent_json: string | null;
       goal: string;
     }>(
       `SELECT problem.problem_id, episode.episode_id, episode.execution_id,
         problem.goal_evidence_span_id, problem.goal_source_revision_id, problem.question AS goal,
-        initial.answer_evidence_span_id AS prior_answer_ref
+        initial.answer_evidence_span_id AS prior_answer_ref, initial.question_intent_json AS prior_intent_json
       FROM cg_problem_threads AS problem
       JOIN cg_problem_episodes AS episode ON episode.episode_id = problem.latest_episode_id
       JOIN ac_executions AS execution ON execution.execution_id = episode.execution_id
@@ -414,7 +436,8 @@ export class SqliteCognitionProblemStore {
   }): void {
     this.db.run(
       `INSERT INTO cg_problem_outcomes (command_id, problem_id, episode_id, execution_id, outcome_state,
-      evidence_source_revision_id, evidence_span_id, accepted_revision, created_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      evidence_source_revision_id, evidence_span_id, accepted_revision, created_at_ms, association_command_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT association_command_id FROM cg_problem_episodes WHERE episode_id = ?))`,
       input.commandId,
       input.problemId,
       input.episodeId,
@@ -424,6 +447,7 @@ export class SqliteCognitionProblemStore {
       input.evidence.evidenceSpanId,
       input.expectedProblemRevision + 1,
       input.nowMs,
+      input.episodeId,
     );
     this.db.run(
       'UPDATE cg_problem_episodes SET revision = revision + 1, outcome_state = ?, observability = ?, updated_at_ms = ? WHERE episode_id = ?',

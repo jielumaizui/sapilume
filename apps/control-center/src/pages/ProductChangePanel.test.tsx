@@ -5,9 +5,16 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { capabilityClient } from '../api/capability-client';
+import { ApiCommandOutcomeUnknown } from '../api/transport';
 import { ProductChangePanel } from './ProductChangePanel';
 
-vi.mock('../features/cognition-workshop/ProblemSourcePicker', () => ({ ProblemSourcePicker: () => null }));
+vi.mock('../features/cognition-workshop/ProblemSourcePicker', () => ({
+  ProblemSourcePicker: ({ onChange }: { onChange: (refs: { sourceId: string; sourceRevisionId: string; evidenceSpanId: string }[]) => void }) => (
+    <button type="button" onClick={() => onChange([{ sourceId: 's', sourceRevisionId: 'r', evidenceSpanId: 'e' }])}>
+      Select validation
+    </button>
+  ),
+}));
 afterEach(() => vi.restoreAllMocks());
 function detail(): CapabilityLearningView {
   return {
@@ -74,6 +81,47 @@ it.each([true, false])('rechecks the original Source-backed proposal before down
       expect(click).not.toHaveBeenCalled();
       expect(container.querySelector('[role="alert"]')).not.toBeNull();
     }
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+it('recovers the exact committed product-change continuation despite stale displayed revision', async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const before = detail(),
+    updated = vi.fn(),
+    receipts = new Map<string, string>();
+  vi.spyOn(capabilityClient, 'linkProductChange').mockImplementation(async (_id, input) => {
+    if (!receipts.has(input.requestId)) {
+      receipts.set(input.requestId, JSON.stringify(input));
+      throw new ApiCommandOutcomeUnknown('/api/v1/improvements/capability-learning-attempts', new TypeError('lost'));
+    }
+    expect(receipts.get(input.requestId)).toBe(JSON.stringify(input));
+    return { ...before, revision: before.revision + 1 };
+  });
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<ProductChangePanel detail={before} locale="en" onUpdated={updated} />));
+    const button = (label: string) => [...container.querySelectorAll('button')].find((item) => item.textContent === label)!;
+    await act(async () => {
+      for (const [selector, value, prototype] of [
+        ['input', 'v2', HTMLInputElement.prototype],
+        ['textarea', 'Implemented parser', HTMLTextAreaElement.prototype],
+      ] as const) {
+        const input = container.querySelector(selector)!;
+        Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      button('Select validation').click();
+    });
+    await act(async () => button('Link validation evidence and result').click());
+    expect(container.querySelector('fieldset')?.disabled).toBe(true);
+    await act(async () => button('Recover previous submission').click());
+    expect(receipts.size).toBe(1);
+    expect(updated).toHaveBeenCalledWith(expect.objectContaining({ revision: before.revision + 1 }));
   } finally {
     await act(async () => root.unmount());
     container.remove();

@@ -11,6 +11,7 @@
 | AI 编码规则、授权边界 | [AGENTS.md](../AGENTS.md) |
 | 模块位置、设计/计划真值 | [架构与设计导航](architecture.md) |
 | 一般帮助 / 安全报告 | [SUPPORT.md](../SUPPORT.md) / [SECURITY.md](../SECURITY.md) |
+| 蓝图与真实代码对齐问题、修复及验证 | [2026-10-13 设计/代码审查](audits/20261013-design-code/README.md) |
 | 本轮文档盘点与修改依据 | [2026-10-13 文档审计](documentation-audit-20261013.md) |
 
 测试局部说明：[HTTPS 测试证书](../apps/core/test-fixtures/loopback-https/README.txt)，由相邻夹具维护，不作为生产证书配置指南。

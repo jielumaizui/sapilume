@@ -1,3 +1,4 @@
+import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
 import { createHash } from 'node:crypto';
 import { PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS } from '../modules/data-lifecycle/portable-archive-limits.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
@@ -605,7 +606,7 @@ export async function readPortableArchive(input: PortableArchiveReadInput): Prom
       (producer.platform !== 'darwin' && producer.platform !== 'win32') ||
       (producer.arch !== 'x64' && producer.arch !== 'arm64') ||
       compatibility.archiveFormatVersion !== 1 ||
-      (compatibility.connectorVersion !== 14 && compatibility.connectorVersion !== 15) ||
+      (compatibility.connectorVersion !== 14 && compatibility.connectorVersion !== 15 && compatibility.connectorVersion !== AGENT_CONNECTOR_CONTRACT_VERSION) ||
       compatibilitySchema.family !== 'SAPILUME_GLOBAL_V1' ||
       !validNonnegative(compatibilitySchema.version) ||
       cutSchema.family !== compatibilitySchema.family ||

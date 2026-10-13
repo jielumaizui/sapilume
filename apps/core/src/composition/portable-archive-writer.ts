@@ -1,3 +1,4 @@
+import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
 import { createHash } from 'node:crypto';
 import { PORTABLE_ARCHIVE_MAX_BYTES, PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS } from '../modules/data-lifecycle/portable-archive-limits.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
@@ -393,7 +394,7 @@ export async function writePortableArchive(input: {
       const plan = await input.prepare(context);
       if (
         plan.owners.length !== OWNER_IDS.length ||
-        plan.connectorVersion !== 15 ||
+        plan.connectorVersion !== AGENT_CONNECTOR_CONTRACT_VERSION ||
         plan.producer.platform !== platformPolicy.producer.platform ||
         plan.producer.arch !== platformPolicy.producer.arch ||
         !validSha256(plan.cut.snapshotSha256) ||
@@ -705,7 +706,7 @@ export async function writePortableArchive(input: {
             archiveId,
             compatibility: {
               archiveFormatVersion: 1,
-              connectorVersion: 15,
+              connectorVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
               databaseSchema: plan.cut.databaseSchema,
               ownerSegmentVersions: { cognition: 1, 'data-lifecycle': 1, 'source-evidence': 1, 'user-control': 1 },
             },

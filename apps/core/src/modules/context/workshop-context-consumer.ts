@@ -1,11 +1,11 @@
-import { buildTaskQuery } from './task-query.js';
 import { createHash, randomUUID } from 'node:crypto';
-import type { ContextDependencies, WorkshopContextRequest, WorkshopContextPack } from './context-contract.js';
+import { canonicalJsonScj1 } from '../../support/canonical-json.js';
+import type { ContextDependencies, WorkshopContextPack, WorkshopContextRequest } from './context-contract.js';
 import { CONTEXT_RENDERER_VERSION } from './context-contract.js';
 import { ContextCommitRejected } from './context-errors.js';
-import { extractRetrievalTerms, RETRIEVAL_TERMS_VERSION } from './retrieval-terms.js';
 import { renderContextSelection } from './context-selection-renderer.js';
-import { canonicalJsonScj1 } from '../../support/canonical-json.js';
+import { extractRetrievalTerms, RETRIEVAL_TERMS_VERSION } from './retrieval-terms.js';
+import { buildTaskQuery } from './task-query.js';
 
 export async function prepareWorkshopContext(
   dependencies: ContextDependencies,
@@ -17,6 +17,15 @@ export async function prepareWorkshopContext(
 ): Promise<WorkshopContextPack> {
   guards.assertBeforeDeadline(request.deadlineMs);
   if (request.signal.aborted || request.maxItems < 1 || request.maxItems > 20 || request.outputBudgetChars < 256 || request.outputBudgetChars > 2200)
+    throw new ContextCommitRejected();
+  if (
+    !Number.isInteger(request.executionNodeId) ||
+    request.executionNodeId < 1 ||
+    request.executionNodeId > 156 ||
+    !Number.isInteger(request.executionStepAttempt) ||
+    request.executionStepAttempt < 1 ||
+    request.executionStepAttempt > 2
+  )
     throw new ContextCommitRejected();
   const taskQuery = buildTaskQuery(request.taskText);
   const query = taskQuery.text;
@@ -56,6 +65,8 @@ export async function prepareWorkshopContext(
       .update(
         canonicalJsonScj1({
           consumer: 'WORKSHOP_ANALYSIS',
+          executionNodeId: request.executionNodeId,
+          executionStepAttempt: request.executionStepAttempt,
           executionId: request.executionId,
           inputCutDigest: request.inputCutDigest,
           cognitionWatermark: selection.cognitionWatermark,

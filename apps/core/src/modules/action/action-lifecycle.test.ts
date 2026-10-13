@@ -1,15 +1,15 @@
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { CapabilityStatusSchema } from '../../adapters/loopback-http/contracts/capability.js';
+import { SqliteActionExecutionStore } from '../../adapters/sqlite/action-execution-store.js';
+import { captureCurrentSecurityState, reconcileRestoredDatabase } from '../../adapters/sqlite/backup-restore-support.js';
+import { openDatabase } from '../../adapters/sqlite/database.js';
 import type { RunningCore, startCore } from '../../composition/root.js';
+import { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import { readyProblemResult, startCapabilityHttpFixture } from '../../test-support/capability-http-fixture.js';
 import { freePort } from '../../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
-import { readyProblemResult, startCapabilityHttpFixture } from '../../test-support/capability-http-fixture.js';
-import { SqliteActionExecutionStore } from '../../adapters/sqlite/action-execution-store.js';
-import { ReadModelStore } from '../../support/read-models/read-model-store.js';
-import { openDatabase } from '../../adapters/sqlite/database.js';
-import { captureCurrentSecurityState, reconcileRestoredDatabase } from '../../adapters/sqlite/backup-restore-support.js';
-import { CapabilityStatusSchema } from '../../adapters/loopback-http/contracts/capability.js';
 import type { ActionModelSnapshot } from './problem-analysis-model.js';
 
 const productionStart = (await import('../../../dist/composition/root.js')).startCore as unknown as typeof startCore;
@@ -221,6 +221,8 @@ describe('Action lifecycle on production owners', () => {
     const store = new SqliteActionExecutionStore(fixture.core.stack.db, new ReadModelStore(fixture.core.stack.db));
     const frozen = store.frozen(secondTask.executionId)!;
     const request = {
+      executionNodeId: 2,
+      executionStepAttempt: 1,
       userId: frozen.userId,
       commandId: second.commandId,
       problemId: second.problemId,

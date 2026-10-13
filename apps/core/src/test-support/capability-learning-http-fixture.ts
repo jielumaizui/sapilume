@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import type { ModelTransport } from '../adapters/cognition-model/cognition-json-adapter.js';
 import { CapabilityLearningViewSchema, ProblemThreadSchema } from '../adapters/loopback-http/contracts/capability.js';
 import type { RunningCore } from '../composition/root.js';
-import type { ProblemSourceRef } from '../modules/cognition/problem-thread.js';
 import { CAPABILITY_COMPUTATION_BUDGET } from '../modules/action/action-method-port.js';
+import type { ProblemSourceRef } from '../modules/cognition/problem-thread.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { CapabilityBuildRequest } from '../modules/evolution/capability-build-model.js';
 import type { LearningMethodBuildRequest } from '../modules/evolution/learning-method-model.js';
@@ -52,6 +52,7 @@ export async function startCapabilityLearningHttpFixture(
   build: (request: CapabilityBuildRequest) => Promise<unknown> = async () => syntheticCapabilityBuild(),
   builtUiDir?: string,
   buildLearner?: (request: LearningMethodBuildRequest) => Promise<unknown>,
+  inferTask?: (request: import('../modules/action/task-inference.js').TaskInferenceRequest) => Promise<unknown>,
 ) {
   const requests: CapabilityBuildRequest[] = [];
   const learnerRequests: LearningMethodBuildRequest[] = [];
@@ -60,6 +61,8 @@ export async function startCapabilityLearningHttpFixture(
     let result: unknown;
     if (body.response_format.json_schema.name === 'sapilume_cognition_interpretation_batch')
       result = JSON.parse(readFileSync(new URL('../../test-fixtures/cognition-model/valid-batch.json', import.meta.url), 'utf8'));
+    else if (body.response_format.json_schema.name === 'sapilume_task_inference' && inferTask !== undefined)
+      result = { result: await inferTask(JSON.parse(body.messages[1]!.content)) };
     else if (body.response_format.json_schema.name === 'sapilume_problem_analysis') result = { result: readyProblemResult };
     else if (body.response_format.json_schema.name === 'sapilume_learning_method_build' && buildLearner !== undefined) {
       const request = JSON.parse(body.messages[1]!.content) as LearningMethodBuildRequest;
@@ -122,9 +125,10 @@ export async function startCapabilityLearningHttpFixture(
     if (response.status !== 201) throw new Error(response.body);
     return ProblemThreadSchema.parse(JSON.parse(response.body));
   };
-  const learn = async (problem: Awaited<ReturnType<typeof create>>, requestId = randomUUID()) => {
+  const learn = async (problem: Awaited<ReturnType<typeof create>>, requestId = randomUUID(), evaluationWindowDays?: number) => {
     const command = {
       requestId,
+      ...(evaluationWindowDays === undefined ? {} : { evaluationWindowDays }),
       target: {
         kind: 'USER_REQUEST',
         problemId: problem.problemId,
@@ -146,11 +150,15 @@ export async function startCapabilityLearningHttpFixture(
     await core.stack.capabilityLearning.executeClaim(claim, new AbortController().signal);
   };
   const train = async () => {
-    const work = core.stack.action.work('MAINTENANCE');
     let executionId: string | undefined;
     // The fixture has read/compute/emit nodes; computation retains the production attempt bound.
-    for (let step = 0; step < 2 + CAPABILITY_COMPUTATION_BUDGET.maxComputeAttempts; step += 1) {
-      const claim = work.claimDue(Date.now(), 1)[0];
+    for (let step = 0; step < 156 * (CAPABILITY_COMPUTATION_BUDGET.maxComputeAttempts + 1); step += 1) {
+      let work = core.stack.action.work('MAINTENANCE');
+      let claim = work.claimDue(Date.now(), 1)[0];
+      if (claim === undefined) {
+        work = core.stack.action.work('MODEL');
+        claim = work.claimDue(Date.now(), 1)[0];
+      }
       if (claim === undefined) throw new Error('Missing training claim');
       executionId ??= claim.workId;
       if (claim.workId !== executionId) throw new Error('Unexpected training execution');

@@ -1,6 +1,5 @@
 import { type BigIntStats } from 'node:fs';
-import { lstat, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat } from 'node:fs/promises';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import { directoryScan } from '../../platform/directory-scan.js';
 import { type NoFollowFileHandle, openDirectoryRegularFile } from '../../platform/open-regular-file-no-follow.js';
@@ -272,13 +271,11 @@ export interface DirectoryTreePreview {
   readonly truncated: boolean;
 }
 
-/**
- * Bounded read-only statistics for one candidate root: same no-follow lstat
- * discipline as the scan enumeration, but counting stops at `maxEntries` and
- * the result carries counters only — never names or content.
- */
+/** Bounded preview using the same pinned no-follow owner as directory ingestion. */
 export async function previewDirectoryTree(input: {
   readonly rootPath: string;
+  readonly rootDev: string;
+  readonly rootIno: string;
   readonly maxBytes: number;
   readonly maxEntries: number;
   readonly supportedExtensions: ReadonlySet<string>;
@@ -293,54 +290,71 @@ export async function previewDirectoryTree(input: {
     unreadableDirectories: 0,
     truncated: false,
   };
+  input.signal?.throwIfAborted();
+  const root: ObservedDirectory = { parent: null, name: input.rootPath, relativePath: '', dev: input.rootDev, ino: input.rootIno };
+  let anchor: DirectoryScanAnchor;
+  try {
+    anchor = new DirectoryScanAnchor(root);
+  } catch {
+    input.signal?.throwIfAborted();
+    counts.unreadableDirectories += 1;
+    return counts;
+  }
+  type Frame = { node: ObservedDirectory; page: readonly (string | Buffer)[]; index: number };
+  const stack: Frame[] = [{ node: root, page: [], index: 0 }];
   let visited = 0;
-  const walk = async (absoluteDirectory: string): Promise<void> => {
-    input.signal?.throwIfAborted();
-    let dirents: import('node:fs').Dirent[];
-    try {
-      dirents = await readdir(absoluteDirectory, { withFileTypes: true });
-    } catch {
+  try {
+    while (stack.length > 0) {
       input.signal?.throwIfAborted();
-      counts.unreadableDirectories += 1;
-      return;
-    }
-    input.signal?.throwIfAborted();
-    for (const dirent of dirents) {
-      input.signal?.throwIfAborted();
+      const frame = stack.at(-1)!;
       if (visited >= input.maxEntries) {
         counts.truncated = true;
-        return;
+        break;
       }
-      visited += 1;
-      const stats = await lstat(join(absoluteDirectory, dirent.name), { bigint: true }).catch(() => null);
-      input.signal?.throwIfAborted();
-      if (stats === null) {
-        counts.unreadableDirectories += dirent.isDirectory() ? 1 : 0;
-        counts.unsupportedFiles += dirent.isDirectory() ? 0 : 1;
-        continue;
-      }
-      if (stats.isDirectory()) {
-        counts.totalDirectories += 1;
-        await walk(join(absoluteDirectory, dirent.name));
+      try {
+        const handle = anchor.parent(frame.node);
+        if (!anchor.valid()) throw new Error('DIRECTORY_SCAN_ANCESTOR_CHANGED');
+        if (frame.index >= frame.page.length) {
+          const page = directoryScan.page(handle);
+          input.signal?.throwIfAborted();
+          if (!anchor.valid()) throw new Error('DIRECTORY_SCAN_ANCESTOR_CHANGED');
+          if (page === null) {
+            stack.pop();
+            continue;
+          }
+          frame.page = page;
+          frame.index = 0;
+          await yieldToEventLoop();
+          continue;
+        }
+        const rawName = frame.page[frame.index++]!;
+        visited += 1;
+        const name = typeof rawName === 'string' ? rawName : rawName.toString('utf8');
+        if (/[\uD800-\uDFFF]/u.test(name) || (Buffer.isBuffer(rawName) && !Buffer.from(name).equals(rawName))) {
+          counts.unsupportedFiles += 1;
+          continue;
+        }
+        const stats = directoryScan.stat(handle, name);
         input.signal?.throwIfAborted();
-        if (counts.truncated) return;
-        continue;
-      }
-      if (!stats.isFile()) {
-        counts.unsupportedFiles += 1;
-        continue;
-      }
-      counts.totalFiles += 1;
-      const extension = /\.([a-z0-9]+)$/i.exec(dirent.name)?.[1]?.toLowerCase();
-      if (extension === undefined || !input.supportedExtensions.has(extension)) {
-        counts.unsupportedFiles += 1;
-      } else if (Number(stats.size) > input.maxBytes) {
-        counts.oversizeFiles += 1;
-      } else {
-        counts.supportedFiles += 1;
+        if (!anchor.valid()) throw new Error('DIRECTORY_SCAN_ANCESTOR_CHANGED');
+        if (stats.kind === 'DIRECTORY') {
+          counts.totalDirectories += 1;
+          stack.push({ node: { parent: frame.node, name, relativePath: '', dev: String(stats.dev), ino: String(stats.ino) }, page: [], index: 0 });
+        } else if (stats.kind === 'FILE') {
+          counts.totalFiles += 1;
+          const extension = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase();
+          if (extension === undefined || !input.supportedExtensions.has(extension)) counts.unsupportedFiles += 1;
+          else if (Number(stats.size) > input.maxBytes) counts.oversizeFiles += 1;
+          else counts.supportedFiles += 1;
+        } else counts.unsupportedFiles += 1;
+      } catch {
+        input.signal?.throwIfAborted();
+        counts.unreadableDirectories += 1;
+        stack.pop();
       }
     }
-  };
-  await walk(input.rootPath);
-  return counts;
+    return counts;
+  } finally {
+    anchor.close();
+  }
 }

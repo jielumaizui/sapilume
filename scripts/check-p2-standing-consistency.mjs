@@ -99,7 +99,8 @@ function productCommitsSinceTested(testedCommit, closureCommit) {
 }
 
 const connectorSource = readProduct('packages/contracts/src/agent-connector-contract.ts');
-const connectorMatch = connectorSource.match(/AGENT_CONNECTOR_CONTRACT_VERSION\s*=\s*(\d+)/u);
+const connectorVersionSource = readProduct('packages/contracts/src/agent-connector-version.ts');
+const connectorMatch = connectorVersionSource.match(/AGENT_CONNECTOR_CONTRACT_VERSION\s*=\s*(\d+)/u);
 if (!connectorMatch) throw new Error('AGENT_CONNECTOR_CONTRACT_VERSION is missing');
 const currentDocuments =
   blueprintManifest.status?.p6_execution?.local_slice_status !== undefined

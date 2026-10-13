@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { AGENT_CONNECTOR_CONTRACT_VERSION } from './agent-connector-version.js';
+export { AGENT_CONNECTOR_CONTRACT_VERSION } from './agent-connector-version.js';
 
 /**
  * The first multi-Agent connector wire. It contains only facts every native
  * adapter must be able to prove; adapter-private hook/process details stop at
  * the adapter boundary before this contract is entered.
  */
-export const AGENT_CONNECTOR_CONTRACT_VERSION = 16;
 
 /** Complete JSON request budget shared by every bridge and the loopback server. */
 export const AGENT_CONNECTOR_WIRE_MAX_BYTES = 8 * 1024 * 1024;

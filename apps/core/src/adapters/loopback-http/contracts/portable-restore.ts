@@ -1,3 +1,4 @@
+import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-version';
 import { z } from 'zod';
 
 import { isPortableArchivePassphrase } from '../../../modules/data-lifecycle/portable-archive-passphrase.js';
@@ -39,7 +40,7 @@ export const PortableRestorePreviewResponseSchema = z
           .object({
             status: z.literal('SUPPORTED'),
             targetDatabaseSchemaVersion: z.number().int().min(29),
-            connectorVersion: z.literal(15),
+            connectorVersion: z.literal(AGENT_CONNECTOR_CONTRACT_VERSION),
             ownerSegmentVersion: z.literal(1),
           })
           .strict(),

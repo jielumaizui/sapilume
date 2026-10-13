@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto';
+import { CAPABILITY_BUILD_PROMPT_VERSION } from '../modules/evolution/capability-build-model.js';
 import { CapabilityProtocolSchema, type CapabilityTrial } from '../modules/evolution/capability-evaluation-protocol.js';
 import { generateChangeAnalysisCases } from '../modules/evolution/change-analysis-cases.js';
 
 export function capabilityProtocolFixture(repeats: 1 | 3 = 3) {
   const protocol = CapabilityProtocolSchema.parse({
     version: 'CAPABILITY_PROTOCOL_V1',
+    effectEnvelope: 'BOUNDED_MODEL',
+    candidateRepeatPolicy: 'EFFECT_KIND_V1',
     evaluationId: randomUUID(),
     gapId: randomUUID(),
     capabilityId: randomUUID(),
@@ -25,7 +28,7 @@ export function capabilityProtocolFixture(repeats: 1 | 3 = 3) {
       destinationFingerprint: 'd'.repeat(64),
       capabilityFingerprint: 'e'.repeat(64),
       modelId: 'explicit-synthetic-model',
-      promptVersion: 'CAPABILITY_BUILD_V4',
+      promptVersion: CAPABILITY_BUILD_PROMPT_VERSION,
     },
     runtimeDigest: 'f'.repeat(64),
     selectorVersion: 'test-selector',
