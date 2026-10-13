@@ -117,7 +117,7 @@ const CLINE_PLUGIN_CONFIGURED_PROBE = {
 const OPENCLAW_DETECTED_PROBE = {
   probeOpenClaw: () =>
     Promise.resolve({
-      cli: { version: '2026.9.4', error: null },
+      cli: { version: '2026.9.9', error: null },
       installationId: '9226117c-caa4-4ad5-997e-9d8ba8e5e1c8',
       installationIdError: null,
     }),
@@ -711,7 +711,7 @@ describe('root Agent adapter composition', () => {
         },
         openCodePluginProbe: OPENCODE_PLUGIN_CONFIGURED_PROBE,
         openClawProbe: {
-          probeOpenClaw: async () => ({ ...(await OPENCLAW_DETECTED_PROBE.probeOpenClaw()), cli: { version: version('2026.9.4'), error: null } }),
+          probeOpenClaw: async () => ({ ...(await OPENCLAW_DETECTED_PROBE.probeOpenClaw()), cli: { version: version('2026.9.9'), error: null } }),
         },
         openClawPluginProbe: OPENCLAW_PLUGIN_CONFIGURED_PROBE,
         dataDir,

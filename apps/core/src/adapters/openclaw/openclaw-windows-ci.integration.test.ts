@@ -45,7 +45,7 @@ describe.skipIf(!nativeWindowsCi || cellCommand === null)('OpenClaw Windows remo
   it('probes the official shim and owns one isolated linked plugin through repair', async () => {
     const { dataDir, pluginRoot, environment, expectation, installer } = scenario();
     const initial = await new OpenClawInstallationProbe(30_000, { executable: cellCommand!.executable, dataDir, pluginRoot, environment }).probeOpenClaw();
-    expect(initial.cli).toEqual({ version: '2026.9.4', error: null });
+    expect(initial.cli).toEqual({ version: '2026.9.9', error: null });
     expect(initial.installationId).toBeNull();
     await expect(installer.installOrRepair()).resolves.toBe(expectation.installationId);
     await expect(installer.installOrRepair()).resolves.toBe(expectation.installationId);

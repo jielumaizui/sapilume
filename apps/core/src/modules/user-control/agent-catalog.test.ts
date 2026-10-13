@@ -76,7 +76,7 @@ describe('open AgentTypeId and build-time catalog', () => {
     ).toEqual([
       ['claude-code', 'Claude Code', [['tui', 'TUI', ['2.1.231']]]],
       ['codex', 'Codex', [['tui', 'TUI', ['0.147.0', '0.146.0']]]],
-      ['openclaw', 'OpenClaw', [['im-gateway', 'IM_GATEWAY', ['2026.9.4']]]],
+      ['openclaw', 'OpenClaw', [['im-gateway', 'IM_GATEWAY', ['2026.9.9']]]],
       ['hermes', 'Hermes', [['tui', 'TUI', ['0.20.0']]]],
       ['opencode', 'OpenCode', [['tui', 'TUI', ['1.18.18']]]],
       ['cline', 'Cline', [['tui', 'TUI', ['3.0.61']]]],

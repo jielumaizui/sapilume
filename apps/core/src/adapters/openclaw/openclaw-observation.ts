@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { AgentConnectionReason, AgentConnectionState, AgentObservedState } from '../../gateway/local-agent-gateway/agent-connection-contract.js';
 import type { AgentProviderLink, AgentProviderObservation } from '../../gateway/local-agent-gateway/agent-provider-registry.js';
 
-export const OPENCLAW_COMPATIBILITY_POLICY = { exactVersion: '2026.9.4' } as const;
+export const OPENCLAW_COMPATIBILITY_POLICY = { exactVersion: '2026.9.9' } as const;
 
 const REASONS = {
   OPENCLAW_NOT_FOUND: {

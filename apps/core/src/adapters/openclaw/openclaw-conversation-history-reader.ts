@@ -134,7 +134,7 @@ function marker(record: Record<string, unknown>, transcriptSessionId: string): s
     : null;
 }
 
-/** Parses OpenClaw 2026.9.4's v4 and retained v3 public marker/parent graphs without text matching. */
+/** Parses OpenClaw 2026.9.9's unchanged v4 and retained v3 public marker/parent graphs without text matching. */
 export function openClawTurnsFromJsonl(transcriptSessionId: string, raw: string, control: OpenClawHistoryReadControl): readonly OpenClawHistoryTurn[] {
   assertOpenClawHistoryLive(control);
   const records = raw.split(/\r?\n/u).filter((line) => line.length > 0);

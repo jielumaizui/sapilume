@@ -1,0 +1,148 @@
+{
+  "date": "2026-10-13",
+  "baseline": "ad0d5373",
+  "fixedAlertLocations": 23,
+  "blockedAlertLocations": 22,
+  "locks": {
+    "root": {
+      "path": "pnpm-lock.yaml",
+      "sha256": "95aef46cd8284a6dbcd54855117a64971dea7994ab5f7b415cdbf9bc8f13f5ff",
+      "advisories": {}
+    },
+    "cline": {
+      "path": "scripts/p2-windows-agent-locks/cline/pnpm-lock.yaml",
+      "sha256": "1c8c7b06481543b4cac05fde668ffd75a791191aab5df84d376e8f83266da45c",
+      "advisories": {
+        "@ai-sdk/provider-utils": [
+          {
+            "id": 1193658,
+            "url": "https://github.com/advisories/GHSA-866g-f22w-33x8",
+            "vulnerableVersions": ">=5.0.0-beta.0 <5.0.1"
+          }
+        ],
+        "@fastify/busboy": [
+          {
+            "id": 1240982,
+            "url": "https://github.com/advisories/GHSA-x8mw-p69m-v3mx",
+            "vulnerableVersions": ">=1.0.0 <3.2.1"
+          },
+          {
+            "id": 1241276,
+            "url": "https://github.com/advisories/GHSA-gxm5-99cw-xjw9",
+            "vulnerableVersions": "<3.2.2"
+          }
+        ],
+        "@opentelemetry/core": [
+          {
+            "id": 1153174,
+            "url": "https://github.com/advisories/GHSA-8988-4f7v-96qf",
+            "vulnerableVersions": "<2.8.0"
+          }
+        ],
+        "@simple-git/argv-parser": [
+          {
+            "id": 1241198,
+            "url": "https://github.com/advisories/GHSA-v5rq-49vh-5v5c",
+            "vulnerableVersions": "<2.0.1"
+          }
+        ],
+        "node-forge": [
+          {
+            "id": 1240912,
+            "url": "https://github.com/advisories/GHSA-86w9-cpqp-85rv",
+            "vulnerableVersions": "<=1.4.0"
+          }
+        ],
+        "simple-git": [
+          {
+            "id": 1241199,
+            "url": "https://github.com/advisories/GHSA-x6jw-m9v5-85vh",
+            "vulnerableVersions": ">=3.15.0 <4.0.1"
+          },
+          {
+            "id": 1241200,
+            "url": "https://github.com/advisories/GHSA-g4wm-2vf7-vfgr",
+            "vulnerableVersions": "<=3.36.0"
+          },
+          {
+            "id": 1241201,
+            "url": "https://github.com/advisories/GHSA-858h-whjf-mvg5",
+            "vulnerableVersions": "<=3.36.0"
+          }
+        ],
+        "undici": [
+          {
+            "id": 1112496,
+            "url": "https://github.com/advisories/GHSA-g9mf-h72j-4rw9",
+            "vulnerableVersions": "<6.23.0"
+          },
+          {
+            "id": 1114594,
+            "url": "https://github.com/advisories/GHSA-2mjp-6q6p-2qxm",
+            "vulnerableVersions": "<6.24.0"
+          },
+          {
+            "id": 1114638,
+            "url": "https://github.com/advisories/GHSA-vrm6-8vpv-qv8q",
+            "vulnerableVersions": "<6.24.0"
+          },
+          {
+            "id": 1114640,
+            "url": "https://github.com/advisories/GHSA-v9p9-hfj2-hcw8",
+            "vulnerableVersions": "<6.24.0"
+          },
+          {
+            "id": 1114642,
+            "url": "https://github.com/advisories/GHSA-4992-7rv2-5pvq",
+            "vulnerableVersions": "<6.24.0"
+          },
+          {
+            "id": 1130716,
+            "url": "https://github.com/advisories/GHSA-8xcm-r25x-g524",
+            "vulnerableVersions": "<6.28.0"
+          },
+          {
+            "id": 1130727,
+            "url": "https://github.com/advisories/GHSA-m8rv-5g2x-5cg5",
+            "vulnerableVersions": "<6.28.0"
+          },
+          {
+            "id": 1130732,
+            "url": "https://github.com/advisories/GHSA-v3r7-h72x-cjcm",
+            "vulnerableVersions": "<6.28.0"
+          },
+          {
+            "id": 1121242,
+            "url": "https://github.com/advisories/GHSA-p88m-4jfj-68fv",
+            "vulnerableVersions": "<6.27.0"
+          },
+          {
+            "id": 1121245,
+            "url": "https://github.com/advisories/GHSA-vxpw-j846-p89q",
+            "vulnerableVersions": "<6.27.0"
+          },
+          {
+            "id": 1121255,
+            "url": "https://github.com/advisories/GHSA-g8m3-5g58-fq7m",
+            "vulnerableVersions": "<6.27.0"
+          },
+          {
+            "id": 1137243,
+            "url": "https://github.com/advisories/GHSA-35p6-xmwp-9g52",
+            "vulnerableVersions": "<6.27.0"
+          },
+          {
+            "id": 1240039,
+            "url": "https://github.com/advisories/GHSA-r53p-7pc4-xj5r",
+            "vulnerableVersions": "<6.28.1"
+          }
+        ]
+      }
+    },
+    "openclaw": {
+      "path": "scripts/p2-windows-agent-locks/openclaw/pnpm-lock.yaml",
+      "sha256": "b4f5fe354691970bd8cd55596bd0dc351b75bfed89467a420b56e72dc835caae",
+      "advisories": {}
+    }
+  }
+}

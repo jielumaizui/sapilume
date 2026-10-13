@@ -111,7 +111,7 @@ test('binds the exact product SHA, every macOS-real object and child executable 
   const versionByAgent = {
     'claude-code': ['claude', '2.1.231'],
     codex: ['codex', '0.147.0'],
-    openclaw: ['openclaw', '2026.9.4'],
+    openclaw: ['openclaw', '2026.9.9'],
     hermes: ['hermes', '0.20.0'],
     opencode: ['opencode', '1.18.18'],
     cline: ['cline', '3.0.61'],

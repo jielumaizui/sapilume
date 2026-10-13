@@ -17,8 +17,8 @@ Status: IN_PROGRESS. No full-gate or native platform PASS claimed.
 
 | Alert | Package | Status |
 |---|---|---|
-| #90 | `@modelcontextprotocol/sdk` 1.30.0 | PENDING |
-| #89 | `proxy-addr` 2.0.7 | PENDING |
+| #90 | `@modelcontextprotocol/sdk` 1.30.0 | FIXED_LOCAL |
+| #89 | `proxy-addr` 2.0.7 | FIXED_LOCAL |
 | #88 | `@modelcontextprotocol/sdk` 1.30.0 | FIXED_LOCAL |
 | #87 | `@simple-git/argv-parser` 1.1.1 | BLOCKED_UPSTREAM |
 | #86 | `simple-git` 3.36.0 | BLOCKED_UPSTREAM |
@@ -32,12 +32,12 @@ Status: IN_PROGRESS. No full-gate or native platform PASS claimed.
 | #78 | `proxy-addr` 2.0.7 | FIXED_LOCAL |
 | #77 | `@fastify/busboy` 3.2.0 | FIXED_LOCAL |
 | #76 | `smol-toml` 1.8.0 | FIXED_LOCAL |
-| #75 | `fast-uri` 3.1.7 | PENDING |
-| #74 | `ip-address` 10.7.0 | PENDING |
-| #73 | `ip-address` 10.7.0 | PENDING |
-| #72 | `brace-expansion` 5.0.9 | PENDING |
-| #71 | `brace-expansion` 5.0.9 | PENDING |
-| #70 | `brace-expansion` 5.0.9 | PENDING |
+| #75 | `fast-uri` 3.1.7 | FIXED_LOCAL |
+| #74 | `ip-address` 10.7.0 | FIXED_LOCAL |
+| #73 | `ip-address` 10.7.0 | FIXED_LOCAL |
+| #72 | `brace-expansion` 5.0.9 | FIXED_LOCAL |
+| #71 | `brace-expansion` 5.0.9 | FIXED_LOCAL |
+| #70 | `brace-expansion` 5.0.9 | FIXED_LOCAL |
 | #69 | `@fastify/busboy` 2.1.1 | BLOCKED_UPSTREAM |
 | #68 | `node-forge` 1.4.0 | BLOCKED_UPSTREAM |
 | #67 | `fast-uri` 3.1.7 | FIXED_LOCAL |
@@ -86,7 +86,9 @@ D source maps: both PostCSS and magicast resolve source-map-js 1.2.2; reviewed p
 
 E Cline: retained 3.0.61 and refreshed only seven packages in the frozen graph (SDK, Express, Express rate limit, content disposition, proxy-addr, fast-uri, ip-address). Reviewed the complete diff; the inventory digest is repinned in the canonical installer. Frozen isolated Mac install and CLI version 3.0.61 PASS; installer/inventory/receipt contracts 17 PASS; history/import/plugin/profile contracts 30 PASS. The original inventory mismatch correctly failed before the new digest was bound. Windows-native cell remains unverified; all 22 upstream blockers remain present and explicit.
 
-G OpenClaw: pending.
+G OpenClaw: selected the first stable release that pins fixed MCP, 2026.9.9 (2026.9.5–9.8 still pin 1.30.0). Normal graph resolves SDK 1.31.0, proxy-addr 2.0.8, fast-uri 3.1.8, ip-address 10.7.4 and brace-expansion 5.0.12. Both platform native version expectations, catalog and compatibility policy move together. Official published types preserve agent_turn_prepare/agent_end/session_end and transcript v4/retained v3; history algorithm and reader identity remain unchanged. Frozen isolated Mac install, native version, plugin list, production install/repair/uninstall owners PASS. Adapter/catalog/composition 186 PASS / 2 existing Windows skips, connector 12 PASS, inventory/Mac plan 24 PASS. Malicious brace cases finish in 108 ms / 28 MB heap within a 128 MiB child heap and 3 s watchdog. No Windows-native or Mac nine-cell PASS is claimed.
+
+Official npm bulk advisory recheck: root 0, OpenClaw 0, Cline 22 advisories (the recorded blockers only); no additional advisory was returned. See the bounded evidence JSON alongside this report. Cline connector additionally passed 22 tests.
 
 ## Final denominator
 

@@ -10,13 +10,13 @@ function probeVersion(output: string) {
 
 describe('OpenClaw installation version probe', () => {
   it('accepts the official version plus commit suffix without widening the reported version', async () => {
-    await expect(probeVersion('OpenClaw 2026.9.4 (3a9d69d)\n')).resolves.toMatchObject({
-      cli: { version: '2026.9.4', error: null },
+    await expect(probeVersion('OpenClaw 2026.9.9 (3a9d69d)\n')).resolves.toMatchObject({
+      cli: { version: '2026.9.9', error: null },
     });
   });
 
   it('rejects an arbitrary suffix instead of accepting a version prefix', async () => {
-    await expect(probeVersion('OpenClaw 2026.9.4 foreign-build')).resolves.toMatchObject({
+    await expect(probeVersion('OpenClaw 2026.9.9 foreign-build')).resolves.toMatchObject({
       cli: { version: null, error: expect.stringContaining('unparseable openclaw --version output') },
     });
   });

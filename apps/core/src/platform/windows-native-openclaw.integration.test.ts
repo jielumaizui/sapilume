@@ -107,7 +107,7 @@ describe.skipIf(!formal)('OpenClaw native Windows Context handoff', () => {
       await installer.installOrRepair();
       const probe = new OpenClawInstallationProbe(10_000, { executable, dataDir, pluginRoot, environment: nativeEnvironment });
       const pluginProbe = new OpenClawPublicConfigPluginProbe(expectation, { executable, environment: nativeEnvironment, timeoutMs: 10_000 });
-      expect((await probe.probeOpenClaw()).cli.version).toBe('2026.9.4');
+      expect((await probe.probeOpenClaw()).cli.version).toBe('2026.9.9');
       expect((await pluginProbe.probeOpenClawPlugin()).configured).toBe(true);
       const fixture = await startWindowsNativeDecisionCore({
         dataDir,
