@@ -27,7 +27,7 @@ const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const PACKAGE_PINS = Object.freeze({
   cline: Object.freeze({
     executable: 'cline.cmd',
-    inventorySha256: '774d45df6d059cbc28da5876de4dd51392dc902d8d7b5553a565d7ccd0b19d75',
+    inventorySha256: 'bada00ee451e7d789f223c3a8ea918f81c881622c33a8ade6098bef18c6e82d9',
   }),
   codex: Object.freeze({
     executable: 'codex.cmd',

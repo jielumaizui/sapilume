@@ -19,12 +19,12 @@ Status: IN_PROGRESS. No full-gate or native platform PASS claimed.
 |---|---|---|
 | #90 | `@modelcontextprotocol/sdk` 1.30.0 | PENDING |
 | #89 | `proxy-addr` 2.0.7 | PENDING |
-| #88 | `@modelcontextprotocol/sdk` 1.30.0 | PENDING |
+| #88 | `@modelcontextprotocol/sdk` 1.30.0 | FIXED_LOCAL |
 | #87 | `@simple-git/argv-parser` 1.1.1 | BLOCKED_UPSTREAM |
 | #86 | `simple-git` 3.36.0 | BLOCKED_UPSTREAM |
 | #85 | `simple-git` 3.36.0 | BLOCKED_UPSTREAM |
 | #84 | `simple-git` 3.36.0 | BLOCKED_UPSTREAM |
-| #83 | `proxy-addr` 2.0.7 | PENDING |
+| #83 | `proxy-addr` 2.0.7 | FIXED_LOCAL |
 | #82 | `@fastify/busboy` 2.1.1 | BLOCKED_UPSTREAM |
 | #81 | `@modelcontextprotocol/sdk` 1.30.0 | FIXED_LOCAL |
 | #80 | `smol-toml` 1.8.0 | FIXED_LOCAL |
@@ -40,9 +40,9 @@ Status: IN_PROGRESS. No full-gate or native platform PASS claimed.
 | #70 | `brace-expansion` 5.0.9 | PENDING |
 | #69 | `@fastify/busboy` 2.1.1 | BLOCKED_UPSTREAM |
 | #68 | `node-forge` 1.4.0 | BLOCKED_UPSTREAM |
-| #67 | `fast-uri` 3.1.7 | PENDING |
-| #66 | `ip-address` 10.7.0 | PENDING |
-| #65 | `ip-address` 10.7.0 | PENDING |
+| #67 | `fast-uri` 3.1.7 | FIXED_LOCAL |
+| #66 | `ip-address` 10.7.0 | FIXED_LOCAL |
+| #65 | `ip-address` 10.7.0 | FIXED_LOCAL |
 | #64 | `undici` 5.29.0（另有 6.28.1 / 7.29.1） | BLOCKED_UPSTREAM |
 | #63 | `@fastify/busboy` 3.2.0 | FIXED_LOCAL |
 | #62 | `@fastify/busboy` 3.2.0 | FIXED_LOCAL |
@@ -84,7 +84,9 @@ C MCP: root test SDK and production Codex Connector SDK both use 1.32.1; Hono 4.
 
 D source maps: both PostCSS and magicast resolve source-map-js 1.2.2; reviewed parent-compatible Vite 7.3.7/PostCSS 8.5.30 resolution. Removed unused glob/nanoid overrides after confirming no glob consumer and nanoid 3.3.20 without overrides. Build and unchanged bundle budget PASS (initial JS gzip 142913 bytes); build/source-map contracts 6 PASS; connector coverage 78 PASS / 3 existing skips. Malicious indexed offsets are rejected by both real consumer paths; valid indexed mappings remain readable. Initial regression fixture incorrectly round-tripped an indexed consumer through an unrelated generator API; corrected to assert actual consumer mapping and offset validation, preserving the failure log.
 
-E Cline and G OpenClaw: pending.
+E Cline: retained 3.0.61 and refreshed only seven packages in the frozen graph (SDK, Express, Express rate limit, content disposition, proxy-addr, fast-uri, ip-address). Reviewed the complete diff; the inventory digest is repinned in the canonical installer. Frozen isolated Mac install and CLI version 3.0.61 PASS; installer/inventory/receipt contracts 17 PASS; history/import/plugin/profile contracts 30 PASS. The original inventory mismatch correctly failed before the new digest was bound. Windows-native cell remains unverified; all 22 upstream blockers remain present and explicit.
+
+G OpenClaw: pending.
 
 ## Final denominator
 
