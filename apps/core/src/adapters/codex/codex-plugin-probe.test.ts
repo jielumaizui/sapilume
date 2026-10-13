@@ -182,6 +182,19 @@ enabled = true
     });
   });
 
+  it('parses a byte-admissible many-key Windows config within bounded time and memory', async () => {
+    const keys = Array.from({ length: 60_000 }, (_, index) => `key_${index} = 1`).join('\n');
+    const config = `${keys}\n${CONFIG_INSTALLED.replace('/some/marketplace', codexHome.replaceAll('\\', '\\\\'))}`;
+    expect(Buffer.byteLength(config)).toBeLessThan(CODEX_CONFIG_TOML_MAX_BYTES);
+    writeConfig(config);
+    const before = process.memoryUsage().heapUsed;
+    const start = performance.now();
+    const status = await probe(createCodexPlatformPolicy('win32'));
+    expect(status).toMatchObject({ marketplaceRegistered: true, pluginRegistered: true, pluginEnabled: true, error: null });
+    expect(performance.now() - start).toBeLessThan(2_000);
+    expect(process.memoryUsage().heapUsed - before).toBeLessThan(128 * 1024 * 1024);
+  });
+
   it('does not mistake multiline Windows TOML string contents for a registration', async () => {
     writeConfig(
       [

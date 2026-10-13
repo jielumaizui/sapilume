@@ -27,11 +27,11 @@ Status: IN_PROGRESS. No full-gate or native platform PASS claimed.
 | #83 | `proxy-addr` 2.0.7 | PENDING |
 | #82 | `@fastify/busboy` 2.1.1 | BLOCKED_UPSTREAM |
 | #81 | `@modelcontextprotocol/sdk` 1.30.0 | PENDING |
-| #80 | `smol-toml` 1.8.0 | PENDING |
+| #80 | `smol-toml` 1.8.0 | FIXED_LOCAL |
 | #79 | `source-map-js` 1.2.1 | PENDING |
 | #78 | `proxy-addr` 2.0.7 | PENDING |
 | #77 | `@fastify/busboy` 3.2.0 | FIXED_LOCAL |
-| #76 | `smol-toml` 1.8.0 | PENDING |
+| #76 | `smol-toml` 1.8.0 | FIXED_LOCAL |
 | #75 | `fast-uri` 3.1.7 | PENDING |
 | #74 | `ip-address` 10.7.0 | PENDING |
 | #73 | `ip-address` 10.7.0 | PENDING |
@@ -78,7 +78,9 @@ Sources: [Cline core](https://registry.npmjs.org/@cline/core/0.0.92), [Cline llm
 ## Cluster verification
 
 A HTTP: Fastify 5.12.5, multipart remains 9.4.0, busboy 3.2.2. Reviewed normal parent-range resolution (AJV compiler/router/queue/address dependencies updated within Fastify ranges); old Fastify/busboy instances absent. Build PASS; real HTTP security, source routes, ingestion and office import: 4 files / 47 tests PASS. Prototype-named part headers preserve valid import; encoded CRLF filename is rejected; Unicode import succeeds after rejection. No production wrapper or limit changes.
-B TOML, C MCP, D source maps, E Cline and G OpenClaw: pending.
+B TOML: smol-toml 1.9.0 replaces 1.8.0 without parser wrappers. Reviewed manifest/lock-only runtime change. Codex probe + installer + Windows publication contracts: 94 PASS / 98 existing platform skips. The 60,000-key input stays below 1 MiB and passes the unchanged 2 s / 128 MiB regression bounds through the Windows-policy parser. Mac native hook test passes; skipped Windows-native paths remain unverified.
+
+C MCP, D source maps, E Cline and G OpenClaw: pending.
 
 ## Final denominator
 
