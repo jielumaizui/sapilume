@@ -68,7 +68,7 @@
   "devDependencies": {
     "@axe-core/playwright": "^4.12.1",
     "@biomejs/biome": "2.5.9",
-    "@modelcontextprotocol/sdk": "^1.30.0",
+    "@modelcontextprotocol/sdk": "^1.32.1",
     "@playwright/test": "^1.62.1",
     "@sapilume/agent-connector-bridge": "workspace:*",
     "@types/node": "^24.10.1",
