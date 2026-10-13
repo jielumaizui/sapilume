@@ -1,8 +1,8 @@
-import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
 import { captureCurrentSecurityState, reconcileRestoredDatabase } from '../../adapters/sqlite/backup-restore-support.js';
 import { SqliteConfigurationRepository } from '../../adapters/sqlite/configuration-repository.js';
 import { openDatabase } from '../../adapters/sqlite/database.js';
@@ -11,6 +11,7 @@ import type { RunningCore, startCore } from '../../composition/root.js';
 import { startCapabilityLearningHttpFixture } from '../../test-support/capability-learning-http-fixture.js';
 import { freePort } from '../../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
+import { CAPABILITY_BUILD_PROMPT_VERSION } from './capability-build-model.js';
 import { EvolutionConfiguration } from './evolution-configuration.js';
 
 const productionStart = (await import('../../../dist/composition/root.js')).startCore as unknown as typeof startCore;
@@ -158,7 +159,7 @@ describe.runIf(capabilityRuntimePlatformSupported)('P6 capability training lifec
     expect(preview).toMatchObject({ kind: 'BUILT', title: 'Synthetic evidence count', nodeCount: 3, programCount: 1 });
     expect(f.requests).toHaveLength(1);
     expect(f.requests[0]).toMatchObject({
-      promptVersion: 'CAPABILITY_BUILD_V4',
+      promptVersion: CAPABILITY_BUILD_PROMPT_VERSION,
       evidence: [{ quote: 'Synthetic training observation: values 3 and 5. No real user content.' }],
     });
     await expect(

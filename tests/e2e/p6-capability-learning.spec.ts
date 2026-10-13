@@ -103,6 +103,17 @@ test('engineering qualification fixture activates through Improvements and execu
   await expect(current).toContainText('User-reported outcome: Unknown');
   await expectNoSeriousAccessibilityViolations(page, 'P6 enabled method result');
   await expectLayoutIntegrity(page, 'P6 enabled method result');
+  const associationSummary = panel.locator('summary').filter({ hasText: /^Correct an episode’s question$/ });
+  const confirmAssociation = panel.getByRole('button', { name: 'Confirm association correction', exact: true });
+  await expect(confirmAssociation).toHaveCount(0);
+  await associationSummary.click();
+  await expect(panel.getByRole('combobox', { name: 'Episode to correct', exact: true })).toBeVisible();
+  await expect(panel.getByRole('combobox', { name: 'Correct question', exact: true })).toBeVisible();
+  await expect(confirmAssociation).toBeVisible();
+  await expectLayoutIntegrity(page, 'P6 association correction expanded');
+  await associationSummary.click();
+  await expect(confirmAssociation).toHaveCount(0);
+  await expectLayoutIntegrity(page, 'P6 association correction collapsed again');
   await page.screenshot({ path: 'test-results/p6-02b-activated-method.png', fullPage: true });
   await page.reload();
   await panel.getByRole('region', { name: 'Saved questions', exact: true }).getByRole('button', { name: question, exact: true }).click();

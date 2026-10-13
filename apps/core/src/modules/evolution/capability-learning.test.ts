@@ -1,13 +1,14 @@
-import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
+import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
 import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
 import type { RunningCore } from '../../composition/root.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { startCapabilityLearningHttpFixture, syntheticCapabilityBuild } from '../../test-support/capability-learning-http-fixture.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import { AUTONOMY_RECOMMENDED_BUDGET, type AutonomyEnvelope } from '../user-control/autonomy-envelope.js';
+import { CAPABILITY_BUILD_PROMPT_VERSION } from './capability-build-model.js';
 
 const roots: string[] = [];
 const cores: RunningCore[] = [];
@@ -92,7 +93,7 @@ describe.runIf(capabilityRuntimePlatformSupported)('P6-02A synthetic provider an
     });
     expect(() => db.run("UPDATE ev_capability_bodies SET manifest_json = '{}' WHERE content_state = 'AVAILABLE'")).toThrow();
     expect(f.requests[0]).toMatchObject({
-      promptVersion: 'CAPABILITY_BUILD_V4',
+      promptVersion: CAPABILITY_BUILD_PROMPT_VERSION,
       question: problem.question,
       evidence: [{ role: 'USER', quote: problem.question }],
     });

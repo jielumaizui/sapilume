@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
+
+import type { CorrectProblemAssociation, ProblemDetail } from '@sapilume/core/control-center/capability-contract';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { ProblemDetail, CorrectProblemAssociation } from '@sapilume/core/control-center/capability-contract';
 import { ApiCommandOutcomeUnknown } from '../../api/transport';
 import { ProblemAssociationPanel } from './ProblemAssociationPanel';
 
@@ -36,7 +37,7 @@ const problem: ProblemDetail = {
   latestExecution: null,
 };
 
-it('recovers the exact correction after acceptance with a lost response before permitting another intent', async () => {
+it('preserves the draft and exact unknown correction across closing and reopening before permitting another intent', async () => {
   client.list.mockResolvedValue({ items: [{ episodeId: 'episode', revision: 2, createdAtMs: 1, associationValid: true }], nextCursor: null });
   client.problems.mockResolvedValue({ items: [{ ...problem, problemId: 'to', question: 'Correct goal' }], nextCursor: null });
   client.problem.mockResolvedValue({ ...problem, problemId: 'to', revision: 4 });
@@ -59,10 +60,15 @@ it('recovers the exact correction after acceptance with a lost response before p
   root = createRoot(container);
   await act(async () => root!.render(<ProblemAssociationPanel problem={problem} locale="en" onChanged={onChanged} onLockChange={onLockChange} />));
   const details = container.querySelector('details')!;
-  await act(async () => {
-    details.open = true;
-    details.dispatchEvent(new Event('toggle'));
-  });
+  const toggle = async (open: boolean) =>
+    act(async () => {
+      details.open = open;
+      details.dispatchEvent(new Event('toggle'));
+    });
+  expect(container.querySelector('summary')!.textContent).toBe('Correct an episode’s question');
+  expect(container.querySelector('fieldset, select, textarea, button')).toBeNull();
+  expect(client.list).not.toHaveBeenCalled();
+  await toggle(true);
   const selects = container.querySelectorAll('select');
   await act(async () => {
     selects[0]!.value = 'episode';
@@ -77,13 +83,25 @@ it('recovers the exact correction after acceptance with a lost response before p
     area.dispatchEvent(new Event('change', { bubbles: true }));
   });
   const button = (text: string) => [...container.querySelectorAll('button')].find((item) => item.textContent === text)!;
+  await toggle(false);
+  expect(container.querySelector('fieldset, select, textarea, button')).toBeNull();
+  await toggle(true);
+  expect([...container.querySelectorAll('select')].map((select) => select.value)).toEqual(['episode', 'to']);
+  expect(container.querySelector('textarea')!.value).toBe('This episode belongs to the second goal.');
+  expect(client.correct).not.toHaveBeenCalled();
   await act(async () => button('Confirm association correction').click());
   expect(effects).toBe(1);
   expect(container.querySelector('fieldset')!.disabled).toBe(true);
+  await toggle(false);
+  expect(container.querySelector('fieldset, select, textarea, button')).toBeNull();
+  expect(onLockChange).toHaveBeenLastCalledWith(true);
   // New owner revisions must not be silently substituted into the submitted correction.
   await act(async () =>
     root!.render(<ProblemAssociationPanel problem={{ ...problem, revision: 8 }} locale="en" onChanged={onChanged} onLockChange={onLockChange} />),
   );
+  await toggle(true);
+  expect(container.querySelector('fieldset')!.disabled).toBe(true);
+  expect(container.querySelector('textarea')!.value).toBe('This episode belongs to the second goal.');
   await act(async () => button('Recover previous correction').click());
   expect(effects).toBe(1);
   expect(client.problem).toHaveBeenCalledTimes(1);

@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
 import type { CorrectProblemAssociation, ProblemDetail } from '@sapilume/core/control-center/capability-contract';
+import { useEffect, useRef, useState } from 'react';
 import { capabilityClient } from '../../api/capability-client';
-import { problemAssociationClient } from '../../api/problem-association-client';
 import { commandErrorText } from '../../api/command-error';
+import { problemAssociationClient } from '../../api/problem-association-client';
 import { ApiCommandOutcomeUnknown, ApiRequestTimeout } from '../../api/transport';
 import { useCommandRecovery } from '../../hooks/useCommandRecovery';
 import type { Locale } from '../../i18n';
@@ -100,96 +100,100 @@ export function ProblemAssociationPanel({
   return (
     <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>{locale === 'zh' ? '纠正经历的问题归属' : 'Correct an episode’s question'}</summary>
-      <p className={styles.note}>
-        {locale === 'zh'
-          ? '将已结束的经历关联到正确问题。原执行、来源和独立经历身份保留；原问题的成功反馈不会移作新问题的成功。'
-          : 'Correct the question for a completed episode. Original execution and evidence remain; previous success does not apply to the new goal.'}
-      </p>
-      <fieldset className={styles.commandFields} disabled={disabled || busy || recovery.pending}>
-        <label>
-          {locale === 'zh' ? '要纠正的经历' : 'Episode to correct'}
-          <select value={episodeId} onChange={(event) => setEpisodeId(event.target.value)}>
-            <option value="">{locale === 'zh' ? '选择经历' : 'Select an episode'}</option>
-            {page?.items.map((item) => (
-              <option key={item.episodeId} value={item.episodeId}>
-                {new Date(item.createdAtMs).toLocaleString(locale)} · {item.episodeId.slice(0, 8)}
-                {!item.associationValid ? (locale === 'zh' ? '（纠正证据已失效）' : ' (correction evidence unavailable)') : ''}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className={styles.actions}>
-          <button
-            type="button"
-            disabled={after === null}
-            onClick={() => {
-              setAfter(null);
-              setEpisodeId('');
-            }}
-          >
-            {locale === 'zh' ? '经历首页' : 'First episodes'}
-          </button>
-          <button
-            type="button"
-            disabled={page?.nextCursor == null}
-            onClick={() => {
-              setAfter(page!.nextCursor);
-              setEpisodeId('');
-            }}
-          >
-            {locale === 'zh' ? '更多经历' : 'More episodes'}
-          </button>
-        </div>
-        <label>
-          {locale === 'zh' ? '正确的问题' : 'Correct question'}
-          <select value={targetId} onChange={(event) => setTargetId(event.target.value)}>
-            <option value="">{locale === 'zh' ? '选择问题' : 'Select a question'}</option>
-            {targets?.items
-              .filter((item) => item.problemId !== problem.problemId && item.status !== 'CLOSED')
-              .map((item) => (
-                <option key={item.problemId} value={item.problemId}>
-                  {item.question}
-                </option>
-              ))}
-          </select>
-        </label>
-        <div className={styles.actions}>
-          <button
-            type="button"
-            disabled={targetCursor === undefined}
-            onClick={() => {
-              setTargetCursor(undefined);
-              setTargetId('');
-            }}
-          >
-            {locale === 'zh' ? '问题首页' : 'First questions'}
-          </button>
-          <button
-            type="button"
-            disabled={targets?.nextCursor == null}
-            onClick={() => {
-              setTargetCursor(targets!.nextCursor!);
-              setTargetId('');
-            }}
-          >
-            {locale === 'zh' ? '更多问题' : 'More questions'}
-          </button>
-        </div>
-        <label>
-          {locale === 'zh' ? '纠正说明（保存为你的原文证据）' : 'Correction explanation (saved as your exact evidence)'}
-          <textarea maxLength={4000} value={explanation} onChange={(event) => setExplanation(event.target.value)} />
-        </label>
-        <button type="button" disabled={!episodeId || !targetId || !explanation.trim()} onClick={() => void submit()}>
-          {locale === 'zh' ? '确认纠正归属' : 'Confirm association correction'}
-        </button>
-      </fieldset>
-      {recovery.pending ? (
-        <button type="button" disabled={busy} onClick={() => void submit()}>
-          {locale === 'zh' ? '恢复上次纠正结果' : 'Recover previous correction'}
-        </button>
+      {open ? (
+        <>
+          <p className={styles.note}>
+            {locale === 'zh'
+              ? '将已结束的经历关联到正确问题。原执行、来源和独立经历身份保留；原问题的成功反馈不会移作新问题的成功。'
+              : 'Correct the question for a completed episode. Original execution and evidence remain; previous success does not apply to the new goal.'}
+          </p>
+          <fieldset className={styles.commandFields} disabled={disabled || busy || recovery.pending}>
+            <label>
+              {locale === 'zh' ? '要纠正的经历' : 'Episode to correct'}
+              <select value={episodeId} onChange={(event) => setEpisodeId(event.target.value)}>
+                <option value="">{locale === 'zh' ? '选择经历' : 'Select an episode'}</option>
+                {page?.items.map((item) => (
+                  <option key={item.episodeId} value={item.episodeId}>
+                    {new Date(item.createdAtMs).toLocaleString(locale)} · {item.episodeId.slice(0, 8)}
+                    {!item.associationValid ? (locale === 'zh' ? '（纠正证据已失效）' : ' (correction evidence unavailable)') : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className={styles.actions}>
+              <button
+                type="button"
+                disabled={after === null}
+                onClick={() => {
+                  setAfter(null);
+                  setEpisodeId('');
+                }}
+              >
+                {locale === 'zh' ? '经历首页' : 'First episodes'}
+              </button>
+              <button
+                type="button"
+                disabled={page?.nextCursor == null}
+                onClick={() => {
+                  setAfter(page!.nextCursor);
+                  setEpisodeId('');
+                }}
+              >
+                {locale === 'zh' ? '更多经历' : 'More episodes'}
+              </button>
+            </div>
+            <label>
+              {locale === 'zh' ? '正确的问题' : 'Correct question'}
+              <select value={targetId} onChange={(event) => setTargetId(event.target.value)}>
+                <option value="">{locale === 'zh' ? '选择问题' : 'Select a question'}</option>
+                {targets?.items
+                  .filter((item) => item.problemId !== problem.problemId && item.status !== 'CLOSED')
+                  .map((item) => (
+                    <option key={item.problemId} value={item.problemId}>
+                      {item.question}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <div className={styles.actions}>
+              <button
+                type="button"
+                disabled={targetCursor === undefined}
+                onClick={() => {
+                  setTargetCursor(undefined);
+                  setTargetId('');
+                }}
+              >
+                {locale === 'zh' ? '问题首页' : 'First questions'}
+              </button>
+              <button
+                type="button"
+                disabled={targets?.nextCursor == null}
+                onClick={() => {
+                  setTargetCursor(targets!.nextCursor!);
+                  setTargetId('');
+                }}
+              >
+                {locale === 'zh' ? '更多问题' : 'More questions'}
+              </button>
+            </div>
+            <label>
+              {locale === 'zh' ? '纠正说明（保存为你的原文证据）' : 'Correction explanation (saved as your exact evidence)'}
+              <textarea maxLength={4000} value={explanation} onChange={(event) => setExplanation(event.target.value)} />
+            </label>
+            <button type="button" disabled={!episodeId || !targetId || !explanation.trim()} onClick={() => void submit()}>
+              {locale === 'zh' ? '确认纠正归属' : 'Confirm association correction'}
+            </button>
+          </fieldset>
+          {recovery.pending ? (
+            <button type="button" disabled={busy} onClick={() => void submit()}>
+              {locale === 'zh' ? '恢复上次纠正结果' : 'Recover previous correction'}
+            </button>
+          ) : null}
+          {saved ? <p role="status">{locale === 'zh' ? '归属已纠正，原执行记录保持不变。' : 'Association corrected; original execution preserved.'}</p> : null}
+          {error ? <p role="alert">{commandErrorText(error, locale)}</p> : null}
+        </>
       ) : null}
-      {saved ? <p role="status">{locale === 'zh' ? '归属已纠正，原执行记录保持不变。' : 'Association corrected; original execution preserved.'}</p> : null}
-      {error ? <p role="alert">{commandErrorText(error, locale)}</p> : null}
     </details>
   );
 }

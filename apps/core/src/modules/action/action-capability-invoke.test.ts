@@ -419,8 +419,7 @@ it('stops at the cumulative root computation limit without granting a child budg
   const count = f.core.stack.db.get('SELECT count(*) AS count FROM dl_data_use_grants');
   for (let i = 0; i < 2; i++) await work.executeClaim(work.claimDue(Date.now(), 1)[0]!, new AbortController().signal);
   const claim = work.claimDue(Date.now(), 1)[0]!;
-  await expect(work.executeClaim(claim, new AbortController().signal)).rejects.toThrow('ACTION_COMPUTATION_BUDGET_EXHAUSTED');
-  work.failClaim(claim, { errorCode: 'ACTION_COMPUTATION_BUDGET_EXHAUSTED' });
+  await work.executeClaim(claim, new AbortController().signal);
   expect(f.store.frozen(executionId)).toMatchObject({ state: 'FAILED', failureCode: 'ACTION_COMPUTATION_BUDGET_EXHAUSTED' });
   expect(f.core.stack.db.get('SELECT count(*) AS count FROM dl_data_use_grants')).toEqual(count);
   expect(f.core.stack.db.get('SELECT count(*) AS count FROM se_capability_output_receipts WHERE execution_id = ?', executionId)).toEqual({ count: 0 });

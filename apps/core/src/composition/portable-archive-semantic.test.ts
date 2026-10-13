@@ -31,6 +31,7 @@ import {
   type PortableArchiveInventoryJournal,
   type PortableArchiveLogicalItem,
   type PortableArchiveOwnerSegment,
+  type PortableArchiveWritePlan,
   type PortableArchiveRelationshipIndex,
 } from './portable-archive-semantic.js';
 import { portableArchiveFragmentPrefixBytes, portableArchiveWorstCaseBytes, writePortableArchive } from './portable-archive-writer.js';
@@ -835,7 +836,7 @@ describe('SAPPA01 semantic writer', () => {
     const chunks = Array.from({ length: Math.ceil(payload.length / FRAME_MAX_BYTES) }, (_, index) =>
       payload.subarray(index * FRAME_MAX_BYTES, Math.min(payload.length, (index + 1) * FRAME_MAX_BYTES)),
     );
-    const plan = () => ({
+    const plan = (): PortableArchiveWritePlan => ({
       owners: ownerSegments,
       items: () => [
         ...ownerRecords.map((record) => ({ kind: 'OWNER_RECORD' as const, record })),

@@ -550,8 +550,6 @@ export class Action {
           deadlineMs: Date.now() + remaining,
         });
     if (!omitted) this.dependencies.store.settleComputation(claim, nodeId, attemptNo, result.elapsedMs);
-    if (this.dependencies.store.computationElapsedMs(execution.executionId) >= CAPABILITY_COMPUTATION_BUDGET.maxComputeTotalMs)
-      throw new Error('ACTION_COMPUTATION_BUDGET_EXHAUSTED');
     return result.status === 'COMPLETED' && !matchesJsonSchema(JSON.parse(result.outputJson) as unknown, outputSchema)
       ? { status: 'FAILED', code: 'INVALID_OUTPUT', elapsedMs: result.elapsedMs, resources: result.resources }
       : result;

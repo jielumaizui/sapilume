@@ -60,3 +60,21 @@ COG-01 最后补齐同一执行的多个观察：0061 去除 observation 表的 
 此候选提交保存已完成的修复与针对性检查；完整 `check:p2-06-local` 的 17 个阶段另行执行和记录。完成前不把候选称为完整验收 PASS。
 
 固定候选前置 standing 检查发现三项文档投影遗漏：P6 执行记录顶部文本/JSON 仍为0060，以及蓝图 portable BLOCK_IF_NONEMPTY 列表未登记新关联表。按现役分类与0062补齐，不改检查器判据；此轮保持为原始RED，不代表产品门已运行。
+
+### 完整本地 R1：失败清单与后续修复
+
+精确产品候选 `f69cb9e524cdfb858d770736e38964c17828ea78`（行为提交 `1073ccfe5509e7cdf99eb47c9b4626d6547bf772`），蓝图输入 `80a90a779d7d730e4bf0fa134ccd9a5b0ded00a9`。在锁定 Node 24.19.0 / pnpm 10.30.3、macOS ARM64 上，完整入口全部 17 阶段执行结束：**8 PASS / 9 RED / 0 BLOCKED**。失败期间保持候选不变，收齐全部结果后才开始下列修复。
+
+| 追加 ID | 根因与出现位置 | 修复与验证要求 |
+| --- | --- | --- |
+| R1-01 | 7 个测试文件中 8 个断言/夹具仍把当前 schema 当作 60；重复导致 root test、coverage、portable、restore、package、global invariants 失败 | 只更新当前输出为 62，历史 7/50/59 输入、60 触发器及迁移语义保持；不放宽生产包一致性检查 |
+| R1-02 | portable semantic 测试计划 helper 未标注类型，Connector 16 被推断为 number，产生两条 typecheck 诊断 | helper 使用现役 PortableArchiveWritePlan 类型，不放宽生产字面量合同 |
+| R1-03 | 两个能力学习测试仍硬编码 CAPABILITY_BUILD_V4 | 引用现役提示词版本常量，保留生成与调用行为断言 |
+| R1-04 | Action.compute 的重复后置预算检查在 claim 有效性检查前运行；取消清除 claim 后，保守预算统计遮蔽 ACTION_CLAIM_STALE | 删除重复检查，沿 executeMethod 先验证 claim 再结算预算的唯一路径；取消测试原断言不变，嵌套预算验证 owner 自动失败且无输出 |
+| R1-05 | 折叠的归属纠正 details 仍永久挂载内部表单；布局检查发现确认按钮被祖先裁切 | 仅展开时挂载内部表单，状态/重试快照由原组件保留；验证折叠、展开、关闭重开，以及真实 Chrome 200%/400% |
+
+root Core 测试和 coverage Core 均为 9 failed / 461 passed / 27 skipped 文件，11 failed / 3426 passed / 381 skipped 用例。coverage 总入口因 Core 失败提前返回，下游 UI coverage 和关键覆盖率汇总未执行，不能据此称覆盖率门通过。E2E 为 128 passed / 1 failed / 9 skipped；失败为 `p6-capability-learning.spec.ts` 的归属纠正布局。性能完整 16 子门为 14 PASS / 2 RED / 0 未执行：`p1-global:web` 与 `p6-capability` 两个入口均包含同一 `p6-capability.spec.ts`，均在真实 Chrome 400% 检出该布局问题，不是两个独立根因。以上跳过均为既有测试条件，未新增跳过。
+
+通过阶段为工具链、离线锁定安装、源码质量、build、P2 lifecycle、diagnostics、standing、platform reliability。诊断与可靠性故障注入保留预期失败及源码还原哈希；它们不属于产品测试失败。R1 原始失败回执保留，后续修复结果不能覆盖本轮 RED。
+
+R1 后修复工作树验证：基础 source-only 6 文件 88 PASS / 10 既有平台 SKIP；统一构建后包候选/判断标准恢复 14/14，能力生成/取消/嵌套执行 30/30；UI 9/9。完整 build 与全仓 typecheck PASS。新增真实 E2E 检查在初次 build 后写入，首轮虽 3/3 功能断言通过，execution reporter 因构建身份不匹配拒绝，按失败保留；重新完整 build 后 E2E 3/3、回执正常，包含归属面板关闭/展开/再关闭的原布局检查。P6 性能入口 Core 与浏览器均 PASS，真实 Chrome 200%/400% 通过，30 次千条 corpus 页面采样无长任务。以上为工作树定向验证，下一固定候选仍须完整 17 阶段验收。
