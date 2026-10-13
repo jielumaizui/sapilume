@@ -78,3 +78,18 @@ root Core 测试和 coverage Core 均为 9 failed / 461 passed / 27 skipped 文�
 通过阶段为工具链、离线锁定安装、源码质量、build、P2 lifecycle、diagnostics、standing、platform reliability。诊断与可靠性故障注入保留预期失败及源码还原哈希；它们不属于产品测试失败。R1 原始失败回执保留，后续修复结果不能覆盖本轮 RED。
 
 R1 后修复工作树验证：基础 source-only 6 文件 88 PASS / 10 既有平台 SKIP；统一构建后包候选/判断标准恢复 14/14，能力生成/取消/嵌套执行 30/30；UI 9/9。完整 build 与全仓 typecheck PASS。新增真实 E2E 检查在初次 build 后写入，首轮虽 3/3 功能断言通过，execution reporter 因构建身份不匹配拒绝，按失败保留；重新完整 build 后 E2E 3/3、回执正常，包含归属面板关闭/展开/再关闭的原布局检查。P6 性能入口 Core 与浏览器均 PASS，真实 Chrome 200%/400% 通过，30 次千条 corpus 页面采样无长任务。以上为工作树定向验证，下一固定候选仍须完整 17 阶段验收。
+
+### 完整本地 R2：验证绑定漂移
+
+产品 `b3da4875f3623a422f2edf7ccf6dd9f1f1162cc4`、蓝图 `80bb2e21149ede5be58612beea8298231e852850` 完整 17 阶段为 **15 PASS / 2 RED / 0 BLOCKED**。Core root 与 coverage 都是 3437 PASS / 381 既有条件 SKIP；UI root 与 coverage 均 634/634；E2E 129 PASS / 9 既有条件 SKIP；性能 16/16 子门全部 PASS，两个入口的 P6 真 Chrome 200%/400% 均通过。R1 的产品行为与夹具失败已消除。
+
+剩余两个验证绑定问题是在 R1 被前序失败挡住的后续检查中发现，不能把它们隐去或称 R2 全绿：
+
+| 追加 ID | 根因 | 修复要求 |
+| --- | --- | --- |
+| R2-01 | package-candidate-attestation 测试改为当前 schema 后，零直接覆盖入口的 reviewed executable evidence 摘要仍绑定旧测试；同摘要漂移也导致执行模块被判 stale | 重新核查真实 MIGRATE/ATTEST 行为断言后更新唯一覆盖率登记摘要，保持原文件/测试/平台分母，重跑覆盖率门 |
+| R2-02 | 目录预览已换用 bounded native pagination，取消故障注入仍匹配旧 `for (const dirent of dirents)` 前的源码片段，preflight 拒绝运行 | 在新的枚举取消边界重新绑定同一行为注入，确认去掉检查会被原取消断言检出，不删 mutation、不换成无关失败 |
+
+R2 原始日志与回执保存于蓝图同目录 `full-local-r2.json`、`full-local-r2.log.gz`。全局 adverse 行为集本轮 146 文件 PASS，但 mutation preflight 失败，因此其总门仍 RED；覆盖率的 Core/UI 用例与规则自检通过，但最终 evidence 校验失败，因此其总门仍 RED。
+
+R2 后修复仅涉及 `critical-coverage-owners.v1.json` 的现役测试摘要，以及原取消 mutation 的 search/replacement 位置；产品源码、schema、依赖和业务测试断言均未改变。最终维护验证按该影响范围，在新的固定提交上重跑完整 coverage 与 global invariants（包含全部 adverse 行为/变异），并检查 standing、源码质量与差异。R2 的性能/E2E等回执仍绑定 R2，不拼接为新提交的 17/17 汇总。

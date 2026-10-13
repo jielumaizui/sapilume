@@ -280,8 +280,8 @@ export const mutations = [
   {
     name: 'directory filesystem preview ignores cancellation after enumeration',
     target: 'apps/core/src/modules/source-evidence/source-directory-scan-fs.ts',
-    search: '    }\n    input.signal?.throwIfAborted();\n    for (const dirent of dirents) {',
-    replacement: '    }\n    for (const dirent of dirents) {',
+    search: '          const page = directoryScan.page(handle);\n          input.signal?.throwIfAborted();',
+    replacement: '          const page = directoryScan.page(handle);',
     package: '@sapilume/core',
     suite: 'src/adapters/sqlite/global-source-directory.test.ts',
     testNamePattern: 'stops a directory preview immediately after an in-flight enumeration is superseded',
