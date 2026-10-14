@@ -1,0 +1,22 @@
+[
+  {
+    "step": "install",
+    "exitCode": 0,
+    "elapsedSeconds": 9.871
+  },
+  {
+    "step": "build",
+    "exitCode": 0,
+    "elapsedSeconds": 15.366
+  },
+  {
+    "step": "runtime",
+    "exitCode": 0,
+    "elapsedSeconds": 5.041
+  },
+  {
+    "step": "quality",
+    "exitCode": 0,
+    "elapsedSeconds": 8.252
+  }
+]

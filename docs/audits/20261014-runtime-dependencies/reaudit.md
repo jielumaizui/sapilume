@@ -141,3 +141,27 @@ Hermes 安装证据见[完整隔离准备](hermes-complete-install-receipt.json)
 | platform reliability | 静态检查仍要求runner内旧的内联verify调用，未跟随Hermes准备顺序提取到scope owner。检查沿实际runner→probe→verify调用链，保留实际原生可执行文件、隔离环境、预算及准备失败即停；补四项删除调用/继承开发者环境/跳过版本/忽略准备失败的反例。旧文本锚点删除，无产品执行分支改动 |
 
 复审确认本次只改三个现役检查清单/反例文件，没有业务源码、降级fallback或重试。[关联构建与21项契约](binding-validation-results.json)通过；首次质量检查因一处引号格式拒绝，规范化后[质量与完整平台门](binding-r2-validation-results.json)通过：311个静态反例、3个实际行为反例全部被拒绝，目标恢复。下一候选仍需完整17-stage与Mac9同提交重验，不继承本节旧候选的原生PASS。Windows原生继续NOT_RUN_USER_DEFERRED，原暂停中的导出生命周期任务未动。
+
+
+## 最终兼容性结算（2026-10-15）
+
+精确代码候选 `4deaf0476dac561cdc912752ba1fe7b9dc461a0d` / tree `112b753dcc911cd95d5a398e9210aecc079105d1`，蓝图 `5edc4b92ec2273b90606130ad2f60178fb0df4a5`：完整本地门 **17/17 PASS**、性能 **16/16 PASS**、Mac原生 **9/9 PASS**。完整门一次连续执行退出0，未拼接旧候选结果。普通测试4,451 PASS/431平台条件SKIP/0 FAIL；浏览器129 PASS/9 Windows条件SKIP。关键覆盖证据与最终平台门通过，311个静态平台反例和3个行为反例全部被拒绝。详见[最终摘要](final-verification.json)、[完整门回执](full-r4-receipt.json)、[性能回执](full-r4-performance-receipt.json)、[Mac结果与清理](macos-r5-result.json)。
+
+以下是本轮2026-10-14核验官方发布后固定的最新正式验证样本，不是产品唯一准入值或未来版本保证；生产仍按必要最低版本、原生surface及精确身份准入。
+
+| Agent | 本轮官方样本 | 当前候选Mac原生 |
+| --- | --- | --- |
+| claude-code | 2.1.299 | PASS |
+| codex | 0.162.1 | PASS |
+| openclaw | 2026.10.3 | PASS |
+| hermes | 0.22.0 | PASS |
+| opencode | 1.19.0 | PASS |
+| cline | 3.0.71 | PASS |
+
+最终同一代码提交还在Node Current26.11.1与LTS24.21.0/native pnpm12.13.0分别通过完整frozen/offline安装、构建、全workspace类型检查、扩大Core关联链路、Cline/Hermes bridge、构建契约、关键覆盖契约、稳定runtime构建与relocation；每种环境9个步骤均退出0，Core分别729/168与729/168（通过/平台条件跳过）。[范围](final-r2-node-matrix-scope.json)及[结果](final-r2-node-matrix-results.json)绑定当前提交；这不是把正式17-stage改用新版工具链。随后[恢复参考工具链](final-reference-restore-validation-results.json)的安装、构建、稳定runtime与质量均通过，ABI/依赖树恢复到正式基线。
+
+复审结论：范围内确认的问题已在原owner修复；四处证据摘要与旧静态锚点也已闭合，没有遗留替代执行路径、第二状态owner、阈值放宽或无限重试。验证记录后继仅修改文档，完整门/原生结果继续绑定上述代码提交。全轮失败与最终原始日志按原候选归档在蓝图 `04-P6执行证据/P6-07/runtime-compatibility-20261015`，压缩日志的原字节与压缩字节摘要均保留。
+
+Windows x64代码与共享合同已审核和本机回归；原生八格及实机按用户决定 **NOT_RUN_USER_DEFERRED**，Hermes新版官方安装/profile准备需在该环境恢复验证时核对，不能用Mac证明Windows原生可用。macOS x64也未原生实测。独立Mac Keychain、launchd与临时资料已清理；没有读取真实profile、付费模型、push、合并main、cutover或发布。
+
+从依赖及六Agent兼容性看，本候选已有进入个人Mac受控小规模试用的证据；**接入日常主环境前，仍须恢复并完成用户暂停的“人类可读导出与关闭/在线恢复”生命周期修复及验证**。本轮没有纳入或声称解决该问题，也不替代14个自然日/100个合资格真实任务的证据。

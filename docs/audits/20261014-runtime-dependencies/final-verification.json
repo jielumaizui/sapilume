@@ -1,0 +1,107 @@
+{
+  "testedProductCommit": "4deaf0476dac561cdc912752ba1fe7b9dc461a0d",
+  "testedProductTree": "112b753dcc911cd95d5a398e9210aecc079105d1",
+  "testedBlueprintCommit": "5edc4b92ec2273b90606130ad2f60178fb0df4a5",
+  "platform": "darwin-arm64",
+  "fullGate": {
+    "total": 17,
+    "pass": 17,
+    "red": 0,
+    "blocked": 0
+  },
+  "ordinaryTests": {
+    "passed": 4451,
+    "platformSkipped": 431,
+    "failed": 0
+  },
+  "browserTests": {
+    "passed": 129,
+    "windowsSkipped": 9,
+    "failed": 0
+  },
+  "performance": {
+    "passed": 16,
+    "total": 16
+  },
+  "nativeMac": {
+    "passed": 9,
+    "total": 9,
+    "cells": [
+      "shared-preflight",
+      "core-lifecycle-search-safety",
+      "control-center-render-a11y",
+      "claude-code",
+      "codex",
+      "openclaw",
+      "hermes",
+      "opencode",
+      "cline"
+    ],
+    "planDigest": "sha256:68e7ad65574f7ff5f083bbc08e20ad0a1ae15ba43c2e67db1c9254471c7aa975",
+    "logSha256": "c8614aa7e355f2cebff4d4fee589cccf382cc4e28333716e293e4b4506bd0a3c",
+    "cleanup": {
+      "tempRoot": true,
+      "keychainPath": true,
+      "plistPath": true
+    },
+    "launchdPrintExitCode": 113
+  },
+  "agents": [
+    {
+      "agent": "claude-code",
+      "testedVersion": "2.1.299",
+      "status": "PASS"
+    },
+    {
+      "agent": "codex",
+      "testedVersion": "0.162.1",
+      "status": "PASS"
+    },
+    {
+      "agent": "openclaw",
+      "testedVersion": "2026.10.3",
+      "status": "PASS"
+    },
+    {
+      "agent": "hermes",
+      "testedVersion": "0.22.0",
+      "status": "PASS"
+    },
+    {
+      "agent": "opencode",
+      "testedVersion": "1.19.0",
+      "status": "PASS"
+    },
+    {
+      "agent": "cline",
+      "testedVersion": "3.0.71",
+      "status": "PASS"
+    }
+  ],
+  "nodeMatrix": [
+    {
+      "version": "26.11.1",
+      "pnpm": "12.13.0",
+      "corePassed": 729,
+      "coreSkipped": 168,
+      "steps": 9,
+      "status": "PASS"
+    },
+    {
+      "version": "24.21.0",
+      "pnpm": "12.13.0",
+      "corePassed": 729,
+      "coreSkipped": 168,
+      "steps": 9,
+      "status": "PASS"
+    }
+  ],
+  "windowsNative": "NOT_RUN_USER_DEFERRED",
+  "macosX64Native": "NOT_RUN",
+  "pausedExportLifecycle": "NOT_INCLUDED_OR_RESOLVED",
+  "mainMerge": "NOT_PERFORMED",
+  "push": "NOT_PERFORMED",
+  "realProfile": "NOT_ACCESSED",
+  "cutover": "NOT_PERFORMED",
+  "release": "NOT_PERFORMED"
+}

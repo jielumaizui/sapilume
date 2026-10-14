@@ -1,0 +1,146 @@
+[
+  {
+    "productCommit": "4deaf0476dac561cdc912752ba1fe7b9dc461a0d",
+    "runtime": "26.11.1",
+    "pnpm": "12.13.0",
+    "step": "install",
+    "exitCode": 0,
+    "elapsedSeconds": 9.582
+  },
+  {
+    "productCommit": "4deaf0476dac561cdc912752ba1fe7b9dc461a0d",
+    "runtime": "26.11.1",
+    "pnpm": "12.13.0",
+    "step": "build",
+    "exitCode": 0,
+    "elapsedSeconds": 13.908
+  },
+  {
+    "productCommit": "4deaf0476dac561cdc912752ba1fe7b9dc461a0d",
+    "runtime": "26.11.1",
+    "pnpm": "12.13.0",
+    "step": "typecheck",
+    "exitCode": 0,
+    "elapsedSeconds": 7.126
+  },
+  {
+    "productCommit": "4deaf0476dac561cdc912752ba1fe7b9dc461a0d",
+    "runtime": "26.11.1",
+    "pnpm": "12.13.0",
+    "step": "core",
+    "exitCode": 0,
+    "elapsedSeconds": 82.202
+  },
+  {
+    "productCommit": "4deaf0476dac561cdc912752ba1fe7b9dc461a0d",
+    "runtime": "26.11.1",
+    "pnpm": "12.13.0",
+    "step": "connectors",
+    "exitCode": 0,
+    "elapsedSeconds": 4.408
+  },
+  {
+    "productCommit": "4deaf0476dac561cdc912752ba1fe7b9dc461a0d",
+    "runtime": "26.11.1",
+    "pnpm": "12.13.0",
+    "step": "build-contract",
+    "exitCode": 0,
+    "elapsedSeconds": 9.892
+  },
+  {
+    "productCommit": "4deaf0476dac561cdc912752ba1fe7b9dc461a0d",
+    "runtime": "26.11.1",
+    "pnpm": "12.13.0",
+    "step": "coverage-contract",
+    "exitCode": 0,
+    "elapsedSeconds": 0.424
+  },
+  {
+    "productCommit": "4deaf0476dac561cdc912752ba1fe7b9dc461a0d",
+    "runtime": "26.11.1",
+    "pnpm": "12.13.0",
+    "step": "runtime-build",
+    "exitCode": 0,
+    "elapsedSeconds": 3.93
+  },
+  {
+    "productCommit": "4deaf0476dac561cdc912752ba1fe7b9dc461a0d",
+    "runtime": "26.11.1",
+    "pnpm": "12.13.0",
+    "step": "runtime-relocation",
+    "exitCode": 0,
+    "elapsedSeconds": 1.07
+  },
+  {
+    "productCommit": "4deaf0476dac561cdc912752ba1fe7b9dc461a0d",
+    "runtime": "24.21.0",
+    "pnpm": "12.13.0",
+    "step": "install",
+    "exitCode": 0,
+    "elapsedSeconds": 8.25
+  },
+  {
+    "productCommit": "4deaf0476dac561cdc912752ba1fe7b9dc461a0d",
+    "runtime": "24.21.0",
+    "pnpm": "12.13.0",
+    "step": "build",
+    "exitCode": 0,
+    "elapsedSeconds": 12.3
+  },
+  {
+    "productCommit": "4deaf0476dac561cdc912752ba1fe7b9dc461a0d",
+    "runtime": "24.21.0",
+    "pnpm": "12.13.0",
+    "step": "typecheck",
+    "exitCode": 0,
+    "elapsedSeconds": 6.858
+  },
+  {
+    "productCommit": "4deaf0476dac561cdc912752ba1fe7b9dc461a0d",
+    "runtime": "24.21.0",
+    "pnpm": "12.13.0",
+    "step": "core",
+    "exitCode": 0,
+    "elapsedSeconds": 81.044
+  },
+  {
+    "productCommit": "4deaf0476dac561cdc912752ba1fe7b9dc461a0d",
+    "runtime": "24.21.0",
+    "pnpm": "12.13.0",
+    "step": "connectors",
+    "exitCode": 0,
+    "elapsedSeconds": 2.841
+  },
+  {
+    "productCommit": "4deaf0476dac561cdc912752ba1fe7b9dc461a0d",
+    "runtime": "24.21.0",
+    "pnpm": "12.13.0",
+    "step": "build-contract",
+    "exitCode": 0,
+    "elapsedSeconds": 10.0
+  },
+  {
+    "productCommit": "4deaf0476dac561cdc912752ba1fe7b9dc461a0d",
+    "runtime": "24.21.0",
+    "pnpm": "12.13.0",
+    "step": "coverage-contract",
+    "exitCode": 0,
+    "elapsedSeconds": 0.467
+  },
+  {
+    "productCommit": "4deaf0476dac561cdc912752ba1fe7b9dc461a0d",
+    "runtime": "24.21.0",
+    "pnpm": "12.13.0",
+    "step": "runtime-build",
+    "exitCode": 0,
+    "elapsedSeconds": 3.451
+  },
+  {
+    "productCommit": "4deaf0476dac561cdc912752ba1fe7b9dc461a0d",
+    "runtime": "24.21.0",
+    "pnpm": "12.13.0",
+    "step": "runtime-relocation",
+    "exitCode": 0,
+    "elapsedSeconds": 0.898
+  }
+]
