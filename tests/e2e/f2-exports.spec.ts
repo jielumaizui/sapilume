@@ -1,5 +1,5 @@
 import type { ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -137,9 +137,9 @@ test('preview, confirm and publish run through the browser and land on disk', as
   expect(seeded.cognitionCount).toBe(2);
   const sourceId = seeded.sourceId;
   expect(typeof sourceId).toBe('string');
-  const destination = mkdtempSync(join(tmpdir(), 'sapilume-f201e-target-'));
-  exportRoots.push(destination);
-  rmSync(destination, { recursive: true, force: true });
+  const exportRoot = mkdtempSync(join(tmpdir(), 'sapilume-f201e-target-'));
+  exportRoots.push(exportRoot);
+  const destination = join(exportRoot, 'export-out');
 
   const context = await browser.newContext({ locale: 'en-US' });
   await runE2EWithCleanup(
@@ -186,8 +186,10 @@ test('preview, confirm and publish run through the browser and land on disk', as
 test('an existing destination reports the no-overwrite error and stays untouched', async ({ browser }: { browser: Browser }) => {
   test.setTimeout(120_000);
   await seedExport({ cognitions: 1, withEvidence: false });
-  const destination = mkdtempSync(join(tmpdir(), 'sapilume-f201e-collision-'));
-  exportRoots.push(destination);
+  const exportRoot = mkdtempSync(join(tmpdir(), 'sapilume-f201e-collision-'));
+  exportRoots.push(exportRoot);
+  const destination = join(exportRoot, 'export-out');
+  mkdirSync(destination);
   writeFileSync(join(destination, 'keep.txt'), 'untouched');
 
   const context = await browser.newContext({ locale: 'en-US' });

@@ -85,3 +85,14 @@
 复审后，[关联结算](followup-r2-validation-results.json)：完整构建通过，Core 7 文件 45 PASS，UI 全包 coverage 102 文件 637 PASS，构建契约 45 PASS，类型检查、源码质量通过；平台门 307 static mutations / 3 behavior mutations 全部 KILLED、baseline 通过。被替代平台分支和 HISTORY_VERSION_PINNED 已删除，没有新状态机、fallback、无限重试或降低门禁。完整新候选与 Mac 九格仍待执行，以上不得拼成新候选完整 PASS。
 
 用户明确暂缓 Windows 原生验证，由用户另行安排：**NOT_RUN_USER_DEFERRED**。Windows x64 代码/契约修复与本机回归在本轮范围内；八格及独立实机证据保持未取得。当前真实 profile、付费模型、cutover 和发布未执行；主 checkout 的导出生命周期修复仍暂停。
+
+
+## Mac R1：公共临时目录下的测试目标错误
+
+候选 `5acd9f5b9a05c79b85f3c7a7e8e8dd06acfc9595` / 蓝图 `c9e2b62dad4a89657643ab28bed323db86612f55` 的已授权 Mac 九格：共享预检 PASS（5），Core lifecycle/search safety PASS（123 / 7 条件 SKIP），浏览器 RED（128 PASS / 1 FAIL / 9 Windows 条件 SKIP）；六 Agent 后续格未运行。[结果与清理](macos-r1-result.json)确认独立临时根、Keychain、plist 和 launchd 服务均已清理。失败不是原先暂停中的数据库退役/导出生命周期缺陷。
+
+单个浏览器用例可重现相同 EXPORT_DESTINATION_INVALID；[最小原生路径探测](export-publication-parent-probe.json)证明根因：成功测试 mkdtemp 后删掉整目录，把发布父目录退回公共可写的 `/tmp`。`/private/tmp` 同样拒绝，排除仅符号链接拼写问题；私有父目录下的目标成功。既有 publicationDirectoryIdentity 要求父目录为当前用户持有且不可由其他用户写入，产品防护正确。
+
+直接修复 f2-exports 夹具：保留 mkdtemp 私有父目录，成功目标为其不存在子目录；碰撞测试在同样安全父目录下预建目标，使其真正测试不覆盖。取消用例原本已用这一形状。没有修改生产导出/文件系统代码、阈值、超时或平台防护。复审旧夹具删除路径仅这两个用例，无新增包装层。
+
+首次修复后用例行为 3 PASS，但执行记录器因未重建测试输入而拒绝整体结果，保留为 RED；随后完整构建、稳定运行时生成及相同 TMPDIR=/tmp 下[三用例正式复跑](export-parent-r2-results.json)均退出 0。关联文件目标/导出 Core 测试 47 PASS / 6 Windows 条件 SKIP，类型检查与源码质量通过。后继候选仍需重跑完整 Mac 九格及本地 17-stage；Windows 原生继续由用户暂缓。

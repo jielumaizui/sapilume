@@ -1577,3 +1577,8 @@ The [audit](audits/20261014-runtime-dependencies/README.md) contains the issue/r
 产品 1b07f2f8 / 蓝图 ebba2eb0 的完整 17-stage 为 14 PASS / 3 RED / 0 BLOCKED，原回执保留。普通测试/全局不变量的两个架构拒绝与 contracts 覆盖缺口已修；实际 Hermes 0.22 原生准备进一步复现 release tag 缺失及多行版本输出拒绝，已在安装 owner 和 probe 根因修复。删除当前 Codex 过时 version-pinned 限制，更新六 Agent Mac 验证样本。UI 全包覆盖发现的错误分支缺口补充交互测试，阈值不变。完整问题、删除与证据见 [复审记录](audits/20261014-runtime-dependencies/reaudit.md)。
 
 本轮后续关联检查：完整构建、Core 45、UI 全包 637/coverage、构建契约 45、类型检查、源码质量、307 static / 3 behavior mutations 均通过。新候选完整 17-stage 和 Mac 原生九格待执行，不继承旧 SHA 的 PASS。Windows 原生由用户明确暂缓，记 NOT_RUN_USER_DEFERRED；主 checkout 暂停中的导出生命周期修改保持独立。尚未接入真实 profile、付费模型、cutover 或发布。
+
+
+## 2026-10-14 Mac 原生门的导出夹具根因修正
+
+Mac R1 在 5acd9f5b / c9e2b62 上为两格 PASS、浏览器一格 RED、六 Agent 未运行；浏览器 128 PASS / 1 FAIL / 9 Windows 条件 SKIP。导出成功夹具删除了私有父目录，在 TMPDIR=/tmp 时触发正确的公共可写目录拒绝；最小探测确认 `/tmp` 与 `/private/tmp` 均被拒绝。成功与碰撞夹具改为保留私有父目录下的子目标，不变更产品防护。完整构建后导出浏览器 3/3、Core 47/6 平台跳过、类型与质量通过；首次漏重建的执行器拒绝保持 RED。详见兼容性复审记录。独立 Keychain、launchd 和临时根已清理；原主目录生命周期修改未动。

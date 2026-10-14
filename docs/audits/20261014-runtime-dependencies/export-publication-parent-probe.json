@@ -1,0 +1,28 @@
+[
+  {
+    "target": "/tmp/sapilume-export-parent-probe-5I5hNm-absent",
+    "accepted": false,
+    "code": "EXPORT_DESTINATION_INVALID",
+    "message": "export destination is invalid: publication directory is not safe: publication directory is writable by another user: /tmp"
+  },
+  {
+    "target": "/private/tmp/sapilume-export-parent-probe-5I5hNm-absent",
+    "accepted": false,
+    "code": "EXPORT_DESTINATION_INVALID",
+    "message": "export destination is invalid: publication directory is not safe: publication directory is writable by another user: /private/tmp"
+  },
+  {
+    "target": "/tmp/sapilume-export-parent-probe-5I5hNm/output/export",
+    "accepted": true,
+    "destination": {
+      "path": "/tmp/sapilume-export-parent-probe-5I5hNm/output/export",
+      "parent": {
+        "path": "/tmp/sapilume-export-parent-probe-5I5hNm/output",
+        "dev": "16777231",
+        "ino": "404930710"
+      },
+      "managed": false,
+      "requestedParentPath": "/tmp/sapilume-export-parent-probe-5I5hNm/output"
+    }
+  }
+]

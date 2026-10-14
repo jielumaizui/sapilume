@@ -1,0 +1,14 @@
+[
+  {
+    "step": "build",
+    "exitCode": 0
+  },
+  {
+    "step": "runtime",
+    "exitCode": 0
+  },
+  {
+    "step": "e2e",
+    "exitCode": 0
+  }
+]
