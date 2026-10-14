@@ -277,6 +277,14 @@ describe('CodexNativeHistorySource', () => {
     await expect(baseline.read(input)).resolves.toMatchObject({ nativeSessionId: '019f-session', source: 'ROLLOUT_JSONL' });
   });
 
+  it.each(['0.162.1', '0.170.0'])('reads compatible newer %s threads while preserving fork thread identity', async (cliVersion) => {
+    const source = new CodexNativeHistorySource(
+      threadClient(async () => ({ thread: { id: '019f-session', sessionId: 'shared-session-tree', cliVersion, turns: [] } })),
+      rollout(),
+    );
+    await expect(source.read(input)).resolves.toEqual({ nativeSessionId: '019f-session', source: 'THREAD_READ', turns: [] });
+  });
+
   it('falls back only when thread/read is unavailable, never when its payload is malformed', async () => {
     const fallback = rollout();
     const unavailable = new CodexNativeHistorySource(
@@ -328,12 +336,12 @@ describe('CodexNativeHistorySource', () => {
     });
   });
 
-  it('rejects a foreign session alias and duplicate native turn identities', async () => {
+  it('rejects a foreign thread and duplicate native turn identities', async () => {
     const foreignSession = new CodexNativeHistorySource(
       threadClient(async () => ({
         thread: {
-          id: '019f-session',
-          sessionId: 'different-session',
+          id: 'different-thread',
+          sessionId: '019f-session',
           cliVersion: '0.147.0',
           turns: [],
         },

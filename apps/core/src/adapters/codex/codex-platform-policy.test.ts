@@ -8,11 +8,11 @@ import { WindowsCodexProbe } from './platform/windows-codex-probe.js';
 import { WindowsProcessStartMarkerProbe } from './platform/windows-process-identity.js';
 
 describe('CodexPlatformPolicy', () => {
-  it('owns the exact Windows 0.146 process, session-probe and hook syntax', () => {
+  it('owns the Windows minimum 0.146 and process, session-probe and hook syntax', () => {
     const policy = createCodexPlatformPolicy('win32');
 
     expect(policy.processLifecycle).toBeInstanceOf(WindowsCodexAppServerProcessLifecycle);
-    expect(policy.supportedThreadCliVersion).toBe('0.146.0');
+    expect(policy.minimumThreadCliVersion).toBe('0.146.0');
     expect(policy.createInstallationProbe(123)).toBeInstanceOf(WindowsCodexProbe);
     expect(policy.createProcessStartMarkerProbe(123)).toBeInstanceOf(WindowsProcessStartMarkerProbe);
     expect(policy.pluginHookCommand('node bridge --hook')).toEqual({
@@ -21,11 +21,11 @@ describe('CodexPlatformPolicy', () => {
     });
   });
 
-  it('keeps the exact macOS 0.147 process, session-probe and hook syntax', () => {
+  it('keeps the macOS minimum 0.147 and process, session-probe and hook syntax', () => {
     const policy = createCodexPlatformPolicy('darwin');
 
     expect(policy.processLifecycle).toBeInstanceOf(PosixCodexAppServerProcessLifecycle);
-    expect(policy.supportedThreadCliVersion).toBe('0.147.0');
+    expect(policy.minimumThreadCliVersion).toBe('0.147.0');
     expect(policy.createInstallationProbe(123)).toBeInstanceOf(PosixCodexProbe);
     expect(policy.createProcessStartMarkerProbe(123)).toBeInstanceOf(PosixProcessStartMarkerProbe);
     expect(policy.pluginHookCommand('node bridge --hook')).toEqual({ command: 'node bridge --hook' });

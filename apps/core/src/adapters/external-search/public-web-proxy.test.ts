@@ -249,6 +249,7 @@ describe('pinned public Web proxy tunnel', () => {
       createTcpServer((client) => {
         let greetingDone = false;
         client.on('data', (bytes) => {
+          if (typeof bytes === 'string') throw new Error('proxy fixture requires binary socket data');
           if (!greetingDone) {
             expect(bytes).toEqual(Buffer.from([5, 1, 0]));
             greetingDone = true;

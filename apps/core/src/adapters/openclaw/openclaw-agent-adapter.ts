@@ -1,3 +1,4 @@
+import { stableVersionAtLeast } from '../../support/stable-version.js';
 import type { AgentProviderObservation } from '../../gateway/local-agent-gateway/agent-provider-registry.js';
 import { OPENCLAW_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
 import { NativePluginAgentAdapter, type NativePluginAgentAdapterDependencies } from '../agent-connector/native-plugin-agent-adapter.js';
@@ -38,7 +39,8 @@ export class OpenClawAgentAdapter extends NativePluginAgentAdapter {
         detection.installationIdError === null &&
         detection.cli.version !== null &&
         detection.cli.error === null &&
-        (!this.adapterDependencies.requireSupportedVersionForDefaultPreference || detection.cli.version === OPENCLAW_COMPATIBILITY_POLICY.exactVersion),
+        (!this.adapterDependencies.requireSupportedVersionForDefaultPreference ||
+          stableVersionAtLeast(detection.cli.version, OPENCLAW_COMPATIBILITY_POLICY.minSupportedVersion)),
       installationId: detection.installationId,
       installationIdError: detection.installationIdError,
       definitionDigest: plugin.definitionDigest,

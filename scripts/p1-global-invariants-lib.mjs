@@ -1,6 +1,7 @@
+import { parseSource } from './typescript-syntax.mjs';
 import { createHash } from 'node:crypto';
 import { extname, posix } from 'node:path';
-import ts from 'typescript';
+import * as ts from 'typescript/unstable/ast';
 import { analyzeContextContract } from './p1-global-context-invariants.mjs';
 import {
   BASELINE_COGNITION_INHERITANCE,
@@ -78,14 +79,13 @@ function ownerFor(path) {
 
 function projectOccurrences(path, source) {
   if (!SOURCE_EXTENSIONS.has(extname(path))) return [...source.matchAll(PROJECT_TOKEN)].length;
-  const kind = path.endsWith('.tsx') || path.endsWith('.jsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
-  const sourceFile = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, kind);
+  const sourceFile = parseSource(path, source).source;
   let occurrences = 0;
   const count = (text) => {
     occurrences += [...text.matchAll(PROJECT_TOKEN)].length;
   };
   const isFilesystemPathSegment = (node) => {
-    if (!ts.isStringLiteralLike(node) || node.text !== 'projects' || !ts.isCallExpression(node.parent)) return false;
+    if (!(ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) || node.text !== 'projects' || !ts.isCallExpression(node.parent)) return false;
     const expression = node.parent.expression;
     return (
       (ts.isIdentifier(expression) && (expression.text === 'join' || expression.text === 'resolve')) ||
@@ -109,13 +109,17 @@ function projectOccurrences(path, source) {
     );
   };
   const visit = (node) => {
-    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node) || ts.isJsxText(node)) && !isFilesystemPathSegment(node) && !isTavilyPlan(node)) {
+    if (
+      (ts.isIdentifier(node) || ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isJsxText(node)) &&
+      !isFilesystemPathSegment(node) &&
+      !isTavilyPlan(node)
+    ) {
       count(node.text);
     }
     // Comments and regular-expression literals are deliberately excluded: they
     // cannot carry runtime authority. Identifiers, object keys, routes, SQL and
     // user-visible strings remain in the denominator.
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   };
   visit(sourceFile);
   return occurrences;
@@ -347,22 +351,21 @@ function largeFiles(files, productionPaths) {
 }
 
 function sourceAliasEntries(source) {
-  const sourceFile = ts.createSourceFile('vitest.workspace-source-aliases.ts', source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
+  const sourceFile = parseSource('vitest.workspace-source-aliases.ts', source).source;
   const aliases = new Map();
   const visit = (node) => {
     if (ts.isArrayLiteralExpression(node) && node.elements.length === 2 && node.elements.every((element) => ts.isStringLiteral(element))) {
       const [specifier, target] = node.elements;
       aliases.set(specifier.text, target.text);
     }
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   };
   visit(sourceFile);
   return aliases;
 }
 
 function callsWorkspaceSourceAliases(source, path) {
-  const kind = path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
-  const sourceFile = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, false, kind);
+  const sourceFile = parseSource(path, source).source;
   let imported = false;
   let called = false;
   const visit = (node) => {
@@ -372,7 +375,7 @@ function callsWorkspaceSourceAliases(source, path) {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'workspaceSourceAliases') {
       called = true;
     }
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   };
   visit(sourceFile);
   return imported && called;

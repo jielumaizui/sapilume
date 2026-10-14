@@ -352,8 +352,8 @@ describe('shared local Agent gateway boundary', () => {
     expect(connectorHostProcess.match(/process\.platform/gu)).toHaveLength(1);
     expect(connectorHostProcess).toContain("process.platform === 'win32' ? readWindowsProcessRecord(pid) : readPosixProcessRecord(pid)");
     expect(policy).toContain("platform === 'win32'");
-    expect(policy).toContain("supportedThreadCliVersion: '0.146.0'");
-    expect(policy).toContain("supportedThreadCliVersion: '0.147.0'");
+    expect(policy).toContain("minimumThreadCliVersion: '0.146.0'");
+    expect(policy).toContain("minimumThreadCliVersion: '0.147.0'");
     expect(policy).toContain('createInstallationProbe: (timeoutMs) => new WindowsCodexProbe(timeoutMs)');
     expect(policy).toContain('new PosixCodexProbe(timeoutMs, { platform: posixInstallationPlatform(platform) })');
     expect(policy).toContain('createProcessStartMarkerProbe: () => new WindowsProcessStartMarkerProbe()');
@@ -362,9 +362,9 @@ describe('shared local Agent gateway boundary', () => {
     expect(agentStack).toContain('const codexPlatformPolicy = createCodexPlatformPolicy();');
     expect(agentStack).toContain('deps.codexProbe ?? codexPlatformPolicy.createInstallationProbe(config.codexProbeTimeoutMs.value)');
     expect(agentStack).toContain('codexPlatformPolicy,');
-    expect(integration).toContain('platformPolicy.supportedThreadCliVersion');
+    expect(integration).toContain('platformPolicy.minimumThreadCliVersion');
     expect(sessionObservation).toContain('platformPolicy.createProcessStartMarkerProbe(config.codexHostProcessProbeTimeoutMs.value)');
-    expect(nativeHistory).toContain('parsed.data.thread.cliVersion !== this.supportedThreadCliVersion');
+    expect(nativeHistory).toContain('!stableVersionAtLeast(parsed.data.thread.cliVersion, this.minimumThreadCliVersion)');
     expect(existsSync(join(adapterRoot, 'codex-app-server-process-composition.ts'))).toBe(false);
     expect(posix).toContain('const POSIX_CHILD_FORCE_EXIT_MAX_MS = 1_000;');
     expect(posix).toContain("readonly sessionSettlement = 'baseline-posix';");

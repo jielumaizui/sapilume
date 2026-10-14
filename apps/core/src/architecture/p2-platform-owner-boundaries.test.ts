@@ -44,7 +44,9 @@ describe('P2-06 platform-service ownership boundary', () => {
     }
     expect(runtime).toContain('requirePublishedNodeRuntime()');
     expect(runtime).toContain("join(toolchainRoot, 'pnpm', 'bin', 'pnpm.cjs')");
-    expect(runtime).toContain('spawnSync(nodeExecutable, argumentsList');
+    expect(runtime).toContain('spawnSync(executable, argumentsList');
+    expect(runtime).toContain('packageManagerCommand(argumentsList, pnpmEntrypoint, nodeExecutable)');
+    for (const owner of [gate, portableGate, restoreGate]) expect(owner).not.toContain("runtime: 'CURRENT'");
   });
 
   it('keeps the Quality/Hive startup elapsed gate ahead of the successful exit', () => {

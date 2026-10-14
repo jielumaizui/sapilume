@@ -117,7 +117,7 @@ export function createDatabaseChildProcessIpcLifecycle(channel: NodeJS.Process =
           }
           terminal = 'COMPLETED';
           channel.removeListener('disconnect', parentDisconnected);
-          if (channel.connected) channel.disconnect();
+          if (channel.connected) channel.disconnect?.();
           resolve();
         });
       } catch (error) {

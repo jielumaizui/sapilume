@@ -93,7 +93,7 @@ export function checkPlatformRuntimeContract(context) {
   requireText(gateRuntime, 'prependExecutableDirectory(dirname(nodeExecutable)', 'formal gate PATH is not platform-owned');
   requireText(gateRuntime, "PYTHONDONTWRITEBYTECODE: '1'", 'gate-spawned node-gyp can pollute the verified pnpm tree with Python bytecode');
   requireText(gateRuntime, "process.platform === 'win32'", 'formal gate runtime does not select a Windows process-tree owner');
-  requireText(gateRuntime, '? windowsOwned(argumentsList, options)', 'formal Windows gate commands bypass their process-tree owner');
+  requireText(gateRuntime, '? windowsOwned(executable, argumentsList, options)', 'formal Windows gate commands bypass their process-tree owner');
   requireText(gateRuntime, "'p2-windows-gate-process-owner.ps1'", 'formal Windows gate commands omit the shared Job Object adapter');
   requireText(gateRuntime, "receipt.cleanupStatus === 'PASS'", 'formal Windows gate accepts an unproven cleanup receipt');
   requireText(gateRuntime, 'receipt.activeAfterCleanup === 0', 'formal Windows gate accepts a nonempty process tree');

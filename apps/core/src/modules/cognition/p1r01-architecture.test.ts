@@ -1,6 +1,7 @@
+import { parseSource } from '../../../../../scripts/typescript-syntax.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import * as ts from 'typescript';
+import * as ts from 'typescript/unstable/ast';
 import { describe, expect, it } from 'vitest';
 
 const coreRoot = resolve(import.meta.dirname, '../../..');
@@ -11,10 +12,10 @@ function read(relativePath: string): string {
 }
 
 function inspectSyntax(source: string, inspect: (node: ts.Node) => void): void {
-  const file = ts.createSourceFile('architecture.ts', source, ts.ScriptTarget.Latest, true);
+  const file = parseSource('architecture.ts', source).source;
   const visit = (node: ts.Node): void => {
     inspect(node);
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   };
   visit(file);
 }

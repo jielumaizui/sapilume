@@ -45,7 +45,7 @@ export function createCodexHistoryIntegration(input: {
         processLifecycle: platformPolicy.processLifecycle,
       }),
       new CodexRolloutHistorySource(codexHome),
-      platformPolicy.supportedThreadCliVersion,
+      platformPolicy.minimumThreadCliVersion,
     );
   const reader = new CodexConversationHistoryReader(source);
   const integration: CodexHistoryDiscovery & {

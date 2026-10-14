@@ -16,11 +16,11 @@
     "@modelcontextprotocol/sdk": "^1.32.1",
     "@sapilume/agent-connector-bridge": "workspace:*",
     "@sapilume/contracts": "workspace:*",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^24.10.1",
-    "typescript": "^5.9.3",
-    "vitest": "^4.1.11"
+    "@types/node": "^26.6.5",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.4"
   }
 }

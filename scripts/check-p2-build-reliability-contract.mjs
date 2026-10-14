@@ -28,12 +28,8 @@ export function checkP2BuildReliabilityContract(root, fail) {
   );
   requireText(receiptTest, 'rmSync(protectedPath)', 'build receipt lacks missing-output reuse evidence');
   requireText(receiptTest, "writeFileSync(protectedPath, 'tampered\\n')", 'build receipt lacks drifted-output reuse evidence');
-  requireText(closure, "import ts from 'typescript';", 'build output closure lacks its syntax parser owner');
-  requireText(
-    closure,
-    'const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);',
-    'build output closure does not parse generated JavaScript syntax',
-  );
+  requireText(closure, "import * as ts from 'typescript/unstable/ast';", 'build output closure lacks its syntax parser owner');
+  requireText(closure, 'const { source, diagnostics } = parseSource(path, text);', 'build output closure does not parse generated JavaScript syntax');
   requireText(closure, 'ts.isImportDeclaration(node) || ts.isExportDeclaration(node)', 'build output closure omits static import or re-export dependencies');
   requireText(closure, 'node.expression.kind === ts.SyntaxKind.ImportKeyword', 'build output closure omits literal dynamic imports');
   requireText(closure, "node.expression.text === 'require'", 'build output closure omits literal CommonJS dependencies');

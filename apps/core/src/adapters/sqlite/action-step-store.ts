@@ -136,7 +136,7 @@ export abstract class SqliteActionStepStore {
            kind === 'OUTPUT'
              ? 'receipt.source_id = execution.output_source_id AND receipt.source_revision_id = execution.output_source_revision_id'
              : 'receipt.evidence_span_id = execution.observation_request_ref'
-}`,
+         }`,
         executionId,
       );
       return row === undefined ? null : { sourceId: row.source_id, sourceRevisionId: row.source_revision_id, evidenceSpanId: row.evidence_span_id };

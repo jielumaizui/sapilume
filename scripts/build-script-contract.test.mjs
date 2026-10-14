@@ -1,10 +1,11 @@
+import { API } from 'typescript/unstable/sync';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import ts from 'typescript';
+import * as ts from 'typescript/unstable/ast';
 
 const scripts = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).scripts;
 const coreScripts = JSON.parse(readFileSync(new URL('../apps/core/package.json', import.meta.url), 'utf8')).scripts;
@@ -13,30 +14,31 @@ const webPerformanceConfig = readFileSync(new URL('../playwright.performance.con
 
 test('Core production input excludes test code while the test project retains its platform and renewal coverage', () => {
   const root = fileURLToPath(new URL('../', import.meta.url)).replaceAll('\\', '/');
-  const config = (name) => {
-    const path = `${root}apps/core/${name}`;
-    const parsed = ts.getParsedCommandLineOfConfigFile(path, {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: assert.fail });
-    assert.deepEqual(parsed.errors, []);
-    return parsed;
-  };
-  const production = config('tsconfig.json');
-  const tests = config('tsconfig.test.json');
-  const fixture = `${root}apps/core/src/test-support/evolution-mixed-renewal-fixture.ts`;
-  const macos = `${root}apps/core/src/platform/macos-real.integration.ts`;
-  for (const path of [fixture, macos]) {
-    assert.equal(production.fileNames.includes(path), false, path);
-    assert.equal(tests.fileNames.includes(path), true, path);
-  }
-  const program = ts.createProgram(production.fileNames, production.options);
-  for (const source of program.getSourceFiles()) {
-    if (!source.fileName.startsWith(root) || source.fileName.includes('/node_modules/')) continue;
-    for (const statement of source.statements) {
-      if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) continue;
-      const specifier = statement.moduleSpecifier;
-      if (specifier && ts.isStringLiteral(specifier)) {
-        assert.doesNotMatch(specifier.text, /^(?:vitest(?:\/|$)|@vitest\/)/u, source.fileName);
-      }
+  const api = new API();
+  try {
+    const production = api.parseConfigFile(`${root}apps/core/tsconfig.json`);
+    const tests = api.parseConfigFile(`${root}apps/core/tsconfig.test.json`);
+    for (const path of [`${root}apps/core/src/test-support/evolution-mixed-renewal-fixture.ts`, `${root}apps/core/src/platform/macos-real.integration.ts`]) {
+      assert.equal(production.fileNames.includes(path), false, path);
+      assert.equal(tests.fileNames.includes(path), true, path);
     }
+    const snapshot = api.updateSnapshot({ openProjects: [`${root}apps/core/tsconfig.json`] });
+    try {
+      const program = snapshot.getProject(`${root}apps/core/tsconfig.json`).program;
+      for (const fileName of program.getSourceFileNames()) {
+        if (!fileName.startsWith(root) || fileName.includes('/node_modules/')) continue;
+        const source = program.getSourceFile(fileName);
+        for (const statement of source.statements) {
+          if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) continue;
+          const specifier = statement.moduleSpecifier;
+          if (specifier && ts.isStringLiteral(specifier)) assert.doesNotMatch(specifier.text, /^(?:vitest(?:\/|$)|@vitest\/)/u, source.fileName);
+        }
+      }
+    } finally {
+      snapshot.dispose();
+    }
+  } finally {
+    api.close();
   }
 });
 

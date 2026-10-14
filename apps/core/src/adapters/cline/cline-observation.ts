@@ -1,12 +1,13 @@
+import { stableVersionAtLeast } from '../../support/stable-version.js';
 import { z } from 'zod';
 import type { AgentConnectionReason, AgentConnectionState, AgentObservedState } from '../../gateway/local-agent-gateway/agent-connection-contract.js';
 import type { AgentProviderLink, AgentProviderObservation } from '../../gateway/local-agent-gateway/agent-provider-registry.js';
 
 export interface ClineCompatibilityPolicy {
-  readonly exactSupportedVersion: string;
+  readonly minSupportedVersion: string;
 }
-/** Cline's plugin contracts are pinned to the observed public runtime, not a speculative future range. */
-export const CLINE_COMPATIBILITY_POLICY: ClineCompatibilityPolicy = { exactSupportedVersion: '3.0.61' };
+/** Stable release floor; native plugin and history payload contracts remain independently validated. */
+export const CLINE_COMPATIBILITY_POLICY: ClineCompatibilityPolicy = { minSupportedVersion: '3.0.61' };
 
 const reasons = {
   CLINE_NOT_FOUND: {
@@ -165,7 +166,7 @@ export function clineObservedState(
   });
   if (detection.installationIdError !== null || detection.cli.error !== null || plugin.error !== null) return result('ERROR', 'CLINE_PROBE_FAILED');
   if (detection.cli.version === null) return result('WAITING_FOR_AGENT', 'CLINE_NOT_FOUND');
-  if (detection.cli.version !== policy.exactSupportedVersion) return result('INCOMPATIBLE', 'CLINE_VERSION_UNSUPPORTED');
+  if (!stableVersionAtLeast(detection.cli.version, policy.minSupportedVersion)) return result('INCOMPATIBLE', 'CLINE_VERSION_UNSUPPORTED');
   if (!plugin.configured) return result('CONNECTING', 'CLINE_PLUGIN_NOT_CONFIGURED');
   if (plugin.definitionDigest === null || detection.installationId === null) return result('ERROR', 'CLINE_PLUGIN_DAMAGED');
   if (link.binding === null) return result('CONNECTING', 'CLINE_REBIND_REQUIRED');

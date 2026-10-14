@@ -208,8 +208,8 @@ export function checkPlatformCompositionContract(context) {
   if (exists('apps/core/src/adapters/codex/codex-app-server-process-composition.ts')) {
     fail('Codex retains a second app-server platform selection owner');
   }
-  requireText(codexPlatformPolicy, "supportedThreadCliVersion: '0.146.0'", 'Windows Codex app-server pin drifted');
-  requireText(codexPlatformPolicy, "supportedThreadCliVersion: '0.147.0'", 'baseline Codex app-server pin drifted');
+  requireText(codexPlatformPolicy, "minimumThreadCliVersion: '0.146.0'", 'Windows Codex app-server minimum drifted');
+  requireText(codexPlatformPolicy, "minimumThreadCliVersion: '0.147.0'", 'baseline Codex app-server minimum drifted');
   requireText(
     codexPlatformPolicy,
     'processLifecycle: new WindowsCodexAppServerProcessLifecycle()',
@@ -261,7 +261,7 @@ export function checkPlatformCompositionContract(context) {
     'processLifecycle: platformPolicy.processLifecycle',
     'Codex history integration bypasses its selected process lifecycle',
   );
-  requireText(codexHistoryIntegration, 'platformPolicy.supportedThreadCliVersion,', 'Codex native history integration bypasses its selected CLI pin');
+  requireText(codexHistoryIntegration, 'platformPolicy.minimumThreadCliVersion,', 'Codex native history integration bypasses its selected CLI minimum');
   requireText(
     codexSessionEndObservation,
     'platformPolicy.createProcessStartMarkerProbe(config.codexHostProcessProbeTimeoutMs.value)',

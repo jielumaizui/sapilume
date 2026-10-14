@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { buildTaskQuery, TASK_QUERY_MAX_CHARS } from './task-query.js';
 
-describe('TaskQuery locked Node 24 / ICU 78.3 corpus', () => {
-  it('locks the Unicode segmentation runtime used by the production query', () => {
-    expect(process.versions.node).toBe('24.19.0');
-    expect(process.versions.icu).toBe('78.3');
-    expect(process.versions.unicode).toBe('17.0');
+describe('TaskQuery Unicode segmentation compatibility corpus', () => {
+  it('preserves sentence boundaries and exact UTF-16 offsets across supported Node releases', () => {
+    const text = '请比较上海与苏州。不要包含退款！Compare café and 東京. Never publish 👩‍💻 data.';
+    const segments = [...new Intl.Segmenter('zh-Hans', { granularity: 'sentence' }).segment(text)];
+    expect(segments.map(({ segment }) => segment)).toEqual(['请比较上海与苏州。', '不要包含退款！', 'Compare café and 東京. ', 'Never publish 👩‍💻 data.']);
+    for (const { segment, index } of segments) expect(text.slice(index, index + segment.length)).toBe(segment);
   });
   it.each([
     ['中文', '比较上海与苏州2026-09-17的订单，不要把退款计算为新增订单。', ['上海', '苏州', '不要', '2026-09-17']],

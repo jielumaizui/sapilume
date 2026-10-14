@@ -65,6 +65,7 @@ describe('App session lifetime with an admitted file import', () => {
     );
     try {
       await act(async () => root.render(<App />));
+      await act(async () => vi.dynamicImportSettled());
       const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!;
       Object.defineProperty(fileInput, 'files', { configurable: true, value: [new File(['hello'], 'old-session.txt', { type: 'text/plain' })] });
       await act(async () => {

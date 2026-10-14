@@ -1,7 +1,8 @@
+import { parseSource } from './typescript-syntax.mjs';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import ts from 'typescript';
+import * as ts from 'typescript/unstable/ast';
 
 const moduleExtensions = new Set(['.cjs', '.css', '.html', '.js', '.json', '.mjs']);
 
@@ -71,12 +72,12 @@ function workspaceReference(specifier, packages) {
 }
 
 function javascriptReferencedSpecifiers(root, path, text) {
-  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-  if (source.parseDiagnostics.length > 0) {
-    throw new Error(`BUILD_RECEIPT_OUTPUT_SYNTAX_INVALID: ${repoRelative(root, path)}: TS${source.parseDiagnostics[0].code}`);
+  const { source, diagnostics } = parseSource(path, text);
+  if (diagnostics.length > 0) {
+    throw new Error(`BUILD_RECEIPT_OUTPUT_SYNTAX_INVALID: ${repoRelative(root, path)}: TS${diagnostics[0].code}`);
   }
   const references = [];
-  const literal = (node) => (ts.isStringLiteralLike(node) ? node.text : null);
+  const literal = (node) => (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) ? node.text : null);
   const importMetaUrl = (node) =>
     ts.isPropertyAccessExpression(node) &&
     node.name.text === 'url' &&
@@ -105,7 +106,7 @@ function javascriptReferencedSpecifiers(root, path, text) {
       const specifier = literal(node.arguments[0]);
       if (specifier !== null) references.push(specifier);
     }
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   };
   visit(source);
   return references;

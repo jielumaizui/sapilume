@@ -20,6 +20,6 @@ test('root test fails once with an actionable toolchain preflight before any bui
     env: { ...process.env, npm_execpath: '/missing/pnpm.cjs' },
   });
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /^ROOT_TEST_PREREQUISITE_BLOCKED: publish the locked Node/u);
+  assert.match(result.stderr, /^ROOT_TEST_PREREQUISITE_BLOCKED: use stable Node \^24\.15\.0 \|\| >=26\.0\.0/u);
   assert.equal(result.stdout, '');
 });

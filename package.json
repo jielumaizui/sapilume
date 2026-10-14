@@ -4,14 +4,14 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=24"
+    "node": "^24.15.0 || >=26.0.0"
   },
   "packageManager": "pnpm@10.30.3",
   "scripts": {
     "build": "node scripts/build-with-receipt.mjs",
     "build:stable-runtime": "node scripts/build-stable-runtime-generation.mjs",
     "test": "node scripts/check-root-test-prerequisites.mjs test && pnpm build && pnpm test:build-contract && pnpm test:development-executable && pnpm -r test",
-    "test:build-contract": "node --test scripts/build-script-contract.test.mjs scripts/build-with-receipt.test.mjs scripts/check-root-test-prerequisites.test.mjs scripts/e2e-system-chrome-preflight.test.mjs scripts/macos-real-scope.test.mjs scripts/p2-adverse-mutation-runner.test.mjs scripts/publish-generated-directory.test.mjs scripts/vitest-workspace-cache.test.mjs",
+    "test:build-contract": "node --test scripts/build-script-contract.test.mjs scripts/build-with-receipt.test.mjs scripts/check-root-test-prerequisites.test.mjs scripts/e2e-system-chrome-preflight.test.mjs scripts/macos-real-scope.test.mjs scripts/p2-adverse-mutation-runner.test.mjs scripts/publish-generated-directory.test.mjs scripts/vitest-workspace-cache.test.mjs scripts/package-manager-command.test.mjs scripts/typescript-syntax.test.mjs",
     "test:development-executable": "node --test scripts/build-development-executable-generation.test.mjs",
     "test:stable-runtime": "node --test scripts/build-stable-runtime-generation.test.mjs",
     "test:coverage": "pnpm build && pnpm -r test:coverage && node --test scripts/check-critical-coverage.test.mjs && node scripts/check-critical-coverage.mjs",
@@ -66,13 +66,14 @@
     "test:performance:p6-capability": "pnpm build && pnpm build:stable-runtime && pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p6-capability.test.ts && playwright test --config playwright.performance.config.ts tests/performance/p6-capability.spec.ts"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.12.1",
-    "@biomejs/biome": "2.5.9",
+    "@axe-core/playwright": "^4.13.0",
+    "@biomejs/biome": "^2.5.15",
     "@modelcontextprotocol/sdk": "^1.32.1",
-    "@playwright/test": "^1.62.1",
+    "@playwright/test": "^1.64.0",
     "@sapilume/agent-connector-bridge": "workspace:*",
-    "@types/node": "^24.10.1",
-    "@vitest/coverage-v8": "4.1.11",
-    "typescript": "^5.9.3"
+    "@types/node": "^26.6.5",
+    "@vitest/coverage-v8": "^5.0.4",
+    "typescript": "^7.0.2",
+    "esbuild": "^0.28.1"
   }
 }

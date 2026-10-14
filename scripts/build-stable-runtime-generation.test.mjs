@@ -26,7 +26,7 @@ test('stable runtime is relocatable and independent of its source archive', () =
       {
         status: 0,
         stderr: '',
-        stdout: JSON.stringify({ version: '24.19.0', platform: process.platform, arch: process.arch }),
+        stdout: JSON.stringify({ version: process.versions.node, platform: process.platform, arch: process.arch }),
       },
     );
   } finally {

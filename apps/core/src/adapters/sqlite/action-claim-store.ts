@@ -31,7 +31,7 @@ export abstract class SqliteActionClaimStore extends SqliteActionStepStore {
                ? `(method_kind = 'BUILTIN_BASELINE' AND step_cursor IN (3, 5)) OR (method_kind = 'TEMPORARY' AND step_cursor = 0) OR ${learnerModelNode}`
                : `((method_kind IN ('LEARNED','TEMPORARY') AND step_cursor > 0) OR (method_kind = 'BUILTIN_BASELINE'
         AND step_cursor IN (1, 2, 4, 6))) AND NOT ${learnerModelNode}`
-})
+           })
          ORDER BY due_at_ms, execution_id LIMIT ?`,
         nowMs,
         this.evaluationEnabled() ? 1 : 0,

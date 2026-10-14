@@ -4,7 +4,8 @@
 
 ## 环境准备
 
-- 锁定 Node 24.19.0、pnpm 10.30.3；版本与归档身份由 [node-toolchain-contract.mjs](../scripts/node-toolchain-contract.mjs)、[.node-version](../.node-version)和 [package.json](../package.json)维护。
+- 普通构建/运行接受正式 Node 24.15+（24.x）或 Node 26+；最新版依赖和 Agent 的本轮验证边界见[兼容性审查](audits/20261014-runtime-dependencies/README.md)。版本准入不等于所有未来版本已经验证。
+- 正式可复现门保留 Node 24.19.0、pnpm 10.30.3 基线；版本与归档身份由 [node-toolchain-contract.mjs](../scripts/node-toolchain-contract.mjs)、[.node-version](../.node-version)和 [package.json](../package.json)维护。
 - 使用 Git 克隆后，准备本克隆自己的工具链和依赖；不要借用其他 checkout 的 `.sapilume-toolchains`。
 - 原生依赖构建还需对应系统的 C/C++ 编译工具；Windows 构建环境见 [Windows shared preflight](../.github/workflows/p2-windows-shared-preflight.yml)。
 - 正式根测试要求 PATH 中存在 Codex CLI ≥0.142.0。浏览器测试需要 Playwright Chromium 和系统 Google Chrome。
@@ -17,6 +18,12 @@ node --input-type=module -e 'import { nodeArtifactFor, nodeImportLibraryArtifact
 ```
 
 按输出的官方 URL 下载对应归档并保存绝对路径；bootstrap/runner 会验证合同中的 SHA-256 等身份。不要使用未校验的镜像文件替代。
+
+## 新版工具链兼容性验证
+
+日常可直接用已安装的正式 Node 和 pnpm 执行 `pnpm install --frozen-lockfile`、`pnpm build`、`pnpm typecheck`、`pnpm test`。`packageManager` 与 `.node-version` 记录可复现基线，不作为新版准入上限；pnpm 10 的 `.npmrc` 与新版 pnpm 的 `pmOnFail` 禁止自动降级掩盖实际运行版本。原生依赖必须在目标 Node/平台/架构重新安装或构建，构建回执也绑定这些身份。
+
+为新版 Node 构建稳定 runtime 时，从 Node 官方对应 release 下载当前执行版本的目标归档及 `SHASUMS256.txt`。设置 `SAPILUME_VERIFIED_NODE_ARCHIVE` 和 `SAPILUME_NODE_RELEASE_SHASUMS` 为其绝对路径后执行 `pnpm build:stable-runtime`。Windows PowerShell 使用 `$env:名称 = '绝对路径'`，目标必须为 `win-x64.zip`；macOS 按目标架构选用 tar.xz。构建会校验归档名字、checksum、目录和 runtime 合同，已安装实例继续使用自身持久化的精确 runtime 身份。不要把新版兼容性运行记作下面的锁定工具链正式平台门。
 
 ## 从冷克隆构建
 

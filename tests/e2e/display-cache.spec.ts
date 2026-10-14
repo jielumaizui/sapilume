@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import ts from 'typescript';
+import { transformSync } from 'esbuild';
 import type { IndexedDisplayCache } from '../../apps/control-center/src/display-cache/indexed-display-cache';
 import type { DisplayCacheKey } from '../../apps/control-center/src/display-cache/display-cache-contract';
 
@@ -11,13 +11,16 @@ declare global {
 }
 
 const origin = 'http://127.0.0.1:45873';
-const moduleSource = ts.transpileModule(
-  readFileSync(new URL('../../apps/control-center/src/display-cache/indexed-display-cache.ts', import.meta.url), 'utf8'),
-  { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
-).outputText;
-const policySource = ts.transpileModule(readFileSync(new URL('../../apps/control-center/src/display-cache/display-cache-policy.ts', import.meta.url), 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
-}).outputText;
+const moduleSource = transformSync(readFileSync(new URL('../../apps/control-center/src/display-cache/indexed-display-cache.ts', import.meta.url), 'utf8'), {
+  loader: 'ts',
+  format: 'esm',
+  target: 'es2022',
+}).code;
+const policySource = transformSync(readFileSync(new URL('../../apps/control-center/src/display-cache/display-cache-policy.ts', import.meta.url), 'utf8'), {
+  loader: 'ts',
+  format: 'esm',
+  target: 'es2022',
+}).code;
 const key: DisplayCacheKey = {
   installation: 'isolated-installation',
   userId: 'isolated-user',

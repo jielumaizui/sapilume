@@ -1,8 +1,9 @@
+import { stableVersionAtLeast } from '../../support/stable-version.js';
 import { z } from 'zod';
 import type { AgentConnectionReason, AgentConnectionState, AgentObservedState } from '../../gateway/local-agent-gateway/agent-connection-contract.js';
 import type { AgentProviderLink, AgentProviderObservation } from '../../gateway/local-agent-gateway/agent-provider-registry.js';
 
-export const OPENCLAW_COMPATIBILITY_POLICY = { exactVersion: '2026.9.9' } as const;
+export const OPENCLAW_COMPATIBILITY_POLICY = { minSupportedVersion: '2026.9.9' } as const;
 
 const REASONS = {
   OPENCLAW_NOT_FOUND: {
@@ -168,7 +169,8 @@ export function openClawObservedState(detection: OpenClawProbeResult, plugin: Op
   });
   if (detection.installationIdError !== null || detection.cli.error !== null || plugin.error !== null) return result('ERROR', 'OPENCLAW_PROBE_FAILED');
   if (detection.cli.version === null) return result('WAITING_FOR_AGENT', 'OPENCLAW_NOT_FOUND');
-  if (detection.cli.version !== OPENCLAW_COMPATIBILITY_POLICY.exactVersion) return result('INCOMPATIBLE', 'OPENCLAW_VERSION_UNSUPPORTED');
+  if (!stableVersionAtLeast(detection.cli.version, OPENCLAW_COMPATIBILITY_POLICY.minSupportedVersion))
+    return result('INCOMPATIBLE', 'OPENCLAW_VERSION_UNSUPPORTED');
   if (!plugin.configured) return result('CONNECTING', 'OPENCLAW_PLUGIN_NOT_CONFIGURED');
   if (plugin.definitionDigest === null || detection.installationId === null) return result('ERROR', 'OPENCLAW_PLUGIN_DAMAGED');
   if (link.binding === null) return result('CONNECTING', 'OPENCLAW_REBIND_REQUIRED');

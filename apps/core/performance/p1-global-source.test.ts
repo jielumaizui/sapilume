@@ -591,7 +591,7 @@ async function measureIsolatedImports(
   warmups: number,
 ): Promise<Metrics & { readonly maxHealthLatencyMs: number; readonly maxHealthResponseBytes: number }> {
   const measured = [];
-  const payloadFile = new File([payload], 'source-performance.txt', { type: 'text/plain' });
+  const payloadFile = new File([new Uint8Array(payload)], 'source-performance.txt', { type: 'text/plain' });
   for (let index = 0; index < IMPORT_ISOLATED_SAMPLES; index += 1) {
     measured.push(await measureIsolatedImportSample(payload, payloadFile, index, warmups));
   }

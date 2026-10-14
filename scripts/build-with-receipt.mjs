@@ -4,6 +4,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSyn
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { outputClosureManifest } from './build-output-closure.mjs';
+import { packageManagerCommand } from './package-manager-command.mjs';
 
 const repositoryRoot = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
 const receiptPath = process.env.SAPILUME_BUILD_RECEIPT_PATH;
@@ -90,8 +91,17 @@ export function sameOutputs(expected, root = repositoryRoot) {
   }
 }
 
+export function buildEnvironment() {
+  return { node: process.versions.node, modules: process.versions.modules, napi: process.versions.napi, platform: process.platform, arch: process.arch };
+}
+
 export function canReuseReceipt(receipt, inputDigest, root = repositoryRoot) {
-  return receipt?.schema === 'SAPILUME_BUILD_RECEIPT_V2' && receipt.inputDigest === inputDigest && sameOutputs(receipt.outputs, root);
+  return (
+    receipt?.schema === 'SAPILUME_BUILD_RECEIPT_V3' &&
+    receipt.inputDigest === inputDigest &&
+    JSON.stringify(receipt.environment) === JSON.stringify(buildEnvironment()) &&
+    sameOutputs(receipt.outputs, root)
+  );
 }
 
 function run() {
@@ -111,7 +121,7 @@ function run() {
     throw new Error('BUILD_RECEIPT_PNPM_ENTRYPOINT_MISSING');
   }
   for (const [executable, argumentsList] of [
-    [process.execPath, [pnpmEntrypoint, '-r', 'build']],
+    packageManagerCommand(['-r', 'build'], pnpmEntrypoint),
     [process.execPath, [join(repositoryRoot, 'scripts', 'build-development-executable-generation.mjs')]],
   ]) {
     const result = spawnSync(executable, argumentsList, { cwd: repositoryRoot, env: process.env, stdio: 'inherit' });
@@ -119,7 +129,7 @@ function run() {
     if (result.status !== 0) process.exit(result.status ?? 1);
   }
 
-  const currentReceipt = { schema: 'SAPILUME_BUILD_RECEIPT_V2', inputDigest, outputs: outputReceipts() };
+  const currentReceipt = { schema: 'SAPILUME_BUILD_RECEIPT_V3', inputDigest, environment: buildEnvironment(), outputs: outputReceipts() };
   mkdirSync(dirname(currentBuildReceiptPath), { recursive: true });
   writeFileSync(currentBuildReceiptPath, JSON.stringify(currentReceipt));
   if (typeof receiptPath === 'string') {

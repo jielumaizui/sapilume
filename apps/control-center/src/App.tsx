@@ -1,13 +1,10 @@
 import { lazy, Suspense, useEffect } from 'react';
-import { BrowserRouter } from 'react-router';
-import { AppRouter } from './app/AppRouter';
-import { InspectorOutlet } from './app/inspector/InspectorOutlet';
-import { InspectorProvider } from './inspector/InspectorProvider';
 import { detectInitialLocale, translate as t, type Locale } from './i18n';
 import { UiPreferencesProvider } from './preferences/UiPreferencesProvider';
 import { SessionProvider, useSession } from './session/SessionProvider';
 import { sessionIdentity } from './session/session-state';
 import styles from './app/application-gate.module.css';
+const ApplicationWorkspace = lazy(async () => ({ default: (await import('./app/ApplicationWorkspace')).ApplicationWorkspace }));
 const Onboarding = lazy(async () => ({ default: (await import('./features/onboarding/Onboarding')).Onboarding }));
 
 function Application() {
@@ -48,12 +45,9 @@ function Application() {
     );
   }
   return (
-    <BrowserRouter key={sessionIdentity(session)}>
-      <InspectorProvider>
-        <AppRouter />
-        <InspectorOutlet />
-      </InspectorProvider>
-    </BrowserRouter>
+    <Suspense fallback={<main className={styles.gate}>{t('loading', locale)}</main>}>
+      <ApplicationWorkspace key={sessionIdentity(session)} />
+    </Suspense>
   );
 }
 

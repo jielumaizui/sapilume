@@ -1,13 +1,15 @@
+import { transformSync } from 'esbuild';
+import { parseCompilerConfig, parseSource } from './typescript-syntax.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { matchesGlob, relative, resolve } from 'node:path';
-import ts from 'typescript';
+import * as ts from 'typescript/unstable/ast';
 
 function coveragePatterns(path) {
-  const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true);
+  const source = parseSource(path, readFileSync(path, 'utf8')).source;
   const declarations = [];
   const visit = (node) => {
     if (ts.isPropertyAssignment(node) && node.name.getText(source) === 'coverage') declarations.push(node.initializer);
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   };
   visit(source);
   if (declarations.length !== 1 || !ts.isObjectLiteralExpression(declarations[0])) {
@@ -26,20 +28,13 @@ function coveragePatterns(path) {
 
 function hasRuntimeCode(path, options) {
   if (path.endsWith('.d.ts')) return false;
-  const emitted = ts.transpileModule(readFileSync(path, 'utf8'), {
-    fileName: path,
-    // Transpile in module syntax so an otherwise empty NodeNext file does not
-    // acquire a synthetic CommonJS __esModule assignment in this isolated call.
-    compilerOptions: {
-      ...options,
-      module: ts.ModuleKind.ESNext,
-      moduleResolution: ts.ModuleResolutionKind.Bundler,
-      declaration: false,
-      sourceMap: false,
-      inlineSourceMap: false,
-    },
-  }).outputText;
-  const source = ts.createSourceFile(`${path}.js`, emitted, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const emitted = transformSync(readFileSync(path, 'utf8'), {
+    loader: path.endsWith('.tsx') ? 'tsx' : 'ts',
+    format: 'esm',
+    target: 'es2022',
+    tsconfigRaw: { compilerOptions: options },
+  }).code;
+  const source = parseSource(`${path}.js`, emitted).source;
   return source.statements.some(
     (statement) =>
       !(
@@ -65,17 +60,7 @@ export function coverageProductionInventory(root, areas) {
       continue;
     }
     try {
-      const config = ts.getParsedCommandLineOfConfigFile(
-        resolve(packageRoot, 'tsconfig.json'),
-        {},
-        {
-          ...ts.sys,
-          onUnRecoverableConfigFileDiagnostic: (diagnostic) => {
-            throw new Error(ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'));
-          },
-        },
-      );
-      if (config.errors.length > 0) throw new Error(ts.formatDiagnostics(config.errors, ts.createCompilerHost(config.options)));
+      const config = parseCompilerConfig(resolve(packageRoot, 'tsconfig.json'));
       const patterns = coveragePatterns(resolve(packageRoot, 'vitest.config.ts'));
       for (const path of config.fileNames) {
         const local = relative(packageRoot, path).replaceAll('\\', '/');

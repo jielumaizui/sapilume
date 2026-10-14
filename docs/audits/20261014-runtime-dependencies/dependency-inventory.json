@@ -1,0 +1,750 @@
+{
+  "date": "2026-10-14",
+  "source": "https://registry.npmjs.com/",
+  "dependencies": [
+    {
+      "name": "@axe-core/playwright",
+      "consumers": [
+        {
+          "file": "package.json",
+          "field": "devDependencies",
+          "range": "^4.12.1",
+          "compatibleRange": "^4.13.0"
+        }
+      ],
+      "latest": "4.13.0"
+    },
+    {
+      "name": "@biomejs/biome",
+      "consumers": [
+        {
+          "file": "package.json",
+          "field": "devDependencies",
+          "range": "2.5.9",
+          "compatibleRange": "^2.5.15"
+        }
+      ],
+      "latest": "2.5.15",
+      "engines": {
+        "node": ">=14.21.3"
+      },
+      "peers": {},
+      "deprecated": null
+    },
+    {
+      "name": "@modelcontextprotocol/sdk",
+      "consumers": [
+        {
+          "file": "package.json",
+          "field": "devDependencies",
+          "range": "^1.32.1",
+          "compatibleRange": "^1.32.1"
+        },
+        {
+          "file": "apps/codex-connector/package.json",
+          "field": "dependencies",
+          "range": "^1.32.1",
+          "compatibleRange": "^1.32.1"
+        }
+      ],
+      "latest": "1.32.1",
+      "engines": {
+        "node": ">=18"
+      },
+      "peers": {
+        "zod": "^3.25 || ^4.0",
+        "@cfworker/json-schema": "^4.1.1"
+      },
+      "deprecated": null
+    },
+    {
+      "name": "@playwright/test",
+      "consumers": [
+        {
+          "file": "package.json",
+          "field": "devDependencies",
+          "range": "^1.62.1",
+          "compatibleRange": "^1.64.0"
+        }
+      ],
+      "latest": "1.64.0",
+      "engines": {
+        "node": ">=20"
+      },
+      "peers": {},
+      "deprecated": null
+    },
+    {
+      "name": "@types/node",
+      "consumers": [
+        {
+          "file": "package.json",
+          "field": "devDependencies",
+          "range": "^24.10.1",
+          "compatibleRange": "^26.6.5"
+        },
+        {
+          "file": "apps/claude-code-connector/package.json",
+          "field": "devDependencies",
+          "range": "^24.10.1",
+          "compatibleRange": "^26.6.5"
+        },
+        {
+          "file": "apps/cline-connector/package.json",
+          "field": "devDependencies",
+          "range": "^24.10.1",
+          "compatibleRange": "^26.6.5"
+        },
+        {
+          "file": "apps/codex-connector/package.json",
+          "field": "devDependencies",
+          "range": "^24.10.1",
+          "compatibleRange": "^26.6.5"
+        },
+        {
+          "file": "apps/core/package.json",
+          "field": "devDependencies",
+          "range": "^24.10.1",
+          "compatibleRange": "^26.6.5"
+        },
+        {
+          "file": "apps/hermes-connector/package.json",
+          "field": "devDependencies",
+          "range": "^24.10.1",
+          "compatibleRange": "^26.6.5"
+        },
+        {
+          "file": "apps/openclaw-connector/package.json",
+          "field": "devDependencies",
+          "range": "^24.10.1",
+          "compatibleRange": "^26.6.5"
+        },
+        {
+          "file": "apps/opencode-connector/package.json",
+          "field": "devDependencies",
+          "range": "^24.10.1",
+          "compatibleRange": "^26.6.5"
+        },
+        {
+          "file": "packages/agent-connector-bridge/package.json",
+          "field": "devDependencies",
+          "range": "^24.10.1",
+          "compatibleRange": "^26.6.5"
+        },
+        {
+          "file": "packages/contracts/package.json",
+          "field": "devDependencies",
+          "range": "^24.10.1",
+          "compatibleRange": "^26.6.5"
+        }
+      ],
+      "latest": "26.6.5",
+      "engines": {},
+      "peers": {},
+      "deprecated": null
+    },
+    {
+      "name": "@vitest/coverage-v8",
+      "consumers": [
+        {
+          "file": "package.json",
+          "field": "devDependencies",
+          "range": "4.1.11",
+          "compatibleRange": "^5.0.4"
+        },
+        {
+          "file": "packages/agent-connector-bridge/package.json",
+          "field": "devDependencies",
+          "range": "4.1.11",
+          "compatibleRange": "^5.0.4"
+        },
+        {
+          "file": "packages/contracts/package.json",
+          "field": "devDependencies",
+          "range": "4.1.11",
+          "compatibleRange": "^5.0.4"
+        }
+      ],
+      "latest": "5.0.4",
+      "engines": {},
+      "peers": {
+        "vitest": "5.0.4",
+        "@vitest/browser": "5.0.4"
+      },
+      "deprecated": null
+    },
+    {
+      "name": "typescript",
+      "consumers": [
+        {
+          "file": "package.json",
+          "field": "devDependencies",
+          "range": "^5.9.3",
+          "compatibleRange": "^7.0.2"
+        },
+        {
+          "file": "apps/claude-code-connector/package.json",
+          "field": "devDependencies",
+          "range": "^5.9.3",
+          "compatibleRange": "^7.0.2"
+        },
+        {
+          "file": "apps/cline-connector/package.json",
+          "field": "devDependencies",
+          "range": "^5.9.3",
+          "compatibleRange": "^7.0.2"
+        },
+        {
+          "file": "apps/codex-connector/package.json",
+          "field": "devDependencies",
+          "range": "^5.9.3",
+          "compatibleRange": "^7.0.2"
+        },
+        {
+          "file": "apps/control-center/package.json",
+          "field": "devDependencies",
+          "range": "^5.9.3",
+          "compatibleRange": "^7.0.2"
+        },
+        {
+          "file": "apps/core/package.json",
+          "field": "devDependencies",
+          "range": "^5.9.3",
+          "compatibleRange": "^7.0.2"
+        },
+        {
+          "file": "apps/hermes-connector/package.json",
+          "field": "devDependencies",
+          "range": "^5.9.3",
+          "compatibleRange": "^7.0.2"
+        },
+        {
+          "file": "apps/openclaw-connector/package.json",
+          "field": "devDependencies",
+          "range": "^5.9.3",
+          "compatibleRange": "^7.0.2"
+        },
+        {
+          "file": "apps/opencode-connector/package.json",
+          "field": "devDependencies",
+          "range": "^5.9.3",
+          "compatibleRange": "^7.0.2"
+        },
+        {
+          "file": "packages/agent-connector-bridge/package.json",
+          "field": "devDependencies",
+          "range": "^5.9.3",
+          "compatibleRange": "^7.0.2"
+        },
+        {
+          "file": "packages/contracts/package.json",
+          "field": "devDependencies",
+          "range": "^5.9.3",
+          "compatibleRange": "^7.0.2"
+        }
+      ],
+      "latest": "7.0.2",
+      "engines": {
+        "node": ">=16.20.0"
+      },
+      "peers": {},
+      "deprecated": null
+    },
+    {
+      "name": "vitest",
+      "consumers": [
+        {
+          "file": "apps/claude-code-connector/package.json",
+          "field": "devDependencies",
+          "range": "^4.1.11",
+          "compatibleRange": "^5.0.4"
+        },
+        {
+          "file": "apps/cline-connector/package.json",
+          "field": "devDependencies",
+          "range": "^4.1.11",
+          "compatibleRange": "^5.0.4"
+        },
+        {
+          "file": "apps/codex-connector/package.json",
+          "field": "devDependencies",
+          "range": "^4.1.11",
+          "compatibleRange": "^5.0.4"
+        },
+        {
+          "file": "apps/control-center/package.json",
+          "field": "devDependencies",
+          "range": "^4.1.11",
+          "compatibleRange": "^5.0.4"
+        },
+        {
+          "file": "apps/core/package.json",
+          "field": "devDependencies",
+          "range": "^4.1.11",
+          "compatibleRange": "^5.0.4"
+        },
+        {
+          "file": "apps/hermes-connector/package.json",
+          "field": "devDependencies",
+          "range": "^4.1.11",
+          "compatibleRange": "^5.0.4"
+        },
+        {
+          "file": "apps/openclaw-connector/package.json",
+          "field": "devDependencies",
+          "range": "^4.1.11",
+          "compatibleRange": "^5.0.4"
+        },
+        {
+          "file": "apps/opencode-connector/package.json",
+          "field": "devDependencies",
+          "range": "^4.1.11",
+          "compatibleRange": "^5.0.4"
+        },
+        {
+          "file": "packages/agent-connector-bridge/package.json",
+          "field": "devDependencies",
+          "range": "^4.1.11",
+          "compatibleRange": "^5.0.4"
+        },
+        {
+          "file": "packages/contracts/package.json",
+          "field": "devDependencies",
+          "range": "^4.1.11",
+          "compatibleRange": "^5.0.4"
+        }
+      ],
+      "latest": "5.0.4",
+      "engines": {
+        "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
+      },
+      "peers": {
+        "vite": "^6.4.0 || ^7.0.0 || ^8.0.0",
+        "jsdom": "*",
+        "happy-dom": "*",
+        "@vitest/ui": "5.0.4",
+        "@types/node": "^22.0.0 || >=24.0.0",
+        "@edge-runtime/vm": "*",
+        "@opentelemetry/api": "^1.9.0",
+        "@vitest/coverage-v8": "5.0.4",
+        "@vitest/browser-preview": "5.0.4",
+        "@vitest/coverage-istanbul": "5.0.4",
+        "@vitest/browser-playwright": "5.0.4",
+        "@vitest/browser-webdriverio": "^5.0.0-beta.5 || >=5.0.0"
+      },
+      "deprecated": null
+    },
+    {
+      "name": "zod",
+      "consumers": [
+        {
+          "file": "apps/codex-connector/package.json",
+          "field": "dependencies",
+          "range": "^4.4.3",
+          "compatibleRange": "^4.6.7"
+        },
+        {
+          "file": "apps/core/package.json",
+          "field": "dependencies",
+          "range": "^4.4.3",
+          "compatibleRange": "^4.6.7"
+        },
+        {
+          "file": "apps/hermes-connector/package.json",
+          "field": "dependencies",
+          "range": "^4.4.3",
+          "compatibleRange": "^4.6.7"
+        },
+        {
+          "file": "packages/contracts/package.json",
+          "field": "dependencies",
+          "range": "^4.4.3",
+          "compatibleRange": "^4.6.7"
+        }
+      ],
+      "latest": "4.6.7",
+      "engines": {},
+      "peers": {},
+      "deprecated": null
+    },
+    {
+      "name": "react",
+      "consumers": [
+        {
+          "file": "apps/control-center/package.json",
+          "field": "dependencies",
+          "range": "^19.2.0",
+          "compatibleRange": "^19.3.0"
+        }
+      ],
+      "latest": "19.3.0",
+      "engines": {
+        "node": ">=0.10.0"
+      },
+      "peers": {},
+      "deprecated": null
+    },
+    {
+      "name": "react-dom",
+      "consumers": [
+        {
+          "file": "apps/control-center/package.json",
+          "field": "dependencies",
+          "range": "^19.2.0",
+          "compatibleRange": "^19.3.0"
+        }
+      ],
+      "latest": "19.3.0",
+      "engines": {},
+      "peers": {
+        "react": "^19.3.0"
+      },
+      "deprecated": null
+    },
+    {
+      "name": "react-router",
+      "consumers": [
+        {
+          "file": "apps/control-center/package.json",
+          "field": "dependencies",
+          "range": "^8.3.0",
+          "compatibleRange": "^8.4.0"
+        }
+      ],
+      "latest": "8.4.0",
+      "engines": {
+        "node": ">=22.22.0"
+      },
+      "peers": {
+        "react": ">=19.2.7",
+        "react-dom": ">=19.2.7"
+      },
+      "deprecated": null
+    },
+    {
+      "name": "@types/react",
+      "consumers": [
+        {
+          "file": "apps/control-center/package.json",
+          "field": "devDependencies",
+          "range": "^19.2.5",
+          "compatibleRange": "^19.3.0"
+        }
+      ],
+      "latest": "19.3.0",
+      "engines": {},
+      "peers": {},
+      "deprecated": null
+    },
+    {
+      "name": "@types/react-dom",
+      "consumers": [
+        {
+          "file": "apps/control-center/package.json",
+          "field": "devDependencies",
+          "range": "^19.2.3",
+          "compatibleRange": "^19.3.0"
+        }
+      ],
+      "latest": "19.3.0",
+      "engines": {},
+      "peers": {
+        "@types/react": "^19.3.0"
+      },
+      "deprecated": null
+    },
+    {
+      "name": "@vitejs/plugin-react",
+      "consumers": [
+        {
+          "file": "apps/control-center/package.json",
+          "field": "devDependencies",
+          "range": "^5.1.1",
+          "compatibleRange": "^6.1.2"
+        }
+      ],
+      "latest": "6.1.2",
+      "engines": {
+        "node": "^20.19.0 || >=22.12.0"
+      },
+      "peers": {
+        "vite": "^8.0.0",
+        "oxc-transform-react": "^0.152.0",
+        "@rolldown/plugin-babel": "^0.1.7 || ^0.2.0",
+        "babel-plugin-react-compiler": "^1.0.0"
+      },
+      "deprecated": null
+    },
+    {
+      "name": "happy-dom",
+      "consumers": [
+        {
+          "file": "apps/control-center/package.json",
+          "field": "devDependencies",
+          "range": "^20.11.2",
+          "compatibleRange": "^21.0.1"
+        }
+      ],
+      "latest": "21.0.1",
+      "engines": {
+        "node": ">=20.0.0"
+      },
+      "peers": {},
+      "deprecated": null
+    },
+    {
+      "name": "vite",
+      "consumers": [
+        {
+          "file": "apps/control-center/package.json",
+          "field": "devDependencies",
+          "range": "^7.2.6",
+          "compatibleRange": "^8.3.4"
+        }
+      ],
+      "latest": "8.3.4",
+      "engines": {
+        "node": "^20.19.0 || >=22.12.0"
+      },
+      "peers": {
+        "tsx": "^4.8.1",
+        "jiti": ">=1.21.0",
+        "less": "^4.0.0",
+        "sass": "^1.70.0",
+        "yaml": "^2.4.2",
+        "stylus": ">=0.54.8",
+        "terser": "^5.16.0",
+        "esbuild": "^0.27.0 || ^0.28.0",
+        "sugarss": "^5.0.0",
+        "@types/node": "^20.19.0 || >=22.12.0",
+        "sass-embedded": "^1.70.0",
+        "@vitejs/devtools": "^0.7.1"
+      },
+      "deprecated": null
+    },
+    {
+      "name": "@fastify/multipart",
+      "consumers": [
+        {
+          "file": "apps/core/package.json",
+          "field": "dependencies",
+          "range": "^9.4.0",
+          "compatibleRange": "^10.1.3"
+        }
+      ],
+      "latest": "10.1.3",
+      "engines": {},
+      "peers": {},
+      "deprecated": null
+    },
+    {
+      "name": "@jitl/quickjs-wasmfile-release-sync",
+      "consumers": [
+        {
+          "file": "apps/core/package.json",
+          "field": "dependencies",
+          "range": "0.32.0",
+          "compatibleRange": "^0.32.0"
+        }
+      ],
+      "latest": "0.32.0",
+      "engines": {},
+      "peers": {},
+      "deprecated": null
+    },
+    {
+      "name": "better-sqlite3",
+      "consumers": [
+        {
+          "file": "apps/core/package.json",
+          "field": "dependencies",
+          "range": "13.0.3",
+          "compatibleRange": "^13.0.3"
+        }
+      ],
+      "latest": "13.0.3",
+      "engines": {
+        "node": ">=22"
+      },
+      "peers": {},
+      "deprecated": null
+    },
+    {
+      "name": "fast-xml-parser",
+      "consumers": [
+        {
+          "file": "apps/core/package.json",
+          "field": "dependencies",
+          "range": "5.10.1",
+          "compatibleRange": "^5.11.2"
+        }
+      ],
+      "latest": "5.11.2",
+      "engines": {},
+      "peers": {},
+      "deprecated": null
+    },
+    {
+      "name": "fastify",
+      "consumers": [
+        {
+          "file": "apps/core/package.json",
+          "field": "dependencies",
+          "range": "^5.12.5",
+          "compatibleRange": "^5.12.7"
+        }
+      ],
+      "latest": "5.12.7",
+      "engines": {},
+      "peers": {},
+      "deprecated": null
+    },
+    {
+      "name": "jszip",
+      "consumers": [
+        {
+          "file": "apps/core/package.json",
+          "field": "dependencies",
+          "range": "3.10.1",
+          "compatibleRange": "^3.10.2"
+        }
+      ],
+      "latest": "3.10.2",
+      "engines": {},
+      "peers": {},
+      "deprecated": null
+    },
+    {
+      "name": "linkedom",
+      "consumers": [
+        {
+          "file": "apps/core/package.json",
+          "field": "dependencies",
+          "range": "0.18.13",
+          "compatibleRange": "^0.18.13"
+        }
+      ],
+      "latest": "0.18.13",
+      "engines": {
+        "node": ">=16"
+      },
+      "peers": {
+        "canvas": ">= 2"
+      },
+      "deprecated": null
+    },
+    {
+      "name": "pdfjs-dist",
+      "consumers": [
+        {
+          "file": "apps/core/package.json",
+          "field": "dependencies",
+          "range": "6.2.108",
+          "compatibleRange": "^6.4.299"
+        }
+      ],
+      "latest": "6.4.299",
+      "engines": {
+        "node": ">=22.13.0 || >=24"
+      },
+      "peers": {},
+      "deprecated": null
+    },
+    {
+      "name": "quickjs-emscripten-core",
+      "consumers": [
+        {
+          "file": "apps/core/package.json",
+          "field": "dependencies",
+          "range": "0.32.0",
+          "compatibleRange": "^0.32.0"
+        }
+      ],
+      "latest": "0.32.0",
+      "engines": {},
+      "peers": {},
+      "deprecated": null
+    },
+    {
+      "name": "smol-toml",
+      "consumers": [
+        {
+          "file": "apps/core/package.json",
+          "field": "dependencies",
+          "range": "1.9.0",
+          "compatibleRange": "^1.9.1"
+        }
+      ],
+      "latest": "1.9.1",
+      "engines": {
+        "node": ">= 18"
+      },
+      "peers": {},
+      "deprecated": null
+    },
+    {
+      "name": "sqlite-vec",
+      "consumers": [
+        {
+          "file": "apps/core/package.json",
+          "field": "dependencies",
+          "range": "0.1.9",
+          "compatibleRange": "^0.1.9"
+        }
+      ],
+      "latest": "0.1.9",
+      "engines": {},
+      "peers": {},
+      "deprecated": null
+    },
+    {
+      "name": "@types/better-sqlite3",
+      "consumers": [
+        {
+          "file": "apps/core/package.json",
+          "field": "devDependencies",
+          "range": "^7.6.13",
+          "compatibleRange": "^9.6.0"
+        }
+      ],
+      "latest": "9.6.0",
+      "engines": {},
+      "peers": {},
+      "deprecated": null
+    },
+    {
+      "name": "esbuild",
+      "consumers": [
+        {
+          "file": "apps/core/package.json",
+          "field": "devDependencies",
+          "range": "0.28.1",
+          "compatibleRange": "^0.28.2"
+        }
+      ],
+      "latest": "0.28.2",
+      "engines": {
+        "node": ">=18"
+      },
+      "peers": {},
+      "deprecated": null
+    },
+    {
+      "name": "node-gyp",
+      "consumers": [
+        {
+          "file": "packages/agent-connector-bridge/package.json",
+          "field": "devDependencies",
+          "range": null,
+          "compatibleRange": "^13.1.0"
+        }
+      ],
+      "latest": "13.1.0",
+      "engines": {
+        "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+      },
+      "reason": "Declare actual native build consumer; pnpm 12 no longer bundles node-gyp"
+    }
+  ],
+  "meaning": "latest records official registry observations on this date; compatibleRange is admission, not native platform certification"
+}

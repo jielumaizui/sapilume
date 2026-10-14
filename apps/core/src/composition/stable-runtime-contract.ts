@@ -1,3 +1,4 @@
+import { isSupportedNodeVersion } from './node-runtime-policy.js';
 import { createHash } from 'node:crypto';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import type { ArtifactFileV1 } from './artifact-tree.js';
@@ -32,7 +33,7 @@ export function stableRuntimeContract(input: {
   readonly inventoryBytes: Buffer;
   readonly inventoryDigest: string;
 } {
-  if (!/^\d+\.\d+\.\d+$/u.test(input.nodeVersion)) throw invalid('Node version is not exact');
+  if (!isSupportedNodeVersion(input.nodeVersion)) throw invalid('Node version is not exact');
   if (input.files.length < 2 || input.files.length > 100_000) {
     throw invalid('runtime must be a dependency-closed tree, not a copied process executable');
   }

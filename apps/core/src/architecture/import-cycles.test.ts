@@ -1,7 +1,8 @@
+import { parseSource } from '../../../../scripts/typescript-syntax.mjs';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import * as ts from 'typescript';
+import * as ts from 'typescript/unstable/ast';
 import { describe, expect, it } from 'vitest';
 
 const SOURCE_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -17,14 +18,25 @@ function productionTypescriptFiles(directory: string): string[] {
 }
 
 function relativeImports(source: string): readonly string[] {
-  return [
-    ...new Set(
-      ts
-        .preProcessFile(source, true, true)
-        .importedFiles.map(({ fileName }) => fileName)
-        .filter((specifier) => specifier.startsWith('.')),
-    ),
-  ];
+  const file = parseSource('imports.ts', source).source;
+  const references = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+      if (node.moduleSpecifier.text.startsWith('.')) references.add(node.moduleSpecifier.text);
+    }
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments[0] && ts.isStringLiteral(node.arguments[0])) {
+      if (node.arguments[0].text.startsWith('.')) references.add(node.arguments[0].text);
+    }
+    if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) {
+      if (node.argument.literal.text.startsWith('.')) references.add(node.argument.literal.text);
+    }
+    if (ts.isExternalModuleReference(node) && ts.isStringLiteral(node.expression)) {
+      if (node.expression.text.startsWith('.')) references.add(node.expression.text);
+    }
+    node.forEachChild(visit);
+  };
+  visit(file);
+  return [...references];
 }
 
 function resolveTypescriptImport(importer: string, specifier: string, known: ReadonlySet<string>): string | null {

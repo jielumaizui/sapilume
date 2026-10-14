@@ -1,7 +1,8 @@
+import { parseSource } from './typescript-syntax.mjs';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import ts from 'typescript';
+import * as ts from 'typescript/unstable/ast';
 import { PRODUCTION_SOURCE_FILE_LINE_LIMIT, VALIDATION_SOURCE_FILE_LINE_LIMIT } from './source-quality-policy.mjs';
 
 const repositoryRoot = resolve(import.meta.dirname, '..');
@@ -102,7 +103,7 @@ function countTree(root) {
   const visit = (node) => {
     nodes += 1;
     if (addsDecision(node)) decisions += 1;
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   };
   visit(root);
   return { nodes, decisions };
@@ -123,7 +124,7 @@ function floatingPromiseLines(sourceFile) {
     ) {
       promiseFunctions.add(node.name.text);
     }
-    ts.forEachChild(node, collect);
+    node.forEachChild(collect);
   };
   collect(sourceFile);
   const lines = [];
@@ -141,7 +142,7 @@ function floatingPromiseLines(sourceFile) {
         lines.push(sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1);
       }
     }
-    ts.forEachChild(node, inspect);
+    node.forEachChild(inspect);
   };
   inspect(sourceFile);
   return lines;
@@ -167,8 +168,7 @@ export function analyzePhysicalSourceText(text, limits = thresholds) {
 export function analyzeSourceText(path, text, limits = thresholds) {
   const failures = analyzePhysicalSourceText(text, limits);
 
-  const scriptKind = path.endsWith('.tsx') ? ts.ScriptKind.TSX : path.endsWith('.ts') ? ts.ScriptKind.TS : ts.ScriptKind.JS;
-  const sourceFile = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, scriptKind);
+  const sourceFile = parseSource(path, text).source;
   for (const line of floatingPromiseLines(sourceFile)) failures.push(`floating promise expression at line ${line}`);
   const fileTree = countTree(sourceFile);
   if (fileTree.nodes > limits.fileAstNodes) failures.push(`AST nodes ${fileTree.nodes} > ${limits.fileAstNodes}`);
@@ -177,7 +177,7 @@ export function analyzeSourceText(path, text, limits = thresholds) {
   const visitFunctions = (node) => {
     if (isFunction(node)) {
       if (limits.ignoreTestSuiteCallbacks === true && isTestSuiteCallback(node)) {
-        ts.forEachChild(node, visitFunctions);
+        node.forEachChild(visitFunctions);
         return;
       }
       functionCount += 1;
@@ -196,7 +196,7 @@ export function analyzeSourceText(path, text, limits = thresholds) {
       }
       return;
     }
-    ts.forEachChild(node, visitFunctions);
+    node.forEachChild(visitFunctions);
   };
   visitFunctions(sourceFile);
   if (functionCount > limits.functionsPerFile) {

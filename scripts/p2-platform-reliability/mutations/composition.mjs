@@ -176,8 +176,8 @@ export const COMPOSITION_PLATFORM_MUTATIONS = Object.freeze([
     mutation: [
       'Windows formal gate bypasses its Job Object owner',
       'scripts/p2-gate-runtime.mjs',
-      '      ? windowsOwned(argumentsList, options)\n',
-      '      ? spawnSync(nodeExecutable, argumentsList, commonOptions(options))\n',
+      '      ? windowsOwned(executable, argumentsList, options)\n',
+      '      ? spawnSync(executable, argumentsList, commonOptions(options))\n',
     ],
   },
   {
@@ -210,19 +210,19 @@ export const COMPOSITION_PLATFORM_MUTATIONS = Object.freeze([
   {
     order: 124,
     mutation: [
-      'Windows Codex app-server pin drifts to the baseline release',
+      'Windows Codex app-server minimum drifts to the baseline release',
       'apps/core/src/adapters/codex/codex-platform-policy.ts',
-      "supportedThreadCliVersion: '0.146.0'",
-      "supportedThreadCliVersion: '0.147.0'",
+      "minimumThreadCliVersion: '0.146.0'",
+      "minimumThreadCliVersion: '0.147.0'",
     ],
   },
   {
     order: 125,
     mutation: [
-      'baseline Codex app-server pin drifts to the Windows release',
+      'baseline Codex app-server minimum drifts to the Windows release',
       'apps/core/src/adapters/codex/codex-platform-policy.ts',
-      "supportedThreadCliVersion: '0.147.0'",
-      "supportedThreadCliVersion: '0.146.0'",
+      "minimumThreadCliVersion: '0.147.0'",
+      "minimumThreadCliVersion: '0.146.0'",
     ],
   },
   {
@@ -354,9 +354,9 @@ export const COMPOSITION_PLATFORM_MUTATIONS = Object.freeze([
   {
     order: 140,
     mutation: [
-      'Codex history integration drops its selected CLI pin',
+      'Codex history integration drops its selected CLI minimum',
       'apps/core/src/adapters/codex/codex-history-integration.ts',
-      'platformPolicy.supportedThreadCliVersion,',
+      'platformPolicy.minimumThreadCliVersion,',
       "'0.147.0',",
     ],
   },

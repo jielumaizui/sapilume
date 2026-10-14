@@ -1,3 +1,4 @@
+import { isSupportedNodeVersion } from './node-runtime-policy.js';
 import { isAbsolute, win32 } from 'node:path';
 import { z } from 'zod';
 import { ActivePackageIdentityV1Schema, PackageHighwaterV1Schema, TrustHighwaterV1Schema } from './package-trust-policy.js';
@@ -49,7 +50,7 @@ const StableRuntimeSchema = z
     root: canonicalAbsolutePath,
     entrypointRelative: boundedString,
     inventoryDigest: sha256,
-    nodeVersion: z.string().regex(/^24\.[0-9]+\.[0-9]+$/u),
+    nodeVersion: z.string().refine(isSupportedNodeVersion),
     platform: z.enum(['darwin', 'win32']),
     arch: z.enum(['x64', 'arm64']),
   })

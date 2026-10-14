@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
-import ts from 'typescript';
+import * as ts from 'typescript/unstable/ast';
 import { createP2GateRuntime, isWindowsProcessStartupFailure } from './p2-gate-runtime.mjs';
 
 const REPOSITORY_ROOT = realpathSync(resolve(fileURLToPath(new URL('..', import.meta.url))));
@@ -66,8 +66,21 @@ function materialize(destination, statistics) {
   }
   for (const relative of mutationDependencyLinks()) {
     const target = resolve(destination, relative);
+    const source = resolve(REPOSITORY_ROOT, relative);
     mkdirSync(dirname(target), { recursive: true });
-    symlinkSync(resolve(REPOSITORY_ROOT, relative), target, process.platform === 'win32' ? 'junction' : 'dir');
+    if (relative === '.sapilume-toolchains') {
+      symlinkSync(source, target, process.platform === 'win32' ? 'junction' : 'dir');
+      continue;
+    }
+    // pnpm owns task state inside a real node_modules directory. Share dependency
+    // objects, never the mutable task state or caches of the source checkout.
+    mkdirSync(target);
+    for (const name of readdirSync(source)) {
+      if (name.startsWith('.') && name !== '.bin' && name !== '.pnpm') continue;
+      const dependency = realpathSync(join(source, name));
+      const directory = lstatSync(dependency).isDirectory();
+      symlinkSync(dependency, join(target, name), directory ? (process.platform === 'win32' ? 'junction' : 'dir') : 'file');
+    }
   }
   return digest.digest('hex');
 }
@@ -77,6 +90,7 @@ function runSuite(root, mutation) {
   rmSync(reportPath, { force: true });
   const runtime = createP2GateRuntime({
     errorCode: 'P2_ADVERSE_MUTATION_GATE_FAILED',
+    runtime: 'CURRENT',
     repositoryRoot: root,
     env: { SAPILUME_MUTATION_REPORT: reportPath },
   });
@@ -252,10 +266,10 @@ function exactRange(source, search) {
 }
 
 function syntaxTokens(source, languageVariant) {
-  const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, languageVariant, source);
+  const scanner = ts.createScanner(true, languageVariant, source);
   const tokens = [];
-  for (let kind = scanner.scan(); kind !== ts.SyntaxKind.EndOfFileToken; kind = scanner.scan()) {
-    tokens.push({ kind, text: scanner.getTokenText(), start: scanner.getTokenPos(), end: scanner.getTextPos() });
+  for (let kind = scanner.scan(); kind !== ts.SyntaxKind.EndOfFile; kind = scanner.scan()) {
+    tokens.push({ kind, text: scanner.getTokenText(), start: scanner.getTokenStart(), end: scanner.getTokenEnd() });
   }
   return tokens;
 }

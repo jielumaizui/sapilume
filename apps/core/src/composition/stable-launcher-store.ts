@@ -1,3 +1,4 @@
+import { isSupportedNodeVersion } from './node-runtime-policy.js';
 import { createHash } from 'node:crypto';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
 import {
@@ -151,8 +152,7 @@ function validateLauncherControl(value: unknown): LauncherControl {
   text(runtime['root'], 'stableRuntime.root', 8192);
   text(runtime['entrypointRelative'], 'stableRuntime.entrypointRelative');
   digest(runtime['inventoryDigest'], 'stableRuntime.inventoryDigest');
-  if (typeof runtime['nodeVersion'] !== 'string' || !/^24\.[0-9]+\.[0-9]+$/u.test(runtime['nodeVersion']))
-    throw invalid('stableRuntime.nodeVersion is invalid');
+  if (!isSupportedNodeVersion(runtime['nodeVersion'])) throw invalid('stableRuntime.nodeVersion is invalid');
   literal(runtime['platform'], ['darwin', 'win32'], 'stableRuntime.platform');
   literal(runtime['arch'], ['x64', 'arm64'], 'stableRuntime.arch');
   const launcher = record(control['stableLauncher'], ['path', 'digest', 'contractVersion'], 'stableLauncher');

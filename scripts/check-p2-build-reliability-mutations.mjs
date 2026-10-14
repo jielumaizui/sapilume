@@ -26,7 +26,7 @@ export const BUILD_RELIABILITY_MUTATIONS = [
   [
     'build output closure regresses to a non-syntax JavaScript owner',
     'scripts/build-output-closure.mjs',
-    'const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);',
+    'const { source, diagnostics } = parseSource(path, text);',
     'const source = { parseDiagnostics: [], statements: [] };',
   ],
   [

@@ -1,5 +1,4 @@
 import { type CodexAppServerProcessLifecycle, PosixCodexAppServerProcessLifecycle } from './codex-app-server-process-lifecycle.js';
-import type { SupportedCodexThreadCliVersion } from './codex-native-history-source.js';
 import type { CodexInstallationProbe } from './codex-observation.js';
 import type { ProcessStartMarkerProbe } from './codex-session-end-watcher.js';
 import { PosixCodexProbe } from './platform/posix-codex-probe.js';
@@ -17,7 +16,7 @@ export interface CodexPlatformPolicy {
   readonly verifyMarketplaceTreeOwnership: boolean;
   readonly inspectCompletePluginCache: boolean;
   readonly processLifecycle: CodexAppServerProcessLifecycle;
-  readonly supportedThreadCliVersion: SupportedCodexThreadCliVersion;
+  readonly minimumThreadCliVersion: string;
   createInstallationProbe(timeoutMs: number): CodexInstallationProbe;
   createProcessStartMarkerProbe(timeoutMs: number): ProcessStartMarkerProbe;
   pluginHookCommand(command: string): CodexPluginHookCommand;
@@ -35,7 +34,7 @@ export function createCodexPlatformPolicy(platform: NodeJS.Platform = process.pl
       verifyMarketplaceTreeOwnership: true,
       inspectCompletePluginCache: true,
       processLifecycle: new WindowsCodexAppServerProcessLifecycle(),
-      supportedThreadCliVersion: '0.146.0',
+      minimumThreadCliVersion: '0.146.0',
       createInstallationProbe: (timeoutMs) => new WindowsCodexProbe(timeoutMs),
       createProcessStartMarkerProbe: () => new WindowsProcessStartMarkerProbe(),
       pluginHookCommand: (command) => ({ command, commandWindows: `& ${command}` }),
@@ -45,7 +44,7 @@ export function createCodexPlatformPolicy(platform: NodeJS.Platform = process.pl
     verifyMarketplaceTreeOwnership: false,
     inspectCompletePluginCache: false,
     processLifecycle: new PosixCodexAppServerProcessLifecycle(),
-    supportedThreadCliVersion: '0.147.0',
+    minimumThreadCliVersion: '0.147.0',
     createInstallationProbe: (timeoutMs) => new PosixCodexProbe(timeoutMs, { platform: posixInstallationPlatform(platform) }),
     createProcessStartMarkerProbe: (timeoutMs) => new PosixProcessStartMarkerProbe(timeoutMs),
     pluginHookCommand: (command) => ({ command }),

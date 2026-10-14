@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { outputClosureManifest } from './build-output-closure.mjs';
-import { canReuseReceipt, outputReceipts, runtimeProducts } from './build-with-receipt.mjs';
+import { buildEnvironment, canReuseReceipt, outputReceipts, runtimeProducts } from './build-with-receipt.mjs';
 
 function writeRuntimeProducts(root) {
   for (const product of runtimeProducts) {
@@ -32,7 +32,8 @@ test('build receipt refuses reuse when a required platform output is missing or 
     }
     writeRuntimeProducts(root);
     const receipt = {
-      schema: 'SAPILUME_BUILD_RECEIPT_V2',
+      schema: 'SAPILUME_BUILD_RECEIPT_V3',
+      environment: buildEnvironment(),
       inputDigest: 'inputs',
       outputs: outputReceipts(root),
     };
@@ -64,7 +65,8 @@ test('build receipt binds UI chunks, Core dependencies and the complete executab
     writeFileSync(unrelated, 'unrelated-v1\n');
 
     const receipt = {
-      schema: 'SAPILUME_BUILD_RECEIPT_V2',
+      schema: 'SAPILUME_BUILD_RECEIPT_V3',
+      environment: buildEnvironment(),
       inputDigest: 'inputs',
       outputs: outputReceipts(root),
     };
@@ -93,7 +95,7 @@ test('build receipt rejects missing or changed canonical worker source maps', ()
   const root = mkdtempSync(join(tmpdir(), 'sapilume-build-maps-'));
   try {
     writeRuntimeProducts(root);
-    const receipt = { schema: 'SAPILUME_BUILD_RECEIPT_V2', inputDigest: 'inputs', outputs: outputReceipts(root) };
+    const receipt = { schema: 'SAPILUME_BUILD_RECEIPT_V3', environment: buildEnvironment(), inputDigest: 'inputs', outputs: outputReceipts(root) };
     for (const map of [
       'apps/core/dist/adapters/capability-runtime/quickjs-child-entry.js.map',
       ...(process.platform === 'win32' ? ['apps/core/dist/modules/source-evidence/worker/office-worker-entry.js.map'] : []),
@@ -165,6 +167,21 @@ test('build output closure rejects syntactically invalid JavaScript', () => {
       () => outputClosureManifest(root, [{ product: 'invalid-js', kind: 'GRAPH', entries: ['dist/main.js'] }]),
       /BUILD_RECEIPT_OUTPUT_SYNTAX_INVALID: dist\/main\.js: TS\d+/u,
     );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('build receipt invalidates identical output bytes across Node, ABI and platform changes', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sapilume-build-environment-'));
+  try {
+    writeRuntimeProducts(root);
+    const receipt = { schema: 'SAPILUME_BUILD_RECEIPT_V3', inputDigest: 'inputs', environment: buildEnvironment(), outputs: outputReceipts(root) };
+    assert.equal(canReuseReceipt(receipt, 'inputs', root), true);
+    for (const key of Object.keys(receipt.environment)) {
+      assert.equal(canReuseReceipt({ ...receipt, environment: { ...receipt.environment, [key]: 'different' } }, 'inputs', root), false, key);
+    }
+    assert.equal(canReuseReceipt({ ...receipt, schema: 'SAPILUME_BUILD_RECEIPT_V2' }, 'inputs', root), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -3,6 +3,8 @@ import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 
+import { isSupportedNodeVersion } from '../apps/core/src/composition/node-runtime-policy.ts';
+import { packageManagerCommand } from './package-manager-command.mjs';
 import { requirePublishedNodeRuntime } from './node-toolchain-runtime.mjs';
 import { prependExecutableDirectory } from './process-platform-contract.mjs';
 
@@ -33,12 +35,15 @@ export function isWindowsProcessStartupFailure(result, platform = process.platfo
 }
 
 export function createP2GateRuntime(input) {
-  const { nodeExecutable, toolchainRoot } = requirePublishedNodeRuntime();
+  const { nodeExecutable, toolchainRoot } =
+    input.runtime === 'CURRENT' ? { nodeExecutable: process.execPath, toolchainRoot: null } : requirePublishedNodeRuntime();
+  if (!isSupportedNodeVersion(process.versions.node)) fail(input.errorCode, 'unsupported Node runtime');
   if (input.requireNativeHeaders === true) requireLockedNativeHeaders(input.errorCode);
-  const pnpmEntrypoint = join(toolchainRoot, 'pnpm', 'bin', 'pnpm.cjs');
+  const pnpmEntrypoint = toolchainRoot === null ? process.env.npm_execpath : join(toolchainRoot, 'pnpm', 'bin', 'pnpm.cjs');
   const environment = {
     ...process.env,
     PATH: prependExecutableDirectory(dirname(nodeExecutable), process.env.PATH ?? ''),
+    npm_execpath: pnpmEntrypoint,
     npm_config_offline: 'true',
     npm_config_prefer_offline: 'true',
     npm_config_update_notifier: 'false',
@@ -62,7 +67,7 @@ export function createP2GateRuntime(input) {
     ...(options.encoding === undefined ? {} : { encoding: options.encoding }),
     ...(options.maxBuffer === undefined ? {} : { maxBuffer: options.maxBuffer }),
   });
-  const windowsOwned = (argumentsList, options) => {
+  const windowsOwned = (executable, argumentsList, options) => {
     const deadlineMilliseconds = options.timeoutMs ?? P2_GATE_COMMAND_TIMEOUT_MS;
     if (!Number.isSafeInteger(deadlineMilliseconds) || deadlineMilliseconds < 1 || deadlineMilliseconds > P2_GATE_OWNER_MAX_DEADLINE_MS) {
       fail(input.errorCode, 'child process deadline is invalid');
@@ -81,7 +86,7 @@ export function createP2GateRuntime(input) {
           '-File',
           join(input.repositoryRoot, 'scripts', 'p2-windows-gate-process-owner.ps1'),
           '-Executable',
-          nodeExecutable,
+          executable,
           '-ArgumentsBase64',
           Buffer.from(JSON.stringify(argumentsList), 'utf8').toString('base64'),
           '-WorkingDirectory',
@@ -157,15 +162,15 @@ export function createP2GateRuntime(input) {
     if (outcome === undefined) throw failure;
     return outcome;
   };
-  const run = (argumentsList, options = {}) =>
+  const run = (executable, argumentsList, options = {}) =>
     process.platform === 'win32'
-      ? windowsOwned(argumentsList, options)
-      : spawnSync(nodeExecutable, argumentsList, {
+      ? windowsOwned(executable, argumentsList, options)
+      : spawnSync(executable, argumentsList, {
           ...commonOptions(options),
           timeout: options.timeoutMs ?? P2_GATE_COMMAND_TIMEOUT_MS,
         });
-  const checked = (...argumentsList) => {
-    const result = run(argumentsList);
+  const checkedCommand = (executable, argumentsList) => {
+    const result = run(executable, argumentsList);
     if (result.error !== undefined) fail(input.errorCode, result.error.message);
     if (isWindowsProcessStartupFailure(result)) {
       fail(input.errorCode, 'child process failed to initialize with Windows status 0xC0000142');
@@ -173,10 +178,10 @@ export function createP2GateRuntime(input) {
     return result.status === 0;
   };
   return Object.freeze({
-    checked,
+    checked: (...argumentsList) => checkedCommand(nodeExecutable, argumentsList),
     nodeExecutable,
-    nodeResult: (argumentsList, options) => run(argumentsList, options),
-    pnpm: (...argumentsList) => checked(pnpmEntrypoint, ...argumentsList),
-    pnpmResult: (argumentsList, options) => run([pnpmEntrypoint, ...argumentsList], options),
+    nodeResult: (argumentsList, options) => run(nodeExecutable, argumentsList, options),
+    pnpm: (...argumentsList) => checkedCommand(...packageManagerCommand(argumentsList, pnpmEntrypoint, nodeExecutable)),
+    pnpmResult: (argumentsList, options) => run(...packageManagerCommand(argumentsList, pnpmEntrypoint, nodeExecutable), options),
   });
 }

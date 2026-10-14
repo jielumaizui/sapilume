@@ -32,7 +32,7 @@ process.on('message', async (message: unknown) => {
   process.send(response, (error) => {
     clearTimeout(deadline);
     if (error !== null) process.exit(1);
-    process.disconnect();
+    process.disconnect?.();
     process.exit(0);
   });
 });

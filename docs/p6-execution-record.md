@@ -1544,3 +1544,11 @@ R1 的架构 timeout/Hive 波动及 R2 Hermes handoff 失败仍为 `UNATTRIBUTED
 ### 2026-10-14 对齐修复本地结算
 
 上述 12 项对齐问题及验收追加的 9 项根因组已修复，完整问题/删除证据/原始失败与后续验证范围见同一审查报告末节。生产行为最终改变为 `b3da4875f3623a422f2edf7ccf6dd9f1f1162cc4`；后续仅验证摘要、变异定位和测试 source alias 修复，最后验证候选 `424f13a4a7a9219765b6c0ca37250b20c788c525`。R2 完整本地门为 15/17，剩余验证问题经完整 E2E/coverage、通用及 P6 变异与最终 alias 聚焦检查分别闭合；不拼接不同 SHA 为一次完整 17/17。精确原始回执在蓝图 `04-P6执行证据/P6-07/design-code-alignment-20261013/`。当前原生平台、真实模型/用户、cutover/release 边界不变，本轮仅本地提交。
+
+## 2026-10-14 Node / dependencies / Agent compatibility maintenance
+
+Input product `164d6594410187ab9551757a3340324a2d9023a3`, blueprint `e732a8c21b041732e29b81ce7666087aafba4fb0`. User authorized compatibility review, implementation, related validation and local commits, including macOS and Windows x64. Work is isolated on `codex/node-forward-compatibility`; the paused export-retirement changes remain in the original checkout.
+
+The runtime and Agent admission owners now use supported release ranges instead of historical exact-version ceilings. Existing installations retain their own exact runtime identity. The dependency consumers were migrated for TypeScript 7 and native pnpm 12, including an explicit node-gyp build dependency; package-manager calls preserve argv without a shell and Windows Job Object cleanup. Build receipts bind Node/ABI/platform/architecture. No permission, deletion, history-fidelity or build-budget thresholds were relaxed.
+
+Inventory, official-source observations, removed paths and validation boundaries are maintained in [the compatibility audit](audits/20261014-runtime-dependencies/README.md). The implementation candidate is prepared for final ordinary tests on Node 26.11.1 / pnpm 12.13.0 and focused Node 24.21.0 verification. Earlier failed attempts remain recorded there; this entry is not a new full aggregate, Mac 9/9, Windows 8-cell, latest-Agent native or release PASS. The formal reference toolchain and historical native receipts remain distinct from compatibility admission.

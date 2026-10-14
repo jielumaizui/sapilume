@@ -1,3 +1,4 @@
+import { isSupportedNodeVersion } from './node-runtime-policy.js';
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CodexAppServerClient } from '../adapters/codex/codex-app-server-client.js';
@@ -10,7 +11,7 @@ import { DevelopmentFreshInstallMaterializer } from './development-fresh-install
 import type { InstallLayout } from './install-layout.js';
 import { InstallationLifecycleCoordinator } from './installation-lifecycle-coordinator.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
-import { corePackageDir, defaultMigrationsDir, repoRootDir } from './paths.js';
+import { corePackageDir, defaultMigrationsDir } from './paths.js';
 import { createProductionLifecycleExternalEffects } from './production-lifecycle-external-effects.js';
 import { controlCenterCandidatePorts, selectAvailableControlCenterPort } from './control-center-port-selection.js';
 import type { LifecycleDeleteDataPlan } from './installation-lifecycle-delete-data.js';
@@ -48,18 +49,18 @@ function materializerSource(layout: InstallLayout): ConstructorParameters<typeof
     directDirectory(developmentExecutable) &&
     directDirectory(developmentRuntime) &&
     directFile(developmentLauncher) &&
-    directFile(join(repoRootDir, '.node-version'));
+    directFile(join(developmentRuntime, 'node-version'));
   const packaged =
     directFile(join(corePackageDir, 'core', 'main.mjs')) &&
     store !== null &&
     directDirectory(layout.stableRuntimeRoot) &&
     directFile(layout.stableLauncherPath);
   if (development === packaged) throw invalid('exactly one development or installed materializer source must exist');
-  const nodeVersion = packaged ? store!.launcherControl.stableRuntime.nodeVersion : readFileSync(join(repoRootDir, '.node-version'), 'utf8').trim();
-  if (!/^24\.[0-9]+\.[0-9]+$/u.test(nodeVersion)) throw invalid('materializer Node version is not exact 24.x.y');
+  const nodeVersion = store !== null ? store.launcherControl.stableRuntime.nodeVersion : readFileSync(join(developmentRuntime, 'node-version'), 'utf8').trim();
+  if (!isSupportedNodeVersion(nodeVersion)) throw invalid('materializer Node version is not a supported stable release');
   return {
     executableRoot: packaged ? corePackageDir : developmentExecutable,
-    runtimeRoot: packaged ? layout.stableRuntimeRoot : developmentRuntime,
+    runtimeRoot: store !== null ? layout.stableRuntimeRoot : developmentRuntime,
     stableLauncherPath: packaged ? layout.stableLauncherPath : developmentLauncher,
     nodeVersion,
     platform: process.platform === 'win32' ? 'win32' : 'darwin',

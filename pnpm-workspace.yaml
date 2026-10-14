@@ -2,6 +2,9 @@ packages:
   - apps/*
   - packages/*
 
-onlyBuiltDependencies:
-  - better-sqlite3
-  - esbuild
+allowBuilds:
+  better-sqlite3: true
+  esbuild: true
+
+# The pinned packageManager is the reproducible reference, not a runtime admission cap.
+pmOnFail: ignore

@@ -36,7 +36,7 @@ node apps/core/dist/main.js open
 
 ## 开发与协作
 
-使用锁定的 Node 24.19.0 / pnpm 10.30.3。构建、测试和冷克隆步骤集中在[开发指南](docs/development.md)，修改及提交要求见 [CONTRIBUTING.md](CONTRIBUTING.md)。AI 编码助手先读 [AGENTS.md](AGENTS.md)。
+普通运行接受正式 Node 24.15+（24.x）或 Node 26+；正式复现基线为 Node 24.19.0 / pnpm 10.30.3。最新版兼容性与平台验证边界见[审查记录](docs/audits/20261014-runtime-dependencies/README.md)。构建、测试和冷克隆步骤集中在[开发指南](docs/development.md)，修改及提交要求见 [CONTRIBUTING.md](CONTRIBUTING.md)。AI 编码助手先读 [AGENTS.md](AGENTS.md)。
 
 | 目录 | 用途 |
 | --- | --- |

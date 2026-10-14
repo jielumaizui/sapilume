@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { isAbsolute, resolve } from 'node:path';
+import { packageManagerCommand } from './package-manager-command.mjs';
 
 const repositoryRoot = resolve(import.meta.dirname, '..');
 const pnpmEntrypoint = process.env.npm_execpath;
@@ -10,8 +11,10 @@ if (typeof pnpmEntrypoint !== 'string' || !isAbsolute(pnpmEntrypoint)) {
 let exitCode = 0;
 for (const performanceCase of ['source', 'cascade']) {
   const result = spawnSync(
-    process.execPath,
-    [pnpmEntrypoint, '--filter', '@sapilume/core', 'exec', 'vitest', 'run', '--config', 'vitest.performance.config.ts', 'performance/p1-global-source.test.ts'],
+    ...packageManagerCommand(
+      ['--filter', '@sapilume/core', 'exec', 'vitest', 'run', '--config', 'vitest.performance.config.ts', 'performance/p1-global-source.test.ts'],
+      pnpmEntrypoint,
+    ),
     {
       cwd: repositoryRoot,
       env: { ...process.env, SAPILUME_SOURCE_PERFORMANCE_CASE: performanceCase },

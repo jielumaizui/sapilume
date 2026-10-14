@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { requirePublishedNodeRuntime } from './node-toolchain-runtime.mjs';
+import { isSupportedNodeVersion } from '../apps/core/src/composition/node-runtime-policy.ts';
+import { packageManagerCommand } from './package-manager-command.mjs';
 import { requireLockedNativeHeaders } from './p2-gate-runtime.mjs';
 
 const MIN_CODEX_VERSION = [0, 142, 0];
@@ -20,17 +22,17 @@ export function supportedCodexVersion(output) {
 
 export function checkRootTestPrerequisites(mode, environment = process.env) {
   if (!['test', 'performance'].includes(mode)) throw new Error('usage: test|performance');
-  let toolchainRoot;
   try {
-    ({ toolchainRoot } = requirePublishedNodeRuntime());
-    if (realpathSync.native(environment.npm_execpath ?? '') !== realpathSync.native(join(toolchainRoot, 'pnpm', 'bin', 'pnpm.cjs'))) {
-      throw new Error('pnpm is not the published workspace toolchain');
-    }
+    if (!isSupportedNodeVersion(process.versions.node)) throw new Error('unsupported Node');
+    packageManagerCommand([], environment.npm_execpath);
   } catch {
-    return 'publish the locked Node 24.19.0/pnpm 10.30.3 toolchain and invoke its Node/pnpm entrypoints; see README cold-clone gates';
+    return 'use stable Node ^24.15.0 || >=26.0.0 and an installed pnpm JavaScript or native executable; see docs/development.md';
   }
   if (mode === 'performance') {
     try {
+      const { toolchainRoot } = requirePublishedNodeRuntime();
+      if (realpathSync.native(environment.npm_execpath) !== realpathSync.native(join(toolchainRoot, 'pnpm', 'bin', 'pnpm.cjs')))
+        throw new Error('formal pnpm mismatch');
       requireLockedNativeHeaders('ROOT_TEST_PREREQUISITE_BLOCKED');
       if (typeof environment.SAPILUME_VERIFIED_NODE_ARCHIVE !== 'string') throw new Error('verified Node archive is missing');
     } catch {

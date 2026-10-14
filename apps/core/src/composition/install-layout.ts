@@ -1,3 +1,7 @@
+import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
+import { readStableLauncherStore } from './stable-launcher-store.js';
+import { INSTALLATION_LIFECYCLE_MAX_FILE_BYTES } from './installation-lifecycle-limits.js';
+import { isSupportedNodeVersion } from './node-runtime-policy.js';
 import { homedir } from 'node:os';
 import { join, resolve, win32 } from 'node:path';
 import { defaultClineHome } from '@sapilume/agent-connector-bridge/cline-profile-paths';
@@ -119,6 +123,32 @@ function absoluteWindowsLayoutPath(value: string, field: string): string {
   return win32.normalize(value);
 }
 
+function installationRuntimeRoot(controlRoot: string, storePath: string, platform: 'darwin' | 'win32', arch: NodeJS.Architecture): string {
+  const pathJoin = platform === 'win32' ? win32.join : join;
+  // A persisted installation owns its runtime even when the host or build tools change.
+  if (platform === process.platform) {
+    try {
+      const store = readStableLauncherStore(readUtf8RegularFileNoFollow(storePath, INSTALLATION_LIFECYCLE_MAX_FILE_BYTES).content);
+      const runtime = store.launcherControl.stableRuntime;
+      if (runtime.platform !== platform || runtime.arch !== arch) throw new InstallLayoutInvalid('runtime platform');
+      const expectedRoot = pathJoin(controlRoot, 'runtime', `node-${runtime.nodeVersion}-${platform}-${arch}`);
+      if (runtime.root !== expectedRoot) throw new InstallLayoutInvalid('runtime root');
+      return expectedRoot;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+  let nodeVersion = process.versions.node;
+  // Before build there is no installable artifact; the CLI version names only the intended fresh target.
+  try {
+    nodeVersion = readUtf8RegularFileNoFollow(join(corePackageDir, 'dist', 'stable-runtime', 'node-version'), 128).content.trim();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  if (!isSupportedNodeVersion(nodeVersion)) throw new InstallLayoutInvalid('supported Node version');
+  return pathJoin(controlRoot, 'runtime', `node-${nodeVersion}-${platform}-${arch}`);
+}
+
 function lifecycleTopology(
   installationRoot: string,
   platform: 'darwin' | 'win32',
@@ -142,18 +172,21 @@ function lifecycleTopology(
   | 'managedBackupRoot'
   | 'managedExportRoot'
 > {
-  if (arch !== 'x64' && arch !== 'arm64') throw new InstallLayoutInvalid('supported architecture');
+  if ((arch !== 'x64' && arch !== 'arm64') || (platform === 'win32' && arch !== 'x64')) {
+    throw new InstallLayoutInvalid('supported architecture');
+  }
   const pathJoin = platform === 'win32' ? win32.join : join;
   const controlRoot = pathJoin(installationRoot, 'control');
   const generationsRoot = pathJoin(installationRoot, 'generations');
   const managedOutputRoot = pathJoin(installationRoot, 'managed');
-  const stableRuntimeRoot = pathJoin(controlRoot, 'runtime', `node-24.19.0-${platform}-${arch}`);
+  const lifecycleStorePath = pathJoin(controlRoot, 'installation-lifecycle.json');
+  const stableRuntimeRoot = installationRuntimeRoot(controlRoot, lifecycleStorePath, platform, arch);
   return {
     installationRoot,
     controlRoot,
     generationsRoot,
     managedOutputRoot,
-    lifecycleStorePath: pathJoin(controlRoot, 'installation-lifecycle.json'),
+    lifecycleStorePath,
     lifecycleLockPath: pathJoin(controlRoot, 'installation-lifecycle.lock'),
     stableRuntimeRoot,
     stableRuntimeEntrypointPath: platform === 'win32' ? pathJoin(stableRuntimeRoot, 'node.exe') : pathJoin(stableRuntimeRoot, 'bin', 'node'),
@@ -223,7 +256,7 @@ export function resolveWindowsInstallLayout(env: NodeJS.ProcessEnv = process.env
   const openClawConfigPath = absoluteWindowsLayoutPath(defaultOpenClawConfigPath(windowsEnv), 'OPENCLAW_CONFIG_PATH');
   const coreService = defaultWindowsCoreServiceLocation();
   return {
-    ...lifecycleTopology(dataDir, 'win32', process.arch),
+    ...lifecycleTopology(dataDir, 'win32', process.platform === 'win32' ? process.arch : 'x64'),
     homeDir,
     dataDir,
     codexHome,
