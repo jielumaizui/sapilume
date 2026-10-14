@@ -1,0 +1,5 @@
+{
+  "exitCode": 1,
+  "stdout": "",
+  "stderr": "hermes: no dependency environment is committed for this install; run `hermes pm repair`\n"
+}

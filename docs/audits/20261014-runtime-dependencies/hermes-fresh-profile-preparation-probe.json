@@ -1,0 +1,33 @@
+[
+  {
+    "arguments": [
+      "--version"
+    ],
+    "exitCode": 1,
+    "elapsedSeconds": 0.04621124267578125,
+    "stdout": "",
+    "stderr": "hermes: no dependency environment is committed for this install; run `hermes pm repair`\n"
+  },
+  {
+    "arguments": [
+      "plugins",
+      "list",
+      "--enabled",
+      "--user",
+      "--json"
+    ],
+    "exitCode": 0,
+    "elapsedSeconds": 19.412250757217407,
+    "stdout": "[]\n",
+    "stderr": "hermes: preparing dependencies for this data root (the checkout's updates belong to /private/tmp/sapilume-macos-real-compat-agents-20261014/hermes)...\nPreparing the isolated Hermes runtime\u2026\n  \u2192 Installing Python dependencies\u2026\n  \u2713 Installing Python dependencies\n  \u2192 Installing Python dependencies\u2026\n  \u2713 Installing Python dependencies\n"
+  },
+  {
+    "arguments": [
+      "--version"
+    ],
+    "exitCode": 0,
+    "elapsedSeconds": 0.33361315727233887,
+    "stdout": "Hermes Agent v0.22.0 (2026.9.24) \u00b7 upstream e06df9c2\nInstall directory: /private/tmp/sapilume-macos-real-compat-agents-20261014/hermes/source\nInstall method: git\nPython: 3.14.7\nOpenAI SDK: 2.24.0\n",
+    "stderr": ""
+  }
+]

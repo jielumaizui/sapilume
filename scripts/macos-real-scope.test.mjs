@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import { posix as macosPath } from 'node:path';
 import test from 'node:test';
 
-import { assertMacosPlatformCandidate, authorizeMacosRealExecution, buildMacosRealPlan, verifyMacosAgentVersion } from './macos-real-scope.mjs';
+import {
+  assertMacosPlatformCandidate,
+  authorizeMacosRealExecution,
+  buildMacosRealPlan,
+  runMacosAgentVersionProbe,
+  verifyMacosAgentVersion,
+} from './macos-real-scope.mjs';
 
 const input = {
   platform: 'darwin',
@@ -192,6 +198,57 @@ test('native Agent cell fails closed when its real CLI is absent, wrong, or unpa
   assert.throws(() => verifyMacosAgentVersion(agent, { status: null, stdout: '', stderr: 'ENOENT' }), /native CLI did not run/u);
   assert.throws(() => verifyMacosAgentVersion(agent, { status: 0, stdout: 'Claude Code 2.1.274\n', stderr: '' }), /native CLI version differs/u);
   assert.throws(() => verifyMacosAgentVersion(agent, { status: 0, stdout: 'unknown\n', stderr: '' }), /native CLI version differs/u);
+});
+
+test('prepares a fresh Hermes profile through its native CLI before requiring the exact version', () => {
+  const hermes = buildMacosRealPlan(input).childProcesses.find(({ cell }) => cell === 'hermes');
+  assert.deepEqual(hermes.nativePreparationArguments, ['plugins', 'list', '--enabled', '--user', '--json']);
+  let prepared = false;
+  const result = runMacosAgentVersionProbe(hermes, (args, timeout) => {
+    if (args[0] === 'plugins') {
+      assert.equal(timeout, 30_000);
+      prepared = true;
+      return { status: 0, stdout: '[]\n', stderr: '' };
+    }
+    assert.deepEqual(args, ['--version']);
+    assert.equal(timeout, 15_000);
+    return prepared
+      ? { status: 0, stdout: 'Hermes Agent v0.22.0\n', stderr: '' }
+      : { status: 1, stdout: '', stderr: 'no dependency environment is committed for this install' };
+  });
+  assert.equal(result, 'Hermes Agent v0.22.0');
+});
+
+test('native preparation failures stop before version probing and do not admit a wrong version', () => {
+  const hermes = buildMacosRealPlan(input).childProcesses.find(({ cell }) => cell === 'hermes');
+  for (const failure of [
+    { status: 1, stderr: 'prepare failed' },
+    { status: null, error: new Error('timeout') },
+  ]) {
+    let calls = 0;
+    assert.throws(
+      () =>
+        runMacosAgentVersionProbe(hermes, () => {
+          calls += 1;
+          return failure;
+        }),
+      /native profile preparation failed/u,
+    );
+    assert.equal(calls, 1);
+  }
+  assert.throws(
+    () => runMacosAgentVersionProbe(hermes, (args) => ({ status: 0, stdout: args[0] === 'plugins' ? '[]' : 'Hermes Agent v0.20.6' })),
+    /native CLI version differs/u,
+  );
+  const claude = buildMacosRealPlan(input).childProcesses[3];
+  assert.equal(claude.nativePreparationArguments, undefined);
+  assert.equal(
+    runMacosAgentVersionProbe(claude, (args) => {
+      assert.deepEqual(args, ['--version']);
+      return { status: 0, stdout: 'Claude Code 2.1.299' };
+    }),
+    'Claude Code 2.1.299',
+  );
 });
 
 test('requires the exact reviewed plan digest and opt-in at execution time', () => {

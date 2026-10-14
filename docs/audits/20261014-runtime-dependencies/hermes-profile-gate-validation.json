@@ -1,0 +1,24 @@
+[
+  {
+    "step": "build",
+    "exitCode": 0,
+    "elapsedSeconds": 12.49
+  },
+  {
+    "step": "quality",
+    "exitCode": 0,
+    "elapsedSeconds": 7.181
+  },
+  {
+    "step": "reference",
+    "exitCode": 0
+  },
+  {
+    "step": "current",
+    "exitCode": 0
+  },
+  {
+    "step": "lts",
+    "exitCode": 0
+  }
+]

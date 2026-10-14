@@ -24,7 +24,14 @@ const nativeAgentTests = Object.freeze([
     'openclaw',
     '2026.10.3',
   ],
-  ['hermes', 'src/adapters/hermes/hermes-native-history-source.test.ts', 'src/adapters/hermes/hermes-plugin-installer.test.ts', 'hermes', '0.22.0'],
+  [
+    'hermes',
+    'src/adapters/hermes/hermes-native-history-source.test.ts',
+    'src/adapters/hermes/hermes-plugin-installer.test.ts',
+    'hermes',
+    '0.22.0',
+    ['plugins', 'list', '--enabled', '--user', '--json'],
+  ],
   ['opencode', 'src/adapters/opencode/opencode-native-history-source.test.ts', 'src/adapters/opencode/opencode-plugin-installer.test.ts', 'opencode', '1.19.0'],
   ['cline', 'src/adapters/cline/cline-native-history-source.test.ts', 'src/adapters/cline/cline-plugin-installer.test.ts', 'cline', '3.0.71'],
 ]);
@@ -153,10 +160,11 @@ export function buildMacosRealPlan(input) {
         executable: nodeExecutable,
         arguments: lockedPnpm('test:e2e'),
       },
-      ...nativeAgentTests.map(([cell, nativeTest, installerTest, nativeExecutable, nativeVersion]) => ({
+      ...nativeAgentTests.map(([cell, nativeTest, installerTest, nativeExecutable, nativeVersion, nativePreparationArguments]) => ({
         cell,
         nativeExecutable: join(nativeAgentRoot, cell, 'bin', nativeExecutable),
         nativeVersion,
+        ...(nativePreparationArguments === undefined ? {} : { nativePreparationArguments }),
         executable: nodeExecutable,
         arguments: lockedPnpm(
           '--filter',
@@ -211,6 +219,18 @@ export function verifyMacosAgentVersion(command, result) {
   const actual = /\bv?(\d+\.\d+\.\d+)\b/u.exec(result.stdout)?.[1] ?? null;
   if (actual !== command.nativeVersion) invalid(`${command.cell} native CLI version differs: expected ${command.nativeVersion}, observed ${actual}`);
   return actual;
+}
+
+export function runMacosAgentVersionProbe(command, execute) {
+  // Hermes metadata commands do not initialize a new profile's dependency environment.
+  // Run its public plugin-list command once, under the same isolated profile.
+  if (command.nativePreparationArguments !== undefined) {
+    const prepared = execute(command.nativePreparationArguments, 30_000);
+    if (prepared.status !== 0 || prepared.error !== undefined) invalid(`${command.cell} native profile preparation failed`);
+  }
+  const result = execute(['--version'], 15_000);
+  verifyMacosAgentVersion(command, result);
+  return result.stdout.trim();
 }
 
 export function authorizeMacosRealExecution(plan, suppliedDigest, environment) {

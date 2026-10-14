@@ -4,11 +4,11 @@ import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } fr
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-import { assertMacosPlatformCandidate, authorizeMacosRealExecution, buildMacosRealPlan, verifyMacosAgentVersion } from './macos-real-scope.mjs';
-import { inspectBlueprintRoot } from './p2-standing-blueprint-root.mjs';
-import { productDocumentationDescendant } from './p5-standing-consistency-lib.mjs';
+import { assertMacosPlatformCandidate, authorizeMacosRealExecution, buildMacosRealPlan, runMacosAgentVersionProbe } from './macos-real-scope.mjs';
 import { approvedRegularArtifact } from './node-toolchain-archive.mjs';
 import { NODE_HEADERS_ARTIFACT, nodeArtifactFor } from './node-toolchain-contract.mjs';
+import { inspectBlueprintRoot } from './p2-standing-blueprint-root.mjs';
+import { productDocumentationDescendant } from './p5-standing-consistency-lib.mjs';
 
 function requiredEnvironment(name) {
   const value = process.env[name];
@@ -236,14 +236,15 @@ if (command.command === 'plan') {
           : { SAPILUME_MACOS_REAL_AGENT: command.cell, SAPILUME_MACOS_REAL_AGENT_EXECUTABLE: command.nativeExecutable }),
       };
       if (command.nativeExecutable !== undefined) {
-        const version = spawnSync(command.nativeExecutable, ['--version'], {
-          cwd: plan.repositoryRoot,
-          encoding: 'utf8',
-          timeout: 15_000,
-          env: isolatedEnvironment,
-        });
-        verifyMacosAgentVersion(command, version);
-        process.stdout.write(`macOS platform cell ${command.cell}: native ${version.stdout.trim()}\n`);
+        const version = runMacosAgentVersionProbe(command, (argumentsList, timeout) =>
+          spawnSync(command.nativeExecutable, argumentsList, {
+            cwd: plan.repositoryRoot,
+            encoding: 'utf8',
+            timeout,
+            env: isolatedEnvironment,
+          }),
+        );
+        process.stdout.write(`macOS platform cell ${command.cell}: native ${version}\n`);
       }
       child = spawn(command.executable, command.arguments, {
         cwd: plan.repositoryRoot,

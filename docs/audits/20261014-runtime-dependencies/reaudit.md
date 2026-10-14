@@ -118,3 +118,14 @@
 Hermes 安装证据见[完整隔离准备](hermes-complete-install-receipt.json)与[实际插件管理输出](hermes-installer-prepared-commands.json)。Windows 原生八格/实机由用户暂缓（NOT_RUN_USER_DEFERRED）：恢复验证前，其 Hermes 测试安装准备也须覆盖新版官方 PM、完整 launcher 与合成 profile 插件启用，不能把当前 Windows 夹具仅 venv/version/list 的成功视为已满足前提。本轮没有运行或声称修复验证了 Windows 原生安装流程。
 
 当前源码另在 Node Current 26.11.1 与 LTS 24.21.0 / native pnpm 12.13.0 下分别完成完整 frozen/offline 安装、构建、关联 Core 42 PASS / 31 条件 SKIP、全 workspace 类型检查，见[当前 Node 关联结果](native-fix-node-matrix-r2-results.json)。首次省略安装、直接在 pnpm10 树调用 pnpm12 filtered exec，触发 pnpm12 自动仅重建三个项目，导致后续 UI 缺 React 的 typecheck RED；该验证前提错误原样保留，正确全 workspace 安装后闭合，未修改产品绕过。正式工具链在之后完整恢复，下一候选验收不混用 ABI 或包管理器的安装树。
+
+
+## Mac R3：Hermes 全新 profile 的原生准备顺序
+
+候选 `da71cd61ad7d9c805b27321b8e94e9bd6c7ca6c2` / 蓝图 `8dac49c62d65e540cb7ad8d243249d8a4f49db6b` 的 Mac R3：共享、Core、浏览器、Claude、Codex、OpenClaw 六格 PASS，Hermes 版本前检 RED，OpenCode/Cline 未运行。浏览器129 PASS/9 Windows条件SKIP。[原结果与系统对象清理](macos-r3-result.json)保持失败。
+
+[最小复现](hermes-formal-version-failure.json)确认官方 launcher 在全新 HERMES_HOME 下拒绝 `--version`：尚未建立该 data root 的依赖环境。[同 profile 对比](hermes-fresh-profile-preparation-probe.json)中，官方 `plugins list --enabled --user --json` 在19.4秒内准备该环境，随后版本检查0.33秒返回0.22.0。官方源码 `hermes_cli/venv_sync.py` 明确跳过 metadata flags 的准备，但普通命令会准备 borrowed data root。此前 Hermes定向业务测试确实通过，不过其结果中的 versionExitCode=1 不能作为完整原生准备通过；此次明确纠正这一遗漏。
+
+修复仅在现役 Mac plan 中登记 Hermes preparation argv，由同一版本前检 owner 先执行该命令再核验版本。准备使用既有 installer 的30秒预算，版本仍15秒；任一步失败停止，无重试、替代入口、版本放行或上游源码修改。原先直接版本调用被替换，计划摘要包含准备参数。回归覆盖新 profile 顺序、准备失败/超时停止和错误版本拒绝。
+
+[关联验证](hermes-profile-gate-validation.json)：完整构建、源码质量通过；reference24.19.0、Current26.11.1、LTS24.21.0各9项脚本测试通过。[实际定向重验](native-profile-preparation-results.json)：Hermes29 PASS/31 Windows条件SKIP、OpenCode35 PASS、Cline43 PASS，三者准备与版本均退出0；临时Keychain/launchd/profile已清理。源码复审和diff检查通过；后继候选仍需完整Mac9与本地17-stage，Windows原生继续NOT_RUN_USER_DEFERRED。

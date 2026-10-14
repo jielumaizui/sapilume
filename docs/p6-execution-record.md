@@ -1589,3 +1589,10 @@ Mac R1 在 5acd9f5b / c9e2b62 上为两格 PASS、浏览器一格 RED、六 Agen
 Mac R2（473fa2b / 106bff0）为三格 PASS、Claude RED、五格未运行；随后独立原生检查发现 Hermes 与 Cline 两条失败。修复 Cline 编译宿主的 connector-only Keychain 身份解析、Hermes 新增 JSON 元数据的向前兼容与 macOS 回滚清理/错误保留，并更新 Claude 交互输入和 Hermes 合成 provider 夹具。官方 Hermes 0.22 独立 PM/launcher 完整准备替代仅凭 venv/version/list 判断安装完成；产品权限、超时、覆盖阈值与原生 surface 不放宽。
 
 复审及定向结果：完整构建、Core 42/31 平台跳过、类型、质量通过；Claude 原生53/11、Cline43/0、Hermes29/31通过。Codex/OpenClaw/OpenCode 的先前独立原生通过仍绑定473fa2b。详见[审查与原始结果](audits/20261014-runtime-dependencies/reaudit.md)；下一步提交后按同一候选重跑 Mac 九格及完整17-stage，不把这些定向结果拼接成完整 PASS。Windows 原生按用户决定暂缓，其 Hermes 验证安装前提需在恢复时补齐；原目录暂停中的导出生命周期修改未动。
+
+
+## 2026-10-15 Mac R3 新 profile 准备根因修正
+
+Mac R3（da71cd61 / 8dac49c）六格PASS，Hermes版本前检RED，两格未运行，所有专用系统对象已清理。Hermes 0.22的metadata命令不初始化全新data root；官方插件列表命令准备后，同一profile版本探测成功。现役计划显式登记该准备argv，原生前检统一按准备→精确版本顺序执行；保留30秒准备/15秒版本预算和失败即停，没有修改上游或产品Agent适配逻辑。此前定向Hermes29项业务PASS与其versionExitCode=1分别记录，不能当完整前提通过。
+
+完整构建、质量、三种Node各9项脚本回归通过；真实隔离Hermes29/31条件跳过、OpenCode35、Cline43通过，全部版本检查退出0。问题、原失败、对比复现和修复后回执见[复审记录](audits/20261014-runtime-dependencies/reaudit.md)。待提交后完整Mac9/本地17验收；Windows实机继续由用户暂缓，主checkout暂停中的生命周期修改未动。
