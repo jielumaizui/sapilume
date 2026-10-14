@@ -12,7 +12,8 @@
           "compatibleRange": "^4.13.0"
         }
       ],
-      "latest": "4.13.0"
+      "latest": "4.13.0",
+      "validatedResolvedVersion": "4.13.0"
     },
     {
       "name": "@biomejs/biome",
@@ -29,7 +30,8 @@
         "node": ">=14.21.3"
       },
       "peers": {},
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "2.5.15"
     },
     {
       "name": "@modelcontextprotocol/sdk",
@@ -55,7 +57,8 @@
         "zod": "^3.25 || ^4.0",
         "@cfworker/json-schema": "^4.1.1"
       },
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "1.32.1"
     },
     {
       "name": "@playwright/test",
@@ -72,7 +75,8 @@
         "node": ">=20"
       },
       "peers": {},
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "1.64.0"
     },
     {
       "name": "@types/node",
@@ -141,7 +145,8 @@
       "latest": "26.6.5",
       "engines": {},
       "peers": {},
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "26.6.5"
     },
     {
       "name": "@vitest/coverage-v8",
@@ -171,7 +176,8 @@
         "vitest": "5.0.4",
         "@vitest/browser": "5.0.4"
       },
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "5.0.4"
     },
     {
       "name": "typescript",
@@ -248,7 +254,8 @@
         "node": ">=16.20.0"
       },
       "peers": {},
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "7.0.2"
     },
     {
       "name": "vitest",
@@ -332,7 +339,8 @@
         "@vitest/browser-playwright": "5.0.4",
         "@vitest/browser-webdriverio": "^5.0.0-beta.5 || >=5.0.0"
       },
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "5.0.4"
     },
     {
       "name": "zod",
@@ -365,7 +373,8 @@
       "latest": "4.6.7",
       "engines": {},
       "peers": {},
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "4.6.7"
     },
     {
       "name": "react",
@@ -382,7 +391,8 @@
         "node": ">=0.10.0"
       },
       "peers": {},
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "19.3.0"
     },
     {
       "name": "react-dom",
@@ -399,7 +409,8 @@
       "peers": {
         "react": "^19.3.0"
       },
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "19.3.0"
     },
     {
       "name": "react-router",
@@ -419,7 +430,8 @@
         "react": ">=19.2.7",
         "react-dom": ">=19.2.7"
       },
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "8.4.0"
     },
     {
       "name": "@types/react",
@@ -434,7 +446,8 @@
       "latest": "19.3.0",
       "engines": {},
       "peers": {},
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "19.3.0"
     },
     {
       "name": "@types/react-dom",
@@ -451,7 +464,8 @@
       "peers": {
         "@types/react": "^19.3.0"
       },
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "19.3.0"
     },
     {
       "name": "@vitejs/plugin-react",
@@ -473,7 +487,8 @@
         "@rolldown/plugin-babel": "^0.1.7 || ^0.2.0",
         "babel-plugin-react-compiler": "^1.0.0"
       },
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "6.1.2"
     },
     {
       "name": "happy-dom",
@@ -490,7 +505,8 @@
         "node": ">=20.0.0"
       },
       "peers": {},
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "21.0.1"
     },
     {
       "name": "vite",
@@ -520,7 +536,8 @@
         "sass-embedded": "^1.70.0",
         "@vitejs/devtools": "^0.7.1"
       },
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "8.3.4"
     },
     {
       "name": "@fastify/multipart",
@@ -535,7 +552,8 @@
       "latest": "10.1.3",
       "engines": {},
       "peers": {},
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "10.1.3"
     },
     {
       "name": "@jitl/quickjs-wasmfile-release-sync",
@@ -550,7 +568,8 @@
       "latest": "0.32.0",
       "engines": {},
       "peers": {},
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "0.32.0"
     },
     {
       "name": "better-sqlite3",
@@ -567,7 +586,8 @@
         "node": ">=22"
       },
       "peers": {},
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "13.0.3"
     },
     {
       "name": "fast-xml-parser",
@@ -582,7 +602,8 @@
       "latest": "5.11.2",
       "engines": {},
       "peers": {},
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "5.11.2"
     },
     {
       "name": "fastify",
@@ -597,7 +618,8 @@
       "latest": "5.12.7",
       "engines": {},
       "peers": {},
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "5.12.7"
     },
     {
       "name": "jszip",
@@ -612,7 +634,8 @@
       "latest": "3.10.2",
       "engines": {},
       "peers": {},
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "3.10.2"
     },
     {
       "name": "linkedom",
@@ -631,7 +654,8 @@
       "peers": {
         "canvas": ">= 2"
       },
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "0.18.13"
     },
     {
       "name": "pdfjs-dist",
@@ -648,7 +672,8 @@
         "node": ">=22.13.0 || >=24"
       },
       "peers": {},
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "6.4.299"
     },
     {
       "name": "quickjs-emscripten-core",
@@ -663,7 +688,8 @@
       "latest": "0.32.0",
       "engines": {},
       "peers": {},
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "0.32.0"
     },
     {
       "name": "smol-toml",
@@ -680,7 +706,8 @@
         "node": ">= 18"
       },
       "peers": {},
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "1.9.1"
     },
     {
       "name": "sqlite-vec",
@@ -695,7 +722,8 @@
       "latest": "0.1.9",
       "engines": {},
       "peers": {},
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "0.1.9"
     },
     {
       "name": "@types/better-sqlite3",
@@ -710,11 +738,18 @@
       "latest": "9.6.0",
       "engines": {},
       "peers": {},
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "9.6.0"
     },
     {
       "name": "esbuild",
       "consumers": [
+        {
+          "file": "package.json",
+          "field": "devDependencies",
+          "range": null,
+          "compatibleRange": "^0.28.1"
+        },
         {
           "file": "apps/core/package.json",
           "field": "devDependencies",
@@ -727,7 +762,8 @@
         "node": ">=18"
       },
       "peers": {},
-      "deprecated": null
+      "deprecated": null,
+      "validatedResolvedVersion": "0.28.2"
     },
     {
       "name": "node-gyp",
@@ -743,8 +779,17 @@
       "engines": {
         "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
       },
-      "reason": "Declare actual native build consumer; pnpm 12 no longer bundles node-gyp"
+      "reason": "Declare actual native build consumer; pnpm 12 no longer bundles node-gyp",
+      "validatedResolvedVersion": "13.1.0"
     }
   ],
-  "meaning": "latest records official registry observations on this date; compatibleRange is admission, not native platform certification"
+  "meaning": "latest records official registry observations on this date; compatibleRange is admission, not native platform certification",
+  "validationSummary": {
+    "uniqueDirectDependencies": 31,
+    "consumerDeclarations": 66,
+    "allResolvedToObservedLatest": true,
+    "candidate": "6362820445bd531e1e420eb95e34d9ca237f9204",
+    "platform": "darwin-arm64",
+    "nativeWindowsVerified": false
+  }
 }

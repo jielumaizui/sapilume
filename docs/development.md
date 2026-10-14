@@ -144,7 +144,7 @@ Windows x64 的 remote orchestrator 是 [p2-windows-validation.yml](../.github/w
 "$LOCKED_NODE" apps/core/dist/main.js dev serve --data-dir /absolute/path/to/development-data --no-open
 ```
 
-runner 仅为其子进程选择工具链，不修改当前 shell 的 PATH。手工运行使用上文 `LOCKED_NODE`（Windows 为 `& $LockedNode`）；使用指南的 `node` 简写同样要求已选择 Node 24.19.0。Core workspace 不提供 pnpm `sapilume` bin，安装后的稳定入口由安装生命周期管理。
+runner 仅为其子进程选择工具链，不修改当前 shell 的 PATH。手工运行使用上文 `LOCKED_NODE`（Windows 为 `& $LockedNode`）；使用指南的 `node` 简写表示已选择受支持的正式 Node；正式复现仍使用锁定工具链。Core workspace 不提供 pnpm `sapilume` bin，安装后的稳定入口由安装生命周期管理。
 
 这个 CLI 使用真实平台适配器；`--data-dir` 只选择数据目录，**不代表隔离 Keychain 或 Agent profile**。AI 自动验证应使用已有隔离测试 fixtures；手动运行前明确所用环境和授权。安装后的稳定使用入口见[使用指南](usage.md)。
 

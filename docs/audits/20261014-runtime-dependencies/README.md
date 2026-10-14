@@ -37,13 +37,28 @@
 
 六 Agent 的官方接口核对、准入和本地 adapter 回归，不等于最新版 native surface、真实模型交接或 Windows 原生 PASS。catalog 与正式平台安装夹具的旧版本是历史已验证样本，未改写为最新版验证证据。版本满足后仍要完成真实插件、身份、绑定和能力检查。
 
-## 验证记录
+## 审核与验证结果
 
-验证在 macOS ARM64 的隔离工作树与测试 profile 中进行；运行中没有读取真实 profile、安装服务、调用付费模型或执行 push。候选与最终命令结果在完成后填写。运行日志暂存 `/tmp/sapilume-compat-*`。
+代码复核和范围内关联验证已完成。主修复提交为 `74f069f90ff6051bb0d1587240861f4144329296`（tree `4c0eb626f90569b35612d48a9ef3c91447ec728e`）；最终代码提交为 `6362820445bd531e1e420eb95e34d9ca237f9204`（tree `18b4132296ef21084061ec9152aacd463d740cac`）。后者仅修改两个 mutation 验证脚本和一个 launcher 集成测试：源码/重编译测试都使用当前运行环境、显式离线且禁止隐式安装；launcher 夹具复制当前 Node 并保持精确版本、hash 和平台校验。
 
-实施期间完成（最终候选会重新验证）：Node 26 构建、类型检查主体、44 项构建契约、28 项不变量契约、平台静态检查、303 个静态 mutation 与 3 个行为 mutation、前端 102 文件 / 634 测试、稳定 runtime 构建与迁移测试、错误 release/checksum 拒绝测试。全包与最终工具链矩阵尚在运行，此段不作为最终通过声明。
+所有运行均在 macOS ARM64 隔离工作树与测试 profile 中。31 个直接依赖、66 处 manifest 声明的实际解析结果均等于本轮官方最新样本；检查未发现未修复的本地关联失败。未读真实 profile、安装服务、调用付费模型或 push。
 
-修复过程中保留的失败包括：新 Node 类型约束、旧 pnpm 调用假设、前端包体超标、异步 workspace 测试未等待动态导入、静态检查旧字段，TypeScript import type/import-equals 遗漏、旧 Node/ICU 版本测试、新 pnpm 的 node-gyp 缺失与 build allowlist 变化、mutation 目录不能用 node_modules 根符号链接，以及不带 npm_execpath 直接调用 mutation 子入口。每项按根因修复或使用正确入口后复测，不将这些历史失败改写为 PASS。
+| 候选 | 环境 / 命令范围 | 实际结果 |
+| --- | --- | --- |
+| 74f069f9 | Node 26.11.1 / 原生 pnpm 12.13.0，`pnpm test` | 完整普通入口退出 0：各包 4,495 PASS / 432 SKIP / 0 FAIL，610 个文件 PASS / 29 SKIP；另含构建契约 45/45、开发产物 2/2 和整仓构建 |
+| 74f069f9 | 不变量与 coverage inventory 契约 | 40/40；实时静态不变量 PASS；UI 首包保持原预算 |
+| 63628204 | Node 26.11.1 / 原生 pnpm 12.13.0 | 重新构建、类型检查、源码质量 PASS；构建契约 45/45；16 个 Core 关联文件 155 PASS / 4 SKIP；稳定 runtime 生成及 relocation 1/1 |
+| 63628204 | Node 24.21.0 / 原生 pnpm 12.13.0 | LTS 构建、类型检查；构建契约 45/45；相同 16 文件 155 PASS / 4 SKIP；稳定 runtime 生成及 relocation 1/1。冻结安装在其直接父提交完成，依赖清单/lockfile 未变 |
+| 63628204 | 本克隆 bootstrap 的 Node 24.19.0 / pnpm 10.30.3，`run-locked-pnpm.mjs` | 带已验证 runtime 与 headers 的 frozen install、整仓构建、类型检查、构建契约 45/45 PASS |
+| 63628204 | 平台静态/反例检查、实时不变量 | 303 个静态 mutation、3 个实际行为 mutation 均被拒绝；实时不变量 PASS。Windows 条件专属分支未在 Mac 冒充执行 |
+| 主修复工作树 | 新 runtime 归档反例 | 缺少 checksums、错误 release、错误 archive hash 全部拒绝；实际发布目标未被替换 |
+| 最终文档 | 本地链接与蓝图 standing / integrity | 109 个本地链接无缺失；standing 契约 49 PASS / 1 Windows-only SKIP；蓝图 449 项 SHA-256 校验，候选/parent/tree/执行记录摘要绑定 |
+
+普通入口的 432 个跳过项沿用平台/原生测试条件：Core 381、公共 bridge 44、Codex 3、OpenCode 4；不能算作通过。关联 16 文件覆盖 Node 准入、既有安装身份、launcher 启动与回滚、runtime 合同、SQLite、QuickJS 子进程、真实 Office worker、Unicode query 和 Agent 准入/原生历史。原有 Core 499 文件分母与所有断言、超时、worker 数、预算保持不变。
+
+完整普通测试绑定 74f069f9；63628204 只对其三处验证入口改动及关联范围复测，不另称该后继提交完成了一次完整根测试，更不称正式 17-stage、Mac 9/9 或 Windows 原生门通过。最终文档提交仅保存这些结果。日志保留在 `/tmp/sapilume-compat-*`。
+
+实施中出现并保留的失败包括：新 Node 类型约束、TypeScript import type/import-equals 识别遗漏、旧 Node/ICU 精确测试、前端包体超标及动态加载测试、新 pnpm 的 node-gyp 缺失/build allowlist/task-state 目录要求、未声明的 esbuild consumer。均在实际 owner 修复，原阈值不变。LTS 初次 launcher 测试因旧工具链夹具缺失失败，随后改为执行当前 Node；变更后同范围通过。原基线安装初次因多余 registry CLI 参数和非交互目录确认被拒绝，改用 registry 环境设置与隔离 CI 安装后通过。历史失败不是新结果的 PASS。
 
 ## 删除与证据边界
 
