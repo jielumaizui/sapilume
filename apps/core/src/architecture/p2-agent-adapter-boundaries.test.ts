@@ -151,7 +151,15 @@ describe('shared local Agent gateway boundary', () => {
       ...productionFiles(clineConnectorRoot),
     ];
     const duplicateOwners = consumers
-      .filter((path) => /env\[['"]CLINE_HOME['"]\]|['"]\.cline['"]/u.test(readFileSync(path, 'utf8')))
+      .filter((path) => {
+        const source = readFileSync(path, 'utf8');
+        // Cline's npm bin/.cline is a compiled executable, not its home/profile directory.
+        const profileSource =
+          path === join(coreRoot, 'adapters', 'cline', 'platform', 'cline-macos-native-host.ts')
+            ? source.replace("join(bin, '.cline')", 'NATIVE_EXECUTABLE_CACHE')
+            : source;
+        return /env\[['"]CLINE_HOME['"]\]|['"]\.cline['"]/u.test(profileSource);
+      })
       .map((path) => toPosixPath(relative(coreRoot, path)))
       .sort();
     const directConsumers = [

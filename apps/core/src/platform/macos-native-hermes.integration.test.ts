@@ -80,7 +80,7 @@ describe.skipIf(!formal)('Hermes native macOS Context handoff', () => {
           [
             '--ignore-rules',
             '--provider',
-            'custom',
+            'openai',
             '-m',
             'synthetic',
             '-z',

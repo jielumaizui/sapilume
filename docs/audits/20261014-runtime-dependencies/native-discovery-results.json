@@ -1,0 +1,42 @@
+{
+  "productCommit": "473fa2b17f2e3c65a3d001c3ddb89b13c0cc0a87",
+  "blueprintCommit": "106bff01afdc3002c8d3895d15c4d82eebb9254a",
+  "scope": "Focused native diagnostics under the already authorized identical isolated system objects, not a nine-cell aggregate receipt",
+  "results": [
+    {
+      "cell": "codex",
+      "exitCode": 0,
+      "elapsedSeconds": 32.85,
+      "versionExitCode": 0,
+      "versionOutput": "codex-cli 0.162.1\n"
+    },
+    {
+      "cell": "openclaw",
+      "exitCode": 0,
+      "elapsedSeconds": 66.541,
+      "versionExitCode": 0,
+      "versionOutput": "OpenClaw 2026.10.3 (59cb447)\n"
+    },
+    {
+      "cell": "hermes",
+      "exitCode": 1,
+      "elapsedSeconds": 75.948,
+      "versionExitCode": 0,
+      "versionOutput": "Hermes Agent v0.22.0 (2026.9.24) \u00b7 upstream e06df9c2\nInstall directory: /private/tmp/sapilume-macos-real-compat-agents-20261014/hermes/source\nInstall method: git\nPython: 3.14.8\nOpenAI SDK: 2.24.0\n"
+    },
+    {
+      "cell": "opencode",
+      "exitCode": 0,
+      "elapsedSeconds": 15.324,
+      "versionExitCode": 0,
+      "versionOutput": "1.19.0\n"
+    },
+    {
+      "cell": "cline",
+      "exitCode": 1,
+      "elapsedSeconds": 64.365,
+      "versionExitCode": 0,
+      "versionOutput": "3.0.71\n"
+    }
+  ]
+}

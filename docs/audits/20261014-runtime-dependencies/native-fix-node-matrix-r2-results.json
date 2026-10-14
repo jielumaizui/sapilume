@@ -1,0 +1,74 @@
+[
+  {
+    "baseProductCommit": "473fa2b17f2e3c65a3d001c3ddb89b13c0cc0a87",
+    "workingTree": true,
+    "runtime": "26.11.1",
+    "pnpm": "12.13.0",
+    "step": "install",
+    "exitCode": 0,
+    "elapsedSeconds": 7.397
+  },
+  {
+    "baseProductCommit": "473fa2b17f2e3c65a3d001c3ddb89b13c0cc0a87",
+    "workingTree": true,
+    "runtime": "26.11.1",
+    "pnpm": "12.13.0",
+    "step": "build",
+    "exitCode": 0,
+    "elapsedSeconds": 12.841
+  },
+  {
+    "baseProductCommit": "473fa2b17f2e3c65a3d001c3ddb89b13c0cc0a87",
+    "workingTree": true,
+    "runtime": "26.11.1",
+    "pnpm": "12.13.0",
+    "step": "core",
+    "exitCode": 0,
+    "elapsedSeconds": 1.554
+  },
+  {
+    "baseProductCommit": "473fa2b17f2e3c65a3d001c3ddb89b13c0cc0a87",
+    "workingTree": true,
+    "runtime": "26.11.1",
+    "pnpm": "12.13.0",
+    "step": "typecheck",
+    "exitCode": 0,
+    "elapsedSeconds": 7.182
+  },
+  {
+    "baseProductCommit": "473fa2b17f2e3c65a3d001c3ddb89b13c0cc0a87",
+    "workingTree": true,
+    "runtime": "24.21.0",
+    "pnpm": "12.13.0",
+    "step": "install",
+    "exitCode": 0,
+    "elapsedSeconds": 7.85
+  },
+  {
+    "baseProductCommit": "473fa2b17f2e3c65a3d001c3ddb89b13c0cc0a87",
+    "workingTree": true,
+    "runtime": "24.21.0",
+    "pnpm": "12.13.0",
+    "step": "build",
+    "exitCode": 0,
+    "elapsedSeconds": 12.398
+  },
+  {
+    "baseProductCommit": "473fa2b17f2e3c65a3d001c3ddb89b13c0cc0a87",
+    "workingTree": true,
+    "runtime": "24.21.0",
+    "pnpm": "12.13.0",
+    "step": "core",
+    "exitCode": 0,
+    "elapsedSeconds": 1.538
+  },
+  {
+    "baseProductCommit": "473fa2b17f2e3c65a3d001c3ddb89b13c0cc0a87",
+    "workingTree": true,
+    "runtime": "24.21.0",
+    "pnpm": "12.13.0",
+    "step": "typecheck",
+    "exitCode": 0,
+    "elapsedSeconds": 6.877
+  }
+]

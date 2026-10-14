@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { MacosCoreService, ProcessLaunchctlRunner } from '@sapilume/agent-connector-bridge/macos-core-service';
 import { MacosKeychain, macosKeychainNative } from '@sapilume/agent-connector-bridge/macos-keychain';
 import { AGENT_BINDING_CREDENTIAL_SERVICE, CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE } from '@sapilume/contracts/agent-connector-contract';
+import { clineMacosNativeHost } from '../adapters/cline/platform/cline-macos-native-host.js';
 import { type InstallLayout, resolveInstallLayout } from '../composition/install-layout.js';
 import { config } from '../config.js';
 import {
@@ -89,16 +90,18 @@ export class MacosSecureCredentialStore implements InstallationCredentialStore {
   }
 }
 
-/** Connector credentials admit the exact native OpenCode host; model and search credentials remain Core-only. */
+/** Connector credentials admit exact native plugin hosts; model and search credentials remain Core-only. */
 export function macosCredentialStoreForRuntime(
   keychainPath: string | null,
   coreExecutablePath: string,
   environment: NodeJS.ProcessEnv = process.env,
 ): MacosSecureCredentialStore {
   const coreOwner = new MacosKeychain(keychainPath, macosKeychainNative, process.platform, [coreExecutablePath]);
-  const openCodeExecutable = openCodeExecutableOnPath(environment);
+  const nativeHosts = [openCodeExecutableOnPath(environment), clineMacosNativeHost(environment)].filter((path): path is string => path !== null);
   const connectorOwner =
-    openCodeExecutable === null ? coreOwner : new MacosKeychain(keychainPath, macosKeychainNative, process.platform, [coreExecutablePath, openCodeExecutable]);
+    nativeHosts.length === 0
+      ? coreOwner
+      : new MacosKeychain(keychainPath, macosKeychainNative, process.platform, [...new Set([coreExecutablePath, ...nativeHosts])]);
   return new MacosSecureCredentialStore(coreOwner, connectorOwner);
 }
 

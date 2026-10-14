@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HERMES_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/hermes-connector-extension-contract';
 import { hermesPluginEntrySource, hermesPluginManifestSource } from './hermes-plugin-definition.js';
-import { FileHermesPluginProbe } from './hermes-plugin-probe.js';
+import { enabledPluginNames, FileHermesPluginProbe } from './hermes-plugin-probe.js';
 import { runAllCleanups } from '../../support/resource-cleanup.js';
 
 const directories: string[] = [];
@@ -151,5 +151,19 @@ describe('FileHermesPluginProbe', () => {
       damaged: false,
       error: 'Hermes enabled-plugin entry is invalid',
     });
+  });
+});
+
+describe('Hermes enabled-plugin additive metadata', () => {
+  const enabled = { name: 'sapilume', status: 'enabled', version: '1.0.0', description: 'Sapilume', source: 'user' };
+  it('accepts the current removed annotation and future additive metadata without losing the required native fields', () => {
+    expect(enabledPluginNames(JSON.stringify([{ ...enabled, removed: null, futureMetadata: { value: 1 } }]))).toEqual(['sapilume']);
+    expect(enabledPluginNames(JSON.stringify([enabled]))).toEqual(['sapilume']);
+  });
+  it('does not admit a catalog-removed plugin even if the saved enablement remains', () => {
+    expect(enabledPluginNames(JSON.stringify([{ ...enabled, removed: 'withdrawn by upstream' }]))).toEqual([]);
+  });
+  it.each([{ name: null }, { status: 'disabled' }, { removed: true }, { version: null }])('rejects invalid required semantics: %j', (invalid) => {
+    expect(() => enabledPluginNames(JSON.stringify([{ ...enabled, ...invalid }]))).toThrow('Hermes enabled-plugin entry is invalid');
   });
 });

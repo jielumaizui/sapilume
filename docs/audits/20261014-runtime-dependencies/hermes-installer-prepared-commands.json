@@ -1,0 +1,37 @@
+[
+  {
+    "args": [
+      "plugins",
+      "list",
+      "--enabled",
+      "--user",
+      "--json"
+    ],
+    "elapsedMs": 22088,
+    "output": "[]\n",
+    "error": null
+  },
+  {
+    "args": [
+      "plugins",
+      "enable",
+      "sapilume",
+      "--no-allow-tool-override"
+    ],
+    "elapsedMs": 807,
+    "output": "✓ Plugin sapilume enabled. Takes effect on next session.\nRestart the gateway for the plugin to take effect:\n  hermes gateway restart\nsapilume may not override built-in tools. Re-run `hermes plugins enable sapilume\n--allow-tool-override` to grant this later.\n",
+    "error": null
+  },
+  {
+    "args": [
+      "plugins",
+      "list",
+      "--enabled",
+      "--user",
+      "--json"
+    ],
+    "elapsedMs": 551,
+    "output": "[\n  {\n    \"name\": \"sapilume\",\n    \"status\": \"enabled\",\n    \"version\": \"1.0.0\",\n    \"description\": \"Sapilume native Context and conversation connector\",\n    \"source\": \"user\",\n    \"removed\": null\n  }\n]\n",
+    "error": null
+  }
+]

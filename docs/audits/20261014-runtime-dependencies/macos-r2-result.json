@@ -1,0 +1,14 @@
+{
+  "productCommit": "473fa2b17f2e3c65a3d001c3ddb89b13c0cc0a87",
+  "blueprintCommit": "106bff01afdc3002c8d3895d15c4d82eebb9254a",
+  "planDigest": "sha256:684ce2a40fa22130a757084980f35923688a752097102016a529ab6cb80c5044",
+  "exitCode": 1,
+  "elapsedSeconds": 1127.628,
+  "absent": {
+    "tempRoot": true,
+    "keychainPath": true,
+    "plistPath": true
+  },
+  "launchdPrintExitCode": 113,
+  "launchdPrintStderr": "Bad request.\nCould not find service \"com.sapilume.core.test.compat-20261014-r1\" in domain for user gui: 501\n"
+}

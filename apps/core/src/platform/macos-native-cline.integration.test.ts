@@ -104,6 +104,7 @@ describe.skipIf(!formal)('Cline native macOS Context handoff', () => {
         uiDir,
         keychainPath,
         agentType: 'cline',
+        nativeExecutable: executable,
         probes: { clineProbe: probe, clinePluginProbe: pluginProbe },
       });
       core = fixture.core;

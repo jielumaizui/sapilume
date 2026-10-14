@@ -1,0 +1,22 @@
+[
+  {
+    "step": "build",
+    "exitCode": 0,
+    "elapsedSeconds": 12.511
+  },
+  {
+    "step": "core",
+    "exitCode": 0,
+    "elapsedSeconds": 3.0
+  },
+  {
+    "step": "typecheck",
+    "exitCode": 0,
+    "elapsedSeconds": 8.658
+  },
+  {
+    "step": "quality",
+    "exitCode": 0,
+    "elapsedSeconds": 7.283
+  }
+]

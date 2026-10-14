@@ -1,0 +1,26 @@
+{
+  "entry": "/tmp/sapilume-macos-real-compat-agents-20261014/hermes/bin/hermes",
+  "entrySha256": "3f428fe15f016f697ed87acc8844fe5594bc673cfa8de7bd4448e1a2b7a83cd4",
+  "officialLauncher": "/tmp/sapilume-macos-real-compat-agents-20261014/hermes/source/.hermes/bin/hermes",
+  "stamp": {
+    "schemaVersion": 2,
+    "commit": "e06df9c2eae6901f4c88f464e0ae6e753c0428b8",
+    "commitDate": 1791929223,
+    "branch": null,
+    "builtAt": "2026-10-14T15:23:07.340403+00:00",
+    "dirty": false,
+    "source": "git",
+    "distribution": null,
+    "updateMechanism": "self",
+    "baseVersion": "0.22.0",
+    "displayVersion": "0.22.0",
+    "distance": 0,
+    "payload": "bootstrap",
+    "tag": null
+  },
+  "preparation": [
+    "pm install --without agent-browser --without cua-driver",
+    "hermes_cli/source_completion.py --source <verified source>"
+  ],
+  "scope": "Isolated official complete source installation; optional browser/computer-use tools excluded; source version and plugin admission must be verified separately."
+}

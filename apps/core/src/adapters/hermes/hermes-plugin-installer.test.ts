@@ -97,7 +97,7 @@ describe('HermesPluginInstaller', () => {
     expect(calls).toHaveLength(callsBeforeInvalidState);
   });
 
-  it.skipIf(process.platform !== 'win32')('keeps foreign rollback residue while cleaning the other created file and preserving the failure chain', async () => {
+  it('keeps foreign rollback residue while cleaning the other created file and preserving the failure chain', async () => {
     const home = directory();
     const primary = new Error('failed after native publication');
     const calls: string[] = [];

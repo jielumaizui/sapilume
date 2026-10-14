@@ -96,3 +96,25 @@
 直接修复 f2-exports 夹具：保留 mkdtemp 私有父目录，成功目标为其不存在子目录；碰撞测试在同样安全父目录下预建目标，使其真正测试不覆盖。取消用例原本已用这一形状。没有修改生产导出/文件系统代码、阈值、超时或平台防护。复审旧夹具删除路径仅这两个用例，无新增包装层。
 
 首次修复后用例行为 3 PASS，但执行记录器因未重建测试输入而拒绝整体结果，保留为 RED；随后完整构建、稳定运行时生成及相同 TMPDIR=/tmp 下[三用例正式复跑](export-parent-r2-results.json)均退出 0。关联文件目标/导出 Core 测试 47 PASS / 6 Windows 条件 SKIP，类型检查与源码质量通过。后继候选仍需重跑完整 Mac 九格及本地 17-stage；Windows 原生继续由用户暂缓。
+
+
+## 最新六 Agent 原生复验发现与根因修复
+
+`473fa2b` / 蓝图 `106bff0` 的 Mac R2 为 3 格 PASS、Claude 格 RED、余下 5 格未运行；浏览器已为 129 PASS / 9 Windows 条件 SKIP。随后独立检查余下五 Agent，Codex 0.162.1、OpenClaw 2026.10.3、OpenCode 1.19.0 通过，Hermes 0.22.0、Cline 3.0.71 失败。原始 [Mac R2](macos-r2-result.json) 和 [独立检查](native-discovery-results.json) 不改写为绿色，也不拼成同一候选九格。
+
+| 问题 | 根因、修复与实际消费者 |
+| --- | --- |
+| Claude 新版交互输入未发送 | 旧 expect 夹具把 prompt 与 CR 粘贴输入，触发原生 invisible-character 确认；改为官方 interactive positional prompt，并以 `--` 结束 `--tools` 的可变参数。仍使用真实 UserPromptSubmit Hook，未换 headless 接口 |
+| Cline 原生 Hook 无法读 connector Keychain | 实际宿主是 npm 包的 `bin/.cline` 编译二进制，原策略只补了 OpenCode。新增 Cline adapter 内的精确宿主解析，遵守官方 wrapper 的 override/cache/platform-package 顺序，并要求可执行 Mach-O；不把 Node wrapper 当宿主。唯一平台 credential owner 只对 bootstrap/binding 加入该宿主，model/search 仍 Core-only；现有 inspect/repairAccess 处理安装变化 |
+| Hermes 启用首次超时 | 手工 venv + `--version` / 空插件列表不足以准备 0.22 的独立 PM。Python 栈定位到 PM 下载其官方锁定 uv/Python。隔离安装补齐官方 `pm install` 及 `source_completion.py`，使用官方生成的 launcher/真实 Git stamp，未修改上游源码、伪造版本或加大 Sapilume 超时 |
+| Hermes 新增元数据导致错误拒绝 | 实际 `plugins list --json` 新增 `removed:null`，旧解析器要求字段集合完全相等。改为检查必需字段并容纳新增元数据，仍拒绝破损语义，明确撤下的插件不列为 enabled；同一解析 owner 被 probe/installer 消费，macOS 与 Windows 共用 |
+| Hermes macOS 回滚残留且丢错误链 | 清理在第一项失败后停止，并把 AggregateError 变为 message。统一使用已有 runAllCleanups owner，逐项保留外来文件、清理本次创建且仍匹配的文件，保留原始与回滚错误；原 Windows adverse 用例扩为跨平台，不增加重试/日志/状态机 |
+| Hermes 合成 provider 夹具过时 | 新版 `custom` 不再借用 OpenAI 环境变量，正确拒绝无配置 provider。夹具明确选择 `openai` 并保留 loopback base URL/合成 key；模型流量仍限制在本地 |
+
+删除路径：Claude paste/重复 CR/固定等待；Hermes JSON exact-key equality；Mac 回滚 fail-fast 与错误字符串降级；Cline “只信任 Core/OpenCode” 的不完整 connector host 集合。没有保留旧执行分支、双写或替代原生 surface。架构扫描只识别 `bin/.cline` 这个编译缓存表达式；对 CLINE_HOME/profile 的第二 owner 禁令继续适用于其余所有源代码。
+
+[凭据失败最小复现](cline-native-credential-probe.json)为 OSStatus -25293；[只加入实际宿主的复现](cline-native-credential-trusted-probe.json)成功。当前工作树的 Claude 53 PASS / 11 条件 SKIP、Cline 43 PASS 见[原生定向结果](native-fix-r2-results.json)；Hermes 29 PASS / 31 Windows 条件 SKIP 见[最终 Hermes 结果](native-fix-r5-results.json)。[关联检查](native-fix-r5-validation-results.json)：完整构建、Core 42 PASS / 31 条件 SKIP、类型和质量通过。早期回滚/扫描断言失败、187 字符行质量拒绝、Hermes 元数据拒绝和无 provider 配置失败均保留原日志；没有降低阈值。正式九格仍须在提交后的同一候选执行。
+
+Hermes 安装证据见[完整隔离准备](hermes-complete-install-receipt.json)与[实际插件管理输出](hermes-installer-prepared-commands.json)。Windows 原生八格/实机由用户暂缓（NOT_RUN_USER_DEFERRED）：恢复验证前，其 Hermes 测试安装准备也须覆盖新版官方 PM、完整 launcher 与合成 profile 插件启用，不能把当前 Windows 夹具仅 venv/version/list 的成功视为已满足前提。本轮没有运行或声称修复验证了 Windows 原生安装流程。
+
+当前源码另在 Node Current 26.11.1 与 LTS 24.21.0 / native pnpm 12.13.0 下分别完成完整 frozen/offline 安装、构建、关联 Core 42 PASS / 31 条件 SKIP、全 workspace 类型检查，见[当前 Node 关联结果](native-fix-node-matrix-r2-results.json)。首次省略安装、直接在 pnpm10 树调用 pnpm12 filtered exec，触发 pnpm12 自动仅重建三个项目，导致后续 UI 缺 React 的 typecheck RED；该验证前提错误原样保留，正确全 workspace 安装后闭合，未修改产品绕过。正式工具链在之后完整恢复，下一候选验收不混用 ABI 或包管理器的安装树。

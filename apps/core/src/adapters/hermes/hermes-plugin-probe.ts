@@ -22,23 +22,22 @@ export function enabledPluginNames(raw: string): readonly string[] {
     throw new Error('Hermes enabled-plugin list is not JSON');
   }
   if (!Array.isArray(parsed)) throw new Error('Hermes enabled-plugin list is not an array');
-  const names = parsed.map((entry): string => {
+  const names = parsed.flatMap((entry): string[] => {
     if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
       throw new Error('Hermes enabled-plugin entry is invalid');
     }
     const record = entry as Record<string, unknown>;
-    const keys = Object.keys(record).sort();
     if (
-      keys.join(',') !== 'description,name,source,status,version' ||
       typeof record['name'] !== 'string' ||
       record['status'] !== 'enabled' ||
       typeof record['version'] !== 'string' ||
       typeof record['description'] !== 'string' ||
-      typeof record['source'] !== 'string'
+      typeof record['source'] !== 'string' ||
+      (record['removed'] !== undefined && record['removed'] !== null && typeof record['removed'] !== 'string')
     ) {
       throw new Error('Hermes enabled-plugin entry is invalid');
     }
-    return record['name'];
+    return record['removed'] ? [] : [record['name']];
   });
   return names;
 }

@@ -1,0 +1,23 @@
+{
+  "baseProductCommit": "473fa2b17f2e3c65a3d001c3ddb89b13c0cc0a87",
+  "workingTreeDiffSha256": "d517ec844fc3fcbdce32bb7f94c67b75923cde67d4133ecc8fdf8508cffcbce1",
+  "workingTreeStatus": " M apps/core/src/adapters/hermes/hermes-plugin-installer.test.ts\n M apps/core/src/adapters/hermes/hermes-plugin-installer.ts\n M apps/core/src/architecture/p2-agent-adapter-boundaries.test.ts\n M apps/core/src/platform/macos-native-claude-code.integration.test.ts\n M apps/core/src/platform/macos-native-cline.integration.test.ts\n M apps/core/src/platform/macos-platform.ts\n M apps/core/src/platform/macos-real.integration.ts\n?? apps/core/src/adapters/cline/platform/cline-macos-native-host.test.ts\n?? apps/core/src/adapters/cline/platform/cline-macos-native-host.ts\n",
+  "blueprintInputCommit": "106bff01afdc3002c8d3895d15c4d82eebb9254a",
+  "scope": "WORKING TREE (untracked file status retained); focused native diagnostics under the already authorized identical isolated system objects, not a nine-cell aggregate receipt",
+  "results": [
+    {
+      "cell": "claude-code",
+      "exitCode": 0,
+      "elapsedSeconds": 18.047,
+      "versionExitCode": 0,
+      "versionOutput": "2.1.299 (Claude Code)\n"
+    },
+    {
+      "cell": "cline",
+      "exitCode": 0,
+      "elapsedSeconds": 17.64,
+      "versionExitCode": 0,
+      "versionOutput": "3.0.71\n"
+    }
+  ]
+}

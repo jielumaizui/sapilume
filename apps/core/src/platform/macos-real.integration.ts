@@ -114,10 +114,10 @@ describe.skipIf(process.platform !== 'darwin')('macOS SecureCredentialStore (ded
     await expect(store.read(service, account)).rejects.toMatchObject({ code: 'MACOS_KEYCHAIN_READ_FAILED' });
   });
 
-  it('trusts the exact OpenCode host only for connector credentials', async () => {
-    const binDir = join(tempRoot, 'opencode-test-bin');
+  it.each(['opencode', 'cline'])('trusts the exact %s host only for connector credentials', async (agent) => {
+    const binDir = join(tempRoot, `${agent}-test-bin`);
     mkdirSync(binDir);
-    symlinkSync('/usr/bin/false', join(binDir, 'opencode'));
+    symlinkSync('/usr/bin/false', join(binDir, agent));
     const scoped = macosCredentialStoreForRuntime(keychainPath, process.execPath, { PATH: binDir });
     const coreOnly = macosCredentialStoreForRuntime(keychainPath, process.execPath, { PATH: '' });
     const connectorAccount = `connector-${process.pid}`;
@@ -140,7 +140,7 @@ describe.skipIf(process.platform !== 'darwin')('macOS SecureCredentialStore (ded
     } finally {
       await scoped.delete(CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE, connectorAccount);
       await scoped.delete('com.sapilume.model.test', modelAccount);
-      rmSync(join(binDir, 'opencode'));
+      rmSync(join(binDir, agent));
       rmdirSync(binDir);
     }
   });

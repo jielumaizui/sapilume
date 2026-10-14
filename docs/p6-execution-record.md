@@ -1582,3 +1582,10 @@ The [audit](audits/20261014-runtime-dependencies/README.md) contains the issue/r
 ## 2026-10-14 Mac 原生门的导出夹具根因修正
 
 Mac R1 在 5acd9f5b / c9e2b62 上为两格 PASS、浏览器一格 RED、六 Agent 未运行；浏览器 128 PASS / 1 FAIL / 9 Windows 条件 SKIP。导出成功夹具删除了私有父目录，在 TMPDIR=/tmp 时触发正确的公共可写目录拒绝；最小探测确认 `/tmp` 与 `/private/tmp` 均被拒绝。成功与碰撞夹具改为保留私有父目录下的子目标，不变更产品防护。完整构建后导出浏览器 3/3、Core 47/6 平台跳过、类型与质量通过；首次漏重建的执行器拒绝保持 RED。详见兼容性复审记录。独立 Keychain、launchd 和临时根已清理；原主目录生命周期修改未动。
+
+
+## 2026-10-14 最新 Agent Mac 原生兼容根修
+
+Mac R2（473fa2b / 106bff0）为三格 PASS、Claude RED、五格未运行；随后独立原生检查发现 Hermes 与 Cline 两条失败。修复 Cline 编译宿主的 connector-only Keychain 身份解析、Hermes 新增 JSON 元数据的向前兼容与 macOS 回滚清理/错误保留，并更新 Claude 交互输入和 Hermes 合成 provider 夹具。官方 Hermes 0.22 独立 PM/launcher 完整准备替代仅凭 venv/version/list 判断安装完成；产品权限、超时、覆盖阈值与原生 surface 不放宽。
+
+复审及定向结果：完整构建、Core 42/31 平台跳过、类型、质量通过；Claude 原生53/11、Cline43/0、Hermes29/31通过。Codex/OpenClaw/OpenCode 的先前独立原生通过仍绑定473fa2b。详见[审查与原始结果](audits/20261014-runtime-dependencies/reaudit.md)；下一步提交后按同一候选重跑 Mac 九格及完整17-stage，不把这些定向结果拼接成完整 PASS。Windows 原生按用户决定暂缓，其 Hermes 验证安装前提需在恢复时补齐；原目录暂停中的导出生命周期修改未动。

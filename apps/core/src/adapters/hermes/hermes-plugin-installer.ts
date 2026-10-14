@@ -214,8 +214,7 @@ export class HermesPluginInstaller {
     const cleanups = files.map(({ path, content }) => () => {
       if (optionalRegularFile(path, 256 * 1024) !== null) removeUtf8RegularFileIfExact(path, content);
     });
-    if (process.platform === 'win32') runAllCleanups('created Hermes plugin files could not be removed', cleanups);
-    else for (const cleanup of cleanups) cleanup();
+    runAllCleanups('created Hermes plugin files could not be removed', cleanups);
   }
 
   private async disablePlugin(): Promise<void> {
@@ -280,7 +279,7 @@ export class HermesPluginInstaller {
       }
       if (rollbackFailures.length > 0) {
         const failure = new AggregateError([error, ...rollbackFailures], 'installation failed and created objects could not be rolled back');
-        throw new HermesPluginInstallFailed(process.platform === 'win32' ? failure : failure.message);
+        throw new HermesPluginInstallFailed(failure);
       }
       if (error instanceof HermesPluginInstallFailed) throw error;
       throw new HermesPluginInstallFailed(error instanceof Error ? error.message : String(error));
