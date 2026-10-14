@@ -312,6 +312,8 @@ describe('shared local Agent gateway boundary', () => {
     expect(existsSync(join(coreRoot, 'adapters/openclaw/openclaw-plugin-probe.ts'))).toBe(false);
     expect(historyReader).toContain('if (openClawPublicConfigPlatform()) assertOpenClawHistoryLive(control);');
     expect(nativeHistory).toContain('readSessionTranscriptRawDelta(input)');
+    expect(nativeHistory).toContain('this.processPolicy = openClawHistoryProcessPolicy(platform);');
+    expect(nativeHistory).toContain('this.processPolicy.resolveExecutableInvocation?.(executable, this.environment)');
     expect(nativeHistory).not.toContain('sessions.json');
     expect(agentStack).toContain('createOpenClawPlatformComposition({');
     expect(agentStack).toContain('requireSupportedVersionForDefaultPreference: openClawPlatform.requireSupportedVersionForDefaultPreference');
@@ -357,7 +359,9 @@ describe('shared local Agent gateway boundary', () => {
     expect(policy).toContain('createInstallationProbe: (timeoutMs) => new WindowsCodexProbe(timeoutMs)');
     expect(policy).toContain('new PosixCodexProbe(timeoutMs, { platform: posixInstallationPlatform(platform) })');
     expect(policy).toContain('createProcessStartMarkerProbe: () => new WindowsProcessStartMarkerProbe()');
-    expect(policy).toContain('pluginHookCommand: (command) => ({ command, commandWindows: `& ${command}` })');
+    expect(policy).toContain('pluginHookCommand(args: readonly string[]): CodexPluginHookCommand;');
+    expect(policy).toContain('command: posixHookCommand(args)');
+    expect(policy).toContain("commandWindows: '& ' + args.map((arg) => \"'\" + arg.replaceAll(\"'\", \"''\") + \"'\").join(' ')");
     expect(agentStack).not.toMatch(/process\.platform|WindowsCodexProbe|PosixCodexProbe/u);
     expect(agentStack).toContain('const codexPlatformPolicy = createCodexPlatformPolicy();');
     expect(agentStack).toContain('deps.codexProbe ?? codexPlatformPolicy.createInstallationProbe(config.codexProbeTimeoutMs.value)');

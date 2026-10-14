@@ -1570,3 +1570,10 @@ The [audit](audits/20261014-runtime-dependencies/README.md) contains the issue/r
 候选前相关验证：完整构建、类型检查、源码质量、全局不变量通过；扩大 Core 关联 1,360 PASS / 249 条件 SKIP / 1 清单遗漏 FAIL，修正后相关 5 文件 22 PASS / 1 Windows 条件 SKIP；Cline/Hermes bridge 全量 38 PASS，脚本 21 PASS。静态平台检查的 Codex 旧锚点同步到新字面参数 owner。此处不宣称一次完整门 PASS，精确候选提交后执行新版 Node 相关链路和正式 17-stage 门禁，再追加实际结果。原主 checkout 三个暂停中导出生命周期文件未变；未 push、未合并 main、未使用真实用户 profile 或付费模型。
 
 候选冻结前平台反例补充：303 个静态反例及 3 个实际行为反例全部被拒绝，baseline 通过且 source 恢复；源码质量和类型检查最终复跑通过。直接调用时缺少 npm_execpath 的前置错误保留，使用本克隆验证入口后闭合。
+
+
+## 2026-10-14 兼容性完整 R2 与原生准备后续修复
+
+产品 1b07f2f8 / 蓝图 ebba2eb0 的完整 17-stage 为 14 PASS / 3 RED / 0 BLOCKED，原回执保留。普通测试/全局不变量的两个架构拒绝与 contracts 覆盖缺口已修；实际 Hermes 0.22 原生准备进一步复现 release tag 缺失及多行版本输出拒绝，已在安装 owner 和 probe 根因修复。删除当前 Codex 过时 version-pinned 限制，更新六 Agent Mac 验证样本。UI 全包覆盖发现的错误分支缺口补充交互测试，阈值不变。完整问题、删除与证据见 [复审记录](audits/20261014-runtime-dependencies/reaudit.md)。
+
+本轮后续关联检查：完整构建、Core 45、UI 全包 637/coverage、构建契约 45、类型检查、源码质量、307 static / 3 behavior mutations 均通过。新候选完整 17-stage 和 Mac 原生九格待执行，不继承旧 SHA 的 PASS。Windows 原生由用户明确暂缓，记 NOT_RUN_USER_DEFERRED；主 checkout 暂停中的导出生命周期修改保持独立。尚未接入真实 profile、付费模型、cutover 或发布。

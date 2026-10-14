@@ -62,6 +62,8 @@ const CLAUDE_NATIVE_PIN = Object.freeze({
 const CLAUDE_NATIVE_INVENTORY_SHA256 = 'ee278da49e88fa9ad3085b37371ff070bab615d05eba2578b2ff3783b65e04fb';
 
 const HERMES_PIN = Object.freeze({
+  releaseTag: 'v0.22.0',
+  releaseTagObject: '84094bd903791c35867605e28e25075baa293adc',
   commit: 'e06df9c2eae6901f4c88f464e0ae6e753c0428b8',
   tree: 'db5008d95cf6ae7db6363978864fb2520bf44393',
   repository: 'https://github.com/NousResearch/hermes-agent.git',
@@ -83,7 +85,7 @@ const HERMES_PIN = Object.freeze({
     version: '3.14.8',
   }),
 });
-const HERMES_INVENTORY_SHA256 = 'b1f61681be5fc11039c8368c58137b5f4ed7f4a6e8d1984bcdb355086cd0b093';
+const HERMES_INVENTORY_SHA256 = '981bbebe0d898f6ad58ca1981bdb522c0439167c3fb039a4f97503c3692bd266';
 
 export function agentPackagePin(suite) {
   return PACKAGE_PINS[suite] ?? null;
@@ -489,10 +491,13 @@ async function installHermes(prefix) {
   const gitEnvironment = withoutAmbientResolvers(process.env, { GIT_CONFIG_GLOBAL: gitConfig });
   const gitConfiguration = ['-c', 'core.autocrlf=false', '-c', 'core.longpaths=true'];
   const clone = join(prefix, 'hermes-agent');
-  // Fetch only the pinned tree and its commit, not the repository's unrelated history.
+  // The native runtime derives its version from the official release tag.
   run('git', [...gitConfiguration, 'init', clone], gitEnvironment);
   run('git', ['-C', clone, ...gitConfiguration, 'remote', 'add', 'origin', HERMES_PIN.repository], gitEnvironment);
-  run('git', ['-C', clone, ...gitConfiguration, 'fetch', '--depth=1', 'origin', HERMES_PIN.commit], gitEnvironment);
+  const releaseRef = `refs/tags/${HERMES_PIN.releaseTag}`;
+  run('git', ['-C', clone, ...gitConfiguration, 'fetch', '--depth=1', 'origin', `${releaseRef}:${releaseRef}`], gitEnvironment);
+  if (output('git', ['-C', clone, 'rev-parse', releaseRef], gitEnvironment) !== HERMES_PIN.releaseTagObject) fail('Hermes release tag object drifted');
+  if (output('git', ['-C', clone, 'rev-parse', `${releaseRef}^{}`], gitEnvironment) !== HERMES_PIN.commit) fail('Hermes release tag commit drifted');
   run('git', ['-C', clone, ...gitConfiguration, 'checkout', '--detach', HERMES_PIN.commit], gitEnvironment);
   if (output('git', ['-C', clone, 'rev-parse', 'HEAD'], gitEnvironment) !== HERMES_PIN.commit) fail('Hermes checkout commit drifted');
   if (output('git', ['-C', clone, 'rev-parse', 'HEAD^{tree}'], gitEnvironment) !== HERMES_PIN.tree) fail('Hermes checkout tree drifted');
@@ -532,8 +537,9 @@ async function installHermes(prefix) {
   run(uv, ['sync', '--project', clone, '--extra', 'all', '--frozen', '--offline', '--python', python], offlineEnvironment);
   const scripts = join(venv, 'Scripts');
   const hermes = checkedFile(join(scripts, 'hermes.exe'));
-  run(hermes, ['--version']);
   const validationHome = join(prefix, 'hermes-validation-home');
+  const versionBanner = output(hermes, ['--version'], { ...offlineEnvironment, HERMES_HOME: validationHome }).split(/\r?\n/u, 1)[0];
+  if (!versionBanner?.startsWith(`Hermes Agent v${HERMES_PIN.releaseTag.slice(1)} (`)) fail('Hermes native release version drifted');
   run(hermes, ['plugins', 'list', '--enabled', '--user', '--json'], { ...offlineEnvironment, HERMES_HOME: validationHome });
   if (readFileSync(checkedFile(join(clone, '.bytecode-fingerprint')), 'utf8') !== `git:HEAD:${HERMES_PIN.commit}`) {
     fail('Hermes runtime fingerprint does not bind the pinned checkout');

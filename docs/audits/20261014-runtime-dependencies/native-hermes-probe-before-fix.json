@@ -1,0 +1,5 @@
+{
+  "exitCode": 0,
+  "stdout": "{\"cli\":{\"version\":null,\"error\":\"unparseable hermes --version output: \\\"Hermes Agent v0.22.0 (2026.9.24) \u00b7 upstream e06df9c2\\\\nInstall directory: /private/tmp/sapilume-macos-real-compat-agents-20261014/hermes/source\\\\nInstall method: git\\\\nPython: 3.14.8\\\\nOpenAI SDK: 2.24.0\\\\n\\\"\"},\"installationId\":null,\"installationIdError\":null}\n",
+  "stderr": ""
+}

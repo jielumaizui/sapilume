@@ -22,6 +22,44 @@ afterEach(() => {
 });
 
 describe('HermesInstallationProbe', () => {
+  it('reads the official release banner without confusing installation diagnostics with the Agent version', async () => {
+    const pluginDir = join(directory(), 'missing');
+    for (const banner of [
+      'Hermes Agent v0.22.0 (2026.9.24) · upstream e06df9c2',
+      'Hermes Agent v0.22.0 (2026.9.24) · stable · local e06df9c2eae6',
+      'Hermes Agent v0.22.0 · stable',
+      'Hermes Agent v0.22.0 · installer',
+      'Hermes Agent v0.22.0 (2026.9.24)',
+    ]) {
+      for (const newline of ['\n', '\r\n']) {
+        const output = [banner, 'Install directory: /isolated/hermes', 'Install method: git', 'Python: 3.14.8', 'OpenAI SDK: 2.24.0', 'Up to date'].join(
+          newline,
+        );
+        await expect(
+          new HermesInstallationProbe(1_000, { pluginDir, versionRunner: async () => ({ output, error: null }) }).probeHermes(),
+        ).resolves.toMatchObject({ cli: { version: '0.22.0', error: null } });
+      }
+    }
+  });
+
+  it('rejects development identities and never searches diagnostic lines for a release', async () => {
+    const pluginDir = join(directory(), 'missing');
+    for (const output of [
+      'Hermes Agent v0.22.0-rc.1 (2026.9.24)',
+      'Hermes Agent v0.22.0+1.ge06df9c (2026.9.24) · upstream e06df9c2',
+      'Hermes Agent vgit.e06df9c (2026.9.24) · upstream e06df9c2',
+      'Hermes Agent v0.22.0 · canary',
+      'Hermes Agent v0.22.0 · commit-build · e06df9c2eae6',
+      'warning: unavailable\nHermes Agent v0.22.0 (2026.9.24)',
+      'Python: 3.14.8\nOpenAI SDK: 2.24.0',
+      'Hermes Agent v0.22.0 unexpected text',
+    ]) {
+      await expect(
+        new HermesInstallationProbe(1_000, { pluginDir, versionRunner: async () => ({ output, error: null }) }).probeHermes(),
+      ).resolves.toMatchObject({ cli: { version: null, error: expect.stringMatching(/unparseable/u) } });
+    }
+  });
+
   it('uses the documented version surface and isolated HERMES_HOME identity', async () => {
     const home = directory();
     const pluginDir = join(home, 'plugins', 'sapilume');

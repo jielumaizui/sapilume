@@ -1,0 +1,16 @@
+{
+  "productCommit": "1b07f2f803a561d3f5960854a1b36a197417e386",
+  "productTree": "8baa02636890271570cdff64171251f45260ee63",
+  "blueprintCommit": "ebba2eb008a61484c568a85ec03ce0e420ecd859",
+  "blueprintTree": "a92cb973f826ebfea8fbd39c375e3f17640d3a76",
+  "platform": "darwin",
+  "architecture": "arm64",
+  "osVersion": "15.7.4",
+  "nodeVersion": "24.19.0",
+  "pnpmVersion": "10.30.3",
+  "command": "check:p2-06-local --blueprint-root /Users/zhuwei/Desktop/sapilume\u7cfb\u7edf\u84dd\u56fe",
+  "denominator": 17,
+  "startedAt": "2026-10-14T11:55:43.972059+00:00",
+  "originalCheckoutDiffSha256": "f0835bbb26d3ff574a78471352df6d17294398c2ddb051b9c0563cd56e9e2a88",
+  "previousAttempt": "full-r1.log: toolchain cache residue stopped preflight; 16 stages BLOCKED"
+}

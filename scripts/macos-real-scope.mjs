@@ -14,25 +14,19 @@ const nativeAgentTests = Object.freeze([
     'src/adapters/claude-code/claude-code-native-history-source.test.ts',
     'src/adapters/claude-code/claude-code-hook-installer.test.ts',
     'claude',
-    '2.1.231',
+    '2.1.299',
   ],
-  ['codex', 'src/adapters/codex/codex-native-history-source.test.ts', 'src/adapters/codex/codex-plugin-installer.test.ts', 'codex', '0.147.0'],
+  ['codex', 'src/adapters/codex/codex-native-history-source.test.ts', 'src/adapters/codex/codex-plugin-installer.test.ts', 'codex', '0.162.1'],
   [
     'openclaw',
     'src/adapters/openclaw/openclaw-native-history-source.test.ts',
     'src/adapters/openclaw/openclaw-public-config-plugin-installer.test.ts',
     'openclaw',
-    '2026.9.9',
+    '2026.10.3',
   ],
   ['hermes', 'src/adapters/hermes/hermes-native-history-source.test.ts', 'src/adapters/hermes/hermes-plugin-installer.test.ts', 'hermes', '0.22.0'],
-  [
-    'opencode',
-    'src/adapters/opencode/opencode-native-history-source.test.ts',
-    'src/adapters/opencode/opencode-plugin-installer.test.ts',
-    'opencode',
-    '1.18.18',
-  ],
-  ['cline', 'src/adapters/cline/cline-native-history-source.test.ts', 'src/adapters/cline/cline-plugin-installer.test.ts', 'cline', '3.0.61'],
+  ['opencode', 'src/adapters/opencode/opencode-native-history-source.test.ts', 'src/adapters/opencode/opencode-plugin-installer.test.ts', 'opencode', '1.19.0'],
+  ['cline', 'src/adapters/cline/cline-native-history-source.test.ts', 'src/adapters/cline/cline-plugin-installer.test.ts', 'cline', '3.0.71'],
 ]);
 
 function invalid(detail) {

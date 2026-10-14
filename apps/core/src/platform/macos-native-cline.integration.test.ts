@@ -97,7 +97,7 @@ describe.skipIf(!formal)('Cline native macOS Context handoff', () => {
       );
       const probe = new ClineInstallationProbe(10_000, { executable, pluginDir, environment: nativeEnvironment });
       const pluginProbe = new FileClinePluginProbe(pluginDir, expectation);
-      expect((await probe.probeCline()).cli.version).toBe('3.0.61');
+      expect((await probe.probeCline()).cli.version).toBe('3.0.71');
       expect((await pluginProbe.probeClinePlugin()).configured).toBe(true);
       const fixture = await startMacosNativeDecisionCore({
         dataDir,

@@ -31,7 +31,6 @@ export type AgentEvidenceGrade = z.infer<typeof AgentEvidenceGradeSchema>;
 
 export const AgentEvidenceLimitationSchema = z.enum([
   'FULL_ADAPTER_PENDING',
-  'HISTORY_VERSION_PINNED',
   'USER_NOTICE_MODEL_MEDIATED',
   'WINDOWS_REAL_VALIDATION_PENDING',
   'WINDOWS_EARLY_BETA',

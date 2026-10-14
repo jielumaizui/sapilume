@@ -109,12 +109,12 @@ test('binds the exact product SHA, every macOS-real object and child executable 
     cline: 'cline-plugin-installer.test.ts',
   };
   const versionByAgent = {
-    'claude-code': ['claude', '2.1.231'],
-    codex: ['codex', '0.147.0'],
-    openclaw: ['openclaw', '2026.9.9'],
+    'claude-code': ['claude', '2.1.299'],
+    codex: ['codex', '0.162.1'],
+    openclaw: ['openclaw', '2026.10.3'],
     hermes: ['hermes', '0.22.0'],
-    opencode: ['opencode', '1.18.18'],
-    cline: ['cline', '3.0.61'],
+    opencode: ['opencode', '1.19.0'],
+    cline: ['cline', '3.0.71'],
   };
   for (const command of first.childProcesses.slice(3)) {
     assert.deepEqual(
@@ -185,7 +185,7 @@ test('admits only the latest P6 repair candidate and its exact tree', () => {
 
 test('native Agent cell fails closed when its real CLI is absent, wrong, or unparseable', () => {
   const agent = buildMacosRealPlan(input).childProcesses[3];
-  assert.equal(verifyMacosAgentVersion(agent, { status: 0, stdout: 'Claude Code 2.1.231\n', stderr: '' }), '2.1.231');
+  assert.equal(verifyMacosAgentVersion(agent, { status: 0, stdout: 'Claude Code 2.1.299\n', stderr: '' }), '2.1.299');
   const hermes = buildMacosRealPlan(input).childProcesses.find(({ cell }) => cell === 'hermes');
   assert.equal(verifyMacosAgentVersion(hermes, { status: 0, stdout: 'Hermes Agent v0.22.0 (2026.8.3)\n', stderr: '' }), '0.22.0');
   assert.throws(() => verifyMacosAgentVersion(hermes, { status: 0, stdout: 'Hermes Agent v0.20.6 (2026.8.3)\n', stderr: '' }), /native CLI version differs/u);

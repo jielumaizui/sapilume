@@ -94,12 +94,12 @@ describe('open AgentTypeId and build-time catalog', () => {
         .filter((entry) => entry.platform.os === os && entry.platform.environment === environment);
 
     expect(evidence('codex', 'LINUX').every((entry) => entry.evidenceGrade === 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED')).toBe(true);
+    expect([...evidence('codex', 'MACOS'), ...evidence('codex', 'LINUX')].every((entry) => entry.limitations.length === 0)).toBe(true);
     expect(
       evidence('codex', 'WINDOWS').every(
         (entry) =>
           entry.productVersionRange.minimumInclusive === '0.146.0' &&
           entry.productVersionRange.maximumInclusive === '0.146.0' &&
-          !entry.limitations.includes('HISTORY_VERSION_PINNED') &&
           entry.limitations.includes('WINDOWS_REAL_VALIDATION_PENDING'),
       ),
     ).toBe(true);

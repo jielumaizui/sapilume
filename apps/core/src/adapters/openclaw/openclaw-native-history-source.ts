@@ -2,7 +2,7 @@ import { accessSync, constants, readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { delimiter, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { cliProcessInvocation, windowsCliResolutionInvocation } from '../agent-connector/cli-process-invocation.js';
+import { cliProcessInvocation } from '../agent-connector/cli-process-invocation.js';
 import { CliProcessRunner } from '../agent-connector/cli-process-runner.js';
 import {
   assertOpenClawHistoryLive,
@@ -11,6 +11,7 @@ import {
   type OpenClawHistorySource,
   openClawTurnsFromJsonl,
 } from './openclaw-conversation-history-reader.js';
+import { openClawHistoryProcessPolicy } from './openclaw-platform-composition.js';
 
 const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 const MAX_SESSIONS = 20_000;
@@ -108,19 +109,28 @@ function sdkUrl(executable: string, environment: NodeJS.ProcessEnv): string {
 }
 
 export class ProcessOpenClawHistoryRunner implements OpenClawHistoryRunner {
+  private readonly processPolicy: ReturnType<typeof openClawHistoryProcessPolicy>;
+
   constructor(
     private readonly environment: NodeJS.ProcessEnv = process.env,
     private readonly processes: Pick<CliProcessRunner, 'run'> = new CliProcessRunner(),
-    private readonly platform: NodeJS.Platform = process.platform,
-  ) {}
+    platform?: NodeJS.Platform,
+  ) {
+    this.processPolicy = openClawHistoryProcessPolicy(platform);
+  }
 
   private async run(input: ReadControl & { readonly executable: string; readonly args: readonly string[]; readonly maxBuffer: number }): Promise<string> {
     assertOpenClawHistoryLive(input);
     const result = await this.processes.run({
-      invocation: cliProcessInvocation({ executable: input.executable, args: input.args, environment: this.environment, platform: this.platform }),
+      invocation: cliProcessInvocation({
+        executable: input.executable,
+        args: input.args,
+        environment: this.environment,
+        platform: this.processPolicy.platform,
+      }),
       timeoutMs: Math.min(CLI_TIMEOUT_MS, Math.max(1, input.deadlineAtMs - Date.now())),
       maxBuffer: input.maxBuffer,
-      platform: this.platform,
+      platform: this.processPolicy.platform,
       signal: input.signal,
     });
     assertOpenClawHistoryLive(input);
@@ -134,14 +144,15 @@ export class ProcessOpenClawHistoryRunner implements OpenClawHistoryRunner {
 
   async transcript(input: ReadControl & { readonly executable: string; readonly session: ListedSession }): Promise<string> {
     let executable = input.executable;
-    if (this.platform === 'win32') {
+    const resolutionInvocation = this.processPolicy.resolveExecutableInvocation?.(executable, this.environment);
+    if (resolutionInvocation !== undefined) {
       assertOpenClawHistoryLive(input);
       const result = await this.processes.run({
-        invocation: windowsCliResolutionInvocation(executable, this.environment),
+        invocation: resolutionInvocation,
         timeoutMs: Math.min(CLI_TIMEOUT_MS, Math.max(1, input.deadlineAtMs - Date.now())),
         maxBuffer: 64 * 1024,
         signal: input.signal,
-        platform: this.platform,
+        platform: this.processPolicy.platform,
       });
       assertOpenClawHistoryLive(input);
       if (result.error !== null) throw result.error;

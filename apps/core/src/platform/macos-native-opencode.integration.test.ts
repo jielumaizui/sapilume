@@ -84,7 +84,7 @@ describe.skipIf(!formal)('OpenCode native macOS Context handoff', () => {
         .digest('hex'),
     ).toBe(lockSha256);
     const pluginManifest = JSON.parse(readFileSync(join(dependenciesRoot, 'node_modules/@opencode-ai/plugin/package.json'), 'utf8')) as { version?: string };
-    expect(pluginManifest.version).toBe('1.18.18');
+    expect(pluginManifest.version).toBe('1.19.0');
     for (const directory of [configDir, join(xdgConfigDir, 'opencode')]) {
       mkdirSync(directory, { recursive: true });
       for (const leaf of ['package.json', 'package-lock.json', 'node_modules']) {
@@ -106,7 +106,7 @@ describe.skipIf(!formal)('OpenCode native macOS Context handoff', () => {
       await installer.installOrRepair();
       const probe = new OpenCodeInstallationProbe(10_000, { executable, pluginDir: installer.pluginDir() });
       const pluginProbe = new FileOpenCodePluginProbe(installer.pluginDir(), expectation);
-      expect((await probe.probeOpenCode()).cli.version).toBe('1.18.18');
+      expect((await probe.probeOpenCode()).cli.version).toBe('1.19.0');
       expect((await pluginProbe.probeOpenCodePlugin()).configured).toBe(true);
       const fixture = await startMacosNativeDecisionCore({
         dataDir,

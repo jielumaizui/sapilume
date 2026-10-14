@@ -105,4 +105,28 @@ export const WINDOWS_CI_EVIDENCE_MUTATIONS = Object.freeze([
     ].join(''),
     '',
   ],
+  [
+    'Hermes source install omits its native release identity',
+    'scripts/install-p2-windows-agent.mjs',
+    "  run('git', ['-C', clone, ...gitConfiguration, 'fetch', '--depth=1', 'origin', `${releaseRef}:${releaseRef}`], gitEnvironment);\n",
+    '',
+  ],
+  [
+    'Hermes source install accepts a changed release tag object',
+    'scripts/install-p2-windows-agent.mjs',
+    "  if (output('git', ['-C', clone, 'rev-parse', releaseRef], gitEnvironment) !== HERMES_PIN.releaseTagObject) fail('Hermes release tag object drifted');\n",
+    '',
+  ],
+  [
+    'Hermes source install accepts a tag for another commit',
+    'scripts/install-p2-windows-agent.mjs',
+    "  if (output('git', ['-C', clone, 'rev-parse', `${releaseRef}^{}`], gitEnvironment) !== HERMES_PIN.commit) fail('Hermes release tag commit drifted');\n",
+    '',
+  ],
+  [
+    'Hermes source install accepts an unversioned CLI',
+    'scripts/install-p2-windows-agent.mjs',
+    "  if (!versionBanner?.startsWith(`Hermes Agent v${HERMES_PIN.releaseTag.slice(1)} (`)) fail('Hermes native release version drifted');\n",
+    '',
+  ],
 ]);

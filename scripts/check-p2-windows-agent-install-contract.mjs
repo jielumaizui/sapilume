@@ -113,6 +113,25 @@ export function checkP2WindowsAgentInstallContract(root, fail) {
   }
   if (agentInstaller.includes("'-File',\n      installer")) fail('Hermes unsafe upstream installer fallback remains executable');
   requireText(agentInstaller, "'--frozen', '--offline'", 'Hermes final installation is not offline and frozen', fail);
+  requireText(agentInstaller, "'fetch', '--depth=1', 'origin', `${releaseRef}:${releaseRef}`", 'Hermes runtime has no official release tag', fail);
+  requireText(
+    agentInstaller,
+    "'rev-parse', releaseRef], gitEnvironment) !== HERMES_PIN.releaseTagObject",
+    'Hermes release tag object is not authenticated',
+    fail,
+  );
+  requireText(
+    agentInstaller,
+    "'rev-parse', `${releaseRef}^{}`], gitEnvironment) !== HERMES_PIN.commit",
+    'Hermes release tag does not bind the frozen commit',
+    fail,
+  );
+  requireText(
+    agentInstaller,
+    'versionBanner?.startsWith(`Hermes Agent v${HERMES_PIN.releaseTag.slice(1)} (`)',
+    'Hermes native release version is not checked',
+    fail,
+  );
   requireText(
     agentInstaller,
     "run(hermes, ['plugins', 'list', '--enabled', '--user', '--json'], { ...offlineEnvironment, HERMES_HOME: validationHome })",

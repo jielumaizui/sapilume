@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { OPENCLAW_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/openclaw-connector-extension-contract';
+import { windowsCliResolutionInvocation } from '../agent-connector/cli-process-invocation.js';
 import type { OpenClawCommandRunner } from './openclaw-cli.js';
 import type { OpenClawInstallationProbe, OpenClawPluginProbe } from './openclaw-observation.js';
 import type { OpenClawPluginExpectation } from './openclaw-plugin-definition.js';
@@ -37,6 +38,13 @@ function definedOpenClawOptions(input: {
 /** The sole platform selection point for OpenClaw platform-specific behavior. */
 export function openClawPublicConfigPlatform(platform: NodeJS.Platform = process.platform): boolean {
   return platform === 'darwin' || platform === 'win32';
+}
+
+export function openClawHistoryProcessPolicy(platform: NodeJS.Platform = process.platform) {
+  return {
+    platform,
+    resolveExecutableInvocation: platform === 'win32' ? windowsCliResolutionInvocation : undefined,
+  };
 }
 
 export function createOpenClawPlatformComposition(input: {

@@ -1,0 +1,32 @@
+[
+  {
+    "step": "core",
+    "exitCode": 0,
+    "elapsedSeconds": 3.143
+  },
+  {
+    "step": "ui",
+    "exitCode": 0,
+    "elapsedSeconds": 9.571
+  },
+  {
+    "step": "scripts",
+    "exitCode": 0,
+    "elapsedSeconds": 11.403
+  },
+  {
+    "step": "typecheck",
+    "exitCode": 0,
+    "elapsedSeconds": 9.929
+  },
+  {
+    "step": "quality",
+    "exitCode": 0,
+    "elapsedSeconds": 7.378
+  },
+  {
+    "step": "platform",
+    "exitCode": 0,
+    "elapsedSeconds": 25.912
+  }
+]

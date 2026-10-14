@@ -54,12 +54,14 @@ test('freezes Claude Code to the official signed Windows x64 native release', ()
 
 test('freezes the Hermes source tree and offline runtime inventory', () => {
   const pin = hermesFrozenPin();
+  assert.equal(pin.releaseTag, 'v0.22.0');
+  assert.equal(pin.releaseTagObject, '84094bd903791c35867605e28e25075baa293adc');
   assert.match(pin.commit, /^[0-9a-f]{40}$/u);
   assert.equal(pin.tree, 'db5008d95cf6ae7db6363978864fb2520bf44393');
   assert.equal(pin.uvLockSha256, '7f337b67943cbb287651761c8b40a2d8e1e595b5aff47dd7deb2683717c3be41');
   assert.equal(pin.uv.version, '0.11.26');
   assert.equal(pin.python.version, '3.14.8');
-  assert.equal(hermesFrozenInventory().digest, 'b1f61681be5fc11039c8368c58137b5f4ed7f4a6e8d1984bcdb355086cd0b093');
+  assert.equal(hermesFrozenInventory().digest, '981bbebe0d898f6ad58ca1981bdb522c0439167c3fb039a4f97503c3692bd266');
 });
 
 test('artifact verification rejects either digest drift or byte-count drift', () => {
@@ -224,6 +226,10 @@ test('pins LF checkout config for the Hermes installer child without touching ho
   assert.match(source, /const clone = join\(prefix, 'hermes-agent'\)/u, 'Hermes executable is not owned by the verified Agent prefix');
   assert.doesNotMatch(source, /join\(process\.env\.HERMES_HOME, 'hermes-agent'\)/u, 'Hermes configuration home still owns program files');
   assert.match(source, /'--frozen', '--offline'/u);
+  assert.ok(source.includes("'fetch', '--depth=1', 'origin', `${releaseRef}:${releaseRef}`"), 'Hermes runtime is missing its official release tag');
+  assert.ok(source.includes("'rev-parse', releaseRef], gitEnvironment) !== HERMES_PIN.releaseTagObject"), 'Hermes tag object is not authenticated');
+  assert.ok(source.includes("'rev-parse', `${releaseRef}^{}`], gitEnvironment) !== HERMES_PIN.commit"), 'Hermes tag is not bound to the frozen commit');
+  assert.ok(source.includes('versionBanner?.startsWith(`Hermes Agent v${HERMES_PIN.releaseTag.slice(1)} (`)'), 'Hermes native release version is not checked');
   assert.match(
     source,
     /run\(hermes, \['plugins', 'list', '--enabled', '--user', '--json'\], \{ \.\.\.offlineEnvironment, HERMES_HOME: validationHome \}\)/u,

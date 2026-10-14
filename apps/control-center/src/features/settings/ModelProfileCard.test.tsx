@@ -979,6 +979,39 @@ describe('ModelProfileCard', () => {
     expect(container.querySelector('[data-testid="model-remote-granted"]')).not.toBeNull();
   });
 
+  it.each(['LLM', 'EMBEDDING'] as const)('surfaces a current %s status read failure and clears it when the card identity changes', async (role) => {
+    const status = role === 'LLM' ? vi.mocked(modelProfileClient.evidenceAnswerQualificationStatus) : vi.spyOn(modelProfileClient, 'vectorIndexStatus');
+    status.mockRejectedValueOnce(new ApiRequestTimeout(role === 'LLM' ? '/api/v1/evidence-answer/qualification' : '/api/v1/vector-index', false));
+    await act(async () =>
+      root.render(
+        <ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role={role} initialProfile={role === 'LLM' ? ACTIVE_PROFILE : EMBEDDING_PROFILE} />,
+      ),
+    );
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('The read timed out');
+    await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="RERANKER" initialProfile={RERANKER_PROFILE} />));
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('reports a vector poll transport failure and cancels further polling when the card changes role', async () => {
+    vi.useFakeTimers();
+    const status = vi
+      .spyOn(modelProfileClient, 'vectorIndexStatus')
+      .mockResolvedValueOnce({ readiness: 'BUILDING', active: null, building: null, failed: null })
+      .mockRejectedValueOnce(new ApiRequestTimeout('/api/v1/vector-index', false));
+    await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="EMBEDDING" initialProfile={EMBEDDING_PROFILE} />));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(status).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('The read timed out');
+    await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="RERANKER" initialProfile={RERANKER_PROFILE} />));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    expect(status).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it('polls a building vector generation and surfaces its terminal failure', async () => {
     vi.useFakeTimers();
     const failed = {

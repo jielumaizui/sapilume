@@ -99,7 +99,7 @@ function assertNativeInstallations(plan) {
     throw new Error('MACOS_REAL_SCOPE_INVALID: OpenCode native dependencies escape the isolated installation');
   }
   const plugin = JSON.parse(readFileSync(join(plan.openCodeDependencies.root, 'node_modules/@opencode-ai/plugin/package.json'), 'utf8'));
-  if (plugin.version !== '1.18.18') throw new Error('MACOS_REAL_SCOPE_INVALID: OpenCode native plugin dependency version differs');
+  if (plugin.version !== '1.19.0') throw new Error('MACOS_REAL_SCOPE_INVALID: OpenCode native plugin dependency version differs');
 
   for (const command of plan.childProcesses) {
     if (command.nativeExecutable === undefined) continue;

@@ -62,3 +62,26 @@
 原始隔离复现归档：[Cline native runtime](repro-cline-runtime.json)、[旧插件错误行为](repro-cline-old-plugin.json)、[Hook 路径](repro-hook-path.json)、[Windows Python 包校验](python-windows-artifact-verification.json)。它们证明原缺陷或下载身份，不是新实现的平台 PASS。正式完整门将在本地提交后的同一候选执行，不能将本节的分段结果拼成一次全量通过。
 
 平台反例最终复跑：303 static mutations KILLED、3 behavior mutations KILLED，全部 baseline 通过，目标恢复，退出 0。第一次用 `pnpm exec node` 直接启动行为 runner 缺少 `npm_execpath` 而停止；改为显式传入本克隆已核验 pnpm 入口后通过，不增加 PATH fallback。源码质量与完整类型检查最终复跑通过。
+
+
+## 完整 R2 结果与后续根因修复
+
+完整 R2 在产品 `1b07f2f803a561d3f5960854a1b36a197417e386` / 蓝图 `ebba2eb008a61484c568a85ec03ce0e420ecd859` 执行：17 stages，14 PASS / 3 RED / 0 BLOCKED。[精确输入](full-r2-input.json)、[原始聚合回执](full-r2-receipt.json)保留失败；普通测试与全局不变量被同两项架构检查拒绝，coverage 被 contracts 新 helper 缺少本包覆盖拒绝。E2E 129 PASS / 9 Windows 条件 SKIP；性能 16/16 leaves PASS。R1 的工具链缓存残留预检失败保持历史记录，不计入 R2。
+
+| 关联问题 | 根因与直接修复 |
+| --- | --- |
+| R06 平台 owner | Windows SDK 解析新增平台分支落在 history runner，违反既有唯一平台装配 owner。将平台选择收回现役 OpenClaw platform composition；runner 消费策略，保留真实命令解析与精确 SDK 身份校验 |
+| R08 架构断言 | 架构测试仍要求已删除的 shell 拼接模板。更新为现役 argv、POSIX/PowerShell 字面引用检查；保留原边界约束 |
+| R01 本包覆盖 | contracts 的 synthetic metadata helper 由外包测试执行，未进入 contracts 自身覆盖。补真实合成/人类/缺失/畸形输入测试，阈值不变 |
+| 当前 UI 声明 | Codex 仍向 UI 发布 HISTORY_VERSION_PINNED，和范围准入冲突。生产者、合同枚举和翻译同片删除；历史已验证版本和 Windows 待验证限制保留 |
+| R04 Hermes 原生输出 | 官方 0.22.0 返回带 upstream 后缀的首行及安装/Python/SDK 诊断多行，原全输出正则拒绝。直接修复 Hermes probe，只解析官方首行完整 release token，拒绝 rc、canary、git 和诊断行数字；LF/CRLF 回归覆盖 |
+| R09 Hermes 安装身份 | 浅取 commit 缺少官方 release tag，原生 CLI 报 git.e06df9c 而不是 0.22.0。Windows 安装 owner 改为取官方 tag，校验 tag 对象与 peeled commit，再保留 HEAD/tree/文件哈希检查；检查原生版本，不能仅凭退出 0 通过。对应契约和四项反例同步 |
+| UI 覆盖边界 | 全包 coverage 暴露 ModelProfileCard 既有状态读取与轮询错误分支未覆盖（91.24% < 91.3%）。补超时呈现、角色切换清错及取消轮询的交互测试；不改生产逻辑或阈值 |
+
+六个 Mac 原生测试样本同步当前正式发布，属于验证输入，未改变产品准入下限或添加上限。Hermes 官方 tag `v0.22.0` 对象 `84094bd903791c35867605e28e25075baa293adc`，peeled commit `e06df9c2eae6901f4c88f464e0ae6e753c0428b8`；依据[官方 ref](https://api.github.com/repos/NousResearch/hermes-agent/git/ref/tags/v0.22.0)与[官方 tag object](https://api.github.com/repos/NousResearch/hermes-agent/git/tags/84094bd903791c35867605e28e25075baa293adc)。这是对象身份校验，不称为签名验证。
+
+[Hermes 修复前实际探测](native-hermes-probe-before-fix.json)返回 unparseable；[相同官方安装修复后](native-hermes-probe-after-fix.json)识别 0.22.0。六个隔离官方 CLI 均实际输出预期版本；这只是准备证据，不是六 Agent 原生业务门通过。
+
+复审后，[关联结算](followup-r2-validation-results.json)：完整构建通过，Core 7 文件 45 PASS，UI 全包 coverage 102 文件 637 PASS，构建契约 45 PASS，类型检查、源码质量通过；平台门 307 static mutations / 3 behavior mutations 全部 KILLED、baseline 通过。被替代平台分支和 HISTORY_VERSION_PINNED 已删除，没有新状态机、fallback、无限重试或降低门禁。完整新候选与 Mac 九格仍待执行，以上不得拼成新候选完整 PASS。
+
+用户明确暂缓 Windows 原生验证，由用户另行安排：**NOT_RUN_USER_DEFERRED**。Windows x64 代码/契约修复与本机回归在本轮范围内；八格及独立实机证据保持未取得。当前真实 profile、付费模型、cutover 和发布未执行；主 checkout 的导出生命周期修复仍暂停。

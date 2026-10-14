@@ -126,9 +126,9 @@ macOS ARM64 正式九单元入口为 `pnpm test:macos-real`，默认拒绝执行
 
 ### macOS 原生门禁依赖
 
-`test:macos-real` 的 OpenCode 1.18.18 隔离安装还需在
+`test:macos-real` 的 OpenCode 1.19.0 隔离安装还需在
 `$SAPILUME_MACOS_REAL_AGENT_ROOT/opencode/native-plugin-dependencies` 准备真实的
-`@opencode-ai/plugin@1.18.18` npm 安装（`package.json`、`package-lock.json` 和完整 `node_modules`）。
+`@opencode-ai/plugin@1.19.0` npm 安装（`package.json`、`package-lock.json` 和完整 `node_modules`）。
 使用隔离 npm 配置、官方 registry 和 `--ignore-scripts --no-audit --no-fund` 安装；保留锁文件，后续以 `npm ci` 重建。
 计划摘要绑定该锁文件的 SHA-256，执行前检查版本和目录边界。测试只把这三个对象复制到新的隔离配置目录，
 随后由原生 CLI 加载实际 Sapilume 插件并完成原有 60 秒交接断言。缺失前置依赖会失败，不在交接窗口内隐式下载安装；

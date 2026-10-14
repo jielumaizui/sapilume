@@ -4,7 +4,8 @@ import { probeHermesInstallationId } from '../hermes-installation-identity.js';
 import type { HermesInstallationProbe as HermesInstallationProbePort, HermesProbeResult } from '../hermes-observation.js';
 import { defaultHermesPluginDir } from '../hermes-paths.js';
 
-const VERSION_PATTERN = /^(?:hermes(?: Agent)?\s+)?v?(\S+?)(?: \(\d{4}\.\d+\.\d+\))?$/iu;
+const VERSION_PATTERN =
+  /^(?:hermes(?: Agent)?\s+)?v?(\S+?)(?: \(\d{4}\.\d+\.\d+\))?(?: · (?:upstream [a-f0-9]{7,40}|stable(?: · local [a-f0-9]{7,40})?|installer))?$/iu;
 
 export type HermesVersionRunner = CliVersionRunner;
 
@@ -42,7 +43,10 @@ export class HermesInstallationProbe implements HermesInstallationProbePort {
         installationIdError: installation.error,
       };
     }
-    const parsed = stableReleaseFromOutput(version.output, VERSION_PATTERN);
+    // Hermes owns the first-line version banner; subsequent lines describe the
+    // installation, Python/SDK versions and update status, not the Agent version.
+    const banner = version.output.trim().split(/\r?\n/u, 1)[0] ?? '';
+    const parsed = stableReleaseFromOutput(banner, VERSION_PATTERN);
     return {
       cli:
         parsed === null ? { version: null, error: `unparseable hermes --version output: ${JSON.stringify(version.output)}` } : { version: parsed, error: null },

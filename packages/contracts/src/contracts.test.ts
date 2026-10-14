@@ -13,7 +13,7 @@ import {
   agentConnectorCapabilityFingerprint,
 } from './agent-connector-contract.js';
 import { CLAUDE_CODE_INSTALLATION_ID_PATTERN } from './claude-code-connector-extension-contract.js';
-import { CLINE_INSTALLATION_ID_PATTERN } from './cline-connector-extension-contract.js';
+import { CLINE_INSTALLATION_ID_PATTERN, isClineSyntheticUserMetadata } from './cline-connector-extension-contract.js';
 import { CodexCognitionCommandRequestSchema, CodexHostProcessIdentitySchema, canonicalProcessStartMarker } from './codex-connector-extension-contract.js';
 import { refineCognitionCommandIntent } from './cognition-command-contract.js';
 import {
@@ -31,6 +31,13 @@ import { RuntimeDescriptorSchema } from './runtime-descriptor.js';
 const uuid = '12345678-1234-1234-1234-123456789abc';
 
 describe('shared connector contracts', () => {
+  it('distinguishes native Cline synthetic reminders from human input and malformed metadata', () => {
+    expect(isClineSyntheticUserMetadata({ userRunSpan: 0 })).toBe(true);
+    for (const metadata of [undefined, null, {}, { userRunSpan: 1 }, { userRunSpan: '0' }, 0, '0']) {
+      expect(isClineSyntheticUserMetadata(metadata)).toBe(false);
+    }
+  });
+
   it('binds a capability fingerprint to the exact agent, surface and contract version', () => {
     const first = agentConnectorCapabilityFingerprint({ agentType: 'codex', surfaceId: 'hook' });
     expect(first).toMatch(/^[0-9a-f]{64}$/u);

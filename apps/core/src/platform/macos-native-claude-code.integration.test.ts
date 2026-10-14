@@ -63,7 +63,7 @@ describe.skipIf(!formal)('Claude Code native macOS Context handoff', () => {
       );
       const probe = new ClaudeCodeInstallationProbe(10_000, { executable, claudeDir });
       const hookProbe = new FileClaudeCodeHookProbe(claudeDir, expectation);
-      expect((await probe.probeClaudeCode()).cli.version).toBe('2.1.231');
+      expect((await probe.probeClaudeCode()).cli.version).toBe('2.1.299');
       expect((await hookProbe.probeClaudeCodeHooks()).configured).toBe(true);
       const fixture = await startMacosNativeDecisionCore({
         dataDir,

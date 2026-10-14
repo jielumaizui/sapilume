@@ -37,7 +37,6 @@ const EVIDENCE_TEXT: Record<AgentEvidenceGrade, LocalizedText> = {
 
 const LIMITATION_TEXT: Record<AgentEvidenceLimitation, LocalizedText> = {
   FULL_ADAPTER_PENDING: { zh: '完整 adapter 尚未交付', en: 'Full adapter pending' },
-  HISTORY_VERSION_PINNED: { zh: '历史读取绑定已验证版本', en: 'History reader is version-pinned' },
   USER_NOTICE_MODEL_MEDIATED: { zh: '用户提示由模型响应承载', en: 'User notice is model-mediated' },
   WINDOWS_REAL_VALIDATION_PENDING: { zh: '真实 Windows 验收待执行', en: 'Real Windows validation pending' },
   WINDOWS_EARLY_BETA: { zh: 'Windows 支持为上游早期 Beta', en: 'Upstream Windows support is early beta' },
