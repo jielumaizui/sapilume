@@ -221,7 +221,8 @@ test('collects both surviving mutations before failing and preserves the product
   const target = 'apps/core/src/adapters/sqlite/context-repository.ts';
   const original = readFileSync(new URL(`../${target}`, import.meta.url), 'utf8');
   const search = "if (deletionGeneration !== prepared.retrievalTrace.deletionGeneration) return 'INDEX_STALE';";
-  const mutations = ['first survivor', 'second survivor'].map((name) => ({
+  const mutations = ['first survivor', 'second survivor'].map((name, index) => ({
+    compiled: index === 1,
     name,
     target,
     search,
@@ -252,12 +253,17 @@ test('collects both surviving mutations before failing and preserves the product
   const baselines = receipts.filter((receipt) => receipt.baselineSelection);
   assert.equal(baselines.length, 1);
   assert.equal(baselines[0].actualExitCode, 0);
+  for (const receipt of receipts.filter((item) => item.baselineSelection || item.mutation)) {
+    assert.doesNotMatch(receipt.stderr ?? '', /Verifying lockfile|install that runs before scripts|packages.*install\$/u);
+  }
   assert.equal(baselines[0].testReport.modules.flatMap((module) => module.tests).filter((test) => test.state === 'passed').length, 1);
   assert.ok(baselines[0].stdout.length > 0);
   assert.match(baselines[0].execution.productCommit, /^[a-f0-9]{40}$/u);
   assert.match(baselines[0].execution.sourceInventorySha256, /^[a-f0-9]{64}$/u);
   assert.equal(baselines[0].execution.platform, process.platform);
-  for (const receipt of receipts) assert.deepEqual(receipt.execution, baselines[0].execution);
+  for (const receipt of receipts.filter((item) => item.baselineSelection || item.mutation || item.mutationTimings)) {
+    assert.deepEqual(receipt.execution, baselines[0].execution);
+  }
   const timing = receipts.find((receipt) => receipt.mutationTimings)?.mutationTimings;
   assert.ok(timing.durationMs > 0);
   const stages = timing.stages;
@@ -274,10 +280,14 @@ test('collects both surviving mutations before failing and preserves the product
       'artifact-copy',
       'baseline-selection',
       'baseline-test',
+      'artifact-copy',
       'mutation-test',
       'target-restore',
+      'build',
       'mutation-test',
       'target-restore',
+      'compiled-output-remove',
+      'artifact-copy',
       'scratch-cleanup',
     ],
   );

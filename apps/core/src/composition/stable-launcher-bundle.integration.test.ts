@@ -85,16 +85,10 @@ describe('bundled stable launcher', () => {
     mkdirSync(join(installationRoot, 'control', 'launcher'), { recursive: true, mode: 0o700 });
     copyFileSync(resolve('dist/stable-launcher.cjs'), launcher);
     chmodSync(launcher, 0o600);
-    const runtimeRoot = join(installationRoot, 'control', 'runtime', `node-24.19.0-${host.platform}-${host.arch}`);
+    const runtimeRoot = join(installationRoot, 'control', 'runtime', `node-${process.versions.node}-${host.platform}-${host.arch}`);
     const runtimeNode = join(runtimeRoot, host.platform === 'win32' ? 'node.exe' : 'bin/node');
     mkdirSync(host.platform === 'win32' ? runtimeRoot : join(runtimeRoot, 'bin'), { recursive: true, mode: 0o700 });
-    const lockedNode = resolve(
-      '../../.sapilume-toolchains',
-      `node-v24.19.0-pnpm-10.30.3-${process.platform}-${process.arch}`,
-      'runtime',
-      process.platform === 'win32' ? 'node.exe' : 'bin/node',
-    );
-    copyFileSync(lockedNode, runtimeNode);
+    copyFileSync(process.execPath, runtimeNode);
     chmodSync(runtimeNode, 0o700);
     writeFileSync(join(runtimeRoot, 'LICENSE'), 'Node.js test runtime license fixture', { mode: 0o600 });
     const files = walkArtifactFilesV1({
@@ -102,12 +96,12 @@ describe('bundled stable launcher', () => {
       invalid,
       executablePaths: stableRuntimeExecutablePaths(host.platform),
     });
-    const contract = stableRuntimeContract({ nodeVersion: '24.19.0', platform: host.platform, arch: host.arch, files });
+    const contract = stableRuntimeContract({ nodeVersion: process.versions.node, platform: host.platform, arch: host.arch, files });
     const stableRuntime = {
       root: runtimeRoot,
       entrypointRelative: contract.entrypointRelative,
       inventoryDigest: contract.inventoryDigest,
-      nodeVersion: '24.19.0',
+      nodeVersion: process.versions.node,
       platform: host.platform,
       arch: host.arch,
     } as const;

@@ -21,6 +21,7 @@ import { stripVTControlCharacters } from 'node:util';
 import * as ts from 'typescript/unstable/ast';
 import { createP2GateRuntime, isWindowsProcessStartupFailure } from './p2-gate-runtime.mjs';
 
+const PNPM_EXECUTION_OPTIONS = ['--config.verifyDepsBeforeRun=false', '--config.offline=true'];
 const REPOSITORY_ROOT = realpathSync(resolve(fileURLToPath(new URL('..', import.meta.url))));
 
 export function mutationScratchTemplate(temporaryDirectory = tmpdir(), repositoryRoot = REPOSITORY_ROOT, platform = process.platform, explicitRoot) {
@@ -96,6 +97,7 @@ function runSuite(root, mutation) {
   });
   const result = runtime.pnpmResult(
     [
+      ...PNPM_EXECUTION_OPTIONS,
       '--filter',
       mutation.package ?? '@sapilume/core',
       'exec',
@@ -254,8 +256,8 @@ function validateExecutableBaselines(root, mutations, execution, measure) {
 }
 
 function buildPackage(root, packageName) {
-  const runtime = createP2GateRuntime({ errorCode: 'P2_ADVERSE_MUTATION_GATE_FAILED', repositoryRoot: root });
-  if (!runtime.pnpm('--filter', packageName, 'build')) throw new Error(`isolated ${packageName} build failed`);
+  const runtime = createP2GateRuntime({ errorCode: 'P2_ADVERSE_MUTATION_GATE_FAILED', runtime: 'CURRENT', repositoryRoot: root });
+  if (!runtime.pnpm(...PNPM_EXECUTION_OPTIONS, '--filter', packageName, 'build')) throw new Error(`isolated ${packageName} build failed`);
 }
 
 function exactRange(source, search) {
@@ -432,9 +434,10 @@ function runMutationGate(mutations, buildPackages) {
           patchSha256: patchDigest,
           originalSha256: originalDigest,
           restoredSha256: restoredDigest,
-          buildCommand: mutation.compiled === true ? 'pnpm --filter @sapilume/core build' : 'source-only',
+          buildCommand: mutation.compiled === true ? `pnpm ${PNPM_EXECUTION_OPTIONS.join(' ')} --filter @sapilume/core build` : 'source-only',
           testCommand: [
             'pnpm',
+            ...PNPM_EXECUTION_OPTIONS,
             '--filter',
             mutation.package ?? '@sapilume/core',
             'exec',
