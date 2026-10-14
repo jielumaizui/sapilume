@@ -1,17 +1,20 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { z } from 'zod';
 import {
+  assertNonSymlinkDirectory,
   createUtf8RegularFileIfMissingOrExact,
   ensureNonSymlinkDirectory,
   readUtf8RegularFileNoFollow,
   removeUtf8RegularFileIfMissingOrExact,
+  replaceUtf8RegularFileIfExact,
 } from '@sapilume/agent-connector-bridge/safe-files';
-import { secureNativeFiles, type NativeDirectoryIdentity } from '@sapilume/agent-connector-bridge/secure-native-files';
+import { type NativeDirectoryIdentity, secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
+import { z } from 'zod';
 import { CODEX_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
-import { cleanupAndRethrow, runAllCleanups } from '../../support/resource-cleanup.js';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../../support/canonical-json.js';
+import { type NativeFileDefinition, replaceNativeFileDefinition } from '../../support/native-definition-files.js';
+import { cleanupAndRethrow, runAllCleanups } from '../../support/resource-cleanup.js';
 import type { CodexCliRunner } from './codex-cli-process.js';
 import type { CodexPluginStatus } from './codex-observation.js';
 import { CODEX_COMPATIBILITY_POLICY } from './codex-observation.js';
@@ -258,6 +261,49 @@ export class CodexPluginInstaller {
           secureNativeFiles.removeWindowsDirectoryIfIdentity(directory.path, directory.dev, directory.ino, expectedParent.dev, expectedParent.ino);
         }),
     ]);
+  }
+
+  /** Refresh only cache bytes proven equal to the receipt-authenticated marketplace definition. */
+  async refreshMarketplaceDefinition(codexHome: string, marketplaceDir: string, previous: unknown): Promise<void> {
+    const next = this.marketplaceDefinition(marketplaceDir);
+    const before = previous as NativeFileDefinition;
+    if (typeof before !== 'object' || before === null || !('files' in before) || !Array.isArray(before.files) || before.objectRef !== marketplaceDir)
+      throw new CodexPluginInstallFailed('marketplace refresh definition differs');
+    const cacheRoot = join(codexHome, 'plugins', 'cache', CODEX_MARKETPLACE_NAME, CODEX_PLUGIN_NAME);
+    const changes: Array<{ path: string; before: string; after: string }> = [];
+    if (existsSync(cacheRoot)) {
+      assertNonSymlinkDirectory(cacheRoot);
+      const versions = readdirSync(cacheRoot, { withFileTypes: true });
+      if (versions.length > 64) throw new CodexPluginInstallFailed('plugin cache version denominator exceeds its bound');
+      for (const version of versions) {
+        if (!version.isDirectory() || version.isSymbolicLink() || !/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/u.test(version.name))
+          throw new CodexPluginInstallFailed('plugin cache version is not an owned directory');
+        for (const { path: relativePath } of Object.values(CODEX_PLUGIN_FILES)) {
+          const sourcePath = join(marketplaceDir, 'plugins', 'sapilume', relativePath);
+          const oldSource = before.files.find((file) => file.path === sourcePath);
+          const newSource = next.files.find((file) => file.path === sourcePath);
+          if (oldSource === undefined || newSource === undefined) throw new CodexPluginInstallFailed('marketplace refresh file denominator differs');
+          const path = join(cacheRoot, version.name, relativePath);
+          const current = readUtf8RegularFileNoFollow(path, 256 * 1024).content;
+          const oldValue = JSON.parse(oldSource.content) as Record<string, unknown>;
+          const newValue = JSON.parse(newSource.content) as Record<string, unknown>;
+          if (relativePath === CODEX_PLUGIN_FILES.manifest.path) {
+            oldValue['version'] = version.name;
+            newValue['version'] = version.name;
+          }
+          const currentValue = JSON.parse(current) as unknown;
+          if (!isDeepStrictEqual(currentValue, oldValue) && !isDeepStrictEqual(currentValue, newValue))
+            throw new CodexPluginInstallFailed('plugin cache changed outside this refresh');
+          changes.push({ path, before: current, after: JSON.stringify(newValue) });
+        }
+      }
+    }
+    // Native registration/configuration is retained. Both sets are fixed by the same recorded definition.
+    replaceNativeFileDefinition(previous, next);
+    for (const change of changes) {
+      if (change.before !== change.after) replaceUtf8RegularFileIfExact(change.path, change.before, change.after);
+    }
+    if (!(await this.queryMarketplace(codexHome, marketplaceDir))) throw new CodexPluginInstallFailed('marketplace did not attest after refresh');
   }
 
   async applyMarketplace(codexHome: string, marketplaceDir: string): Promise<void> {

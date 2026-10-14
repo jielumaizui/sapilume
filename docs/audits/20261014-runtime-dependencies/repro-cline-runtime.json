@@ -1,0 +1,299 @@
+{
+  "before": [
+    [
+      {
+        "id": "msg_352a8dc8-3636-4892-8280-a61296da8dc0",
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "REAL HUMAN INPUT"
+          }
+        ]
+      },
+      {
+        "id": "msg_39f4d83f-755c-4d71-8c38-c3a820935d58",
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "[SYSTEM] This run is not complete until you call one of these terminal completion tools: submit_and_exit. Continue working if requirements are not met. If the task is complete, call the appropriate terminal completion tool now."
+          }
+        ],
+        "metadata": {
+          "userRunSpan": 0
+        }
+      }
+    ],
+    [
+      {
+        "id": "msg_352a8dc8-3636-4892-8280-a61296da8dc0",
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "REAL HUMAN INPUT"
+          }
+        ]
+      },
+      {
+        "id": "msg_39f4d83f-755c-4d71-8c38-c3a820935d58",
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "[SYSTEM] This run is not complete until you call one of these terminal completion tools: submit_and_exit. Continue working if requirements are not met. If the task is complete, call the appropriate terminal completion tool now."
+          }
+        ],
+        "metadata": {
+          "userRunSpan": 0
+        }
+      },
+      {
+        "id": "msg_77d5828b-c44e-407a-8f67-8841d81bc3e9",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "intermediate apparent stop"
+          }
+        ]
+      },
+      {
+        "id": "msg_07385e75-15ff-4e17-b72b-29df417e271d",
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "[SYSTEM] This run is not complete until you call one of these terminal completion tools: submit_and_exit. Continue working if requirements are not met. If the task is complete, call the appropriate terminal completion tool now."
+          }
+        ],
+        "metadata": {
+          "userRunSpan": 0
+        }
+      }
+    ]
+  ],
+  "after": [
+    {
+      "finishReason": "stop",
+      "status": "running",
+      "assistantMessage": {
+        "id": "msg_77d5828b-c44e-407a-8f67-8841d81bc3e9",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "intermediate apparent stop"
+          }
+        ],
+        "createdAt": 1791975021723
+      }
+    },
+    {
+      "finishReason": "tool-calls",
+      "status": "running",
+      "assistantMessage": {
+        "id": "msg_6f33d643-376b-49b3-a22b-736bf4b1ca49",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "tool-call",
+            "toolCallId": "t-1",
+            "toolName": "submit_and_exit",
+            "input": {}
+          }
+        ],
+        "createdAt": 1791975021723
+      }
+    }
+  ],
+  "finished": [
+    {
+      "agentId": "test-agent",
+      "runId": "run_28646be7-8bd8-47c1-8d87-37e6b3b9203e",
+      "status": "completed",
+      "iterations": 2,
+      "outputText": "{\"output\":\"verified final answer\"}",
+      "messages": [
+        {
+          "id": "msg_352a8dc8-3636-4892-8280-a61296da8dc0",
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "REAL HUMAN INPUT"
+            }
+          ],
+          "createdAt": 1791975021722
+        },
+        {
+          "id": "msg_39f4d83f-755c-4d71-8c38-c3a820935d58",
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "[SYSTEM] This run is not complete until you call one of these terminal completion tools: submit_and_exit. Continue working if requirements are not met. If the task is complete, call the appropriate terminal completion tool now."
+            }
+          ],
+          "createdAt": 1791975021722,
+          "metadata": {
+            "userRunSpan": 0
+          }
+        },
+        {
+          "id": "msg_77d5828b-c44e-407a-8f67-8841d81bc3e9",
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "intermediate apparent stop"
+            }
+          ],
+          "createdAt": 1791975021723
+        },
+        {
+          "id": "msg_07385e75-15ff-4e17-b72b-29df417e271d",
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "[SYSTEM] This run is not complete until you call one of these terminal completion tools: submit_and_exit. Continue working if requirements are not met. If the task is complete, call the appropriate terminal completion tool now."
+            }
+          ],
+          "createdAt": 1791975021723,
+          "metadata": {
+            "userRunSpan": 0
+          }
+        },
+        {
+          "id": "msg_6f33d643-376b-49b3-a22b-736bf4b1ca49",
+          "role": "assistant",
+          "content": [
+            {
+              "type": "tool-call",
+              "toolCallId": "t-1",
+              "toolName": "submit_and_exit",
+              "input": {}
+            }
+          ],
+          "createdAt": 1791975021723
+        },
+        {
+          "id": "msg_bbb053d9-5e66-4443-a76d-c22ccb6a13b3",
+          "role": "tool",
+          "content": [
+            {
+              "type": "tool-result",
+              "toolCallId": "t-1",
+              "toolName": "submit_and_exit",
+              "output": {
+                "output": "verified final answer"
+              }
+            }
+          ],
+          "createdAt": 1791975021724
+        }
+      ],
+      "usage": {
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0
+      }
+    }
+  ],
+  "result": {
+    "agentId": "test-agent",
+    "runId": "run_28646be7-8bd8-47c1-8d87-37e6b3b9203e",
+    "status": "completed",
+    "iterations": 2,
+    "outputText": "{\"output\":\"verified final answer\"}",
+    "messages": [
+      {
+        "id": "msg_352a8dc8-3636-4892-8280-a61296da8dc0",
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "REAL HUMAN INPUT"
+          }
+        ],
+        "createdAt": 1791975021722
+      },
+      {
+        "id": "msg_39f4d83f-755c-4d71-8c38-c3a820935d58",
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "[SYSTEM] This run is not complete until you call one of these terminal completion tools: submit_and_exit. Continue working if requirements are not met. If the task is complete, call the appropriate terminal completion tool now."
+          }
+        ],
+        "createdAt": 1791975021722,
+        "metadata": {
+          "userRunSpan": 0
+        }
+      },
+      {
+        "id": "msg_77d5828b-c44e-407a-8f67-8841d81bc3e9",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "intermediate apparent stop"
+          }
+        ],
+        "createdAt": 1791975021723
+      },
+      {
+        "id": "msg_07385e75-15ff-4e17-b72b-29df417e271d",
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "[SYSTEM] This run is not complete until you call one of these terminal completion tools: submit_and_exit. Continue working if requirements are not met. If the task is complete, call the appropriate terminal completion tool now."
+          }
+        ],
+        "createdAt": 1791975021723,
+        "metadata": {
+          "userRunSpan": 0
+        }
+      },
+      {
+        "id": "msg_6f33d643-376b-49b3-a22b-736bf4b1ca49",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "tool-call",
+            "toolCallId": "t-1",
+            "toolName": "submit_and_exit",
+            "input": {}
+          }
+        ],
+        "createdAt": 1791975021723
+      },
+      {
+        "id": "msg_bbb053d9-5e66-4443-a76d-c22ccb6a13b3",
+        "role": "tool",
+        "content": [
+          {
+            "type": "tool-result",
+            "toolCallId": "t-1",
+            "toolName": "submit_and_exit",
+            "output": {
+              "output": "verified final answer"
+            }
+          }
+        ],
+        "createdAt": 1791975021724
+      }
+    ],
+    "usage": {
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0
+    }
+  }
+}

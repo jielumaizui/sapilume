@@ -1,0 +1,75 @@
+{
+  "events": [
+    {
+      "kind": "USER_PROMPT_SUBMITTED",
+      "turnId": "msg_39f4d83f-755c-4d71-8c38-c3a820935d58",
+      "payload": "[SYSTEM] This run is not complete until you call one of these terminal completion tools: submit_and_exit. Continue working if requirements are not met. If the task is complete, call the appropriate terminal completion tool now."
+    },
+    {
+      "kind": "ASSISTANT_STOP_OBSERVED",
+      "turnId": "msg_39f4d83f-755c-4d71-8c38-c3a820935d58",
+      "payload": "intermediate apparent stop"
+    },
+    {
+      "kind": "USER_PROMPT_SUBMITTED",
+      "turnId": "msg_07385e75-15ff-4e17-b72b-29df417e271d",
+      "payload": "[SYSTEM] This run is not complete until you call one of these terminal completion tools: submit_and_exit. Continue working if requirements are not met. If the task is complete, call the appropriate terminal completion tool now."
+    }
+  ],
+  "boundaries": [
+    {
+      "boundary": "START",
+      "turnId": "msg_39f4d83f-755c-4d71-8c38-c3a820935d58"
+    },
+    {
+      "boundary": "START",
+      "turnId": "msg_39f4d83f-755c-4d71-8c38-c3a820935d58"
+    },
+    {
+      "boundary": "TERMINAL",
+      "turnId": "msg_39f4d83f-755c-4d71-8c38-c3a820935d58"
+    },
+    {
+      "boundary": "START",
+      "turnId": "msg_07385e75-15ff-4e17-b72b-29df417e271d"
+    },
+    {
+      "boundary": "START",
+      "turnId": "msg_07385e75-15ff-4e17-b72b-29df417e271d"
+    }
+  ],
+  "history": [
+    {
+      "turnId": "msg_352a8dc8-3636-4892-8280-a61296da8dc0",
+      "role": "USER",
+      "nativeTurnId": "msg_352a8dc8-3636-4892-8280-a61296da8dc0",
+      "text": "REAL HUMAN INPUT",
+      "occurredAtMs": 1791975021722,
+      "missingReason": null
+    },
+    {
+      "turnId": "msg_39f4d83f-755c-4d71-8c38-c3a820935d58",
+      "role": "USER",
+      "nativeTurnId": "msg_39f4d83f-755c-4d71-8c38-c3a820935d58",
+      "text": "[SYSTEM] This run is not complete until you call one of these terminal completion tools: submit_and_exit. Continue working if requirements are not met. If the task is complete, call the appropriate terminal completion tool now.",
+      "occurredAtMs": 1791975021722,
+      "missingReason": null
+    },
+    {
+      "turnId": "msg_77d5828b-c44e-407a-8f67-8841d81bc3e9",
+      "role": "ASSISTANT",
+      "nativeTurnId": "msg_39f4d83f-755c-4d71-8c38-c3a820935d58",
+      "text": "intermediate apparent stop",
+      "occurredAtMs": 1791975021723,
+      "missingReason": null
+    },
+    {
+      "turnId": "msg_07385e75-15ff-4e17-b72b-29df417e271d",
+      "role": "USER",
+      "nativeTurnId": "msg_07385e75-15ff-4e17-b72b-29df417e271d",
+      "text": "[SYSTEM] This run is not complete until you call one of these terminal completion tools: submit_and_exit. Continue working if requirements are not met. If the task is complete, call the appropriate terminal completion tool now.",
+      "occurredAtMs": 1791975021723,
+      "missingReason": null
+    }
+  ]
+}

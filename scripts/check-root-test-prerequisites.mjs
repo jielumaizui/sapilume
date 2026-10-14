@@ -2,22 +2,14 @@ import { spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-
-import { requirePublishedNodeRuntime } from './node-toolchain-runtime.mjs';
 import { isSupportedNodeVersion } from '../apps/core/src/composition/node-runtime-policy.ts';
-import { packageManagerCommand } from './package-manager-command.mjs';
+import { stableReleaseFromOutput, stableVersionAtLeast } from '../apps/core/src/support/stable-version.ts';
+import { requirePublishedNodeRuntime } from './node-toolchain-runtime.mjs';
 import { requireLockedNativeHeaders } from './p2-gate-runtime.mjs';
-
-const MIN_CODEX_VERSION = [0, 142, 0];
+import { packageManagerCommand } from './package-manager-command.mjs';
 
 export function supportedCodexVersion(output) {
-  const match = /^codex(?:-cli)?\s+(\d+)\.(\d+)\.(\d+)\b/u.exec(output.trim());
-  if (match === null) return false;
-  const version = match.slice(1).map(Number);
-  for (let index = 0; index < version.length; index += 1) {
-    if (version[index] !== MIN_CODEX_VERSION[index]) return version[index] > MIN_CODEX_VERSION[index];
-  }
-  return true;
+  return stableVersionAtLeast(stableReleaseFromOutput(output, /^codex(?:-cli)?\s+(\S+)$/u), '0.142.0');
 }
 
 export function checkRootTestPrerequisites(mode, environment = process.env) {

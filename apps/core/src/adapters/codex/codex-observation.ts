@@ -1,3 +1,4 @@
+import { stableVersionAtLeast } from '../../support/stable-version.js';
 import { z } from 'zod';
 import type { AgentConnectionReason, AgentConnectionState, AgentObservedState } from '../../gateway/local-agent-gateway/agent-connection-contract.js';
 import type { AgentProviderLink, AgentProviderObservation } from '../../gateway/local-agent-gateway/agent-provider-registry.js';
@@ -208,18 +209,6 @@ export function codexProviderIntegration(observation: AgentProviderObservation):
   return parsed.data;
 }
 
-const VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
-
-export function compareVersions(left: string, right: string): number {
-  const leftParts = left.split('.').map(Number);
-  const rightParts = right.split('.').map(Number);
-  for (let index = 0; index < 3; index += 1) {
-    const difference = (leftParts[index] ?? 0) - (rightParts[index] ?? 0);
-    if (difference !== 0) return difference;
-  }
-  return 0;
-}
-
 type SurfaceStatus =
   | { readonly kind: 'usable'; readonly version: string }
   | { readonly kind: 'outdated'; readonly version: string }
@@ -229,8 +218,8 @@ type SurfaceStatus =
 function classifySurface(surface: CodexSurfaceProbe, policy: CodexCompatibilityPolicy): SurfaceStatus {
   if (surface.error !== null) return { kind: 'probe-error' };
   if (surface.version === null) return { kind: 'absent' };
-  if (!VERSION_PATTERN.test(surface.version)) return { kind: 'probe-error' };
-  return compareVersions(surface.version, policy.minSupportedVersion) >= 0
+  if (!stableVersionAtLeast(surface.version, '0.0.0')) return { kind: 'probe-error' };
+  return stableVersionAtLeast(surface.version, policy.minSupportedVersion)
     ? { kind: 'usable', version: surface.version }
     : { kind: 'outdated', version: surface.version };
 }

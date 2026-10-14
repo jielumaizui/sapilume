@@ -33,7 +33,7 @@ describe('artifact security platform policy', () => {
     expect(canonicalArtifactSecurityPlatformPolicy).toBe(createArtifactSecurityPlatformPolicy(process.platform));
   });
 
-  it('injects one required security policy into exactly five materializers and the rollback snapshot owner', () => {
+  it('injects one required security policy into exactly six materializers and the rollback snapshot owner', () => {
     const productionSources = readdirSync(new URL('.', import.meta.url), { withFileTypes: true })
       .filter((entry) => entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts'))
       .map((entry) => ({ name: entry.name, source: readFileSync(new URL(entry.name, import.meta.url), 'utf8') }));
@@ -49,6 +49,7 @@ describe('artifact security platform policy', () => {
     expect(artifactCopyConsumers).toEqual([
       'development-install-artifacts.ts',
       'external-asset-inventory.ts',
+      'external-asset-refresh.ts',
       'legacy-managed-output-materializer.ts',
       'package-candidate.ts',
       'stable-runtime-materializer.ts',

@@ -1,15 +1,14 @@
-import { stableVersionAtLeast } from '../../support/stable-version.js';
 import type { AgentProviderObservation } from '../../gateway/local-agent-gateway/agent-provider-registry.js';
 import { OPENCLAW_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
 import { NativePluginAgentAdapter, type NativePluginAgentAdapterDependencies } from '../agent-connector/native-plugin-agent-adapter.js';
 import {
-  OPENCLAW_COMPATIBILITY_POLICY,
   OPENCLAW_PLUGIN_NOT_PROBED,
-  openClawObservedState,
-  openClawProviderIntegration,
   type OpenClawPluginStatus,
   type OpenClawProbeResult,
   type OpenClawProbes,
+  openClawObservedState,
+  openClawProviderIntegration,
+  openClawVersionSupported,
 } from './openclaw-observation.js';
 
 const ABSENT_SURFACE = { version: null, error: null } as const;
@@ -39,8 +38,7 @@ export class OpenClawAgentAdapter extends NativePluginAgentAdapter {
         detection.installationIdError === null &&
         detection.cli.version !== null &&
         detection.cli.error === null &&
-        (!this.adapterDependencies.requireSupportedVersionForDefaultPreference ||
-          stableVersionAtLeast(detection.cli.version, OPENCLAW_COMPATIBILITY_POLICY.minSupportedVersion)),
+        (!this.adapterDependencies.requireSupportedVersionForDefaultPreference || openClawVersionSupported(detection.cli.version)),
       installationId: detection.installationId,
       installationIdError: detection.installationIdError,
       definitionDigest: plugin.definitionDigest,

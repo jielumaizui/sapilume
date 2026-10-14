@@ -45,6 +45,7 @@ import {
 } from '../modules/user-control/agent-catalog.js';
 import type { UserControl } from '../modules/user-control/user-control.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
+import { type InstallLayout, managedAgentPaths } from './install-layout.js';
 import {
   codexPluginTemplatesDir,
   defaultClaudeCodeBridgeMainPath,
@@ -55,7 +56,6 @@ import {
   defaultOpenCodeBridgePluginPath,
 } from './paths.js';
 import type { ConversationHistoryStack } from './source-conversation-history-stack.js';
-import { managedAgentPaths, type InstallLayout } from './install-layout.js';
 
 export interface AgentAdapterStackDeps {
   readonly nativeCapabilities: import('../application/native-capability-commands.js').NativeCapabilityCommands;
@@ -159,6 +159,7 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
         deps.openCodePluginProbe ??
         new FileOpenCodePluginProbe(managed?.openCodePluginDir, {
           bridgePluginPath: managed?.assets['opencode-connector/plugin.js'] ?? defaultOpenCodeBridgePluginPath,
+          dataDir: managed?.dataDir ?? deps.requestedDataDir,
           installationIdPath: managed?.openCodeInstallationIdPath ?? join(defaultOpenCodePluginDir(), '.sapilume-installation-id'),
           installationId: deps.installationId,
         }),

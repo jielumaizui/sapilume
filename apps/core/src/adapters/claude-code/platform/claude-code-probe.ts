@@ -1,10 +1,11 @@
-import { processCliVersionRunner, type CliVersionRunner } from '../../agent-connector/cli-version-runner.js';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { ClaudeCodeInstallationProbe as ClaudeCodeInstallationProbePort, ClaudeCodeProbeResult } from '../claude-code-observation.js';
+import { stableReleaseFromOutput } from '../../../support/stable-version.js';
+import { type CliVersionRunner, processCliVersionRunner } from '../../agent-connector/cli-version-runner.js';
 import { probeClaudeCodeInstallationId } from '../claude-code-installation-identity.js';
+import type { ClaudeCodeInstallationProbe as ClaudeCodeInstallationProbePort, ClaudeCodeProbeResult } from '../claude-code-observation.js';
 
-const VERSION_PATTERN = /(\d+\.\d+\.\d+)/;
+const VERSION_PATTERN = /^(\S+)(?: \(Claude Code\))?$/u;
 
 export type ClaudeCodeVersionRunner = CliVersionRunner;
 
@@ -44,7 +45,7 @@ export class ClaudeCodeInstallationProbe implements ClaudeCodeInstallationProbeP
         installationIdError: installation.error,
       };
     }
-    const parsed = VERSION_PATTERN.exec(version.output)?.[1] ?? null;
+    const parsed = stableReleaseFromOutput(version.output, VERSION_PATTERN);
     return {
       cli:
         parsed === null ? { version: null, error: `unparseable claude --version output: ${JSON.stringify(version.output)}` } : { version: parsed, error: null },

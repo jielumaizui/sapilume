@@ -13,3 +13,9 @@ export function stableVersionAtLeast(version: string | null, minimum: string): b
   }
   return true;
 }
+
+/** Parse the complete native CLI output before applying stable release admission. */
+export function stableReleaseFromOutput(output: string, format: RegExp): string | null {
+  const version = format.exec(output.trim())?.[1] ?? null;
+  return stableVersionAtLeast(version, '0.0.0') ? version : null;
+}

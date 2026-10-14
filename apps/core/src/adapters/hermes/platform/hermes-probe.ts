@@ -1,9 +1,10 @@
-import { processCliVersionRunner, type CliVersionRunner } from '../../agent-connector/cli-version-runner.js';
-import type { HermesInstallationProbe as HermesInstallationProbePort, HermesProbeResult } from '../hermes-observation.js';
+import { stableReleaseFromOutput } from '../../../support/stable-version.js';
+import { type CliVersionRunner, processCliVersionRunner } from '../../agent-connector/cli-version-runner.js';
 import { probeHermesInstallationId } from '../hermes-installation-identity.js';
+import type { HermesInstallationProbe as HermesInstallationProbePort, HermesProbeResult } from '../hermes-observation.js';
 import { defaultHermesPluginDir } from '../hermes-paths.js';
 
-const VERSION_PATTERN = /(\d+\.\d+\.\d+)/u;
+const VERSION_PATTERN = /^(?:hermes(?: Agent)?\s+)?v?(\S+?)(?: \(\d{4}\.\d+\.\d+\))?$/iu;
 
 export type HermesVersionRunner = CliVersionRunner;
 
@@ -41,7 +42,7 @@ export class HermesInstallationProbe implements HermesInstallationProbePort {
         installationIdError: installation.error,
       };
     }
-    const parsed = VERSION_PATTERN.exec(version.output)?.[1] ?? null;
+    const parsed = stableReleaseFromOutput(version.output, VERSION_PATTERN);
     return {
       cli:
         parsed === null ? { version: null, error: `unparseable hermes --version output: ${JSON.stringify(version.output)}` } : { version: parsed, error: null },

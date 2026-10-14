@@ -7,6 +7,7 @@ export const SAPILUME_OPENCODE_PLUGIN_HEADER = '// Sapilume-owned OpenCode plugi
 
 export interface OpenCodePluginExpectation {
   readonly bridgePluginPath: string;
+  readonly dataDir: string;
   readonly installationIdPath: string;
   readonly installationId: string;
 }
@@ -16,7 +17,10 @@ export function openCodePluginSource(expectation: OpenCodePluginExpectation): st
   return [
     SAPILUME_OPENCODE_PLUGIN_HEADER,
     `import { createSapilumeOpenCodePlugin } from ${JSON.stringify(pathToFileURL(expectation.bridgePluginPath).href)};`,
-    `export default createSapilumeOpenCodePlugin({ bridgeEnvironment: { installationIdPath: ${JSON.stringify(expectation.installationIdPath)} } });`,
+    `export default createSapilumeOpenCodePlugin({ bridgeEnvironment: ${JSON.stringify({
+      dataDir: expectation.dataDir,
+      installationIdPath: expectation.installationIdPath,
+    })} });`,
     '',
   ].join('\n');
 }
@@ -24,6 +28,7 @@ export function openCodePluginSource(expectation: OpenCodePluginExpectation): st
 export function isOpenCodePluginExpectationAbsolute(expectation: OpenCodePluginExpectation): boolean {
   return (
     isAbsolute(expectation.bridgePluginPath) &&
+    isAbsolute(expectation.dataDir) &&
     isAbsolute(expectation.installationIdPath) &&
     /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.test(expectation.installationId)
   );

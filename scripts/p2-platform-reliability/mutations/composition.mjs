@@ -282,19 +282,19 @@ export const COMPOSITION_PLATFORM_MUTATIONS = Object.freeze([
   {
     order: 132,
     mutation: [
-      'Windows Codex hook loses commandWindows syntax',
+      'Windows Codex hook loses literal PowerShell arguments',
       'apps/core/src/adapters/codex/codex-platform-policy.ts',
-      'pluginHookCommand: (command) => ({ command, commandWindows: `& ${command}` })',
-      'pluginHookCommand: (command) => ({ command })',
+      "commandWindows: '& ' + args.map((arg) => \"'\" + arg.replaceAll(\"'\", \"''\") + \"'\").join(' ')",
+      "commandWindows: args.join(' ')",
     ],
   },
   {
     order: 133,
     mutation: [
-      'baseline Codex hook gains Windows-only syntax',
+      'baseline Codex hook loses literal POSIX arguments',
       'apps/core/src/adapters/codex/codex-platform-policy.ts',
-      'pluginHookCommand: (command) => ({ command })',
-      'pluginHookCommand: (command) => ({ command, commandWindows: `& ${command}` })',
+      'pluginHookCommand: (args) => ({ command: posixHookCommand(args) })',
+      "pluginHookCommand: (args) => ({ command: args.join(' ') })",
     ],
   },
   {

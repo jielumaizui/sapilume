@@ -19,7 +19,11 @@ export interface CodexPlatformPolicy {
   readonly minimumThreadCliVersion: string;
   createInstallationProbe(timeoutMs: number): CodexInstallationProbe;
   createProcessStartMarkerProbe(timeoutMs: number): ProcessStartMarkerProbe;
-  pluginHookCommand(command: string): CodexPluginHookCommand;
+  pluginHookCommand(args: readonly string[]): CodexPluginHookCommand;
+}
+
+function posixHookCommand(args: readonly string[]): string {
+  return args.map((arg) => "'" + arg.replaceAll("'", "'\\''") + "'").join(' ');
 }
 
 function posixInstallationPlatform(platform: NodeJS.Platform): 'darwin' | 'linux' {
@@ -37,7 +41,10 @@ export function createCodexPlatformPolicy(platform: NodeJS.Platform = process.pl
       minimumThreadCliVersion: '0.146.0',
       createInstallationProbe: (timeoutMs) => new WindowsCodexProbe(timeoutMs),
       createProcessStartMarkerProbe: () => new WindowsProcessStartMarkerProbe(),
-      pluginHookCommand: (command) => ({ command, commandWindows: `& ${command}` }),
+      pluginHookCommand: (args) => ({
+        command: posixHookCommand(args),
+        commandWindows: '& ' + args.map((arg) => "'" + arg.replaceAll("'", "''") + "'").join(' '),
+      }),
     };
   }
   return {
@@ -47,6 +54,6 @@ export function createCodexPlatformPolicy(platform: NodeJS.Platform = process.pl
     minimumThreadCliVersion: '0.147.0',
     createInstallationProbe: (timeoutMs) => new PosixCodexProbe(timeoutMs, { platform: posixInstallationPlatform(platform) }),
     createProcessStartMarkerProbe: (timeoutMs) => new PosixProcessStartMarkerProbe(timeoutMs),
-    pluginHookCommand: (command) => ({ command }),
+    pluginHookCommand: (args) => ({ command: posixHookCommand(args) }),
   };
 }

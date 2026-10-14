@@ -242,10 +242,14 @@ export function checkPlatformCompositionContract(context) {
   );
   requireText(
     codexPlatformPolicy,
-    'pluginHookCommand: (command) => ({ command, commandWindows: `& ${command}` })',
+    "commandWindows: '& ' + args.map((arg) => \"'\" + arg.replaceAll(\"'\", \"''\") + \"'\").join(' ')",
     'Windows Codex hook syntax bypasses its platform policy',
   );
-  requireText(codexPlatformPolicy, 'pluginHookCommand: (command) => ({ command })', 'baseline Codex hook syntax bypasses its platform policy');
+  requireText(
+    codexPlatformPolicy,
+    'pluginHookCommand: (args) => ({ command: posixHookCommand(args) })',
+    'baseline Codex hook syntax bypasses its platform policy',
+  );
   if (/process\.platform|WindowsCodexProbe|PosixCodexProbe/u.test(agentAdapterStack)) {
     fail('Codex installation probe selection escaped into the shared Agent stack');
   }
@@ -354,6 +358,7 @@ export function checkPlatformCompositionContract(context) {
 
   for (const [path, name] of [
     ['apps/core/src/composition/external-asset-inventory.ts', 'external asset inventory'],
+    ['apps/core/src/composition/external-asset-refresh.ts', 'external asset refresh'],
     ['apps/core/src/composition/stable-runtime-materializer.ts', 'stable runtime materializer'],
     ['apps/core/src/composition/development-install-artifacts.ts', 'development install artifacts'],
     ['apps/core/src/composition/legacy-managed-output-materializer.ts', 'legacy managed output materializer'],

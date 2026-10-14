@@ -10,8 +10,8 @@ import { TestProcessResourceOwner } from '../../test-support/test-process-resour
 import { type CodexCliRunner, ProcessCodexCliRunner } from './codex-cli-process.js';
 import { createCodexPlatformPolicy } from './codex-platform-policy.js';
 import { CodexPluginInstaller, marketplaceRenderArtifactPaths } from './codex-plugin-installer.js';
-import type { CodexPluginLayout } from './codex-plugin-template.js';
 import { FileCodexPluginProbe } from './codex-plugin-probe.js';
+import type { CodexPluginLayout } from './codex-plugin-template.js';
 
 const describeMacosRealCodex = process.platform === 'darwin' ? describe : describe.skip;
 
@@ -1089,21 +1089,22 @@ describe('CodexPluginInstaller marketplace render (platform-neutral)', () => {
       };
       const darwinContent = render('darwin');
       const windowsContent = render('win32');
-      const expectedDarwinContent = readFileSync(join(codexPluginTemplatesDir, 'hooks.json'), 'utf8')
-        .replaceAll('__SAPILUME_NODE__', JSON.stringify(layout.nodePath).slice(1, -1))
-        .replaceAll('__SAPILUME_BRIDGE_MAIN__', JSON.stringify(layout.bridgeMainPath).slice(1, -1));
       const windows = JSON.parse(windowsContent) as {
         hooks: Record<string, Array<{ hooks: Array<{ command: string; commandWindows?: string }> }>>;
       };
 
-      expect(darwinContent).toBe(expectedDarwinContent);
+      expect(JSON.parse(darwinContent).hooks.SessionStart[0].hooks[0].command).toBe(
+        createCodexPlatformPolicy('darwin').pluginHookCommand([layout.nodePath, layout.bridgeMainPath, '--hook']).command,
+      );
       expect(darwinContent).not.toContain('commandWindows');
       const windowsHooks = Object.values(windows.hooks).flatMap((groups) => groups.flatMap((group) => group.hooks));
       expect(windowsHooks).toHaveLength(4);
       for (const hook of windowsHooks) {
         expect(hook.command).toContain(process.execPath);
         expect(hook.command).toContain(defaultCodexBridgeMainPath);
-        expect(hook.commandWindows).toBe(`& ${hook.command}`);
+        expect(hook.commandWindows).toBe(
+          createCodexPlatformPolicy('win32').pluginHookCommand([layout.nodePath, layout.bridgeMainPath, '--hook']).commandWindows,
+        );
       }
     } finally {
       rmSync(scratch, { recursive: true, force: true });

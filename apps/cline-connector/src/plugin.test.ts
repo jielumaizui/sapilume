@@ -351,17 +351,14 @@ describe('Sapilume Cline native plugin bridge', () => {
       captureEligible = mode !== 'denied';
       let reads = 0;
       await expect(
-        extension.hooks.afterModel({
+        extension.hooks.afterRun({
           snapshot: { messages: [message] },
-          finishReason: 'stop',
-          assistantMessage: {
-            id: 'assistant-1',
-            role: 'assistant',
-            createdAt: 2_000,
-            get content() {
+          result: {
+            status: 'completed',
+            get outputText() {
               reads += 1;
               if (mode !== 'allowed') throw new Error('private terminal getter failure');
-              return [{ type: 'text', text: 'terminal answer 中文' }];
+              return 'terminal answer 中文';
             },
           },
         }),
@@ -382,25 +379,48 @@ describe('Sapilume Cline native plugin bridge', () => {
     });
   }
 
+  it.each(['completed', 'failed', 'aborted'] as const)(
+    'ends the actual %s run once, ignoring synthetic reminders and intermediate model stops',
+    async (status) => {
+      captureEligible = true;
+      const extension = plugin();
+      extension.setup(undefined, { session: { sessionId: 'session-1' } });
+      const human = user();
+      const reminder = { ...user(), id: 'system-reminder', metadata: { userRunSpan: 0 }, content: [{ type: 'text', text: 'continue with completion tool' }] };
+      await extension.hooks.beforeModel({ snapshot: { messages: [human] }, request: { messages: [human] } });
+      await extension.hooks.beforeModel({ snapshot: { messages: [human, reminder] }, request: { messages: [human, reminder] } });
+      expect('afterModel' in extension.hooks).toBe(false);
+      const result = {
+        status,
+        get outputText() {
+          if (status !== 'completed') throw new Error('failed output must not be captured');
+          return 'completion tool final output';
+        },
+      };
+      await extension.hooks.afterRun({ snapshot: { messages: [human, reminder] }, result });
+      await extension.hooks.afterRun({ snapshot: { messages: [human, reminder] }, result });
+      const events = calls.filter(({ path }) => path === '/internal/v2/connector/events').map(({ body }) => body);
+      expect(events.filter((event) => (event as { eventKind: string }).eventKind === 'USER_PROMPT_SUBMITTED')).toHaveLength(1);
+      expect(events.filter((event) => (event as { eventKind: string }).eventKind === 'ASSISTANT_STOP_OBSERVED')).toHaveLength(status === 'completed' ? 1 : 0);
+      expect(JSON.stringify(events)).not.toContain('continue with completion tool');
+      if (status !== 'completed')
+        expect(diagnostics()).toContainEqual(expect.objectContaining({ errorCode: status === 'failed' ? 'CLINE_RUN_FAILED' : 'CLINE_RUN_ABORTED' }));
+    },
+  );
+
   it('records exact content-free gaps for rejected user and assistant events but not successful outcomes', async () => {
     captureEligible = true;
     eventOutcomes = ['STALE_AGENT_SESSION', 'CAPTURE_BACKPRESSURE', 'NO_CHANGE_IDEMPOTENT', 'ACCEPTED'];
     const message = user();
-    const assistantMessage = {
-      id: 'assistant-1',
-      role: 'assistant' as const,
-      content: [{ type: 'text', text: 'private Cline assistant answer' }],
-      createdAt: 2_000,
-    };
 
     const rejected = plugin();
     rejected.setup(undefined, { session: { sessionId: 'session-1' } });
     await rejected.hooks.beforeModel({ snapshot: { messages: [message] }, request: { messages: [message] } });
-    await rejected.hooks.afterModel({ snapshot: { messages: [message] }, assistantMessage, finishReason: 'stop' });
+    await rejected.hooks.afterRun({ snapshot: { messages: [message] }, result: { status: 'completed', outputText: 'private Cline assistant answer' } });
     const successful = plugin();
     successful.setup(undefined, { session: { sessionId: 'session-2' } });
     await successful.hooks.beforeModel({ snapshot: { messages: [message] }, request: { messages: [message] } });
-    await successful.hooks.afterModel({ snapshot: { messages: [message] }, assistantMessage, finishReason: 'stop' });
+    await successful.hooks.afterRun({ snapshot: { messages: [message] }, result: { status: 'completed', outputText: 'private Cline assistant answer' } });
 
     const markers = diagnostics();
     expect(markers).toEqual([
@@ -464,16 +484,7 @@ describe('Sapilume Cline native plugin bridge', () => {
     extension.setup(undefined, { session: { sessionId: 'session-1' } });
     const message = user();
     await extension.hooks.beforeModel({ snapshot: { messages: [message] }, request: { messages: [message] } });
-    await extension.hooks.afterModel({
-      snapshot: { messages: [message] },
-      assistantMessage: {
-        id: 'assistant-1',
-        role: 'assistant',
-        content: [{ type: 'text', text: 'native terminal answer' }],
-        createdAt: 2_000,
-      },
-      finishReason: 'stop',
-    });
+    await extension.hooks.afterRun({ snapshot: { messages: [message] }, result: { status: 'completed', outputText: 'native terminal answer' } });
     await expect(
       handleClineSessionShutdown(
         { sessionContext: { rootSessionId: 'session-1' }, reason: 'native shutdown' },
@@ -505,34 +516,24 @@ describe('Sapilume Cline native plugin bridge', () => {
     const toolCall = {
       id: 'assistant-tool',
       role: 'assistant' as const,
-      content: [{ type: 'tool_use' }],
+      content: [{ type: 'tool-call' }],
       createdAt: 2_000,
     };
     const toolResult = {
       id: 'tool-result-1',
-      role: 'user' as const,
-      content: [{ type: 'tool_result' }],
+      role: 'tool' as const,
+      content: [{ type: 'tool-result' }],
       createdAt: 3_000,
     };
     await extension.hooks.beforeModel({ snapshot: { messages: [prompt] }, request: { messages: [prompt] } });
-    await extension.hooks.afterModel({
-      snapshot: { messages: [prompt] },
-      assistantMessage: toolCall,
-      finishReason: 'tool_calls',
-    });
+    expect('afterModel' in extension.hooks).toBe(false);
     await extension.hooks.beforeModel({
       snapshot: { messages: [prompt, toolCall, toolResult] },
       request: { messages: [prompt, toolCall, toolResult] },
     });
-    await extension.hooks.afterModel({
+    await extension.hooks.afterRun({
       snapshot: { messages: [prompt, toolCall, toolResult] },
-      assistantMessage: {
-        id: 'assistant-final',
-        role: 'assistant',
-        content: [{ type: 'text', text: 'native terminal answer' }],
-        createdAt: 4_000,
-      },
-      finishReason: 'stop',
+      result: { status: 'completed', outputText: 'native terminal answer' },
     });
     expect(calls.filter((call) => call.path === '/internal/v2/connector/events').map((call) => call.body)).toEqual([
       expect.objectContaining({ nativeTurnId: 'user-1', eventKind: 'USER_PROMPT_SUBMITTED' }),
@@ -624,21 +625,8 @@ describe('Sapilume Cline native plugin bridge', () => {
       }),
     ).resolves.toBeUndefined();
     await extension.hooks.beforeModel({ snapshot: { messages: [message] }, request: { messages: [message] } });
-    await extension.hooks.afterModel({
-      snapshot: { messages: [message] },
-      assistantMessage: {
-        id: 'assistant-1',
-        role: 'assistant',
-        content: [{ type: 'text', text: 'ignored non-terminal answer' }],
-        createdAt: 2_000,
-      },
-      finishReason: 'length',
-    });
-    await extension.hooks.afterModel({
-      snapshot: { messages: [message] },
-      assistantMessage: { id: 'assistant-1', role: 'assistant', content: [{ type: 'tool' }], createdAt: 2_000 },
-      finishReason: 'stop',
-    });
+    expect('afterModel' in extension.hooks).toBe(false);
+    await extension.hooks.afterRun({ snapshot: { messages: [message] }, result: { status: 'completed', outputText: '' } });
     expect(calls.filter((call) => call.path === '/internal/v2/connector/events')).toHaveLength(1);
   });
 

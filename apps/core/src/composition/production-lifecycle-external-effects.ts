@@ -1,3 +1,4 @@
+import { observeNativeFileDefinition, replaceNativeFileDefinition } from '../support/native-definition-files.js';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { ClaudeCodeHookInstaller } from '../adapters/claude-code/claude-code-hook-installer.js';
@@ -15,8 +16,8 @@ import { createOpenClawPlatformComposition, openClawPublicConfigPlatform } from 
 import { openClawInstallationIdForDataDir } from '../adapters/openclaw/openclaw-plugin-definition.js';
 import { openCodeInstallationIdForDataDir } from '../adapters/opencode/opencode-plugin-definition.js';
 import { OpenCodePluginInstaller } from '../adapters/opencode/opencode-plugin-installer.js';
-import { canonicalJsonScj1 } from '../support/canonical-json.js';
-import { managedAgentPaths, type InstallLayout } from './install-layout.js';
+import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
+import { type InstallLayout, managedAgentPaths } from './install-layout.js';
 import {
   type LifecycleExternalEffect,
   type LifecycleExternalEffectCleanupState,
@@ -35,6 +36,10 @@ interface EffectDefinition {
   readonly queryCleanupState?: (() => LifecycleExternalEffectCleanupState | Promise<LifecycleExternalEffectCleanupState>) | undefined;
   readonly captureState?: (() => Promise<string>) | undefined;
   readonly restoreState?: ((beforeState: string) => Promise<void>) | undefined;
+  readonly refresh?: {
+    readonly observe: () => { readonly definition: unknown; readonly state?: unknown } | Promise<{ readonly definition: unknown; readonly state?: unknown }>;
+    readonly apply: (snapshot: { readonly definition: unknown; readonly state?: unknown }) => void | Promise<void>;
+  };
   readonly remove: () => void | Promise<void>;
   readonly removeRetired?: (() => void | Promise<void>) | undefined;
 }
@@ -56,6 +61,26 @@ function owner(
   };
   return Object.freeze({
     kind,
+    captureRefresh: async (previous: LifecycleExternalEffect, context: LifecycleExternalEffectContext) => {
+      const current = define(context);
+      if (previous.kind !== kind || previous.objectRef !== current.effect.objectRef || current.refresh === undefined)
+        throw invalid('native refresh identity differs');
+      const snapshot = await current.refresh.observe();
+      if (digest(snapshot.definition) !== previous.definitionDigest) throw invalid('observed old native definition differs from its receipt');
+      return canonicalJsonScj1(snapshot, invalid);
+    },
+    applyRefresh: async (
+      replacement: { before: LifecycleExternalEffect; after: LifecycleExternalEffect; beforeState: string },
+      context: LifecycleExternalEffectContext,
+    ) => {
+      const current = exact(replacement.after, context);
+      if (replacement.before.kind !== kind || replacement.before.objectRef !== current.effect.objectRef || current.refresh === undefined)
+        throw invalid('native refresh identity differs');
+      const snapshot = parseCanonicalJsonScj1(replacement.beforeState, invalid, { maximumBytes: 4 * 1024 * 1024 }) as { definition: unknown; state?: unknown };
+      if (snapshot === null || typeof snapshot !== 'object' || digest(snapshot.definition) !== replacement.before.definitionDigest)
+        throw invalid('recorded old native definition differs from its receipt');
+      await current.refresh.apply(snapshot);
+    },
     plan: (context: LifecycleExternalEffectContext) => Promise.resolve(define(context).effect),
     apply: async (expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext) => {
       await exact(expected, context).apply();
@@ -126,10 +151,10 @@ export function createProductionLifecycleExternalEffects(input: {
   // New bridges consume only the lifecycle-owned runtime/diagnostics root.
   // The active data generation remains Core-private and is never a discovery fallback.
   const effectDataDir = (_context: LifecycleExternalEffectContext): string => (legacy ? input.layout.dataDir : managed.dataDir);
-  const codex = () =>
+  const codex = (context?: LifecycleExternalEffectContext) =>
     new CodexPluginInstaller(
       {
-        templatesDir: asset('codex-marketplace'),
+        templatesDir: context?.nativeAssetsSourceRoot === undefined ? asset('codex-marketplace') : join(context.nativeAssetsSourceRoot, 'codex-marketplace'),
         nodePath,
         bridgeMainPath: asset('codex-connector/main.js'),
       },
@@ -145,6 +170,7 @@ export function createProductionLifecycleExternalEffects(input: {
   const openCode = (context: LifecycleExternalEffectContext) =>
     new OpenCodePluginInstaller(input.layout.openCodeConfigDir, {
       bridgePluginPath: asset('opencode-connector/plugin.js'),
+      dataDir: effectDataDir(context),
       installationIdPath:
         !legacy && process.platform === 'win32'
           ? managed.openCodeInstallationIdPath
@@ -193,11 +219,15 @@ export function createProductionLifecycleExternalEffects(input: {
   return new LifecycleExternalEffectRegistry([
     owner(
       'codex-marketplace',
-      () => {
-        const adapter = codex();
+      (context) => {
+        const adapter = codex(context);
         const definition = adapter.marketplaceDefinition(codexMarketplace);
         return {
           effect: effect('codex-marketplace', definition.objectRef, definition),
+          refresh: {
+            observe: () => ({ definition: observeNativeFileDefinition(definition) }),
+            apply: ({ definition: before }) => adapter.refreshMarketplaceDefinition(input.layout.codexHome, codexMarketplace, before),
+          },
           apply: () => adapter.applyMarketplace(input.layout.codexHome, codexMarketplace),
           query: () => adapter.queryMarketplace(input.layout.codexHome, codexMarketplace),
           ...(process.platform === 'win32'
@@ -244,6 +274,7 @@ export function createProductionLifecycleExternalEffects(input: {
         const definition = adapter.hookDefinition();
         return {
           effect: effect('claude-code-hooks', definition.path, definition),
+          refresh: { observe: () => adapter.observeHookRefresh(), apply: ({ state }) => adapter.applyHookRefresh(state) },
           apply: () => adapter.applyHooks(),
           query: () => adapter.queryHooks(),
           remove: () => adapter.removeHooks(),
@@ -273,6 +304,10 @@ export function createProductionLifecycleExternalEffects(input: {
       const definition = adapter.pluginDefinition();
       return {
         effect: effect('opencode-plugin', definition.path, definition),
+        refresh: {
+          observe: () => ({ definition: observeNativeFileDefinition(definition) }),
+          apply: ({ definition: before }) => replaceNativeFileDefinition(before, definition),
+        },
         apply: () => adapter.applyPluginDefinition(),
         query: () => adapter.queryPluginDefinition(),
         remove: () => adapter.removePluginDefinition(),
@@ -295,6 +330,13 @@ export function createProductionLifecycleExternalEffects(input: {
         const definition = adapter.pluginDefinition();
         return {
           effect: effect('hermes-plugin', definition.objectRef, definition),
+          refresh: {
+            observe: () => ({ definition: observeNativeFileDefinition(definition) }),
+            apply: async ({ definition: before }) => {
+              replaceNativeFileDefinition(before, definition);
+              await adapter.applyPluginDefinition();
+            },
+          },
           apply: () => adapter.applyPluginDefinition(),
           query: () => adapter.queryPluginDefinition(),
           ...(process.platform === 'win32'

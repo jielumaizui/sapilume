@@ -62,11 +62,11 @@ const CLAUDE_NATIVE_PIN = Object.freeze({
 const CLAUDE_NATIVE_INVENTORY_SHA256 = 'ee278da49e88fa9ad3085b37371ff070bab615d05eba2578b2ff3783b65e04fb';
 
 const HERMES_PIN = Object.freeze({
-  commit: 'f8f43c95237ca26f935be7b2d7ec41080837457d',
-  tree: 'e0d4f3fc09963f5caee9c7e6b5e8b06c781d3248',
+  commit: 'e06df9c2eae6901f4c88f464e0ae6e753c0428b8',
+  tree: 'db5008d95cf6ae7db6363978864fb2520bf44393',
   repository: 'https://github.com/NousResearch/hermes-agent.git',
-  pyprojectSha256: 'cbb64e504ed318b86293ab86f17cf78f2763dd5210e37e4a75ea30205d2846f0',
-  uvLockSha256: '450673caeee701796529ba2835a33e17959b6045a9b1111298b002ae7bf77f8e',
+  pyprojectSha256: '62541c282d5d4b1c4b43c02f3072477597ef024b28a3d1bd3acadd29934f050d',
+  uvLockSha256: '7f337b67943cbb287651761c8b40a2d8e1e595b5aff47dd7deb2683717c3be41',
   uv: Object.freeze({
     bytes: 24_928_660,
     sha256: '4e1278ede866be6c0bf32d2f466cc6de7a9fb399ecf20c9ce2d186e52424be47',
@@ -74,16 +74,16 @@ const HERMES_PIN = Object.freeze({
     version: '0.11.26',
   }),
   python: Object.freeze({
-    bytes: 25_072_044,
-    sha256: '8ac54a8d711ef0d49b62a2c3521c2d0403f1b221dc9d84c5f85fe48903e82523',
+    bytes: 23_229_838,
+    sha256: 'dce851f280b986764037bd952d40819e94ccceb08ac914004123f43ce17f4095',
     url: [
-      'https://releases.astral.sh/github/python-build-standalone/releases/download/20240814/',
-      'cpython-3.11.9%2B20240814-x86_64-pc-windows-msvc-install_only_stripped.tar.gz',
+      'https://github.com/astral-sh/python-build-standalone/releases/download/20261013/',
+      'cpython-3.14.8%2B20261013-x86_64-pc-windows-msvc-install_only_stripped.tar.gz',
     ].join(''),
-    version: '3.11.9',
+    version: '3.14.8',
   }),
 });
-const HERMES_INVENTORY_SHA256 = 'a2fb2a71340082a66db0b3e15d8867520ed94c79d546a5329e3649883f9ad8d5';
+const HERMES_INVENTORY_SHA256 = 'b1f61681be5fc11039c8368c58137b5f4ed7f4a6e8d1984bcdb355086cd0b093';
 
 export function agentPackagePin(suite) {
   return PACKAGE_PINS[suite] ?? null;

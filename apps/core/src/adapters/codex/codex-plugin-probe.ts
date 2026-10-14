@@ -3,8 +3,8 @@ import { lstatSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { parse as parseToml } from 'smol-toml';
 import { assertNonSymlinkDirectory } from '@sapilume/agent-connector-bridge/safe-files';
+import { parse as parseToml } from 'smol-toml';
 import { canonicalJson } from '../../support/canonical-json.js';
 import type { CodexPluginProbe, CodexPluginStatus } from './codex-observation.js';
 import { type CodexPlatformPolicy, createCodexPlatformPolicy } from './codex-platform-policy.js';
@@ -224,7 +224,7 @@ function definitionStatus(
     } else {
       const expectedMcpServer = { command, args: [bridgeMainPath, '--mcp'] };
       mcpServerConfigured = isDeepStrictEqual(server, expectedMcpServer);
-      const hookCommand = `"${command}" "${bridgeMainPath}" --hook`;
+      const hookCommand = [command, bridgeMainPath, '--hook'];
       const commandHook = (timeout: number, additionalContextLimit?: number) => ({
         hooks: [
           {

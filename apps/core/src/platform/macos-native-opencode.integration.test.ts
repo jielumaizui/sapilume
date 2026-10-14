@@ -6,9 +6,9 @@ import type { AddressInfo } from 'node:net';
 import { dirname, join } from 'node:path';
 import { OPENCODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/opencode-connector-extension-contract';
 import { afterEach, describe, expect, it } from 'vitest';
+import { openCodeInstallationIdForDataDir } from '../adapters/opencode/opencode-plugin-definition.js';
 import { OpenCodePluginInstaller } from '../adapters/opencode/opencode-plugin-installer.js';
 import { FileOpenCodePluginProbe } from '../adapters/opencode/opencode-plugin-probe.js';
-import { openCodeInstallationIdForDataDir } from '../adapters/opencode/opencode-plugin-definition.js';
 import { OpenCodeInstallationProbe } from '../adapters/opencode/platform/opencode-probe.js';
 import { defaultOpenCodeBridgePluginPath } from '../composition/paths.js';
 import type { RunningCore } from '../composition/root.js';
@@ -97,6 +97,7 @@ describe.skipIf(!formal)('OpenCode native macOS Context handoff', () => {
     try {
       const installationId = openCodeInstallationIdForDataDir(dataDir);
       const expectation = {
+        dataDir,
         bridgePluginPath: defaultOpenCodeBridgePluginPath,
         installationIdPath: join(configDir, 'plugins', OPENCODE_INSTALLATION_ID_FILENAME),
         installationId,

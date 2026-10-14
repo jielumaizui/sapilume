@@ -1560,3 +1560,13 @@ Main repair `74f069f90ff6051bb0d1587240861f4144329296` / tree `4c0eb626f90569b35
 Follow-up `6362820445bd531e1e420eb95e34d9ca237f9204` / tree `18b4132296ef21084061ec9152aacd463d740cac` changes only the mutation runner/tests and launcher integration fixture. Node 26.11.1 and LTS 24.21.0 each passed build-contract 45/45 and the same 16 Core files (155 passed / 4 platform skips), with builds, typechecks and exact-runtime relocation checks. The published reference Node 24.19.0 / pnpm 10.30.3 also passed frozen installation, build, typecheck and build-contract 45/45 through its own verified runner. Final platform checks killed 303 static and 3 behavioral mutations; static invariants and source quality passed. Ordinary full-root results remain bound to 74f069f9 rather than being relabeled as another full run on 63628204.
 
 The [audit](audits/20261014-runtime-dependencies/README.md) contains the issue/remediation list, 31 dependencies across 66 declarations, current six-Agent official-interface observations, failed attempts and precise remaining boundaries. Windows x64 native/shared-preflight/eight-cell evidence, macOS x64, current six-Agent native handoff, Mac 9/9, real-user/model benefit, cutover and release remain unverified by this maintenance. The paused export-retirement work and original checkout remain unchanged. Product and blueprint changes are local; no push or main checkout merge was performed.
+
+## 2026-10-14 兼容性第二轮根因修复候选
+
+用户再次要求覆盖依赖、六 Agent 最新正式版本的向上兼容、macOS/Windows x64、根因修复、复审、关联测试、本地提交和完整门禁。输入产品 `506708e1e2416487d436886380491a481175f0a7`，原蓝图 `ccce2af91973060f0d4c88429f2238cfa53e812a`；原生定义维护设计输入已本地提交为 `b1eb5a533842962e7931cce85f58e1b6114c48da`。完整问题、修复建议、实际消费者、删除清单与失败记录见[重新审查](audits/20261014-runtime-dependencies/reaudit.md)。
+
+十个根因组包括 Cline 合成 user/真实 afterRun、Hermes exact turn 配对、完整正式版本判断、OpenClaw 数字修订与 Windows SDK 入口、OpenCode dataDir、两平台 Hook 字面参数、Hermes Python 运行要求，以及已安装定义/资产的 receipt-authenticated REPAIR。普通 D/F pair swap 保持原外部资产合同；修复继续复用原 store/artifact/action 与权限边界，不建第二状态机。依赖 latest 复核仍为同一 31 项；版本准入没有最新样本上限，原生样本和正式工具链身份保持独立。
+
+候选前相关验证：完整构建、类型检查、源码质量、全局不变量通过；扩大 Core 关联 1,360 PASS / 249 条件 SKIP / 1 清单遗漏 FAIL，修正后相关 5 文件 22 PASS / 1 Windows 条件 SKIP；Cline/Hermes bridge 全量 38 PASS，脚本 21 PASS。静态平台检查的 Codex 旧锚点同步到新字面参数 owner。此处不宣称一次完整门 PASS，精确候选提交后执行新版 Node 相关链路和正式 17-stage 门禁，再追加实际结果。原主 checkout 三个暂停中导出生命周期文件未变；未 push、未合并 main、未使用真实用户 profile 或付费模型。
+
+候选冻结前平台反例补充：303 个静态反例及 3 个实际行为反例全部被拒绝，baseline 通过且 source 恢复；源码质量和类型检查最终复跑通过。直接调用时缺少 npm_execpath 的前置错误保留，使用本克隆验证入口后闭合。

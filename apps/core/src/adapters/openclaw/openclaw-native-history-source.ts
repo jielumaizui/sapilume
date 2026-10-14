@@ -2,7 +2,7 @@ import { accessSync, constants, readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { delimiter, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { cliProcessInvocation } from '../agent-connector/cli-process-invocation.js';
+import { cliProcessInvocation, windowsCliResolutionInvocation } from '../agent-connector/cli-process-invocation.js';
 import { CliProcessRunner } from '../agent-connector/cli-process-runner.js';
 import {
   assertOpenClawHistoryLive,
@@ -68,7 +68,7 @@ function sdkUrl(executable: string, environment: NodeJS.ProcessEnv): string {
           .filter(Boolean)
           .flatMap((directory) => {
             const base = join(directory, executable);
-            return [base, base + '.cmd', base + '.exe'];
+            return [base];
           });
   for (const candidate of candidates) {
     try {
@@ -96,7 +96,7 @@ function sdkUrl(executable: string, environment: NodeJS.ProcessEnv): string {
       const matchesPackageEntry = withinPackage.length > 0 && !withinPackage.startsWith('..') && !isAbsolute(withinPackage);
       const matchesNpmShim =
         !matchesPackageEntry &&
-        extname(candidate).toLowerCase() === '.cmd' &&
+        ['.cmd', '.ps1'].includes(extname(candidate).toLowerCase()) &&
         realpathSync(join(dirname(candidate), 'node_modules', 'openclaw')) === packageRoot;
       if (!matchesPackageEntry && !matchesNpmShim) throw new Error('OPENCLAW_TRANSCRIPT_SDK_UNAVAILABLE');
       return pathToFileURL(sdk).href;
@@ -110,15 +110,17 @@ function sdkUrl(executable: string, environment: NodeJS.ProcessEnv): string {
 export class ProcessOpenClawHistoryRunner implements OpenClawHistoryRunner {
   constructor(
     private readonly environment: NodeJS.ProcessEnv = process.env,
-    private readonly processes = new CliProcessRunner(),
+    private readonly processes: Pick<CliProcessRunner, 'run'> = new CliProcessRunner(),
+    private readonly platform: NodeJS.Platform = process.platform,
   ) {}
 
   private async run(input: ReadControl & { readonly executable: string; readonly args: readonly string[]; readonly maxBuffer: number }): Promise<string> {
     assertOpenClawHistoryLive(input);
     const result = await this.processes.run({
-      invocation: cliProcessInvocation({ executable: input.executable, args: input.args, environment: this.environment }),
+      invocation: cliProcessInvocation({ executable: input.executable, args: input.args, environment: this.environment, platform: this.platform }),
       timeoutMs: Math.min(CLI_TIMEOUT_MS, Math.max(1, input.deadlineAtMs - Date.now())),
       maxBuffer: input.maxBuffer,
+      platform: this.platform,
       signal: input.signal,
     });
     assertOpenClawHistoryLive(input);
@@ -130,7 +132,23 @@ export class ProcessOpenClawHistoryRunner implements OpenClawHistoryRunner {
     return this.run({ ...input, args: ['sessions', '--json', '--all-agents', '--limit', 'all'], maxBuffer: MAX_OUTPUT_BYTES });
   }
 
-  transcript(input: ReadControl & { readonly executable: string; readonly session: ListedSession }): Promise<string> {
+  async transcript(input: ReadControl & { readonly executable: string; readonly session: ListedSession }): Promise<string> {
+    let executable = input.executable;
+    if (this.platform === 'win32') {
+      assertOpenClawHistoryLive(input);
+      const result = await this.processes.run({
+        invocation: windowsCliResolutionInvocation(executable, this.environment),
+        timeoutMs: Math.min(CLI_TIMEOUT_MS, Math.max(1, input.deadlineAtMs - Date.now())),
+        maxBuffer: 64 * 1024,
+        signal: input.signal,
+        platform: this.platform,
+      });
+      assertOpenClawHistoryLive(input);
+      if (result.error !== null) throw result.error;
+      const resolved: unknown = JSON.parse(result.stdout);
+      if (typeof resolved !== 'string' || !isAbsolute(resolved)) throw new Error('OPENCLAW_TRANSCRIPT_SDK_UNAVAILABLE');
+      executable = resolved;
+    }
     return this.run({
       ...input,
       executable: process.execPath,
@@ -138,7 +156,7 @@ export class ProcessOpenClawHistoryRunner implements OpenClawHistoryRunner {
         '--input-type=module',
         '-e',
         TRANSCRIPT_SCRIPT,
-        sdkUrl(input.executable, this.environment),
+        sdkUrl(executable, this.environment),
         JSON.stringify({ agentId: input.session.agentId, sessionKey: input.session.key, sessionId: input.session.sessionId }),
       ],
       maxBuffer: MAX_OUTPUT_BYTES,

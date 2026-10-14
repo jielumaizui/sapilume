@@ -1,0 +1,28 @@
+{
+  "direct": {
+    "status": 0,
+    "stdout": "HOOK_OK\n"
+  },
+  "claude": {
+    "status": 1,
+    "stdout": "",
+    "stderr": [
+      "node:internal/modules/cjs/loader:1573",
+      "  throw err;",
+      "  ^",
+      "",
+      "Error: Cannot find module '/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/sapilume-literal-dollar-xPXpRA/.mjs'"
+    ]
+  },
+  "codex": {
+    "status": 1,
+    "stdout": "",
+    "stderr": [
+      "node:internal/modules/cjs/loader:1573",
+      "  throw err;",
+      "  ^",
+      "",
+      "Error: Cannot find module '/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/sapilume-literal-dollar-xPXpRA/.mjs'"
+    ]
+  }
+}

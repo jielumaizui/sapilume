@@ -28,6 +28,7 @@ describe.skipIf(!nativeWindowsCi || cellCommand === null)('OpenCode Windows remo
     const configDir = join(root, 'opencode-config');
     const pluginDir = join(configDir, 'plugins');
     const expectation = {
+      dataDir: join(root, 'data'),
       bridgePluginPath: defaultOpenCodeBridgePluginPath,
       installationIdPath: join(pluginDir, '.sapilume-installation-id'),
       installationId: '8a5827d6-d759-43c5-93be-6e833ed0edbd',

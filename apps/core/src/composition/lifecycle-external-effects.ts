@@ -4,6 +4,14 @@ export type LifecycleExternalEffect = InstallationLifecyclePayload['coordinatorP
 
 export interface LifecycleExternalEffectContext {
   readonly installationId: string;
+  /** Only REPAIR supplies the already attested active executable asset root. */
+  readonly nativeAssetsSourceRoot?: string;
+}
+
+export interface LifecycleExternalEffectRefresh {
+  readonly before: LifecycleExternalEffect;
+  readonly after: LifecycleExternalEffect;
+  readonly beforeState: string;
 }
 
 export type LifecycleExternalEffectCleanupState = 'ABSENT' | 'EXACT' | 'PARTIAL_CONFLICT';
@@ -47,6 +55,8 @@ export interface LifecycleExternalEffectNativeOwner {
   /** Computes exact expected bytes/ref without mutating the native profile. */
   plan(context: LifecycleExternalEffectContext): Promise<LifecycleExternalEffect>;
   apply(expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext): Promise<void>;
+  captureRefresh?(previous: LifecycleExternalEffect, context: LifecycleExternalEffectContext): Promise<string>;
+  applyRefresh?(refresh: LifecycleExternalEffectRefresh, context: LifecycleExternalEffectContext): Promise<void>;
   query(objectRef: string, context: LifecycleExternalEffectContext): Promise<LifecycleExternalEffect | null>;
   /** Distinguishes owned partial residue from absence for exact cleanup. */
   queryCleanupState?(objectRef: string, context: LifecycleExternalEffectContext): Promise<LifecycleExternalEffectCleanupState>;
@@ -321,6 +331,51 @@ export class LifecycleExternalEffectRegistry {
   ): Promise<readonly LifecycleExternalEffect[]> {
     this.requireSettledProcess();
     return this.applyPrepared(prepared, context, true, mode);
+  }
+
+  async prepareRefresh(
+    previous: readonly LifecycleExternalEffect[],
+    context: LifecycleExternalEffectContext,
+  ): Promise<{
+    effects: readonly LifecycleExternalEffect[];
+    replacements: readonly LifecycleExternalEffectRefresh[];
+  }> {
+    this.requireSettledProcess();
+    const effects = await this.plan(context);
+    const steps = this.ownersFor(previous, true);
+    const replacements: LifecycleExternalEffectRefresh[] = [];
+    for (const [index, { owner, effect }] of steps.entries()) {
+      const after = effects[index]!;
+      if (effect.kind !== after.kind || effect.objectRef !== after.objectRef) throw invalid('refresh cannot change native effect identity');
+      if (same(effect, after)) continue;
+      if (owner.captureRefresh === undefined || owner.applyRefresh === undefined) throw invalid(`${effect.kind} has no definition refresh owner`);
+      const beforeState = await owner.captureRefresh(effect, context);
+      if (beforeState.length === 0 || Buffer.byteLength(beforeState) > 4 * 1024 * 1024) throw invalid('definition refresh state exceeds its bound');
+      replacements.push({ before: effect, after, beforeState });
+    }
+    return { effects, replacements };
+  }
+
+  async applyRefresh(replacements: readonly LifecycleExternalEffectRefresh[], context: LifecycleExternalEffectContext): Promise<void> {
+    this.requireSettledProcess();
+    const steps = this.ownersFor(
+      replacements.map(({ after }) => after),
+      false,
+    );
+    for (const [index, { owner, effect }] of steps.entries()) {
+      const replacement = replacements[index]!;
+      if (replacement.before.kind !== effect.kind || replacement.before.objectRef !== effect.objectRef || owner.applyRefresh === undefined)
+        throw invalid('definition refresh identity differs');
+      try {
+        await owner.applyRefresh(replacement, context);
+        const observed = await owner.query(effect.objectRef, context);
+        if (observed === null || !same(observed, effect)) throw invalid(`${effect.kind} did not attest after refresh`);
+      } catch (error) {
+        const settlement = processSettlement(error);
+        if (settlement !== null) this.retainProcessSettlement(settlement);
+        throw error;
+      }
+    }
   }
 
   async query(expected: readonly LifecycleExternalEffect[], context: LifecycleExternalEffectContext): Promise<boolean> {

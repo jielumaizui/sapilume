@@ -1,9 +1,10 @@
-import { processCliVersionRunner, type CliVersionRunner } from '../../agent-connector/cli-version-runner.js';
-import type { OpenCodeInstallationProbe as OpenCodeInstallationProbePort, OpenCodeProbeResult } from '../opencode-observation.js';
+import { stableReleaseFromOutput } from '../../../support/stable-version.js';
+import { type CliVersionRunner, processCliVersionRunner } from '../../agent-connector/cli-version-runner.js';
 import { probeOpenCodeInstallationId } from '../opencode-installation-identity.js';
+import type { OpenCodeInstallationProbe as OpenCodeInstallationProbePort, OpenCodeProbeResult } from '../opencode-observation.js';
 import { defaultOpenCodePluginDir } from '../opencode-paths.js';
 
-const VERSION_PATTERN = /(\d+\.\d+\.\d+)/;
+const VERSION_PATTERN = /^(?:OpenCode\s+)?(\S+)$/iu;
 
 export type OpenCodeVersionRunner = CliVersionRunner;
 
@@ -39,7 +40,7 @@ export class OpenCodeInstallationProbe implements OpenCodeInstallationProbePort 
         installationIdError: installation.error,
       };
     }
-    const parsed = VERSION_PATTERN.exec(version.output)?.[1] ?? null;
+    const parsed = stableReleaseFromOutput(version.output, VERSION_PATTERN);
     return {
       cli:
         parsed === null

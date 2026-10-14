@@ -3,17 +3,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AGENT_BINDING_CREDENTIAL_SERVICE, agentConnectorCapabilityFingerprint } from '@sapilume/contracts/agent-connector-contract';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ProcessHermesCliRunner } from '../adapters/hermes/hermes-cli.js';
+import { processOpenClawCommandRunner } from '../adapters/openclaw/openclaw-cli.js';
+import { OPENCLAW_PLUGIN_ID } from '../adapters/openclaw/openclaw-plugin-definition.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { FakePlatformAdapter, InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import { freePort, requireAgentProvider } from '../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
-import { type RunningCore, startCore } from './root.js';
 import { managedAgentPaths, resolveWindowsInstallLayout } from './install-layout.js';
 import { codexPluginTemplatesDir } from './paths.js';
 import { createProductionLifecycleExternalEffects } from './production-lifecycle-external-effects.js';
-import { ProcessHermesCliRunner } from '../adapters/hermes/hermes-cli.js';
-import { processOpenClawCommandRunner } from '../adapters/openclaw/openclaw-cli.js';
-import { OPENCLAW_PLUGIN_ID } from '../adapters/openclaw/openclaw-plugin-definition.js';
+import { type RunningCore, startCore } from './root.js';
 
 const dataDirs: string[] = [];
 const running: RunningCore[] = [];
@@ -89,7 +89,7 @@ const OPENCODE_PLUGIN_CONFIGURED_PROBE = {
 const HERMES_DETECTED_PROBE = {
   probeHermes: () =>
     Promise.resolve({
-      cli: { version: '0.20.0', error: null },
+      cli: { version: '0.22.0', error: null },
       installationId: '562c2dc7-d707-44f2-9d5c-2609508cd2f4',
       installationIdError: null,
     }),
@@ -704,7 +704,7 @@ describe('root Agent adapter composition', () => {
         ...ISOLATED_AGENT_PROBES,
         clineProbe: { probeCline: async () => ({ ...(await CLINE_DETECTED_PROBE.probeCline()), cli: { version: version('3.0.61'), error: null } }) },
         clinePluginProbe: CLINE_PLUGIN_CONFIGURED_PROBE,
-        hermesProbe: { probeHermes: async () => ({ ...(await HERMES_DETECTED_PROBE.probeHermes()), cli: { version: version('0.20.0'), error: null } }) },
+        hermesProbe: { probeHermes: async () => ({ ...(await HERMES_DETECTED_PROBE.probeHermes()), cli: { version: version('0.22.0'), error: null } }) },
         hermesPluginProbe: HERMES_PLUGIN_CONFIGURED_PROBE,
         openCodeProbe: {
           probeOpenCode: async () => ({ ...(await OPENCODE_DETECTED_PROBE.probeOpenCode()), cli: { version: version('1.18.18'), error: null } }),

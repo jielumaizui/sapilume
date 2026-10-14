@@ -15,37 +15,36 @@ const HOOK_TIMEOUT_MS: Record<ClaudeCodeHookEvent, number> = {
   SessionEnd: 3,
 };
 
-export function claudeCodeHookCommand(expectation: ClaudeCodeHookExpectation): string {
-  return `"${expectation.nodePath}" "${expectation.bridgeMainPath}" --hook`;
-}
-
 export function claudeCodeExpectedHook(expectation: ClaudeCodeHookExpectation, event: ClaudeCodeHookEvent): unknown {
   return {
-    hooks: [{ type: 'command', command: claudeCodeHookCommand(expectation), timeout: HOOK_TIMEOUT_MS[event] }],
+    hooks: [{ type: 'command', command: expectation.nodePath, args: [expectation.bridgeMainPath, '--hook'], timeout: HOOK_TIMEOUT_MS[event] }],
   };
+}
+
+export function isClaudeCodeSapilumeHookCommand(value: unknown, expectation: ClaudeCodeHookExpectation): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const hook = value as Record<string, unknown>;
+  // Recognize the exact retired shell signature only to remove it during repair.
+  // New hooks always use Claude's direct argv contract.
+  if (hook['args'] === undefined && hook['command'] === `"${expectation.nodePath}" "${expectation.bridgeMainPath}" --hook`) return true;
+  const args = hook['args'];
+  return hook['command'] === expectation.nodePath && Array.isArray(args) && args.length === 2 && args[0] === expectation.bridgeMainPath && args[1] === '--hook';
 }
 
 /** The exact entry shape that belongs to this installation, including repairable drift. */
 export function isClaudeCodeSapilumeHookEntry(value: unknown, expectation: ClaudeCodeHookExpectation): boolean {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const hooks = (value as Record<string, unknown>)['hooks'];
-  if (!Array.isArray(hooks)) return false;
-  return hooks.some(
-    (hook) =>
-      typeof hook === 'object' && hook !== null && !Array.isArray(hook) && (hook as Record<string, unknown>)['command'] === claudeCodeHookCommand(expectation),
-  );
+  return Array.isArray(hooks) && hooks.some((hook) => isClaudeCodeSapilumeHookCommand(hook, expectation));
 }
 
-/** Remove only this installation's command, retaining a user's shared matcher. */
+/** Remove only this installation's argv, retaining a user's shared matcher. */
 export function withoutClaudeCodeSapilumeHookCommand(value: unknown, expectation: ClaudeCodeHookExpectation): unknown | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
   const entry = value as Record<string, unknown>;
   const hooks = entry['hooks'];
   if (!Array.isArray(hooks)) return value;
-  const command = claudeCodeHookCommand(expectation);
-  const retained = hooks.filter(
-    (hook) => typeof hook !== 'object' || hook === null || Array.isArray(hook) || (hook as Record<string, unknown>)['command'] !== command,
-  );
+  const retained = hooks.filter((hook) => !isClaudeCodeSapilumeHookCommand(hook, expectation));
   if (retained.length === hooks.length) return value;
   if (retained.length === 0) return null;
   return { ...entry, hooks: retained };

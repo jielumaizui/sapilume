@@ -93,6 +93,37 @@ if result != {'ok': True, 'payload': payload, 'context_text': '\\u4e2d\\u6587\\u
     ).not.toThrow();
   });
 
+  it('pairs exact native turn IDs after a missing, duplicate or out-of-order final callback', () => {
+    const source = hermesPluginEntrySource(expectation);
+    const harness = `
+namespace = {}
+exec(compile(${JSON.stringify(source)}, 'sapilume-hermes-plugin', 'exec'), namespace)
+calls = []
+def request(action, **fields):
+    calls.append((action, fields))
+    return {"ok": True, "context_text": None}
+namespace['_request'] = request
+for turn in ['failed-turn', 'second', 'third']:
+    namespace['pre_llm_call'](session_id='s', turn_id=turn, user_message=turn)
+for turn in ['third', 'second', 'second', 'unknown']:
+    namespace['transform_llm_output'](session_id='s', turn_id=turn, response_text='reply/' + turn)
+namespace['transform_llm_output'](session_id='s', response_text='no identity')
+actual = [(fields['native_turn_id'], fields['payload']) for action, fields in calls if action == 'assistant-turn']
+assert actual == [('third', 'reply/third'), ('second', 'reply/second')], actual
+assert any(action == 'gap' for action, fields in calls), calls
+# Pending capacity remains bounded and a different session cannot consume this turn.
+for index in range(namespace['MAX_PENDING_TURNS_PER_SESSION'] + 1):
+    namespace['pre_llm_call'](session_id='bounded', turn_id='t' + str(index), user_message='bounded prompt')
+assert len(namespace['_sessions']['bounded'].turns) == namespace['MAX_PENDING_TURNS_PER_SESSION']
+namespace['transform_llm_output'](session_id='other', turn_id='t1', response_text='wrong session')
+assert not any(action == 'assistant-turn' and fields['payload'] == 'wrong session' for action, fields in calls)
+namespace['on_session_end'](session_id='bounded', completed=True)
+assert 'bounded' not in namespace['_sessions']
+
+`;
+    execFileSync(pythonExecutable, ['-c', harness], { timeout: 15_000 });
+  });
+
   it('keeps a deterministic data-dir scoped identity and exact definition digest', () => {
     expect(hermesInstallationIdForDataDir('/var/tmp/sapilume-data')).toMatch(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u);
     expect(hermesInstallationIdForDataDir('/var/tmp/sapilume-data')).toBe(hermesInstallationIdForDataDir('/var/tmp/sapilume-data'));
@@ -153,8 +184,8 @@ if first.is_alive() or (second_started and second.is_alive()):
     raise AssertionError('serialized pre_llm_call did not complete')
 if results != {'turn-1': {'context': 'context/turn-1'}, 'turn-2': {'context': 'context/turn-2'}}:
     raise AssertionError(results)
-first_output = namespace['transform_llm_output'](response_text='assistant/turn-1', session_id='session-1')
-second_output = namespace['transform_llm_output'](response_text='assistant/turn-2', session_id='session-1')
+first_output = namespace['transform_llm_output'](response_text='assistant/turn-1', session_id='session-1', turn_id='turn-1')
+second_output = namespace['transform_llm_output'](response_text='assistant/turn-2', session_id='session-1', turn_id='turn-2')
 if first_output != '[Sapilume context applied]\\n\\nassistant/turn-1' or second_output != '[Sapilume context applied]\\n\\nassistant/turn-2':
     raise AssertionError((first_output, second_output))
 assistant_calls = [(request['native_turn_id'], request['payload']) for request in calls if request['action'] == 'assistant-turn']

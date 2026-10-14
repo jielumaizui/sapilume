@@ -102,6 +102,7 @@ describe.skipIf(!formal)('OpenCode native Windows Context handoff', () => {
     {
       const installationId = openCodeInstallationIdForDataDir(dataDir);
       const expectation = {
+        dataDir,
         bridgePluginPath: defaultOpenCodeBridgePluginPath,
         installationIdPath: join(configDir, 'plugins', OPENCODE_INSTALLATION_ID_FILENAME),
         installationId,

@@ -24,7 +24,7 @@ const nativeAgentTests = Object.freeze([
     'openclaw',
     '2026.9.9',
   ],
-  ['hermes', 'src/adapters/hermes/hermes-native-history-source.test.ts', 'src/adapters/hermes/hermes-plugin-installer.test.ts', 'hermes', '0.20.0'],
+  ['hermes', 'src/adapters/hermes/hermes-native-history-source.test.ts', 'src/adapters/hermes/hermes-plugin-installer.test.ts', 'hermes', '0.22.0'],
   [
     'opencode',
     'src/adapters/opencode/opencode-native-history-source.test.ts',

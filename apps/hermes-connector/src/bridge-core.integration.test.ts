@@ -1,14 +1,14 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HERMES_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/hermes-connector-extension-contract';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { type RunningCore, startCore } from '../../core/src/composition/root.js';
 import { exactDataUseScope } from '../../core/src/modules/data-lifecycle/data-lifecycle-contract.js';
 import { HERMES_AGENT_TYPE } from '../../core/src/modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter, InMemorySecureCredentialStore } from '../../core/src/platform/platform-adapter.js';
 import { freePort } from '../../core/src/test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../../core/src/test-support/isolated-agent-probes.mjs';
-import { startCore, type RunningCore } from '../../core/src/composition/root.js';
 import { executeHermesBridgeRequest, type HermesBridgeEnvironment } from './bridge.js';
 
 async function bridgeResponse(raw: unknown, environment?: HermesBridgeEnvironment): Promise<Record<string, unknown>> {
@@ -46,7 +46,7 @@ afterEach(async () => {
 const HERMES_DETECTED = {
   probeHermes: () =>
     Promise.resolve({
-      cli: { version: '0.20.0', error: null },
+      cli: { version: '0.22.0', error: null },
       installationId: INSTALLATION_ID,
       installationIdError: null,
     }),

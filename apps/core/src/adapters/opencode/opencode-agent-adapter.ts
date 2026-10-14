@@ -1,3 +1,4 @@
+import { stableVersionAtLeast } from '../../support/stable-version.js';
 import type { AgentProviderObservation } from '../../gateway/local-agent-gateway/agent-provider-registry.js';
 import { OPENCODE_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
 import { NativePluginAgentAdapter, type NativePluginAgentAdapterDependencies } from '../agent-connector/native-plugin-agent-adapter.js';
@@ -6,7 +7,6 @@ import {
   OPENCODE_PLUGIN_NOT_PROBED,
   openCodeObservedState,
   openCodeProviderIntegration,
-  compareOpenCodeVersions,
   type OpenCodePluginStatus,
   type OpenCodeProbeResult,
   type OpenCodeProbes,
@@ -38,7 +38,7 @@ export class OpenCodeAgentAdapter extends NativePluginAgentAdapter {
         detection.installationIdError === null &&
         detection.cli.version !== null &&
         detection.cli.error === null &&
-        (process.platform !== 'win32' || (compareOpenCodeVersions(detection.cli.version, OPENCODE_COMPATIBILITY_POLICY.minSupportedVersion) ?? -1) >= 0),
+        (process.platform !== 'win32' || stableVersionAtLeast(detection.cli.version, OPENCODE_COMPATIBILITY_POLICY.minSupportedVersion)),
       installationId: detection.installationId,
       installationIdError: detection.installationIdError,
       definitionDigest: plugin.definitionDigest,

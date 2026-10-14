@@ -55,11 +55,11 @@ test('freezes Claude Code to the official signed Windows x64 native release', ()
 test('freezes the Hermes source tree and offline runtime inventory', () => {
   const pin = hermesFrozenPin();
   assert.match(pin.commit, /^[0-9a-f]{40}$/u);
-  assert.equal(pin.tree, 'e0d4f3fc09963f5caee9c7e6b5e8b06c781d3248');
-  assert.equal(pin.uvLockSha256, '450673caeee701796529ba2835a33e17959b6045a9b1111298b002ae7bf77f8e');
+  assert.equal(pin.tree, 'db5008d95cf6ae7db6363978864fb2520bf44393');
+  assert.equal(pin.uvLockSha256, '7f337b67943cbb287651761c8b40a2d8e1e595b5aff47dd7deb2683717c3be41');
   assert.equal(pin.uv.version, '0.11.26');
-  assert.equal(pin.python.version, '3.11.9');
-  assert.equal(hermesFrozenInventory().digest, 'a2fb2a71340082a66db0b3e15d8867520ed94c79d546a5329e3649883f9ad8d5');
+  assert.equal(pin.python.version, '3.14.8');
+  assert.equal(hermesFrozenInventory().digest, 'b1f61681be5fc11039c8368c58137b5f4ed7f4a6e8d1984bcdb355086cd0b093');
 });
 
 test('artifact verification rejects either digest drift or byte-count drift', () => {

@@ -63,7 +63,7 @@ describe.skipIf(!formal)('Hermes native macOS Context handoff', () => {
       await installer.installOrRepair();
       const probe = new HermesInstallationProbe(10_000, { executable, hermesHome, pluginDir });
       const pluginProbe = new FileHermesPluginProbe(pluginDir, expectation, { executable, hermesHome, timeoutMs: 10_000 });
-      expect((await probe.probeHermes()).cli.version).toBe('0.20.0');
+      expect((await probe.probeHermes()).cli.version).toBe('0.22.0');
       expect((await pluginProbe.probeHermesPlugin()).configured).toBe(true);
       const fixture = await startMacosNativeDecisionCore({
         dataDir,

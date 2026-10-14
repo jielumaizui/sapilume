@@ -7,20 +7,20 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { claudeCodeExpectedHook } from '../adapters/claude-code/claude-code-hook-definition.js';
 import { FileClaudeCodeHookProbe } from '../adapters/claude-code/claude-code-hook-probe.js';
 import { FileClinePluginProbe } from '../adapters/cline/cline-plugin-probe.js';
-import { FileOpenCodePluginProbe } from '../adapters/opencode/opencode-plugin-probe.js';
-import { FileHermesPluginProbe } from '../adapters/hermes/hermes-plugin-probe.js';
+import type { CodexCliRunner } from '../adapters/codex/codex-cli-process.js';
+import { CodexPluginInstaller } from '../adapters/codex/codex-plugin-installer.js';
+import { FileCodexPluginProbe } from '../adapters/codex/codex-plugin-probe.js';
 import type { HermesCliRunner } from '../adapters/hermes/hermes-cli.js';
+import { FileHermesPluginProbe } from '../adapters/hermes/hermes-plugin-probe.js';
 import type { OpenClawCommandRunner } from '../adapters/openclaw/openclaw-cli.js';
 import { createOpenClawPlatformComposition } from '../adapters/openclaw/openclaw-platform-composition.js';
 import { OPENCLAW_PLUGIN_ID } from '../adapters/openclaw/openclaw-plugin-definition.js';
-import type { CodexCliRunner } from '../adapters/codex/codex-cli-process.js';
-import { FileCodexPluginProbe } from '../adapters/codex/codex-plugin-probe.js';
-import { CodexPluginInstaller } from '../adapters/codex/codex-plugin-installer.js';
-import { codexPluginTemplatesDir } from './paths.js';
+import { FileOpenCodePluginProbe } from '../adapters/opencode/opencode-plugin-probe.js';
 import { runAllCleanups } from '../support/resource-cleanup.js';
 import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
 import { managedAgentPaths, resolveInstallLayout, resolveWindowsInstallLayout } from './install-layout.js';
 import { LIFECYCLE_EXTERNAL_EFFECT_KINDS } from './lifecycle-external-effects.js';
+import { codexPluginTemplatesDir } from './paths.js';
 import { createProductionLifecycleExternalEffects } from './production-lifecycle-external-effects.js';
 
 const unusedCodexRunner: CodexCliRunner = {
@@ -424,6 +424,7 @@ describe('production lifecycle external effects', () => {
       });
       const openCodeExpectation = {
         bridgePluginPath: paths.assets['opencode-connector/plugin.js'],
+        dataDir: paths.dataDir,
         installationIdPath: paths.openCodeInstallationIdPath,
         installationId: context.installationId,
       };
@@ -480,7 +481,7 @@ describe('production lifecycle external effects', () => {
               hooks: {
                 SessionStart: [
                   {
-                    hooks: [{ type: 'command', command: '"__SAPILUME_NODE__" "__SAPILUME_BRIDGE_MAIN__" --hook' }],
+                    hooks: [{ type: 'command', command: '__SAPILUME_HOOK_COMMAND__' }],
                   },
                 ],
               },

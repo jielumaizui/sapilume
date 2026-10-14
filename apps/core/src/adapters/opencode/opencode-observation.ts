@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { stableVersionAtLeast } from '../../support/stable-version.js';
 import type { AgentConnectionReason, AgentConnectionState, AgentObservedState } from '../../gateway/local-agent-gateway/agent-connection-contract.js';
 import type { AgentProviderLink, AgentProviderObservation } from '../../gateway/local-agent-gateway/agent-provider-registry.js';
 
@@ -160,17 +161,6 @@ export const OPENCODE_PLUGIN_NOT_PROBED: OpenCodePluginStatus = {
   error: 'plugin probe has not run',
 };
 
-export function compareOpenCodeVersions(left: string, right: string): number | null {
-  const leftParts = /^(\d+)\.(\d+)\.(\d+)$/.exec(left);
-  const rightParts = /^(\d+)\.(\d+)\.(\d+)$/.exec(right);
-  if (leftParts === null || rightParts === null) return null;
-  for (let index = 1; index <= 3; index += 1) {
-    const difference = Number(leftParts[index]) - Number(rightParts[index]);
-    if (difference !== 0) return difference;
-  }
-  return 0;
-}
-
 export function openCodeObservedState(
   detection: OpenCodeProbeResult,
   plugin: OpenCodePluginStatus,
@@ -205,7 +195,7 @@ export function openCodeObservedState(
     return result('ERROR', 'OPENCODE_PROBE_FAILED');
   }
   if (detection.cli.version === null) return result('WAITING_FOR_AGENT', 'OPENCODE_NOT_FOUND');
-  if ((compareOpenCodeVersions(detection.cli.version, policy.minSupportedVersion) ?? -1) < 0) return result('INCOMPATIBLE', 'OPENCODE_VERSION_UNSUPPORTED');
+  if (!stableVersionAtLeast(detection.cli.version, policy.minSupportedVersion)) return result('INCOMPATIBLE', 'OPENCODE_VERSION_UNSUPPORTED');
   if (!plugin.configured) return result('CONNECTING', 'OPENCODE_PLUGIN_NOT_CONFIGURED');
   if (plugin.definitionDigest === null) return result('ERROR', 'OPENCODE_PLUGIN_DAMAGED');
   if (detection.installationId === null) return result('ERROR', 'OPENCODE_PLUGIN_DAMAGED');

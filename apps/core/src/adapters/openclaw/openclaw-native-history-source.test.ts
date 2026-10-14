@@ -1,6 +1,7 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { historyEventContentCut } from '../../modules/source-evidence/source-conversation-history-contract.js';
 import { runAllCleanups } from '../../support/resource-cleanup.js';
@@ -168,8 +169,31 @@ describe('OpenClaw public transcript history source', () => {
     const unrelatedExecutable = join(unrelatedBin, 'openclaw');
     writeFileSync(unrelatedExecutable, '');
     chmodSync(unrelatedExecutable, 0o755);
-    expect(() =>
+    await expect(
       new ProcessOpenClawHistoryRunner({ PATH: [unrelatedBin, join(root, 'bin')].join(delimiter) }).transcript({ executable: 'openclaw', session, ...live() }),
-    ).toThrow('OPENCLAW_TRANSCRIPT_SDK_UNAVAILABLE');
+    ).rejects.toThrow('OPENCLAW_TRANSCRIPT_SDK_UNAVAILABLE');
+  });
+  it.each(['.cmd', '.ps1'])('uses the actual Windows %s command despite the adjacent extensionless npm shim', async (suffix) => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume windows sdk '));
+    roots.push(root);
+    const packageRoot = join(root, 'node_modules', 'openclaw');
+    mkdirSync(packageRoot, { recursive: true });
+    writeFileSync(join(packageRoot, 'package.json'), JSON.stringify({ name: 'openclaw', exports: { './plugin-sdk/session-transcript-runtime': './sdk.js' } }));
+    writeFileSync(join(packageRoot, 'sdk.js'), '');
+    for (const extension of ['', '.cmd', '.ps1']) {
+      writeFileSync(join(root, 'openclaw' + extension), '');
+      chmodSync(join(root, 'openclaw' + extension), 0o755);
+    }
+    const run = vi
+      .fn()
+      .mockResolvedValueOnce({ error: null, stdout: JSON.stringify(join(root, 'openclaw' + suffix)), stderr: '' })
+      .mockResolvedValueOnce({ error: null, stdout: 'native transcript', stderr: '' });
+    const runner = new ProcessOpenClawHistoryRunner({ PATH: root }, { run }, 'win32');
+    await expect(runner.transcript({ executable: 'openclaw', session, ...live() })).resolves.toBe('native transcript');
+    expect(Buffer.from(run.mock.calls[0]![0].invocation.args.at(-1), 'base64').toString('utf16le')).toContain('Get-Command');
+    expect(JSON.parse(run.mock.calls[1]![0].invocation.env.SAPILUME_AGENT_CLI_ARGS_JSON)).toContain(
+      pathToFileURL(realpathSync(join(packageRoot, 'sdk.js'))).href,
+    );
+    expect(run).toHaveBeenCalledTimes(2);
   });
 });

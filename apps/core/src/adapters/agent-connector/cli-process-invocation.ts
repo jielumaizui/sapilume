@@ -1,9 +1,9 @@
 import { win32 } from 'node:path';
 
 const WINDOWS_CLI_NOT_FOUND = 'SAPILUME_AGENT_CLI_NOT_FOUND';
-const WINDOWS_CLI_SCRIPT = Buffer.from(
-  `
+const WINDOWS_COMMAND_LOOKUP = `
 $ErrorActionPreference = 'Stop'
+$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $commandName = [string](ConvertFrom-Json $env:SAPILUME_AGENT_CLI_COMMAND_JSON)
 $commandArguments = @((ConvertFrom-Json $env:SAPILUME_AGENT_CLI_ARGS_JSON))
 $command = Get-Command -Name $commandName -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -11,22 +11,40 @@ if ($null -eq $command) {
   [Console]::Error.WriteLine('${WINDOWS_CLI_NOT_FOUND}')
   exit 127
 }
+`;
+const WINDOWS_CLI_SCRIPT = Buffer.from(
+  `${WINDOWS_COMMAND_LOOKUP}
 & $command.Source @commandArguments
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 `,
   'utf16le',
 ).toString('base64');
-const WINDOWS_EXACT_CLI_SCRIPT = Buffer.from(
-  `
+const WINDOWS_RESOLVE_SCRIPT = Buffer.from(
+  `${WINDOWS_COMMAND_LOOKUP}
+[Console]::Out.Write((ConvertTo-Json -Compress -InputObject ([string]$command.Source)))
+`,
+  'utf16le',
+).toString('base64');
+const WINDOWS_EXACT_LOOKUP = `
 $ErrorActionPreference = 'Stop'
+$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $commandPath = [string](ConvertFrom-Json $env:SAPILUME_AGENT_CLI_COMMAND_JSON)
 $commandArguments = @((ConvertFrom-Json $env:SAPILUME_AGENT_CLI_ARGS_JSON))
 if (-not (Test-Path -LiteralPath $commandPath -PathType Leaf)) {
   [Console]::Error.WriteLine('${WINDOWS_CLI_NOT_FOUND}')
   exit 127
 }
+`;
+const WINDOWS_EXACT_CLI_SCRIPT = Buffer.from(
+  `${WINDOWS_EXACT_LOOKUP}
 & $commandPath @commandArguments
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+`,
+  'utf16le',
+).toString('base64');
+const WINDOWS_EXACT_RESOLVE_SCRIPT = Buffer.from(
+  `${WINDOWS_EXACT_LOOKUP}
+[Console]::Out.Write((ConvertTo-Json -Compress -InputObject $commandPath))
 `,
   'utf16le',
 ).toString('base64');
@@ -80,4 +98,11 @@ export function cliProcessInvocation(input: {
 
 export function windowsCliNotFound(error: { readonly code?: unknown }, stderr: string): boolean {
   return error.code === 127 && stderr.trim() === WINDOWS_CLI_NOT_FOUND;
+}
+
+/** Resolve the same command that Windows CLI execution selects, without executing it. */
+export function windowsCliResolutionInvocation(executable: string, environment: NodeJS.ProcessEnv): CliProcessInvocation {
+  const invocation = cliProcessInvocation({ executable, args: [], environment, platform: 'win32' });
+  const script = win32.isAbsolute(executable) ? WINDOWS_EXACT_RESOLVE_SCRIPT : WINDOWS_RESOLVE_SCRIPT;
+  return { ...invocation, args: [...invocation.args.slice(0, -1), script] };
 }

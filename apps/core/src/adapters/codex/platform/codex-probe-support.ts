@@ -2,8 +2,9 @@ import { execFile } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
+import { stableReleaseFromOutput } from '../../../support/stable-version.js';
 
-const VERSION_OUTPUT = /(\d+\.\d+\.\d+)/;
+const VERSION_OUTPUT = /^(?:codex(?:-cli)?\s+)?(\S+)$/iu;
 const IDE_EXTENSION_PREFIXES = ['openai.chatgpt', 'openai.codex'];
 export const CODEX_INSTALLATION_ID_MAX_BYTES = 4 * 1024;
 export const CODEX_CONFIG_TOML_MAX_BYTES = 1024 * 1024;
@@ -48,7 +49,7 @@ export function runVersionCommand(executable: string, args: readonly string[], t
 }
 
 export function parseCodexVersionOutput(output: string): string | null {
-  return VERSION_OUTPUT.exec(output)?.[1] ?? null;
+  return stableReleaseFromOutput(output, VERSION_OUTPUT);
 }
 
 export function processErrorMessage(error: unknown): string {

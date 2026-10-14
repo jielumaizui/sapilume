@@ -1,8 +1,8 @@
 {
   "hooks": {
-    "SessionStart": [{ "hooks": [{ "type": "command", "command": "\"__SAPILUME_NODE__\" \"__SAPILUME_BRIDGE_MAIN__\" --hook", "timeout": 10 }] }],
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "\"__SAPILUME_NODE__\" \"__SAPILUME_BRIDGE_MAIN__\" --hook", "timeout": 10, "additionalContextLimit": 2500 }] }],
-    "Stop": [{ "hooks": [{ "type": "command", "command": "\"__SAPILUME_NODE__\" \"__SAPILUME_BRIDGE_MAIN__\" --hook", "timeout": 10 }] }],
-    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "\"__SAPILUME_NODE__\" \"__SAPILUME_BRIDGE_MAIN__\" --hook", "timeout": 3 }] }]
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "__SAPILUME_HOOK_COMMAND__", "timeout": 10 }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "__SAPILUME_HOOK_COMMAND__", "timeout": 10, "additionalContextLimit": 2500 }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "__SAPILUME_HOOK_COMMAND__", "timeout": 10 }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "__SAPILUME_HOOK_COMMAND__", "timeout": 3 }] }]
   }
 }

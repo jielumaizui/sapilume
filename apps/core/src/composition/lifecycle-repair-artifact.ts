@@ -1,8 +1,9 @@
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
+import type { ExternalAssetRefresh } from './external-asset-refresh.js';
 import type { ActivePair, InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 import { buildLifecycleActionPlan, credentialPresenceState, lifecycleStateBytes } from './lifecycle-action-plan.js';
 import { lifecycleArtifactEntry, lifecycleArtifactEntryRef, scj1Bytes } from './lifecycle-artifact-entry.js';
-import type { LifecycleExternalEffect } from './lifecycle-external-effects.js';
+import type { LifecycleExternalEffect, LifecycleExternalEffectRefresh } from './lifecycle-external-effects.js';
 import {
   discoverLifecycleOperationArtifact,
   publishLifecycleOperationArtifact,
@@ -28,6 +29,8 @@ export interface RepairArtifactPlan {
   readonly serviceDefinition: Uint8Array;
   readonly serviceWasPresent: boolean;
   readonly externalEffects: readonly LifecycleExternalEffect[];
+  readonly effectReplacements?: readonly LifecycleExternalEffectRefresh[];
+  readonly assetRefresh?: ExternalAssetRefresh | null;
   readonly credentialRefsToCreate: readonly Readonly<{ service: string; account: string }>[];
   readonly credentialRefsToRepair: readonly Readonly<{ service: string; account: string }>[];
 }
@@ -41,12 +44,27 @@ function planEntries(plan: RepairArtifactPlan) {
       ...(plan.serviceWasPresent ? { before: lifecycleStateBytes(plan.serviceDefinition) } : {}),
       after: lifecycleStateBytes(plan.serviceDefinition),
     },
-    ...plan.externalEffects.map((effect) => ({
-      ownerKind: 'EXTERNAL_EFFECT' as const,
-      actionKind: 'REGISTER' as const,
-      objectRef: effect.objectRef,
-      after: lifecycleStateBytes(scj1(effect)),
-    })),
+    ...(plan.assetRefresh == null
+      ? []
+      : [
+          {
+            ownerKind: 'EXTERNAL_ASSET' as const,
+            actionKind: 'REPLACE' as const,
+            objectRef: plan.assetRefresh.before.root,
+            before: lifecycleStateBytes(scj1({ descriptor: plan.assetRefresh.before, inventory: plan.assetRefresh.beforeInventory })),
+            after: lifecycleStateBytes(scj1({ descriptor: plan.assetRefresh.after, inventory: plan.assetRefresh.afterInventory })),
+          },
+        ]),
+    ...plan.externalEffects.map((effect) => {
+      const replacement = plan.effectReplacements?.find(({ after }) => after.kind === effect.kind);
+      return {
+        ownerKind: 'EXTERNAL_EFFECT' as const,
+        actionKind: replacement === undefined ? ('REGISTER' as const) : ('REPLACE' as const),
+        objectRef: effect.objectRef,
+        ...(replacement === undefined ? {} : { before: lifecycleStateBytes(scj1({ effect: replacement.before, state: replacement.beforeState })) }),
+        after: lifecycleStateBytes(scj1(effect)),
+      };
+    }),
     ...plan.credentialRefsToCreate.map(({ service, account }) => ({
       ownerKind: 'CREDENTIAL' as const,
       actionKind: 'CREATE' as const,

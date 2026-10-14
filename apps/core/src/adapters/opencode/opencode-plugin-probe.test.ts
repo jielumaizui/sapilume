@@ -1,14 +1,15 @@
-import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
 import { OPENCODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/opencode-connector-extension-contract';
-import { openCodePluginSource, OPENCODE_PLUGIN_FILENAME } from './opencode-plugin-definition.js';
+import { afterEach, describe, expect, it } from 'vitest';
+import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
+import { OPENCODE_PLUGIN_FILENAME, openCodePluginSource } from './opencode-plugin-definition.js';
 import { FileOpenCodePluginProbe } from './opencode-plugin-probe.js';
 
 const directories: string[] = [];
 const expectation = {
+  dataDir: '/opt/Sapilume/test-data',
   bridgePluginPath: '/opt/Sapilume/apps/opencode-connector/dist/plugin.js',
   installationIdPath: '/opt/Sapilume/opencode/plugins/.sapilume-installation-id',
   installationId: '8a5827d6-d759-43c5-93be-6e833ed0edbd',

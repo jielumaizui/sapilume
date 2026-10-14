@@ -14,9 +14,9 @@ import {
   CLAUDE_CODE_HOOK_EVENTS,
   type ClaudeCodeHookExpectation,
   claudeCodeExpectedHook,
-  claudeCodeHookCommand,
   claudeCodeHookDefinitionDigest,
   claudeCodeHookOwnership,
+  isClaudeCodeSapilumeHookCommand,
   isClaudeCodeSapilumeHookEntry,
   withoutClaudeCodeSapilumeHookCommand,
 } from './claude-code-hook-definition.js';
@@ -132,7 +132,6 @@ function captureHookState(settings: Record<string, unknown>, expectation: Claude
   if (typeof hooks !== 'object' || hooks === null || Array.isArray(hooks)) {
     throw new ClaudeCodeHookInstallFailed('hook prestate requires an existing hooks object');
   }
-  const command = claudeCodeHookCommand(expectation);
   const state: ClaudeHookState = {
     schema: 'CLAUDE_HOOK_STATE_V1',
     events: CLAUDE_CODE_HOOK_EVENTS.map((event) => {
@@ -146,10 +145,10 @@ function captureHookState(settings: Record<string, unknown>, expectation: Claude
           const entry = value as Record<string, unknown>;
           const commands: Array<{ index: number; value: string }> = [];
           for (const [commandIndex, hook] of (entry['hooks'] as unknown[]).entries()) {
-            if (typeof hook !== 'object' || hook === null || Array.isArray(hook) || (hook as Record<string, unknown>)['command'] !== command) continue;
+            if (!isClaudeCodeSapilumeHookCommand(hook, expectation)) continue;
             const owned = hook as Record<string, unknown>;
             if (
-              Object.keys(owned).some((key) => !['type', 'command', 'timeout'].includes(key)) ||
+              Object.keys(owned).some((key) => !['type', 'command', 'args', 'timeout'].includes(key)) ||
               (owned['type'] !== undefined && typeof owned['type'] !== 'string') ||
               (owned['timeout'] !== undefined && (typeof owned['timeout'] !== 'number' || !Number.isFinite(owned['timeout'])))
             ) {
@@ -256,6 +255,32 @@ export class ClaudeCodeHookInstaller {
     const ownership = observed.ownership ?? (observed.configured ? 'EXACT' : 'ABSENT');
     if (ownership === 'EXACT' && observed.definitionDigest !== this.hookDefinition().definitionDigest) return 'PARTIAL_CONFLICT';
     return ownership;
+  }
+
+  observeHookRefresh(): { definition: { path: string; definitionDigest: string }; state: string } {
+    const path = this.hookDefinition().path;
+    const content = this.settingsFiles.read(path, 4 * 1024 * 1024);
+    if (content === null) throw new ClaudeCodeHookInstallFailed('recorded hooks are absent');
+    const settings = parseSettings(content);
+    const hooks = settings['hooks'] as Record<string, unknown> | undefined;
+    const definition: Record<string, unknown> = {};
+    for (const event of CLAUDE_CODE_HOOK_EVENTS) {
+      const entries = hooks?.[event];
+      const owned = Array.isArray(entries) ? entries.filter((entry) => isClaudeCodeSapilumeHookEntry(entry, this.expectation)) : [];
+      if (owned.length !== 1) throw new ClaudeCodeHookInstallFailed('recorded hook denominator differs');
+      definition[event] = owned[0];
+    }
+    return {
+      definition: { path, definitionDigest: `sha256:${createHash('sha256').update(canonicalJson(definition)).digest('hex')}` },
+      state: captureHookState(settings, this.expectation),
+    };
+  }
+
+  async applyHookRefresh(beforeState: unknown): Promise<void> {
+    if (typeof beforeState !== 'string') throw new ClaudeCodeHookInstallFailed('hook refresh prestate is invalid');
+    if ((await this.queryHooks()) === 'EXACT') return;
+    if (this.observeHookRefresh().state !== beforeState) throw new ClaudeCodeHookInstallFailed('hook changed after refresh diagnosis');
+    await this.applyHooks();
   }
 
   async captureHooksState(): Promise<string> {

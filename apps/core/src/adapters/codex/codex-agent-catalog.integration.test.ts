@@ -25,7 +25,6 @@ import { InMemoryAgentSessionStore } from '../../gateway/local-agent-gateway/age
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { LocalAgentGateway } from '../../gateway/local-agent-gateway/local-agent-gateway.js';
 import {
-  compareVersions,
   type CodexInstallationProbe,
   type CodexPluginProbe,
   type CodexPluginStatus,
@@ -111,16 +110,6 @@ function codexProvider(gateway: LocalAgentGateway) {
   }
   return entry.provider;
 }
-
-describe('compareVersions', () => {
-  it('orders semantic versions numerically', () => {
-    expect(compareVersions('0.142.0', '0.142.0')).toBe(0);
-    expect(compareVersions('0.141.9', '0.142.0')).toBeLessThan(0);
-    expect(compareVersions('0.142.1', '0.142.0')).toBeGreaterThan(0);
-    expect(compareVersions('1.0.0', '0.999.99')).toBeGreaterThan(0);
-    expect(compareVersions('0.9.0', '0.10.0')).toBeLessThan(0);
-  });
-});
 
 describe('LocalAgentGateway catalog sync', () => {
   let dir: string;

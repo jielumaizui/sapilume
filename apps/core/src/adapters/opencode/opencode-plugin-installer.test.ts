@@ -1,15 +1,16 @@
-import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { OPENCODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/opencode-connector-extension-contract';
 import { afterEach, describe, expect, it } from 'vitest';
+import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 import { OPENCODE_PLUGIN_FILENAME, openCodePluginSource, SAPILUME_OPENCODE_PLUGIN_HEADER } from './opencode-plugin-definition.js';
 import { OpenCodePluginInstaller, OpenCodePluginInstallFailed } from './opencode-plugin-installer.js';
 import { FileOpenCodePluginProbe } from './opencode-plugin-probe.js';
 
 const expectation = {
+  dataDir: join(tmpdir(), 'sapilume-test-data'),
   // The fixture anchor must be an absolute host path: POSIX on macOS, drive-rooted on Windows.
   bridgePluginPath:
     process.platform === 'win32' ? 'C:\\opt\\Sapilume\\apps\\opencode-connector\\dist\\plugin.js' : '/opt/Sapilume/apps/opencode-connector/dist/plugin.js',
@@ -41,6 +42,20 @@ afterEach(() => {
 });
 
 describe('OpenCodePluginInstaller', () => {
+  it('binds the generated factory to its custom Core directory, independently of the launching shell', async () => {
+    const root = directory();
+    const bridgePluginPath = join(root, 'fake bridge.mjs');
+    writeFileSync(bridgePluginPath, 'export const createSapilumeOpenCodePlugin = options => options;');
+    for (const leaf of ['first', 'second']) {
+      const dataDir = join(root, leaf + ' $profile');
+      const source = openCodePluginSource({ ...expectation, bridgePluginPath, dataDir });
+      const entry = join(root, leaf + '.mjs');
+      writeFileSync(entry, source);
+      const module = await import(/* @vite-ignore */ pathToFileURL(entry).href);
+      expect(module.default).toEqual({ bridgeEnvironment: { dataDir, installationIdPath: expectation.installationIdPath } });
+    }
+  });
+
   it('writes one documented global plugin entry, retains its identity through repair, and proves the exact definition', async () => {
     const configDir = directory();
     const installer = new OpenCodePluginInstaller(configDir, expectation);

@@ -1,3 +1,4 @@
+import { stableVersionAtLeast } from '../../support/stable-version.js';
 import type { AgentProviderObservation } from '../../gateway/local-agent-gateway/agent-provider-registry.js';
 import { HERMES_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
 import { NativePluginAgentAdapter, type NativePluginAgentAdapterDependencies } from '../agent-connector/native-plugin-agent-adapter.js';
@@ -6,7 +7,6 @@ import {
   HERMES_PLUGIN_NOT_PROBED,
   hermesObservedState,
   hermesProviderIntegration,
-  compareHermesVersions,
   type HermesPluginStatus,
   type HermesProbeResult,
   type HermesProbes,
@@ -38,7 +38,7 @@ export class HermesAgentAdapter extends NativePluginAgentAdapter {
         detection.installationIdError === null &&
         detection.cli.version !== null &&
         detection.cli.error === null &&
-        (process.platform !== 'win32' || (compareHermesVersions(detection.cli.version, HERMES_COMPATIBILITY_POLICY.minSupportedVersion) ?? -1) >= 0),
+        (process.platform !== 'win32' || stableVersionAtLeast(detection.cli.version, HERMES_COMPATIBILITY_POLICY.minSupportedVersion)),
       installationId: detection.installationId,
       installationIdError: detection.installationIdError,
       definitionDigest: plugin.definitionDigest,

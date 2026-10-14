@@ -1,31 +1,44 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import { installationBootstrapCredentialAccountV2 } from '@sapilume/contracts/credential-account';
 import type { CoreServiceController } from '@sapilume/agent-connector-bridge/core-service';
-import type { InstallationCredentialStore } from '../platform/platform-adapter.js';
-import { openDatabase } from './database-platform-policy.js';
+import { installationBootstrapCredentialAccountV2 } from '@sapilume/contracts/credential-account';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
-import { canonicalJsonScj1 } from '../support/canonical-json.js';
-import { CONTROL_CENTER_BOOTSTRAP_SERVICE, CONNECTOR_BOOTSTRAP_SERVICE } from './control-center-credential.js';
+import type { InstallationCredentialStore } from '../platform/platform-adapter.js';
+import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
+import { CONNECTOR_BOOTSTRAP_SERVICE, CONTROL_CENTER_BOOTSTRAP_SERVICE } from './control-center-credential.js';
+import { openDatabase } from './database-platform-policy.js';
 import { attestExternalAssets } from './external-asset-inventory.js';
-import { rootIdentityV1 } from './root-identity-v1.js';
+import {
+  applyExternalAssetRefresh,
+  type ExternalAssetRefresh,
+  externalAssetsMatchSource,
+  finalizeExternalAssetRefresh,
+  prepareExternalAssetRefresh,
+} from './external-asset-refresh.js';
 import type { InstallLayout } from './install-layout.js';
 import { stableCoreServiceDescriptor } from './install-layout.js';
 import type { CurrentInstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
-import { nativeLockDurability } from './native-lock-durability.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import { attestInstalledArtifacts } from './installed-artifact-attestation.js';
 import { sha256Bytes } from './lifecycle-artifact-entry.js';
-import type { LifecycleExternalEffectContext, LifecycleExternalEffectRegistry } from './lifecycle-external-effects.js';
+import type {
+  LifecycleExternalEffect,
+  LifecycleExternalEffectContext,
+  LifecycleExternalEffectRefresh,
+  LifecycleExternalEffectRegistry,
+} from './lifecycle-external-effects.js';
+import { readLifecycleActionPlan, readLifecycleOperationFacts, removeLifecycleOperationArtifact } from './lifecycle-operation-artifact.js';
 import {
   discoverRepairOperationArtifact,
   publishRepairOperationArtifact,
-  readRepairOperationArtifact,
   type RepairArtifactPlan,
+  readRepairOperationArtifact,
 } from './lifecycle-repair-artifact.js';
-import { readLifecycleActionPlan, readLifecycleOperationFacts, removeLifecycleOperationArtifact } from './lifecycle-operation-artifact.js';
 import { appendLifecycleTerminalReceipt, type LifecycleTerminalReceipt } from './lifecycle-terminal-receipts.js';
+import { nativeLockDurability } from './native-lock-durability.js';
+import { rootIdentityV1 } from './root-identity-v1.js';
 
 type RepairOperation = Extract<NonNullable<CurrentInstallationLifecyclePayload['coordinatorPayload']['currentOperation']>, { kind: 'REPAIR' }>;
 type RepairScope = RepairOperation['phasePayload']['repairScope'][number];
@@ -50,6 +63,7 @@ export class InstallationLifecycleRepairEngine {
       readonly verifyHealthy: () => Promise<void>;
       readonly stopTimeoutMs?: number | undefined;
       readonly pollIntervalMs?: number | undefined;
+      readonly executingEntrypoint?: string | undefined;
     },
   ) {
     this.store = new InstallationLifecycleStore(layout.lifecycleStorePath);
@@ -88,7 +102,13 @@ export class InstallationLifecycleRepairEngine {
         resumeFinalizing = true;
       } else {
         const plan = this.readPlan(current, expectedDefinition);
-        await this.applyPlan(current, plan);
+        if (operation?.phasePayload.phase === 'APPLYING') {
+          await this.applyPlan(current, plan);
+          if (plan.assetRefresh != null || (plan.effectReplacements?.length ?? 0) > 0) {
+            await this.verifyPlan(current, plan, expectedDefinition, false);
+            current = this.advance(current, baton, 'VERIFYING', plan);
+          }
+        }
       }
     } finally {
       if (baton.isHeld()) baton.release();
@@ -105,11 +125,12 @@ export class InstallationLifecycleRepairEngine {
         if (operation.phasePayload.phase !== 'FINALIZING') {
           const plan = this.readPlan(current, expectedDefinition);
           await this.verifyPlan(current, plan, expectedDefinition);
-          if (operation.phasePayload.phase === 'APPLYING') current = this.advance(current, baton, 'VERIFYING');
+          if (operation.phasePayload.phase === 'APPLYING') current = this.advance(current, baton, 'VERIFYING', plan);
           if (
             current.coordinatorPayload.currentOperation?.kind === 'REPAIR' &&
             current.coordinatorPayload.currentOperation.phasePayload.phase === 'VERIFYING'
           ) {
+            if (plan.assetRefresh != null) finalizeExternalAssetRefresh(this.layout, plan.operationId, plan.assetRefresh);
             current = this.advance(current, baton, 'FINALIZING');
           }
         }
@@ -259,10 +280,31 @@ export class InstallationLifecycleRepairEngine {
     const operation = current.coordinatorPayload.currentOperation;
     if (operation?.kind !== 'REPAIR' || current.launcherControl.installationState.mode !== 'ACTIVE') throw invalid('repair diagnosis context is invalid');
     const pair = current.launcherControl.installationState.activePair;
-    const context: LifecycleExternalEffectContext = { installationId: current.launcherControl.installationId };
+    attestInstalledArtifacts(this.layout, current);
+    if (current.coordinatorPayload.externalAssets === null) throw invalid('external asset receipt is absent');
+    const context: LifecycleExternalEffectContext = {
+      installationId: current.launcherControl.installationId,
+      nativeAssetsSourceRoot: join(pair.executableRoot, 'agent-assets'),
+    };
     const planned = await this.dependencies.externalEffects.plan(context);
-    if (!same(planned, current.coordinatorPayload.externalEffects)) throw invalid('native external effect plan differs from the store');
-    const effectsComplete = await this.dependencies.externalEffects.query(planned, context);
+    const definitionsDiffer = !same(planned, current.coordinatorPayload.externalEffects);
+    const assetsDiffer = !externalAssetsMatchSource(current.coordinatorPayload.externalAssets, this.layout, context.nativeAssetsSourceRoot!);
+    // A different checkout may repair missing current objects, but must not supply new native definitions.
+    if (
+      (definitionsDiffer || assetsDiffer) &&
+      realpathSync(this.dependencies.executingEntrypoint ?? process.argv[1] ?? '') !== realpathSync(join(pair.executableRoot, pair.entrypointRelative))
+    )
+      throw invalid('native definition refresh requires the active executable');
+    const { replacements } = await this.dependencies.externalEffects.prepareRefresh(current.coordinatorPayload.externalEffects, context);
+    const assetRefresh = prepareExternalAssetRefresh({
+      layout: this.layout,
+      operationId: operation.operationId,
+      before: current.coordinatorPayload.externalAssets,
+      sourceRoot: context.nativeAssetsSourceRoot!,
+      platform: pair.platform,
+    });
+    const unchanged = planned.filter((effect) => !replacements.some(({ after }) => after.kind === effect.kind));
+    const effectsComplete = replacements.length === 0 && (await this.dependencies.externalEffects.querySubset(unchanged, context));
     const missing: Array<{ service: string; account: string }> = [];
     const accessDrifted: Array<{ service: string; account: string }> = [];
     const bootstrapAccount = installationBootstrapCredentialAccountV2(current.launcherControl.installationId);
@@ -277,7 +319,7 @@ export class InstallationLifecycleRepairEngine {
       }
     }
     const repairScope: RepairScope[] = ['SERVICE'];
-    if (!effectsComplete) repairScope.push('EXTERNAL_EFFECTS');
+    if (!effectsComplete || assetRefresh !== null) repairScope.push('EXTERNAL_EFFECTS');
     if (missing.length > 0 || accessDrifted.length > 0) repairScope.push('CREDENTIAL_REFS');
     const stateRef = {
       storeRevision: operation.phasePayload.baseStoreRevision,
@@ -292,7 +334,9 @@ export class InstallationLifecycleRepairEngine {
       serviceId: this.dependencies.launcher.serviceId,
       serviceDefinition: Buffer.from(expectedDefinition, 'utf8'),
       serviceWasPresent,
-      externalEffects: effectsComplete ? [] : planned,
+      externalEffects: effectsComplete && assetRefresh === null ? [] : planned,
+      effectReplacements: replacements,
+      assetRefresh,
       credentialRefsToCreate: missing,
       credentialRefsToRepair: accessDrifted,
     };
@@ -347,7 +391,43 @@ export class InstallationLifecycleRepairEngine {
     const credentialRefsToRepair = parsedCredentialActions
       .filter(({ actionKind }) => actionKind === 'REPLACE')
       .map(({ service: serviceName, account }) => ({ service: serviceName, account }));
-    const externalEffects = actions.some(({ ownerKind }) => ownerKind === 'EXTERNAL_EFFECT') ? current.coordinatorPayload.externalEffects : [];
+    const effectActions = actions.filter(({ ownerKind }) => ownerKind === 'EXTERNAL_EFFECT');
+    const externalEffects = effectActions.map((action) => {
+      if (action.after === null || !['REGISTER', 'REPLACE'].includes(action.actionKind)) throw invalid('native effect action is invalid');
+      const effect = parseCanonicalJsonScj1(action.after, invalid) as LifecycleExternalEffect;
+      if (effect.objectRef !== action.objectRef) throw invalid('native effect action identity differs');
+      return effect;
+    });
+    const effectReplacements: LifecycleExternalEffectRefresh[] = effectActions.flatMap((action, index) => {
+      if (action.actionKind !== 'REPLACE') return [];
+      if (action.before === null) throw invalid('native effect refresh prestate is absent');
+      const before = parseCanonicalJsonScj1(action.before, invalid, { maximumBytes: 8 * 1024 * 1024 }) as { effect: LifecycleExternalEffect; state: string };
+      const after = externalEffects[index]!;
+      const stored = current.coordinatorPayload.externalEffects.find(({ kind }) => kind === after.kind);
+      if (
+        before.effect.kind !== after.kind ||
+        before.effect.objectRef !== after.objectRef ||
+        typeof before.state !== 'string' ||
+        stored === undefined ||
+        (!same(stored, before.effect) && !same(stored, after))
+      )
+        throw invalid('native effect refresh differs from the store');
+      return [{ before: before.effect, after, beforeState: before.state }];
+    });
+    const assetActions = actions.filter(({ ownerKind }) => ownerKind === 'EXTERNAL_ASSET');
+    if (assetActions.length > 1) throw invalid('asset refresh action is duplicated');
+    let assetRefresh: ExternalAssetRefresh | null = null;
+    if (assetActions.length === 1) {
+      const action = assetActions[0]!;
+      if (action.actionKind !== 'REPLACE' || action.before === null || action.after === null || action.objectRef !== this.layout.externalAssetsRoot)
+        throw invalid('asset refresh action differs');
+      type State = { descriptor: ExternalAssetRefresh['before']; inventory: string };
+      const before = parseCanonicalJsonScj1(action.before, invalid, { maximumBytes: 16 * 1024 * 1024 }) as State;
+      const after = parseCanonicalJsonScj1(action.after, invalid, { maximumBytes: 16 * 1024 * 1024 }) as State;
+      if (!same(current.coordinatorPayload.externalAssets, before.descriptor) && !same(current.coordinatorPayload.externalAssets, after.descriptor))
+        throw invalid('asset refresh differs from the store');
+      assetRefresh = { before: before.descriptor, after: after.descriptor, beforeInventory: before.inventory, afterInventory: after.inventory };
+    }
     const plan: RepairArtifactPlan = {
       operationId: operation.operationId,
       repairScope: operation.phasePayload.repairScope,
@@ -358,9 +438,17 @@ export class InstallationLifecycleRepairEngine {
       serviceDefinition: Buffer.from(expectedDefinition, 'utf8'),
       serviceWasPresent: service[0]!.actionKind === 'REPLACE',
       externalEffects,
+      effectReplacements,
+      assetRefresh,
       credentialRefsToCreate,
       credentialRefsToRepair,
     };
+    if (
+      (assetRefresh !== null || effectReplacements.length > 0) &&
+      realpathSync(this.dependencies.executingEntrypoint ?? process.argv[1] ?? '') !==
+        realpathSync(join(plan.expectedPair.executableRoot, plan.expectedPair.entrypointRelative))
+    )
+      throw invalid('native definition refresh resume requires the active executable');
     readRepairOperationArtifact({ descriptor: operation.phasePayload.operationArtifact, operationsRoot, plan });
     if (!same(facts['expectedPair'], plan.expectedPair) || operation.phasePayload.expectedPairRef.pairSha256 !== stateDigest(plan.expectedPair))
       throw invalid('repair expected pair differs');
@@ -368,7 +456,10 @@ export class InstallationLifecycleRepairEngine {
   }
 
   private async applyPlan(current: CurrentInstallationLifecyclePayload, plan: RepairArtifactPlan): Promise<void> {
-    const context = { installationId: current.launcherControl.installationId };
+    const context = { installationId: current.launcherControl.installationId, nativeAssetsSourceRoot: join(plan.expectedPair.executableRoot, 'agent-assets') };
+    attestInstalledArtifacts(this.layout, current);
+    if (plan.assetRefresh != null) applyExternalAssetRefresh(this.layout, plan.operationId, plan.assetRefresh);
+    await this.dependencies.externalEffects.applyRefresh(plan.effectReplacements ?? [], context);
     if (plan.externalEffects.length > 0) await this.dependencies.externalEffects.apply(plan.externalEffects, context);
     for (const ref of plan.credentialRefsToCreate) {
       if ((await this.dependencies.credentials.inspect(ref.service, ref.account)).presence === 'ABSENT') {
@@ -382,13 +473,24 @@ export class InstallationLifecycleRepairEngine {
     }
   }
 
-  private async verifyPlan(current: CurrentInstallationLifecyclePayload, _plan: RepairArtifactPlan, expectedDefinition: string): Promise<void> {
-    if (this.dependencies.launcher.readInstalledDefinition() !== expectedDefinition) throw invalid('Core service definition did not repair exactly');
+  private async verifyPlan(
+    current: CurrentInstallationLifecyclePayload,
+    plan: RepairArtifactPlan,
+    expectedDefinition: string,
+    verifyService = true,
+  ): Promise<void> {
+    if (verifyService && this.dependencies.launcher.readInstalledDefinition() !== expectedDefinition)
+      throw invalid('Core service definition did not repair exactly');
     attestInstalledArtifacts(this.layout, current);
     if (current.coordinatorPayload.externalAssets === null) throw invalid('external assets disappeared during repair');
-    attestExternalAssets(current.coordinatorPayload.externalAssets, this.layout);
-    const context = { installationId: current.launcherControl.installationId };
-    if (!(await this.dependencies.externalEffects.query(current.coordinatorPayload.externalEffects, context)))
+    attestExternalAssets(plan.assetRefresh?.after ?? current.coordinatorPayload.externalAssets, this.layout);
+    const context = { installationId: current.launcherControl.installationId, nativeAssetsSourceRoot: join(plan.expectedPair.executableRoot, 'agent-assets') };
+    if (
+      !(await this.dependencies.externalEffects.query(
+        plan.externalEffects.length === 0 ? current.coordinatorPayload.externalEffects : plan.externalEffects,
+        context,
+      ))
+    )
       throw invalid('external effects did not repair exactly');
     for (const ref of current.coordinatorPayload.credentialRefs) {
       const observation = await this.dependencies.credentials.inspect(ref.service, ref.account);
@@ -401,6 +503,7 @@ export class InstallationLifecycleRepairEngine {
     current: CurrentInstallationLifecyclePayload,
     baton: ReturnType<typeof acquireInstallationLifecycleLock>,
     phase: 'VERIFYING' | 'FINALIZING',
+    plan?: RepairArtifactPlan,
   ): CurrentInstallationLifecyclePayload {
     return this.store.compareAndSwap(current.launcherControl.storeRevision, baton, (value) => {
       const operation = value.coordinatorPayload.currentOperation;
@@ -410,6 +513,12 @@ export class InstallationLifecycleRepairEngine {
         launcherControl: { ...value.launcherControl, storeRevision: value.launcherControl.storeRevision + 1 },
         coordinatorPayload: {
           ...value.coordinatorPayload,
+          ...(phase === 'VERIFYING' && plan !== undefined
+            ? {
+                externalEffects: plan.externalEffects.length === 0 ? value.coordinatorPayload.externalEffects : [...plan.externalEffects],
+                externalAssets: plan.assetRefresh?.after ?? value.coordinatorPayload.externalAssets,
+              }
+            : {}),
           currentOperation: { ...operation, phasePayload: { ...operation.phasePayload, phase } },
         },
       };

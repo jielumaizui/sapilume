@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { HERMES_COMPATIBILITY_POLICY, hermesObservedState } from './hermes-observation.js';
 
 const detected = {
-  cli: { version: '0.20.0', error: null },
+  cli: { version: '0.22.0', error: null },
   installationId: 'installation-1',
   installationIdError: null,
 } as const;

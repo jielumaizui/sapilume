@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { codexPluginTemplatesDir } from '../../composition/paths.js';
 import { type CodexPlatformPolicy, createCodexPlatformPolicy } from './codex-platform-policy.js';
 import { FileCodexPluginProbe } from './codex-plugin-probe.js';
-import { CODEX_CONFIG_TOML_MAX_BYTES, CODEX_PLUGIN_DEFINITION_MAX_BYTES } from './platform/codex-probe-support.js';
 import * as profileLeaves from './platform/codex-probe-support.js';
+import { CODEX_CONFIG_TOML_MAX_BYTES, CODEX_PLUGIN_DEFINITION_MAX_BYTES } from './platform/codex-probe-support.js';
 
 describe('FileCodexPluginProbe', () => {
   let codexHome: string;
@@ -40,7 +40,7 @@ describe('FileCodexPluginProbe', () => {
           }),
     );
     mkdirSync(join(pluginDir, 'hooks'), { recursive: true });
-    const command = `"${process.execPath}" "${bridgeMainPath}" --hook`;
+    const command = [process.execPath, bridgeMainPath, '--hook'];
     const hook = (timeout: number, additionalContextLimit?: number) => ({
       hooks: [
         {

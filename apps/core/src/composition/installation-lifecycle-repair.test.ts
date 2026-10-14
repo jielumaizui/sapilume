@@ -1,5 +1,5 @@
 import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -15,6 +15,8 @@ import type { CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/cor
 import { corePackageDir, defaultMigrationsDir, repoRootDir } from './paths.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
 import { nativeLockDurability } from './native-lock-durability.js';
+import { InstallationLifecycleRepairEngine } from './installation-lifecycle-repair.js';
+import { materializeExternalAssets, removeExternalAssets } from './external-asset-inventory.js';
 import { ProductionInstallationLifecycle } from './production-installation-lifecycle.js';
 
 const roots: string[] = [];
@@ -368,5 +370,71 @@ describe('installation lifecycle repair', () => {
     rmSync(join(serviceCrash.coordinatorPayload.currentOperation.phasePayload.operationArtifact.root, 'action-plan.scj1'));
     await productionRepairSurface(new InstallationLifecycleStore(layout.lifecycleStorePath), coordinator).repair();
     expect(new InstallationLifecycleStore(layout.lifecycleStorePath).read()!.coordinatorPayload.currentOperation).toBeNull();
+  });
+  it('refreshes authenticated old assets, commits their receipt before service restart, and resumes the same repair', {
+    timeout: FILESYSTEM_INTEGRATION_TIMEOUT_MS,
+  }, async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-refresh-'));
+    roots.push(root);
+    const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
+    const service = new ArmedRepairService(root, layout.lifecycleStorePath);
+    const credentials = new InMemorySecureCredentialStore();
+    const externalEffects = new LifecycleExternalEffectRegistry([new TestLifecycleEffectOwner()]);
+    const materializer = new DevelopmentFreshInstallMaterializer(layout, {
+      executableRoot: join(corePackageDir, 'dist', 'development-executable'),
+      runtimeRoot: testRuntimeRoot(),
+      stableLauncherPath: join(corePackageDir, 'dist', 'stable-launcher.cjs'),
+      nodeVersion: '24.19.0',
+      platform: process.platform === 'win32' ? 'win32' : 'darwin',
+      arch: process.arch === 'x64' ? 'x64' : 'arm64',
+      migrationsDir: defaultMigrationsDir,
+    });
+    const verifyHealthy = async () => {
+      expect(await service.isLoaded()).toBe(true);
+    };
+    const dependencies = { launcher: service, credentials, materializer, externalEffects, verifyHealthy, controlCenterPort: 43119 };
+    await new InstallationLifecycleCoordinator(layout, dependencies).install();
+    const store = new InstallationLifecycleStore(layout.lifecycleStorePath);
+    const installed = store.read()!;
+    if (installed.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('test pair absent');
+    const pair = installed.launcherControl.installationState.activePair;
+    // A package swap intentionally retains old external assets. Construct its exact persisted receipt.
+    const oldSource = join(root, 'old-assets');
+    mkdirSync(oldSource, { mode: 0o700 });
+    writeFileSync(join(oldSource, 'bridge.js'), 'earlier authenticated bridge', { mode: 0o600 });
+    removeExternalAssets(installed.coordinatorPayload.externalAssets!, layout);
+    const oldAssets = materializeExternalAssets({ layout, sourceRoot: oldSource, platform: pair.platform });
+    const baton = acquireInstallationLifecycleLock(layout.controlRoot, 'INSTALLER', nativeLockDurability);
+    try {
+      store.compareAndSwap(installed.launcherControl.storeRevision, baton, (value) => ({
+        ...value,
+        launcherControl: { ...value.launcherControl, storeRevision: value.launcherControl.storeRevision + 1 },
+        coordinatorPayload: { ...value.coordinatorPayload, externalAssets: oldAssets },
+      }));
+    } finally {
+      baton.release();
+    }
+    await expect(new InstallationLifecycleRepairEngine(layout, dependencies).execute()).rejects.toThrow(/requires the active executable/u);
+    expect(readFileSync(join(layout.externalAssetsRoot, 'bridge.js'), 'utf8')).toBe('earlier authenticated bridge');
+    const engine = new InstallationLifecycleRepairEngine(layout, {
+      ...dependencies,
+      executingEntrypoint: join(pair.executableRoot, pair.entrypointRelative),
+    });
+    service.arm();
+    await expect(engine.execute()).rejects.toThrow('simulated repair service crash');
+    const interrupted = store.read()!;
+    const operation = interrupted.coordinatorPayload.currentOperation;
+    if (operation?.kind !== 'REPAIR') throw new Error('repair operation absent');
+    expect(operation.phasePayload.phase).toBe('VERIFYING');
+    expect(interrupted.coordinatorPayload.externalAssets?.inventoryDigest).toBe(installed.coordinatorPayload.externalAssets?.inventoryDigest);
+    expect(interrupted.launcherControl.installationState).toEqual(installed.launcherControl.installationState);
+    expect(existsSync(join(layout.controlRoot, `agent-assets-${operation.operationId}-previous`))).toBe(true);
+    await expect(new InstallationLifecycleRepairEngine(layout, dependencies).execute()).rejects.toThrow(/resume requires the active executable/u);
+    await engine.execute();
+    const completed = store.read()!;
+    expect(completed.coordinatorPayload.currentOperation).toBeNull();
+    expect(completed.coordinatorPayload.terminalReceipts.at(-1)?.operationId).toBe(operation.operationId);
+    expect(completed.coordinatorPayload.externalEffects).toEqual(installed.coordinatorPayload.externalEffects);
+    expect(existsSync(join(layout.controlRoot, `agent-assets-${operation.operationId}-previous`))).toBe(false);
   });
 });

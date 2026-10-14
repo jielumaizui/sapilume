@@ -1,6 +1,6 @@
 import { win32 } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { cliProcessInvocation, windowsCliNotFound } from './cli-process-invocation.js';
+import { cliProcessInvocation, windowsCliNotFound, windowsCliResolutionInvocation } from './cli-process-invocation.js';
 
 describe('Agent CLI process invocation', () => {
   it('resolves Windows npm shims through one encoded PowerShell owner without command interpolation', () => {
@@ -58,6 +58,7 @@ describe('Agent CLI process invocation', () => {
       systemRoot: 'C:\\Windows',
     });
     const script = Buffer.from(invocation.args.at(-1)!, 'base64').toString('utf16le');
+    expect(script).toContain('[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)');
     expect(script).toContain('Test-Path -LiteralPath $commandPath -PathType Leaf');
     expect(script).not.toContain('Get-Command');
     expect(invocation.env['SAPILUME_AGENT_CLI_COMMAND_JSON']).toBe('"C:\\\\pinned\\\\codex.cmd"');
@@ -73,6 +74,7 @@ describe('Agent CLI process invocation', () => {
     });
 
     const script = Buffer.from(invocation.args.at(-1)!, 'base64').toString('utf16le');
+    expect(script).toContain('[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)');
     expect(script).toContain('Test-Path -LiteralPath $commandPath -PathType Leaf');
     expect(script).not.toContain('Get-Command');
     expect(invocation.env['SAPILUME_AGENT_CLI_COMMAND_JSON']).toBe(JSON.stringify(executable));
@@ -87,5 +89,13 @@ describe('Agent CLI process invocation', () => {
     });
     expect(windowsCliNotFound({ code: 127 }, 'SAPILUME_AGENT_CLI_NOT_FOUND\n')).toBe(true);
     expect(windowsCliNotFound({ code: 127 }, 'different failure')).toBe(false);
+  });
+  it('resolves an absolute SDK shim literally and never executes it', () => {
+    const invocation = windowsCliResolutionInvocation('C:\\Users\\[test] $name\\openclaw.ps1', {});
+    const script = Buffer.from(invocation.args.at(-1)!, 'base64').toString('utf16le');
+    expect(script).toContain('Test-Path -LiteralPath $commandPath');
+    expect(script).not.toContain('Get-Command');
+    expect(script).not.toContain('& $commandPath');
+    expect(script).toContain('ConvertTo-Json -Compress -InputObject $commandPath');
   });
 });

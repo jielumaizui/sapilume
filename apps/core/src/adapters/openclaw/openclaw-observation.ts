@@ -1,9 +1,19 @@
-import { stableVersionAtLeast } from '../../support/stable-version.js';
 import { z } from 'zod';
 import type { AgentConnectionReason, AgentConnectionState, AgentObservedState } from '../../gateway/local-agent-gateway/agent-connection-contract.js';
 import type { AgentProviderLink, AgentProviderObservation } from '../../gateway/local-agent-gateway/agent-provider-registry.js';
+import { stableVersionAtLeast } from '../../support/stable-version.js';
 
 export const OPENCLAW_COMPATIBILITY_POLICY = { minSupportedVersion: '2026.9.9' } as const;
+
+/** OpenClaw publishes numeric -N hotfixes as stable calendar releases. */
+export function openClawVersionSupported(version: string | null): boolean {
+  const match = version === null ? null : /^(\d{4}\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))(?:-([1-9]\d*))?$/u.exec(version);
+  return (
+    match !== null &&
+    (match[2] === undefined || Number.isSafeInteger(Number(match[2]))) &&
+    stableVersionAtLeast(match[1]!, OPENCLAW_COMPATIBILITY_POLICY.minSupportedVersion)
+  );
+}
 
 const REASONS = {
   OPENCLAW_NOT_FOUND: {
@@ -169,8 +179,7 @@ export function openClawObservedState(detection: OpenClawProbeResult, plugin: Op
   });
   if (detection.installationIdError !== null || detection.cli.error !== null || plugin.error !== null) return result('ERROR', 'OPENCLAW_PROBE_FAILED');
   if (detection.cli.version === null) return result('WAITING_FOR_AGENT', 'OPENCLAW_NOT_FOUND');
-  if (!stableVersionAtLeast(detection.cli.version, OPENCLAW_COMPATIBILITY_POLICY.minSupportedVersion))
-    return result('INCOMPATIBLE', 'OPENCLAW_VERSION_UNSUPPORTED');
+  if (!openClawVersionSupported(detection.cli.version)) return result('INCOMPATIBLE', 'OPENCLAW_VERSION_UNSUPPORTED');
   if (!plugin.configured) return result('CONNECTING', 'OPENCLAW_PLUGIN_NOT_CONFIGURED');
   if (plugin.definitionDigest === null || detection.installationId === null) return result('ERROR', 'OPENCLAW_PLUGIN_DAMAGED');
   if (link.binding === null) return result('CONNECTING', 'OPENCLAW_REBIND_REQUIRED');

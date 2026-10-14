@@ -11,7 +11,8 @@ test('Codex preflight accepts the supported CLI range and rejects stale or malfo
   assert.equal(supportedCodexVersion('codex-cli 0.142.0'), true);
   assert.equal(supportedCodexVersion('codex-cli 0.147.0'), true);
   assert.equal(supportedCodexVersion('codex-cli 0.141.9'), false);
-  assert.equal(supportedCodexVersion('unexpected output'), false);
+  for (const output of ['codex-cli 9.0.0-rc.1', 'codex-cli 09.0.0', 'warning: codex-cli 9.0.0', 'codex-cli 999999999999999999.0.0', 'unexpected output'])
+    assert.equal(supportedCodexVersion(output), false);
 });
 
 test('root test fails once with an actionable toolchain preflight before any build', () => {

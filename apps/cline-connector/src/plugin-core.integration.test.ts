@@ -110,16 +110,7 @@ describe('Cline plugin with the real isolated Core', () => {
       createdAt: 1_000,
     };
     await extension.hooks.beforeModel({ snapshot: { messages: [first] }, request: { messages: [first] } });
-    await extension.hooks.afterModel({
-      snapshot: { messages: [first] },
-      assistantMessage: {
-        id: 'assistant-message-1',
-        role: 'assistant',
-        content: [{ type: 'text', text: 'isolated Cline assistant response' }],
-        createdAt: 2_000,
-      },
-      finishReason: 'stop',
-    });
+    await extension.hooks.afterRun({ snapshot: { messages: [first] }, result: { status: 'completed', outputText: 'isolated Cline assistant response' } });
     expect(diagnostics(dataDir)).toEqual([]);
     await core.stack.durableWorkRunner.runDueNow({ lanes: ['CAPTURE'] });
     await vi.waitFor(() =>
@@ -156,15 +147,9 @@ describe('Cline plugin with the real isolated Core', () => {
       const pending = core.stack.sourceEvidence.markSourceDeletePending(sourceId, target.sourceGeneration);
       core.stack.dataLifecycle.beginSourceDeletion(sourceId, pending.sourceGeneration);
     });
-    await extension.hooks.afterModel({
+    await extension.hooks.afterRun({
       snapshot: { messages: [second] },
-      assistantMessage: {
-        id: 'assistant-message-2',
-        role: 'assistant',
-        content: [{ type: 'text', text: 'late assistant must not revive deleted content' }],
-        createdAt: 4_000,
-      },
-      finishReason: 'stop',
+      result: { status: 'completed', outputText: 'late assistant must not revive deleted content' },
     });
     await core.stack.durableWorkRunner.runDueNow({ lanes: ['CAPTURE'] });
     expect(

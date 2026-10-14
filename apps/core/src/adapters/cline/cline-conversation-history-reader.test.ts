@@ -40,6 +40,22 @@ function source(): ClineHistorySource {
   };
 }
 describe('ClineConversationHistoryReader', () => {
+  it('excludes public runtime synthetic user metadata while keeping genuine untagged users', () => {
+    const turns = clineTurnsFromMessages('session-1', {
+      sessionId: 'session-1',
+      messages: [
+        { id: 'human', role: 'user', content: [{ type: 'text', text: 'human input' }] },
+        { id: 'guard', role: 'user', metadata: { userRunSpan: 0 }, content: [{ type: 'text', text: 'system reminder' }] },
+        { id: 'context', role: 'user', metadata: { userRunSpan: 0, displayRole: 'system' }, content: [{ type: 'text', text: 'hook context' }] },
+        { id: 'reply', role: 'assistant', content: [{ type: 'text', text: 'answer' }] },
+      ],
+    });
+    expect(turns.map(({ role, nativeTurnId, text }) => ({ role, nativeTurnId, text }))).toEqual([
+      { role: 'USER', nativeTurnId: 'human', text: 'human input' },
+      { role: 'ASSISTANT', nativeTurnId: 'human', text: 'answer' },
+    ]);
+  });
+
   it('keeps two native prompts in one session as four ordered ranges with distinct turn identities', async () => {
     const turns = clineTurnsFromMessages('session-1', {
       sessionId: 'session-1',

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CODEX_COMPATIBILITY_POLICY } from './codex-observation.js';
-import type { CodexPlatformPolicy } from './codex-platform-policy.js';
+import { type CodexPlatformPolicy, createCodexPlatformPolicy } from './codex-platform-policy.js';
 
 export interface CodexPluginLayout {
   readonly templatesDir: string;
@@ -26,7 +26,8 @@ export function readCodexPluginTemplate(
     // Placeholders occupy JSON string literals, including Windows paths.
     content = content.replaceAll(placeholder, JSON.stringify(resolveValue(layout)).slice(1, -1));
   }
-  if (sourceRelative !== 'hooks.json' || platformPolicy?.pluginHookCommand('').commandWindows === undefined) return content;
+  if (sourceRelative !== 'hooks.json') return content;
+  const command = (platformPolicy ?? createCodexPlatformPolicy()).pluginHookCommand([layout.nodePath, layout.bridgeMainPath, '--hook']);
   const document = JSON.parse(content) as { hooks?: Record<string, Array<{ hooks?: Array<Record<string, unknown>> }>> };
   if (typeof document.hooks !== 'object' || document.hooks === null) throw new Error('hooks template is malformed');
   for (const groups of Object.values(document.hooks)) {
@@ -34,10 +35,10 @@ export function readCodexPluginTemplate(
     for (const group of groups) {
       if (!Array.isArray(group.hooks)) throw new Error('hooks template is malformed');
       for (const hook of group.hooks) {
-        if (hook['type'] !== 'command' || typeof hook['command'] !== 'string' || hook['commandWindows'] !== undefined) {
+        if (hook['type'] !== 'command' || hook['command'] !== '__SAPILUME_HOOK_COMMAND__' || hook['commandWindows'] !== undefined) {
           throw new Error('hooks template is malformed');
         }
-        Object.assign(hook, platformPolicy.pluginHookCommand(hook['command']));
+        Object.assign(hook, command);
       }
     }
   }

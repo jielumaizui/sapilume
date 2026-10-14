@@ -1,0 +1,64 @@
+# 兼容性第二轮根因审查与验证
+
+输入产品 `506708e1e2416487d436886380491a481175f0a7`，蓝图 `ccce2af91973060f0d4c88429f2238cfa53e812a`；2026-10-14。范围：当前正式依赖与六 Agent 的版本准入、实际接口、macOS 与 Windows x64 代码及完整本地门禁。原主 checkout 的导出生命周期修改仍暂停。
+
+## 问题与修复方案
+
+| ID | 确认根因 | 修复方案 / 回归 |
+| --- | --- | --- |
+| R01 | Cline native runtime 的合成 user 消息含 `metadata.userRunSpan:0`；实时插件与历史读取把它误作人类输入 | 在原生消息识别 owner 排除合成输入，同步实时/历史消费者；用官方 runtime 实际输出回归，保留无 metadata 的真实用户 |
+| R02 | Cline `afterModel.finishReason=stop` 只表示一次模型调用，运行可能继续或通过终结工具完成 | 直接替换为公开 `afterRun`；使用公开 done 投影的最终 outputText，按 status 处理结束与缺口，删除旧模型终结路径；回归中间 stop、工具终结、失败和重复通知 |
+| R03 | Hermes 用 FIFO 配对 pre/final；失败或空回复跳过 final 后，下一轮回复会绑定旧 turn | 按官方 exact turn_id 消费有界 pending，未知/重复/缺失 ID 不猜测；最低能力版本设为 0.21.4（首次提供 final turn_id），现役平台夹具同步当前 0.22.0；回归乱序、失败续轮、容量和多 session |
+| R04 | Claude/Codex/Cline/Hermes/OpenCode 的版本探测从任意文本截取 x.y.z，抹掉预发布语义；根测试 Codex 预检同类问题 | 按各 CLI 完整输出解析并保留正式版本判定；回归最新/后续正式版、预发布、超长数字和无关输出，不把放宽版本检查当兼容 |
+| R05 | OpenClaw 使用官方日历版本数字修订 -N，上一轮通用 stable comparator 将其全部拒绝 | OpenClaw 自有版本 owner 按官方稳定数字修订比较，继续拒绝 beta/rc；官方 v2026.7.1-2 标为非 prerelease，未来样本仅作构造回归 |
+| R06 | Windows npm 同时生成 extensionless/.cmd/.ps1；OpenClaw SDK resolver 先选无扩展文件后拒绝，和真实命令解析不一致 | 使用同一 Windows 命令解析机制选实际入口，再核验其所属 SDK；保留身份不符即拒绝，不盲目搜索其他包；覆盖多 shim、路径空格和错误先占入口 |
+| R07 | OpenCode 生成插件只绑定 identity，没有绑定 Core dataDir；自定义安装从普通 shell 启动会找默认 Core | 生成入口显式绑定实际 dataDir，安装/探测/生命周期消费者原子更新；测试生成入口的真实工厂参数及不同安装身份 |
+| R08 | Claude/Codex 以 JSON 字符串转义拼 shell 命令，合法 $ 等路径会展开；Claude 默认 Windows PowerShell 也不接受旧调用形状 | Claude 使用官方 command+args 无 shell 调用（现最低版本已支持）；Codex 按 POSIX/PowerShell 各自字面参数引用；更新生成、ownership、修复、digest 与实际路径执行回归 |
+| R09 | Hermes 0.22 的 uv runtime 要求 Python 3.14+，旧 Windows 安装夹具冻结 0.20/Python 3.11.9；单看 pyproject 下限会误判 | 冻结官方 0.22 commit/tree/lock 和经 hash 校验的 Python 3.14.8 Windows x64 包；同步 Mac 样本，catalog 标为待验证，不继承旧版原生 PASS |
+| R10 | 已安装 Core 的 REPAIR 只接受当前模板摘要；蓝图实施计划 §5.3 明确规定 D/F pair swap 保持外部定义与资产不变，缺口是受回执保护的原生定义维护能力 | 普通包升级继续遵守冻结合同；在显式 REPAIR 内维护同一 active pair 的认证原生定义/资产，复用 store/artifact、旧 receipt 验证和恢复；须同步设计增补，不以 header 认领或保留旧生成器绕过 |
+
+31 个直接依赖的当前 registry latest 与上一轮 inventory 相同；Node Current 26.11.1 / LTS 24.21.0，pnpm 显式正式 12.13.0（latest tag 暂为 12.11.2）。依赖范围、跨平台可选二进制与 engine 交集沿用第一轮清单；Biome schema 同步现有 2.5.15；不将未发布未来主版本当作已验证。
+
+## 六 Agent 当前准入与验证边界
+
+| Agent | 当前正式发布样本 | 必要最低版本 | 本轮修复关注点 |
+| --- | --- | --- | --- |
+| Claude Code | 2.1.299 | 2.1.231 | command+args 原生 hook；完整版本解析 |
+| Codex | 0.162.1 | 基础 0.142.0；thread history 为 Mac 0.147.0 / Windows 0.146.0 | 平台 shell 字面参数、SDK/观察版本判断与已安装 cache 维护 |
+| OpenClaw | 2026.10.3 | 2026.9.9 | 稳定数字修订、Windows shim 与 SDK 一致解析 |
+| Hermes | 0.22.0 | 0.21.4 | final exact turn_id、Python 3.14 Windows x64 工具链 |
+| OpenCode | 1.19.0 | 1.18.18 | native plugin 对当前 Core dataDir 的绑定 |
+| Cline | 3.0.71 | 3.0.61 | synthetic user 过滤、afterRun 公开最终输出 |
+
+这些是必要版本门与公开接口核对，后续正式版本没有人为上限；仍须通过实际 plugin、binding、权限和 native surface 校验。当前发布样本不是锁死准入值，也不代表尚未运行的最新版六 Agent 双平台原生联通已经通过。
+
+## 一手依据与原始复现
+
+- [Cline 官方发布包](https://registry.npmjs.org/@cline/agents/0.0.93)及 shared/core 0.0.93：实际 AgentRuntime 产生 userRunSpan:0 提醒，中间模型 stop 后 status 仍 running，最终 afterRun 才完成。旧最低 Cline 3.0.61 的 agents/shared 0.0.82 同样具有 afterRun 合同。原始隔离复现 `/tmp/sapilume-audit-agent-a/repro-runtime.json`、`repro-plugin.json`；无网络模型、无真实 profile。
+- Hermes [0.21.3 对应官方源码](https://github.com/NousResearch/hermes-agent/blob/v2026.9.14/agent/turn_finalizer.py)未传 final turn_id；[0.21.4 对应源码](https://github.com/NousResearch/hermes-agent/blob/v2026.9.21/agent/turn_finalizer.py)已传。生成 Python 入口复现 t1 无回复后 t2 回复实际错绑 t1。
+- [OpenClaw 官方数字修订发布](https://api.github.com/repos/openclaw/openclaw/releases/tags/v2026.7.1-2)为 prerelease=false；[npm 官方 cmd-shim](https://github.com/npm/cmd-shim/blob/main/lib/index.js)同时生成三种 shim。
+- Claude/Codex 旧生成命令在包含 $ 的隔离路径下实际执行失败，直接 Node argv 成功，原始证据 `/tmp/sapilume-audit-agent-a/repro-hook-path.json`。
+
+## 验证状态
+
+修复及新候选验收进行中。历史第一轮结果保持原 SHA；Windows 原生八格与 x64 实机、Mac 原生九格、真实模型/用户和发布证据不能由本地静态或普通测试代签。正式本地完整门分母为现役 check:p2-06-local 的 17 stages，不缩减断言、阈值或超时。
+
+## 修复后复核与删除清单
+
+- R01/R02：生产插件改用公开 afterRun，不再保留 afterModel 终结分支；实时与历史均消费同一无状态 synthetic-user 判定。native tool 的连字符格式与 Core 历史存储的下划线格式各自遵循真实来源。
+- R03：删除 FIFO/deque turn 配对；唯一 pending map 有容量限制、exact turn_id 消费和 session 生命周期清理。0.21.4 是能力下限，0.22.0 是当前测试样本，不是准入上限。
+- R04/R05：删除五处截取版本子串与重复宽松比较；完整 CLI 解析与观察准入共用正式版本判断。OpenClaw 的数字修订由自身版本 owner 处理。
+- R06：删除 Windows SDK 的“先选 extensionless 后猜 shim”路径。相对命令使用与执行相同的 Get-Command，绝对路径使用 LiteralPath，均不运行被探测入口；UTF-8 输出避免非 ASCII 路径失真。
+- R07/R08：OpenCode generated factory 显式绑定当前 dataDir；Claude 旧 shell hook 仅作为精确删除对象，不保留旧执行分支；Codex 模板与探测统一平台参数引用。
+- R09：删除旧 Hermes/Python 冻结样本；原 Windows x64 分母保持不变，Mac catalog 不继承旧 0.20 的验证等级。
+- R10：没有新增生命周期操作、数据库状态或第二 journal。使用现有 REPAIR action 的 before/after；旧定义必须与既有 receipt 相符，资产从认证 active executable 取得。同目录原子移位的每个中断点可恢复，外来文件拒绝，VERIFYING 提交新 receipt 后才重启服务并清理旧资产。Codex cache 保留注册与配置；原 native enablement 的修复语义不变。普通 D/F pair swap 合同保持不变。
+
+复核覆盖实际 consumer、固定对象身份、预算、跨平台路径、持久化顺序和中断恢复。新增资产恢复/旧安装更新/外来文件/native 多文件/Codex cache 回归 14 PASS、1 Windows 条件 SKIP；Hermes native owner 与完整版本观察补充 24 PASS。Core 单包构建曾清掉完整安装产物，导致 2 个生命周期测试前置 ENOENT；恢复完整构建后通过，未放宽测试。源码质量、完整构建与类型检查通过；最终关联复跑和精确提交后完整门禁待结算。
+
+### 候选冻结前关联结算
+
+最终扩大关联入口覆盖六 Agent、common adapter、整个 composition 与 catalog：1,360 PASS / 249 条件 SKIP / 1 FAIL（181 文件分母）。唯一失败是 artifact security 消费者精确清单漏列新增 refresh owner；修复后 5 个关联文件 22 PASS / 1 Windows 条件 SKIP。平台静态检查发现 Codex shell 修复后两处旧文本锚点未同步，已更新到实际字面参数 owner，并同步对应反例；没有删除反例或降低拒绝断言。Cline/Hermes bridge 全量 38 PASS；安装/版本/原生计划脚本 21 PASS。构建、类型检查、源码质量、全局不变量通过。
+
+原始隔离复现归档：[Cline native runtime](repro-cline-runtime.json)、[旧插件错误行为](repro-cline-old-plugin.json)、[Hook 路径](repro-hook-path.json)、[Windows Python 包校验](python-windows-artifact-verification.json)。它们证明原缺陷或下载身份，不是新实现的平台 PASS。正式完整门将在本地提交后的同一候选执行，不能将本节的分段结果拼成一次全量通过。
+
+平台反例最终复跑：303 static mutations KILLED、3 behavior mutations KILLED，全部 baseline 通过，目标恢复，退出 0。第一次用 `pnpm exec node` 直接启动行为 runner 缺少 `npm_execpath` 而停止；改为显式传入本克隆已核验 pnpm 入口后通过，不增加 PATH fallback。源码质量与完整类型检查最终复跑通过。

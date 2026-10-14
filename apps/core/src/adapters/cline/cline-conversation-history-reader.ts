@@ -1,3 +1,4 @@
+import { isClineSyntheticUserMetadata } from '@sapilume/contracts/cline-connector-extension-contract';
 import { z } from 'zod';
 import { type ConversationHistoryEvent, HISTORY_EVENT_PAGE_MAX_BYTES } from '../../modules/source-evidence/source-conversation-history-contract.js';
 import {
@@ -97,7 +98,7 @@ export function clineTurnsFromMessages(nativeSessionId: string, raw: unknown): r
     ids.add(item.id);
     const role = item.role.toLowerCase();
     if (role !== 'user' && role !== 'assistant') continue;
-    if (role === 'user' && item.content.some((part) => part.type === 'tool_result')) continue;
+    if (role === 'user' && (isClineSyntheticUserMetadata(item['metadata']) || item.content.some((part) => part.type === 'tool_result'))) continue;
     if (role === 'assistant' && item.content.some((part) => part.type === 'tool_use')) {
       if (item.content.some((part) => part.type === 'text' && typeof part.text === 'string' && part.text.length > 0)) {
         turns.push({

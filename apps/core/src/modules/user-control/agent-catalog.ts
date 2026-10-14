@@ -148,10 +148,10 @@ export const SUPPORTED_AGENT_CATALOG = createSupportedAgentCatalog([
     displayName: 'Hermes',
     surfaces: [
       surface('tui', 'TUI', [
-        ...exactEvidence('0.20.0', 'NATIVE_TUI_CONTEXT_AND_HOST_NOTICE_VERIFIED', [MACOS[0]!], [], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
-        ...exactEvidence('0.20.0', 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED', [MACOS[1]!], [], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
+        ...exactEvidence('0.22.0', 'IMPLEMENTED_VERIFICATION_PENDING', [MACOS[0]!], [], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
+        ...exactEvidence('0.22.0', 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED', [MACOS[1]!], [], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
         ...exactEvidence(
-          '0.20.0',
+          '0.22.0',
           'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED',
           WINDOWS,
           ['WINDOWS_EARLY_BETA', 'WINDOWS_REAL_VALIDATION_PENDING'],

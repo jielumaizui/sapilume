@@ -37,7 +37,7 @@ export function hermesPluginManifestSource(): string {
 
 /**
  * The Python file is the one official Hermes plugin entry. It contains no
- * durable business state: the bounded pending-turn queue only joins Hermes'
+ * durable business state: the bounded pending-turn map only joins Hermes'
  * two lifecycle callbacks, while Node/Core retain all permissions and data.
  */
 export function hermesPluginEntrySource(expectation: HermesPluginExpectation): string {
@@ -46,7 +46,7 @@ export function hermesPluginEntrySource(expectation: HermesPluginExpectation): s
     'import json',
     'import subprocess',
     'import threading',
-    'from collections import OrderedDict, deque',
+    'from collections import OrderedDict',
     '',
     `NODE_PATH = ${quoted(expectation.nodePath)}`,
     `BRIDGE_MAIN_PATH = ${quoted(expectation.bridgeMainPath)}`,
@@ -65,7 +65,7 @@ export function hermesPluginEntrySource(expectation: HermesPluginExpectation): s
     'class _SessionState:',
     '    def __init__(self):',
     '        self.lock = threading.RLock()',
-    '        self.turns = deque()',
+    '        self.turns = OrderedDict()',
     '        self.inflight = 0',
     '',
     'def _valid_identifier(value):',
@@ -123,10 +123,11 @@ export function hermesPluginEntrySource(expectation: HermesPluginExpectation): s
     '            _sessions.pop(session_id, None)',
     '',
     'def _remember(state, turn_id, context_applied):',
-    '    overflowed = len(state.turns) >= MAX_PENDING_TURNS_PER_SESSION',
+    '    overflowed = turn_id not in state.turns and len(state.turns) >= MAX_PENDING_TURNS_PER_SESSION',
     '    if overflowed:',
-    '        state.turns.popleft()',
-    '    state.turns.append((turn_id, context_applied))',
+    '        state.turns.popitem(last=False)',
+    '    state.turns[turn_id] = context_applied',
+    '    state.turns.move_to_end(turn_id)',
     '    return overflowed',
     '',
     'def on_session_start(session_id=None, **kwargs):',
@@ -182,20 +183,22 @@ export function hermesPluginEntrySource(expectation: HermesPluginExpectation): s
     '    finally:',
     '        _release_session_state(session_id, state)',
     '',
-    'def transform_llm_output(response_text=None, session_id=None, **kwargs):',
-    '    if not _valid_identifier(session_id) or not _valid_payload(response_text):',
+    'def transform_llm_output(response_text=None, session_id=None, turn_id=None, **kwargs):',
+    '    if not _valid_identifier(session_id) or not _valid_identifier(turn_id) or not _valid_payload(response_text):',
     '        _gap(session_id, "HERMES_ASSISTANT_TURN_INVALID")',
     '        return response_text',
     '    state, evicted_session_id = _acquire_session_state(session_id, False)',
     '    if evicted_session_id is not None:',
     '        _gap(evicted_session_id, "HERMES_PENDING_SESSION_CAPACITY_REACHED")',
     '    if state is None:',
+    '        _gap(session_id, "HERMES_ASSISTANT_TURN_UNMATCHED")',
     '        return response_text',
     '    try:',
     '        with state.lock:',
-    '            if not state.turns:',
+    '            if turn_id not in state.turns:',
+    '                _gap(session_id, "HERMES_ASSISTANT_TURN_UNMATCHED")',
     '                return response_text',
-    '            turn_id, context_applied = state.turns.popleft()',
+    '            context_applied = state.turns.pop(turn_id)',
     '            captured = _request("assistant-turn", native_session_id=session_id, native_turn_id=turn_id, payload=response_text)',
     '        if captured is None:',
     '            _gap(session_id, "HERMES_ASSISTANT_TURN_BRIDGE_FAILED")',
