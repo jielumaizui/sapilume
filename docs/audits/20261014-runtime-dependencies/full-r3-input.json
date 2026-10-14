@@ -1,0 +1,13 @@
+{
+  "productCommit": "66282ccdb8ff5ce6ca4fd7e3ab44e4ef7def0434",
+  "productTree": "39825a193df5b32d5a3ea415bfde487d7fef0015",
+  "blueprintCommit": "d31407b28e8c0164d8fdd14b76b363d98215f45a",
+  "blueprintTree": "466ecac149085376e697709a3f37849d81db0d09",
+  "platform": "darwin",
+  "architecture": "arm64",
+  "nodeVersion": "24.19.0",
+  "pnpmVersion": "10.30.3",
+  "denominator": 17,
+  "startedAt": "2026-10-14T16:26:02.236340+00:00",
+  "originalCheckoutDiffSha256": "f0835bbb26d3ff574a78471352df6d17294398c2ddb051b9c0563cd56e9e2a88"
+}

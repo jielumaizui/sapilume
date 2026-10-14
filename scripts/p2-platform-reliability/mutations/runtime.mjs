@@ -264,4 +264,40 @@ export const RUNTIME_PLATFORM_MUTATIONS = Object.freeze([
       '  mkdirSync(plan.tempRoot',
     ],
   },
+  {
+    order: 217,
+    mutation: [
+      'macOS-real cell bypasses native probe owner',
+      'scripts/run-macos-real-tests.mjs',
+      'runMacosAgentVersionProbe(command, (argumentsList, timeout) =>',
+      'unverifiedProbe(command, (argumentsList, timeout) =>',
+    ],
+  },
+  {
+    order: 218,
+    mutation: [
+      'macOS-real native probe inherits the developer environment',
+      'scripts/run-macos-real-tests.mjs',
+      '            env: isolatedEnvironment,',
+      '            env: process.env,',
+    ],
+  },
+  {
+    order: 219,
+    mutation: [
+      'macOS-real native probe omits exact version verification',
+      'scripts/macos-real-scope.mjs',
+      '  verifyMacosAgentVersion(command, result);',
+      '  void result;',
+    ],
+  },
+  {
+    order: 220,
+    mutation: [
+      'macOS-real native probe ignores profile preparation failure',
+      'scripts/macos-real-scope.mjs',
+      'if (prepared.status !== 0 || prepared.error !== undefined) invalid(`${command.cell} native profile preparation failed`);',
+      'void prepared;',
+    ],
+  },
 ]);

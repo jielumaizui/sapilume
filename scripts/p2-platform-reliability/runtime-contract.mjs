@@ -47,7 +47,22 @@ export function checkPlatformRuntimeContract(context) {
     '  assertExactRepositories(plan, blueprintRoot);\n  assertNativeInstallations(plan);\n  mkdirSync(plan.tempRoot',
     'macOS-real execution does not re-attest the reviewed clean product and blueprint before creating any object',
   );
-  requireText(macosRealRunner, 'verifyMacosAgentVersion(command, version)', 'macOS-real Agent cell bypasses the isolated native version check');
+  requireText(macosRealRunner, 'runMacosAgentVersionProbe(command, (argumentsList, timeout) =>', 'macOS-real Agent cell bypasses the native probe owner');
+  requireText(
+    macosRealRunner,
+    `spawnSync(command.nativeExecutable, argumentsList, {
+            cwd: plan.repositoryRoot,
+            encoding: 'utf8',
+            timeout,
+            env: isolatedEnvironment,`,
+    'macOS-real native preparation/version probe bypasses the reviewed executable, deadline or isolated environment',
+  );
+  requireText(macosRealScope, 'verifyMacosAgentVersion(command, result);', 'macOS-real native probe bypasses exact version verification');
+  requireText(
+    macosRealScope,
+    'if (prepared.status !== 0 || prepared.error !== undefined) invalid(`${command.cell} native profile preparation failed`);',
+    'macOS-real native probe proceeds after profile preparation failure',
+  );
   requireText(macosRealRunner, 'mkdirSync(plan.tempRoot, { recursive: false, mode: 0o700 })', 'macOS-real temporary root is not exclusively created');
   requireText(macosRealRunner, 'for (const command of plan.childProcesses)', 'macOS-real execution omits reviewed platform cells');
   requireText(macosRealRunner, 'child = spawn(command.executable, command.arguments', 'macOS-real child process differs from the reviewed plan');

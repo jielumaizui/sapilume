@@ -1,0 +1,12 @@
+[
+  {
+    "check": "quality",
+    "exitCode": 0,
+    "elapsedSeconds": 7.293
+  },
+  {
+    "check": "platform-reliability",
+    "exitCode": 0,
+    "elapsedSeconds": 24.766
+  }
+]

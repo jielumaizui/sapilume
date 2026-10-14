@@ -1596,3 +1596,10 @@ Mac R2（473fa2b / 106bff0）为三格 PASS、Claude RED、五格未运行；随
 Mac R3（da71cd61 / 8dac49c）六格PASS，Hermes版本前检RED，两格未运行，所有专用系统对象已清理。Hermes 0.22的metadata命令不初始化全新data root；官方插件列表命令准备后，同一profile版本探测成功。现役计划显式登记该准备argv，原生前检统一按准备→精确版本顺序执行；保留30秒准备/15秒版本预算和失败即停，没有修改上游或产品Agent适配逻辑。此前定向Hermes29项业务PASS与其versionExitCode=1分别记录，不能当完整前提通过。
 
 完整构建、质量、三种Node各9项脚本回归通过；真实隔离Hermes29/31条件跳过、OpenCode35、Cline43通过，全部版本检查退出0。问题、原失败、对比复现和修复后回执见[复审记录](audits/20261014-runtime-dependencies/reaudit.md)。待提交后完整Mac9/本地17验收；Windows实机继续由用户暂缓，主checkout暂停中的生命周期修改未动。
+
+
+## 2026-10-15 完整 R3 检查清单同步
+
+候选66282ccd/蓝图d31407b的Mac R4九格全部通过，独立系统对象清理完成；完整R3为15 PASS/2 RED/0 BLOCKED，普通测试4451/431条件跳过、浏览器129/9、性能16/16、全局门通过。失败来自critical coverage四处旧摘要与平台检查旧内联版本调用锚点。逐项复核真实执行证据后更新摘要；平台检查沿现役probe调用链，补四项绕过反例，未改变产品行为、阈值或分母。
+
+关联完整构建、21项契约、质量与平台门通过（311 static/3 behavior反例均被拒绝）；首次引号格式拒绝及原完整失败保留。具体根因、删除路径和回执见[复审记录](audits/20261014-runtime-dependencies/reaudit.md)。后继候选待完整本地17与Mac9同提交重验；Windows原生用户暂缓，主checkout导出生命周期修改仍暂停。

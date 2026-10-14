@@ -62,7 +62,7 @@
     "evidence": [
       {
         "path": "tests/e2e/f2-exports.spec.ts",
-        "testSourceSha256": "c599620435d33df71f11ce30d07501b1c7dcc6dae511ccc64578c42b4daf695d",
+        "testSourceSha256": "d4802ccbd3e8d019fba3c79a623713a631601cddef3bab77f60a89dfc4fa438f",
         "testNamePatterns": [
           "preview, confirm and publish run through the browser and land on disk$"
         ]
@@ -391,7 +391,7 @@
     "evidence": [
       {
         "path": "apps/core/src/composition/stable-launcher-bundle.integration.test.ts",
-        "testSourceSha256": "e48285c931de4e76df1b39a7cfde1c9791402025ab9516359c81fa2005f6c89d",
+        "testSourceSha256": "36af2542b60ad465cda76037c9cbfd48eb104d57d157287638eecfe5cef54464",
         "testNamePatterns": [
           "holds the lifecycle baton while importing the active Core and releases it on exit$"
         ]
@@ -403,7 +403,7 @@
     "evidence": [
       {
         "path": "apps/core/src/composition/stable-launcher-bundle.integration.test.ts",
-        "testSourceSha256": "e48285c931de4e76df1b39a7cfde1c9791402025ab9516359c81fa2005f6c89d",
+        "testSourceSha256": "36af2542b60ad465cda76037c9cbfd48eb104d57d157287638eecfe5cef54464",
         "testNamePatterns": [
           "holds the lifecycle baton while importing the active Core and releases it on exit$"
         ]
@@ -462,7 +462,7 @@
     ]
   },
   "apps/core/src/adapters/capability-runtime/quickjs-child-entry.ts": {
-    "sourceSha256": "76961e8a214098b67cef8d05e55acd10caa2b6aaf1e4e1bd9062c302f209365d",
+    "sourceSha256": "5540c159da3f585fad177f82c96b514df4dae9027c0bcf45025797b9f7901186",
     "evidence": [
       {
         "path": "apps/core/src/adapters/capability-runtime/quickjs-runtime.test.ts",

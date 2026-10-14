@@ -129,3 +129,15 @@ Hermes 安装证据见[完整隔离准备](hermes-complete-install-receipt.json)
 修复仅在现役 Mac plan 中登记 Hermes preparation argv，由同一版本前检 owner 先执行该命令再核验版本。准备使用既有 installer 的30秒预算，版本仍15秒；任一步失败停止，无重试、替代入口、版本放行或上游源码修改。原先直接版本调用被替换，计划摘要包含准备参数。回归覆盖新 profile 顺序、准备失败/超时停止和错误版本拒绝。
 
 [关联验证](hermes-profile-gate-validation.json)：完整构建、源码质量通过；reference24.19.0、Current26.11.1、LTS24.21.0各9项脚本测试通过。[实际定向重验](native-profile-preparation-results.json)：Hermes29 PASS/31 Windows条件SKIP、OpenCode35 PASS、Cline43 PASS，三者准备与版本均退出0；临时Keychain/launchd/profile已清理。源码复审和diff检查通过；后继候选仍需完整Mac9与本地17-stage，Windows原生继续NOT_RUN_USER_DEFERRED。
+
+
+## Mac R4 与完整 R3：检查清单的关联同步
+
+同一候选 `66282ccdb8ff5ce6ca4fd7e3ab44e4ef7def0434` / 蓝图 `d31407b28e8c0164d8fdd14b76b363d98215f45a` 的 Mac R4 九格全部 PASS，六个 Agent 使用本轮最新正式样本；[原生结果与清理](macos-r4-result.json)确认临时根、独立 Keychain、plist 与 launchd 服务均已清理。完整 R3 为17项中15 PASS、2 RED、0 BLOCKED，见[精确输入](full-r3-input.json)与[聚合回执](full-r3-receipt.json)。普通测试4,451 PASS/431平台条件SKIP，浏览器129 PASS/9 Windows条件SKIP，[性能16/16](full-r3-performance-receipt.json)通过；全局行为/反例门通过。原失败不改写为PASS。
+
+| 失败 | 根因与修复 |
+| --- | --- |
+| critical coverage | 四处证据摘要未随已审核的源码/测试更新：导出私有父目录夹具、launcher当前Node夹具（两个owner）及QuickJS可选disconnect调用。逐项确认真实调用与断言仍覆盖发布落盘、生命周期baton和子进程响应/取消/预算；已有精确候选执行回执通过。只更新四个摘要，不变更owner、测试名称、平台分母或阈值，详见[审查记录](critical-coverage-binding-review.json)。内存中对现有证据的审查通过不替代修改后完整门 |
+| platform reliability | 静态检查仍要求runner内旧的内联verify调用，未跟随Hermes准备顺序提取到scope owner。检查沿实际runner→probe→verify调用链，保留实际原生可执行文件、隔离环境、预算及准备失败即停；补四项删除调用/继承开发者环境/跳过版本/忽略准备失败的反例。旧文本锚点删除，无产品执行分支改动 |
+
+复审确认本次只改三个现役检查清单/反例文件，没有业务源码、降级fallback或重试。[关联构建与21项契约](binding-validation-results.json)通过；首次质量检查因一处引号格式拒绝，规范化后[质量与完整平台门](binding-r2-validation-results.json)通过：311个静态反例、3个实际行为反例全部被拒绝，目标恢复。下一候选仍需完整17-stage与Mac9同提交重验，不继承本节旧候选的原生PASS。Windows原生继续NOT_RUN_USER_DEFERRED，原暂停中的导出生命周期任务未动。

@@ -1,0 +1,17 @@
+[
+  {
+    "check": "build",
+    "exitCode": 0,
+    "elapsedSeconds": 12.578
+  },
+  {
+    "check": "coverage-and-native-contracts",
+    "exitCode": 0,
+    "elapsedSeconds": 0.395
+  },
+  {
+    "check": "quality",
+    "exitCode": 1,
+    "elapsedSeconds": 2.288
+  }
+]
