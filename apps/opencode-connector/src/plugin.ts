@@ -119,7 +119,8 @@ interface PreparedTurn {
   readonly decision: AgentConnectorPreflightResponse;
 }
 
-interface PendingSystemContext {
+interface TurnSystemContext {
+  injected: boolean;
   readonly nativeSessionId: string;
   readonly nativeTurnId: string;
   readonly runId: string;
@@ -337,7 +338,7 @@ class OpenCodePluginBridge {
     readonly cwdHint: string | null;
     readonly payload: string;
     readonly deliverContext: boolean;
-  }): Promise<PendingSystemContext | null> {
+  }): Promise<TurnSystemContext | null> {
     const { prepared } = input;
     let contextText: string | null = null;
     let deliveryIdentity: { readonly runId: string; readonly exposureId: string } | null = null;
@@ -394,6 +395,7 @@ class OpenCodePluginBridge {
     return contextText === null || deliveryIdentity === null
       ? null
       : {
+          injected: false,
           nativeSessionId: input.nativeSessionId,
           nativeTurnId: input.nativeTurnId,
           runId: deliveryIdentity.runId,
@@ -402,7 +404,7 @@ class OpenCodePluginBridge {
         };
   }
 
-  async replayContext(context: PendingSystemContext): Promise<string | null> {
+  async replayContext(context: TurnSystemContext): Promise<string | null> {
     const delivery = await context.prepared.client.replayContext(
       {
         ...OPENCODE_CONNECTOR_IDENTITY,
@@ -417,7 +419,7 @@ class OpenCodePluginBridge {
     return agentConnectorContextForInjection(delivery);
   }
 
-  async reportContextHandoff(context: PendingSystemContext, handoff: 'REPORTED' | 'FAILED'): Promise<void> {
+  async reportContextHandoff(context: TurnSystemContext, handoff: 'REPORTED' | 'FAILED'): Promise<void> {
     await context.prepared.client.reportContextHandoff(
       {
         ...OPENCODE_CONNECTOR_IDENTITY,
@@ -496,7 +498,7 @@ export function createSapilumeOpenCodePlugin(options: OpenCodePluginFactoryOptio
     const environment = { ...defaultOpenCodePluginBridgeEnvironment(), ...options.bridgeEnvironment };
     const bridge = new OpenCodePluginBridge(environment);
     const activeSessions = new Set<string>();
-    const pendingSystemContext = new Map<string, PendingSystemContext>();
+    const turnSystemContexts = new Map<string, TurnSystemContext>();
     const contextTransformDrainRequired = new Set<string>();
     const sessionOperations = new Map<string, Promise<void>>();
     let queuedSessionOperationCount = 0;
@@ -523,7 +525,7 @@ export function createSapilumeOpenCodePlugin(options: OpenCodePluginFactoryOptio
     };
     const end = async (sessionId: string, reason: string): Promise<void> => {
       activeSessions.delete(sessionId);
-      pendingSystemContext.delete(sessionId);
+      turnSystemContexts.delete(sessionId);
       contextTransformDrainRequired.delete(sessionId);
       try {
         await bridge.sessionEnded(sessionId, reason);
@@ -542,7 +544,7 @@ export function createSapilumeOpenCodePlugin(options: OpenCodePluginFactoryOptio
           // Reserve the replacement slot before awaiting Core so concurrent
           // host callbacks cannot briefly grow this bridge-local set.
           activeSessions.delete(oldestSessionId);
-          pendingSystemContext.delete(oldestSessionId);
+          turnSystemContexts.delete(oldestSessionId);
           contextTransformDrainRequired.delete(oldestSessionId);
           activeSessions.add(sessionId);
           try {
@@ -687,26 +689,23 @@ export function createSapilumeOpenCodePlugin(options: OpenCodePluginFactoryOptio
           (event.messageID !== undefined && message.id !== event.messageID)
         ) {
           if (isNativeIdentifier(event.sessionID)) {
-            pendingSystemContext.delete(event.sessionID);
+            turnSystemContexts.delete(event.sessionID);
             if (activeSessions.has(event.sessionID)) contextTransformDrainRequired.add(event.sessionID);
           }
           bridge.gap('USER_PROMPT_SUBMITTED', new Error('message identity mismatch'), 'OPENCODE_USER_MESSAGE_INVALID');
           return;
         }
         if (queuedSessionOperationCount >= MAX_TRACKED_NATIVE_SESSIONS) {
-          pendingSystemContext.delete(message.sessionID);
+          turnSystemContexts.delete(message.sessionID);
           if (activeSessions.has(message.sessionID)) contextTransformDrainRequired.add(message.sessionID);
         }
         await enqueueSessionOperation(message.sessionID, async () => {
           await trackSession(message.sessionID);
-          const pendingContext = pendingSystemContext.has(message.sessionID);
+          const pendingContext = turnSystemContexts.get(message.sessionID)?.injected === false;
+          turnSystemContexts.delete(message.sessionID);
           const waitingForEarlierTransform = pendingContext || contextTransformDrainRequired.has(message.sessionID);
-          if (pendingContext) {
-            pendingSystemContext.delete(message.sessionID);
+          if (waitingForEarlierTransform) {
             contextTransformDrainRequired.add(message.sessionID);
-            bridge.gap('USER_PROMPT_SUBMITTED', new Error('previous same-session Context transform was not consumed'), 'OPENCODE_CONTEXT_TRANSFORM_UNCONSUMED');
-          }
-          if (!pendingContext && waitingForEarlierTransform) {
             bridge.gap(
               'USER_PROMPT_SUBMITTED',
               new Error('an earlier same-session Context transform remains unconsumed'),
@@ -741,7 +740,7 @@ export function createSapilumeOpenCodePlugin(options: OpenCodePluginFactoryOptio
               deliverContext: !waitingForEarlierTransform,
             });
             if (context !== null && activeSessions.has(message.sessionID)) {
-              pendingSystemContext.set(message.sessionID, context);
+              turnSystemContexts.set(message.sessionID, context);
             }
           } catch (error) {
             bridge.gap('USER_PROMPT_SUBMITTED', error, 'OPENCODE_USER_CAPTURE_FAILED');
@@ -752,12 +751,12 @@ export function createSapilumeOpenCodePlugin(options: OpenCodePluginFactoryOptio
         if (!isNativeIdentifier(sessionID)) return;
         await enqueueSessionOperation(sessionID, async () => {
           if (contextTransformDrainRequired.delete(sessionID)) {
-            pendingSystemContext.delete(sessionID);
+            turnSystemContexts.delete(sessionID);
             return;
           }
-          const context = pendingSystemContext.get(sessionID);
+          const context = turnSystemContexts.get(sessionID);
           if (context === undefined) return;
-          pendingSystemContext.delete(sessionID);
+          turnSystemContexts.delete(sessionID);
           let text: string | null;
           try {
             text = await bridge.replayContext(context);
@@ -777,6 +776,10 @@ export function createSapilumeOpenCodePlugin(options: OpenCodePluginFactoryOptio
             bridge.gap('CONTEXT_HANDOFF', error, 'OPENCODE_CONTEXT_HANDOFF_FAILED');
             return;
           }
+          // Title and primary calls share one turn reference; every injection above revalidates it.
+          turnSystemContexts.set(sessionID, context);
+          if (context.injected) return;
+          context.injected = true;
           try {
             await bridge.reportContextHandoff(context, 'REPORTED');
           } catch (error) {

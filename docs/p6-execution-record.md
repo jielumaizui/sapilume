@@ -1617,3 +1617,10 @@ Mac R3（da71cd61 / 8dac49c）六格PASS，Hermes版本前检RED，两格未运�
 在兼容性后继80bc9146上恢复本轮生命周期任务。确认并修复：baseline漏排空人类可读导出及fail-fast关闭、资源未退出便释放实例锁/清理凭据、在线恢复暂停/部分退役失败恢复错误、失败候选丢失资源及不安全文件回滚；三个长驻Agent插件删除Context正文缓存，每次实际注入走现役Core exact replay。其余三个Agent对应路径未发现同类正文缓存。旧架构测试和反例中“Mac不得停止导出”的错误约束同步删除，Windows checkpoint owner保持独立。
 
 源码复审、完整构建/稳定runtime、类型/质量、生命周期124 PASS/8平台跳过、三插件65 PASS/4条件跳过、另三桥接包、判断/交付/架构53项、导出退役7反例、浏览器认知/可见性8项关联验证通过。失败过程及清单见[本轮审查](audits/20261015-export-agent-chain/README.md)。新增Mac原生用例验证本地合成provider的输入与可见终端输出对照，尚待原生执行，不代表真实模型收益。下一步固定候选，跑完整本地17-stage及同提交Mac9；Windows原生仍用户暂缓，不push、不读取真实profile，不作主环境切换结论。
+
+
+## 2026-10-15 Mac 原生复跑发现 OpenCode 同轮多调用缺口
+
+d787d9ee/150fa0aa完整本地17/17、性能16/16通过。Mac R1分页DNS失败；网络恢复后未改源码关联3/3及R2界面129/9通过，原失败保留。R2前六格通过、Hermes准备超时；同30秒预算的分段Hermes和Cline通过，OpenCode主回复输出断言失败，不能标九格PASS。详见[原生跟进](audits/20261015-export-agent-chain/README.md)。
+
+原生证据确认标题生成先消费一次性Context引用，主回复缺失Context；修复OpenCode现役turn引用生命周期，每次模型transform精确replay，首次通知，换轮/拒绝/失败清除，不缓存正文。删除一次性消费假设及重复未消费处理，新增多调用/撤权/下一轮失效回归，保留原生可见输出断言。关联全包28 PASS/4条件跳过、构建/类型通过，新候选待质量及完整验收；旧代码结果不代签。Windows原生仍用户暂缓，不push、不读取真实profile。

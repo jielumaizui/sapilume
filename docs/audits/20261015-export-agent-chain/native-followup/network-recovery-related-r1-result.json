@@ -1,0 +1,11 @@
+{
+  "candidate": "d787d9ee61098a2804f51dc382d0f1c7cd0f9100",
+  "status": "PASS",
+  "passed": 3,
+  "failed": 0,
+  "durationSeconds": 34.2,
+  "sourceChanged": false,
+  "log": "network-recovery-related-r1.log",
+  "sha256": "7b4688c18bb0d5f34ea650ea8af581b2aafad3a9d1eae5158ab2c8649b7e55f5",
+  "interpretation": "Original failure did not recur after reported network recovery. Network interruption as sole cause remains unproven. Original Mac R1 failure retained; complete same-plan Mac R2 started."
+}

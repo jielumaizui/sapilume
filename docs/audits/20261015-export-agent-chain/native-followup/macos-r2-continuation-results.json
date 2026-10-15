@@ -1,0 +1,30 @@
+{
+  "baseProductCommit": "d787d9ee61098a2804f51dc382d0f1c7cd0f9100",
+  "workingTreeDiffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "workingTreeStatus": "",
+  "blueprintInputCommit": "150fa0aa9a26cf1bf9947b2e8be2ce57fe588b40",
+  "scope": "Exact unchanged candidate; remaining three full native cells under the original authorized plan; segmented continuation of R2, not an uninterrupted nine-cell runner PASS",
+  "results": [
+    {
+      "cell": "hermes",
+      "exitCode": 0,
+      "elapsedSeconds": 73.222,
+      "versionExitCode": 0,
+      "versionOutput": "Hermes Agent v0.22.0 (2026.9.24) \u00b7 upstream e06df9c2\nInstall directory: /private/tmp/sapilume-macos-real-compat-agents-20261014/hermes/source\nInstall method: git\nPython: 3.14.7\nOpenAI SDK: 2.24.0\n"
+    },
+    {
+      "cell": "opencode",
+      "exitCode": 1,
+      "elapsedSeconds": 16.357,
+      "versionExitCode": 0,
+      "versionOutput": "1.19.0\n"
+    },
+    {
+      "cell": "cline",
+      "exitCode": 0,
+      "elapsedSeconds": 27.916,
+      "versionExitCode": 0,
+      "versionOutput": "3.0.71\n"
+    }
+  ]
+}

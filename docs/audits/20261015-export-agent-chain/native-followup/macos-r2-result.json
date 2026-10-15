@@ -1,0 +1,24 @@
+{
+  "productCommit": "d787d9ee61098a2804f51dc382d0f1c7cd0f9100",
+  "blueprintCommit": "150fa0aa9a26cf1bf9947b2e8be2ce57fe588b40",
+  "planDigest": "sha256:59fee2a22757b7412c2af53478355c5e2d9f338d2728d3c6de1aef6418914903",
+  "status": "FAIL",
+  "passedCells": 6,
+  "failedCells": 1,
+  "notRunCells": 2,
+  "totalCells": 9,
+  "browser": {
+    "passed": 129,
+    "failed": 0,
+    "skipped": 9
+  },
+  "failure": "Hermes native profile preparation failed before business tests",
+  "exitCode": 1,
+  "logSha256": "d3abe954925c5a6c4716376537c6517712e6f80f083cbcd030c79050c29a2412",
+  "cleanup": {
+    "tempRootAbsent": true,
+    "keychainAbsent": true,
+    "plistAbsent": true,
+    "launchdPrintExit": 113
+  }
+}

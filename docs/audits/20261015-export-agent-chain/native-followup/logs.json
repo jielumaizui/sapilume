@@ -1,0 +1,62 @@
+[
+  {
+    "path": "macos-r1-execute.log.gz",
+    "rawSha256": "1cc47c4960d317fcf207c0f591bc859413180f6de5b20da98caa3e7d11e86b30",
+    "gzipSha256": "0fb899ec31d13fd8a4eefe55114a6da37d4d7ad5996be48f5f2cbc038db5d811"
+  },
+  {
+    "path": "macos-r2-execute.log.gz",
+    "rawSha256": "d3abe954925c5a6c4716376537c6517712e6f80f083cbcd030c79050c29a2412",
+    "gzipSha256": "c92151723d991c7b2b90cfe03dff35df268766a5bc0b7d4f5c4c44ef18caad65"
+  },
+  {
+    "path": "network-recovery-related-r1.log.gz",
+    "rawSha256": "7b4688c18bb0d5f34ea650ea8af581b2aafad3a9d1eae5158ab2c8649b7e55f5",
+    "gzipSha256": "f06b6f1d9a8d23c3d5454fe7f267ffa378b5cf4c6d71422f35801e53fdaee96d"
+  },
+  {
+    "path": "macos-r2-continuation-hermes.log.gz",
+    "rawSha256": "91215d8801f36b53633b6427576c7bd4ebfbf17288913441135bfde44a8c06ea",
+    "gzipSha256": "a47b48fabf1995c8d884a42b59028e192800e1777a533d2a533e69b012973e27"
+  },
+  {
+    "path": "macos-r2-continuation-opencode.log.gz",
+    "rawSha256": "c48a9c02a67006903274f3e40f3e32a95c49f51f79b9568b6cebbbef85442437",
+    "gzipSha256": "43cf6f5b635dd4e0c05ebf2f2cd1ddfcde6cdc94809504108192ec064ae27ad8"
+  },
+  {
+    "path": "macos-r2-continuation-cline.log.gz",
+    "rawSha256": "a3f1de342b2fef86c6c3b1fe320e060f66f3fb9529c7445418c133b3f0b5b786",
+    "gzipSha256": "6ba01726616dbc0a1377ba784043a05c709205103fa2c348e5266845d1b847b0"
+  },
+  {
+    "path": "opencode-multi-call-red.log.gz",
+    "rawSha256": "40abe86c2a82c1ce312ed2bbbc2835482e254cf9b375088aafbf7658feb4fda2",
+    "gzipSha256": "d6f71efb3f5c58c73ce64de713d85056c13e3bcaaea581e9434c8f183c9086e4"
+  },
+  {
+    "path": "opencode-fix-related-0.log.gz",
+    "rawSha256": "b7e8f3c6b2465fb91dbfe7c4cbd02059aefbe29ac15b140b5917a6326fdee4a0",
+    "gzipSha256": "d369fee85b140eb7b44c11091d3c85a6f2f493167ba35c8d0615e6ff1e55dc42"
+  },
+  {
+    "path": "opencode-fix-related-2.log.gz",
+    "rawSha256": "9df331bd327e346825b84d9a1920f0a3583f4d0cebd7824ffcf25f90fcd5507c",
+    "gzipSha256": "c7bcda77464bb08c245255a454de7f10e02a53d609a39c6014e49f20355b850c"
+  },
+  {
+    "path": "opencode-final-related.log.gz",
+    "rawSha256": "89e5811f2a932ee18a552409980b11a7f255f209ee54610bede9105d014b80d9",
+    "gzipSha256": "1d57dcb4c1d149e8870ea8eb98a9e19bc39c336c653bc2d75bd0325d7bf0ce84"
+  },
+  {
+    "path": "opencode-fix-quality-r3.log.gz",
+    "rawSha256": "0b18631175b3202049560c222b33ec8b5c36e177bf9743c4f6172ba3535cc17c",
+    "gzipSha256": "e93ffceee75521f4525553ae0567ce78d3fed8b59f6b05be2c3fff09f9e55149"
+  },
+  {
+    "path": "opencode-final-build.log.gz",
+    "rawSha256": "d6bce51bcbb9a1eeb15e6daed22e160a703923313790dd2562739b01b0ef3556",
+    "gzipSha256": "197e9b4097b4b6c6e1aef5c2a635867a1099f6d5254bfdf7e7d2425b20b5ce9b"
+  }
+]

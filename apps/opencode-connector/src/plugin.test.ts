@@ -338,6 +338,59 @@ describe('Sapilume OpenCode plugin bridge', () => {
     ]);
   });
 
+  it('replays exact Context for both auxiliary and primary model calls, then refuses a revoked replay', async () => {
+    captureEligible = true;
+    contextEligible = true;
+    const plugin = await hooks();
+    await plugin['chat.message'](
+      { sessionID: 'session-1', messageID: 'user-turn-1' },
+      {
+        message: { id: 'user-turn-1', sessionID: 'session-1', role: 'user', time: { created: 1_000 } },
+        parts: [{ type: 'text', text: 'private user prompt' }],
+      },
+    );
+    const auxiliary: string[] = [];
+    const primary: string[] = [];
+    await plugin['experimental.chat.system.transform']({ sessionID: 'session-1' }, { system: auxiliary });
+    await plugin['experimental.chat.system.transform']({ sessionID: 'session-1' }, { system: primary });
+    expect(auxiliary).toEqual(['frozen OpenCode Context']);
+    expect(primary).toEqual(['frozen OpenCode Context']);
+    expect(calls.filter((call) => call.path === '/internal/v2/connector/context/replay')).toHaveLength(2);
+    expect(calls.filter((call) => call.path === '/internal/v2/connector/events')).toHaveLength(1);
+    expect(toasts).toHaveLength(1);
+    contextFails = true;
+    const revoked: string[] = [];
+    await plugin['experimental.chat.system.transform']({ sessionID: 'session-1' }, { system: revoked });
+    expect(revoked).toEqual([]);
+    expect(toasts).toHaveLength(1);
+  });
+
+  it.each(['ineligible', 'missing-text', 'invalid-identity'] as const)('retires already injected Context before a new %s turn', async (failure) => {
+    captureEligible = true;
+    contextEligible = true;
+    const plugin = await hooks();
+    const user = (id: string) => ({
+      message: { id, sessionID: 'session-1', role: 'user' as const, time: { created: 1_000 } },
+      parts: [{ type: 'text', text: `private ${id}` }],
+    });
+    await plugin['chat.message']({ sessionID: 'session-1', messageID: 'turn-1' }, user('turn-1'));
+    const first: string[] = [];
+    await plugin['experimental.chat.system.transform']({ sessionID: 'session-1' }, { system: first });
+    expect(first).toEqual(['frozen OpenCode Context']);
+    if (failure === 'ineligible') {
+      captureEligible = false;
+      contextEligible = false;
+    }
+    const next = user('turn-2');
+    if (failure === 'missing-text') next.parts = [];
+    await plugin['chat.message']({ sessionID: 'session-1', messageID: failure === 'invalid-identity' ? 'wrong-id' : 'turn-2' }, next);
+    const system: string[] = [];
+    await plugin['experimental.chat.system.transform']({ sessionID: 'session-1' }, { system });
+    await plugin['experimental.chat.system.transform']({ sessionID: 'session-1' }, { system });
+    expect(system).toEqual([]);
+    expect(toasts).toHaveLength(1);
+  });
+
   it('does not inject pending text or report handoff if its exact replay fails', async () => {
     captureEligible = true;
     contextEligible = true;

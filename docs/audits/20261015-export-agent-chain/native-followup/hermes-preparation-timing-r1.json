@@ -1,0 +1,9 @@
+{
+  "exitCode": 0,
+  "stdout": "[]\n",
+  "stderr": "hermes: preparing dependencies for this data root (the checkout's updates belong to /private/tmp/sapilume-macos-real-compat-agents-20261014/hermes)...\nPreparing the isolated Hermes runtime\u2026\n  \u2192 Installing Python dependencies\u2026\n  \u2713 Installing Python dependencies\n  \u2192 Installing Python dependencies\u2026\n  \u2713 Installing Python dependencies\n",
+  "root": "/tmp/hermes-prepare-timing-q_26zjhf",
+  "elapsed": 23.918888374988455,
+  "diagnosticOnly": true,
+  "formalBudgetUnchanged": 30
+}

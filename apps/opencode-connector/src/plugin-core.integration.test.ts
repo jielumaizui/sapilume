@@ -214,7 +214,7 @@ describe('OpenCode plugin with the real isolated Core', () => {
         expect(system[0]).toContain(statement);
         const repeated: string[] = [];
         await plugin['experimental.chat.system.transform']({ sessionID: 'native-session-1' }, { system: repeated });
-        expect(repeated).toEqual([]);
+        expect(repeated).toEqual(system);
       } else {
         expect(system).toEqual([]);
       }
@@ -253,6 +253,10 @@ describe('OpenCode plugin with the real isolated Core', () => {
         });
       }
       core.stack.dataLifecycle.revokeGrant(contextGrant.permissionId);
+      const revokedSystem: string[] = [];
+      await plugin['experimental.chat.system.transform']({ sessionID: 'native-session-1' }, { system: revokedSystem });
+      expect(revokedSystem).toEqual([]);
+      expect(toasts).toHaveLength(groundedContext ? 1 : 0);
       await expect(connector.replayContext(replayIdentity, bindingSecret)).resolves.toMatchObject({
         outcome: 'REJECTED',
         contextText: null,
