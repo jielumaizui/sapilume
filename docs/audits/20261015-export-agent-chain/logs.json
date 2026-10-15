@@ -1,0 +1,110 @@
+[
+  {
+    "path": "agent-cached-context-red.log.gz",
+    "rawSha256": "219108d25d747f2c391f0dc0b270691ff529f87af094916d0de4869c37eba576",
+    "archiveSha256": "b016f396332f6b85d5a170336601d05bea120fe1e684bea64def01f1b5420304",
+    "rawBytes": 6808
+  },
+  {
+    "path": "agent-pending-context-red.log.gz",
+    "rawSha256": "1b5344a02a60dcee95e59b6da58cfa67b3fce85b9f7dd48c847a367520bcf71c",
+    "archiveSha256": "851f461d53e894c5eb5095f093109ebe608b1067766a0793f9788b0068d71d73",
+    "rawBytes": 2552
+  },
+  {
+    "path": "candidate-retirement-red.log.gz",
+    "rawSha256": "a31cf49a0e84764bd54b661b3bb1cb1741e6976d38fca32076c913256d0a0eb7",
+    "archiveSha256": "f82833e9760f4ee676b0b1648cb034af5048aeb2d352540e7e490d97ccc037a2",
+    "rawBytes": 2291
+  },
+  {
+    "path": "export-baseline-red.log.gz",
+    "rawSha256": "9a1905e7773a5cb32e2449125684579e09993fd40ff7f46ed046891f33464bdd",
+    "archiveSha256": "059597f7630cd908769f4be54ea27fad32afe7e2ce4360282bcd380a52f67e4b",
+    "rawBytes": 8543
+  },
+  {
+    "path": "lifecycle-associated-red.log.gz",
+    "rawSha256": "07f7b8058ee2a1858e2d5b7cca994ba1199339e65c084fbd67822bb81b781220",
+    "archiveSha256": "aa492afe34eacf30ec186eff6c4cdf0db9cadb53bf029a7a7491dbf5d1fb3db5",
+    "rawBytes": 7181
+  },
+  {
+    "path": "lifecycle-fix-r2.log.gz",
+    "rawSha256": "72a9516cdb730d705b86a525eb2e31a22040bc89dd271de84bc3e53759ea918c",
+    "archiveSha256": "072c0e098ab086f41f0818fd3bcc783f4e6f072568ed3184cb98c2f729f1510b",
+    "rawBytes": 4942
+  },
+  {
+    "path": "related-agents-final.log.gz",
+    "rawSha256": "c370c86cbc5f79489732b49f877f6ba46a6a7ae22eb6bb759e32479f27c8caee",
+    "archiveSha256": "85320436abcdccb854786305ea2cc0013d63eb86aa7c9e44bb65e473a678216f",
+    "rawBytes": 2646
+  },
+  {
+    "path": "related-browser-r1.log.gz",
+    "rawSha256": "e3fc8d031f7eff008b74f74361d6de7569571b2c294732c56259a3b8c8a62859",
+    "archiveSha256": "f959f402e70a4b88156021e496c520f6faab0c70dd76be448fd1eb9b2dd52718",
+    "rawBytes": 3076
+  },
+  {
+    "path": "related-browser-r2.log.gz",
+    "rawSha256": "e3d555bd4283c2bc984abcc17f4f26eb35bd1c4a4cb7b4d8ff9483b7b6ffdf5b",
+    "archiveSha256": "c81ffe4402fee7d4319085123c3eeaefcc3cc364257e9084aeea528500496d7e",
+    "rawBytes": 11984
+  },
+  {
+    "path": "related-browser-r3.log.gz",
+    "rawSha256": "fe4030fab06f52f524c42aaa6f4dcfdbeac50ac5d7f5a3b2bbcc959a58b4e145",
+    "archiveSha256": "acaeadd57a47aa8e49656c447c9f0372edc71224f7c03f20d9b383f8bc5b54b8",
+    "rawBytes": 3896
+  },
+  {
+    "path": "related-chain-r2.log.gz",
+    "rawSha256": "212b06954273f1a46e3f438fb628a6cffa5409bf7dd69c321ce02856b3bfb488",
+    "archiveSha256": "3fdf3dc23f39eb15a49fa111ef656445b7284740e4f8a775d95c1aa84edec164",
+    "rawBytes": 559
+  },
+  {
+    "path": "related-core-chain.log.gz",
+    "rawSha256": "56d5a37e75c002f6b59514ad94355348fb8d5d5b387adf55f730b386d32a25b5",
+    "archiveSha256": "b037359841f1b8a891d6028edd871f3156112c321cd2c95f92751cebd33c8670",
+    "rawBytes": 9486
+  },
+  {
+    "path": "related-export-mutations-r2.log.gz",
+    "rawSha256": "8144b881482f19a105a6848926aacb79606004a9a73ef4cd1454ba92dab80fad",
+    "archiveSha256": "ea954b32c2746751dc8611a533d88a6426a2fe97d75b18a5e248cbad6963c797",
+    "rawBytes": 218601
+  },
+  {
+    "path": "related-export-mutations.log.gz",
+    "rawSha256": "6071fba8d8c15d386b06bab32458b5a1a24d48687a9e884ef615d2b22c0a8cb4",
+    "archiveSha256": "8d99433521f4585837f7c800a3a3da6ecfb7d72b768761f05d330a6fa805464e",
+    "rawBytes": 2708
+  },
+  {
+    "path": "related-other-agents.log.gz",
+    "rawSha256": "bd5f45eedef3c401240d939faa99c8d8351cdc8cc41d7b234be0ae7b7dfc65d7",
+    "archiveSha256": "09f982601770d228ef9139687c45b99c8fe5d6a06e23cda777e46fb9a40931a1",
+    "rawBytes": 2966
+  },
+  {
+    "path": "related-quality-final.log.gz",
+    "rawSha256": "ef5e67a91b3311a38776beccd48c0612452fb2c76eebea48ad93394f1772924c",
+    "archiveSha256": "f6ef3061dfe7787fafd915d6633f74f16702841db79edc8307b50463f25e1499",
+    "rawBytes": 2396
+  },
+  {
+    "path": "related-typecheck-final.log.gz",
+    "rawSha256": "909e98bfd435aea329a0488939948fad7d41aad27a1affe26a044d3b3bbe31ab",
+    "archiveSha256": "e7b417726fe77eebf6f2182cc0d907248f0029f2f31c5bc580828a5ff0f3241d",
+    "rawBytes": 1497
+  },
+  {
+    "path": "retirement-associated-red.log.gz",
+    "rawSha256": "0fcdce2ccc7dd211da0d403dd9e87bb3774eac8d263be7dc2920128462481eff",
+    "archiveSha256": "6e04018295b7e5569db0b71897ed6ed93deae9aa57e85e9b763b5d7d5ad45c50",
+    "rawBytes": 4263
+  }
+]

@@ -42,6 +42,7 @@ describe('Sapilume OpenClaw native plugin bridge', () => {
   let eventOutcomes: AgentConnectorAcceptance['outcome'][];
   let rejectBootstrapIdentity: boolean;
   let contextFails: boolean;
+  let contextReplayRejected: boolean;
   let eventFails: boolean;
   beforeEach(async () => {
     root = mkdtempSync(join(tmpdir(), 'sapilume-openclaw-plugin-'));
@@ -56,6 +57,7 @@ describe('Sapilume OpenClaw native plugin bridge', () => {
     eventOutcomes = [];
     rejectBootstrapIdentity = false;
     contextFails = false;
+    contextReplayRejected = false;
     eventFails = false;
     server = createServer((request, response) => {
       if (request.url === '/health/live') {
@@ -107,7 +109,21 @@ describe('Sapilume OpenClaw native plugin bridge', () => {
           );
           return;
         }
-        if (request.url === '/internal/v2/connector/context') {
+        if (request.url === '/internal/v2/connector/context/replay' && (contextReplayRejected || !contextEligible)) {
+          response.end(
+            JSON.stringify({
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+              outcome: 'REJECTED',
+              contextText: null,
+              contextPackIdentity: null,
+              runId: null,
+              exposureId: null,
+              explanationSummary: { includedCount: 0, excludedCount: 0, truncated: false, reasonCodes: [] },
+            }),
+          );
+          return;
+        }
+        if (request.url === '/internal/v2/connector/context' || request.url === '/internal/v2/connector/context/replay') {
           if (contextFails) {
             response.end('{}');
             return;
@@ -270,6 +286,7 @@ describe('Sapilume OpenClaw native plugin bridge', () => {
       '/internal/v2/connector/run-boundary',
       '/internal/v2/connector/context',
       '/internal/v2/connector/events',
+      '/internal/v2/connector/context/replay',
       '/internal/v2/connector/context/handoff',
     ]);
     expect(JSON.stringify(calls[1]?.body)).not.toContain('private OpenClaw prompt');
@@ -304,6 +321,16 @@ describe('Sapilume OpenClaw native plugin bridge', () => {
     );
   });
 
+  it.each(['rejected', 'unavailable'] as const)('does not reuse a cached Context when exact replay is %s on repeated prepare', async (outcome) => {
+    contextEligible = true;
+    const host = api();
+    extension().register(host as never);
+    const event = { prompt: 'private OpenClaw prompt', sessionKey: 'session-1', runId: 'turn-1' };
+    await expect(host.handlers['agent_turn_prepare']?.(event as never, {} as never)).resolves.toEqual({ appendContext: 'frozen OpenClaw Context' });
+    contextReplayRejected = outcome === 'rejected';
+    contextFails = outcome === 'unavailable';
+    await expect(host.handlers['agent_turn_prepare']?.(event as never, {} as never)).resolves.toBeUndefined();
+  });
   it('keeps capture active when Context delivery fails', async () => {
     captureEligible = true;
     contextEligible = true;

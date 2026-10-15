@@ -48,11 +48,10 @@ export const mutations = [
     testNamePattern: 'keeps the Windows checkpoint replacement barrier at one lifecycle owner',
   },
   {
-    name: 'baseline lifecycle starts stopping the Windows-only human export writer',
+    name: 'baseline lifecycle omits the human export writer',
     target: 'apps/core/src/composition/core-stack-lifecycle.ts',
-    search: '    stopBackgroundWork: () => Promise.all([input.durableWorkRunner.stop(), input.portableArchive.stop()]).then(() => undefined),',
-    replacement:
-      '    stopBackgroundWork: () => Promise.all([input.durableWorkRunner.stop(), input.portableArchive.stop(), input.humanReadableExport.stop()]).then(() => undefined),',
+    search: '      () => input.humanReadableExport.stop(),',
+    replacement: '',
     suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
     testNamePattern: 'keeps the Windows checkpoint replacement barrier at one lifecycle owner',
   },

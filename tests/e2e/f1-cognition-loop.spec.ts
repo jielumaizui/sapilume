@@ -407,6 +407,15 @@ test('two stateless v16 bridge processes compose through Core, SQLite and Contex
       )
       .toContain('Synthetic E2E distill statement.');
 
+    // The same cognition formed from the captured native user evidence is
+    // visible in the actual UI, independently of the Agent handoff receipt.
+    await navigateTo(page, '/hive');
+    const formedCognition = page.getByRole('button', { name: /Synthetic E2E distill statement\./ });
+    await expect(formedCognition).toBeVisible();
+    await formedCognition.click();
+    await expect(page.getByRole('dialog', { name: 'Cognition Hive' })).toBeVisible();
+    await page.getByRole('button', { name: 'Close details', exact: true }).click();
+
     await navigateTo(page, '/data-privacy');
     const stopSection = page.getByRole('heading', { name: 'Stop runs', exact: true }).locator('xpath=ancestor::section[1]');
     const stoppedRun = stopSection

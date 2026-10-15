@@ -953,8 +953,13 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(windowsLifecycle).toContain('const stopWriters = async (): Promise<void> => {');
     expect(windowsLifecycle).toContain('await Promise.allSettled(unsettled.map((owner) => Promise.resolve().then(owner.retire)))');
     expect(windowsLifecycle).toContain('{ settled: false, retire: () => input.humanReadableExport.stop() }');
-    expect(lifecycle).toContain(': () => Promise.all([input.durableWorkRunner.stop(), input.portableArchive.stop()]).then(() => undefined)');
-    expect(lifecycle).not.toContain('input.humanReadableExport.stop()');
+    expect(lifecycle).toContain('Promise.allSettled(operations.map(async (operation) => operation()))');
+    expect(lifecycle).toContain('() => input.humanReadableExport.stop(),');
+    expect(lifecycle).toContain('() => input.durableWorkRunner.stop(),');
+    expect(lifecycle).toContain('await stopBackgroundWork();');
+    expect(lifecycle.indexOf('await stopBackgroundWork();')).toBeLessThan(lifecycle.indexOf('() => input.context.close()'));
+    expect(lifecycleOracle).toContain('waits for the baseline export even when another writer fails %s');
+    expect(exportOracle).toContain('drains a real export before %s retires SQLite');
     expect(coreStack).toContain('humanReadableExport,\n    context,');
     expect(humanExport).toContain('async stop(): Promise<void> {');
     expect(humanExport).toContain('this.active?.controller.abort();');

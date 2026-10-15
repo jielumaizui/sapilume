@@ -35,6 +35,7 @@ describe('Sapilume Cline native plugin bridge', () => {
   let eventOutcomes: AgentConnectorAcceptance['outcome'][];
   let rejectBootstrapIdentity: boolean;
   let contextFails: boolean;
+  let contextReplayRejected: boolean;
   let eventFails: boolean;
   beforeEach(async () => {
     root = mkdtempSync(join(tmpdir(), 'sapilume-cline-plugin-'));
@@ -49,6 +50,7 @@ describe('Sapilume Cline native plugin bridge', () => {
     eventOutcomes = [];
     rejectBootstrapIdentity = false;
     contextFails = false;
+    contextReplayRejected = false;
     eventFails = false;
     server = createServer((request, response) => {
       if (request.url === '/health/live') {
@@ -100,7 +102,21 @@ describe('Sapilume Cline native plugin bridge', () => {
           );
           return;
         }
-        if (request.url === '/internal/v2/connector/context') {
+        if (request.url === '/internal/v2/connector/context/replay' && (contextReplayRejected || !contextEligible)) {
+          response.end(
+            JSON.stringify({
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+              outcome: 'REJECTED',
+              contextText: null,
+              contextPackIdentity: null,
+              runId: null,
+              exposureId: null,
+              explanationSummary: { includedCount: 0, excludedCount: 0, truncated: false, reasonCodes: [] },
+            }),
+          );
+          return;
+        }
+        if (request.url === '/internal/v2/connector/context' || request.url === '/internal/v2/connector/context/replay') {
           if (contextFails) {
             response.end('{}');
             return;
@@ -280,9 +296,7 @@ describe('Sapilume Cline native plugin bridge', () => {
       '/internal/v2/connector/run-boundary',
       '/internal/v2/connector/context',
       '/internal/v2/connector/events',
-      '/internal/v2/connector/bootstrap',
-      '/internal/v2/connector/preflight',
-      '/internal/v2/connector/run-boundary',
+      '/internal/v2/connector/context/replay',
       '/internal/v2/connector/context/handoff',
     ]);
     expect(JSON.stringify(calls[1]?.body)).not.toContain('private Cline prompt');
@@ -309,6 +323,17 @@ describe('Sapilume Cline native plugin bridge', () => {
     ]);
   });
 
+  it.each(['rejected', 'unavailable'] as const)('does not reuse a cached Context when exact replay is %s on a tool continuation', async (outcome) => {
+    contextEligible = true;
+    const extension = plugin();
+    extension.setup(undefined, { session: { sessionId: 'session-1' } });
+    const message = user();
+    const input = { snapshot: { messages: [message] }, request: { messages: [message] } };
+    expect((await extension.hooks.beforeModel(input))?.messages[0]?.content).toEqual([{ type: 'text', text: 'frozen Cline Context' }]);
+    contextReplayRejected = outcome === 'rejected';
+    contextFails = outcome === 'unavailable';
+    await expect(extension.hooks.beforeModel(input)).resolves.toBeUndefined();
+  });
   it('keeps capture active when Context delivery fails', async () => {
     captureEligible = true;
     contextEligible = true;
@@ -541,7 +566,7 @@ describe('Sapilume Cline native plugin bridge', () => {
     ]);
     expect(
       calls.filter((call) => call.path === '/internal/v2/connector/preflight').map((call) => (call.body as { nativeTurnId: string }).nativeTurnId),
-    ).toEqual(['user-1', 'user-1', 'user-1', 'user-1']);
+    ).toEqual(['user-1', 'user-1']);
   });
 
   it('does not attribute an invalid latest user message to an earlier turn', async () => {

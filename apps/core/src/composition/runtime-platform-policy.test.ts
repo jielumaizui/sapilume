@@ -195,3 +195,22 @@ it('selects stable launcher behavior from persisted pair and service identities'
   expect(stableLauncherPlatformPolicyForService('windows-task')).toBe(windowsStableLauncherPlatformPolicy);
   expect(stableLauncherPlatformPolicyForService('macos-launch-agent')).toBe(baselineStableLauncherPlatformPolicy);
 });
+
+it('keeps startup serialization and credentials while baseline child retirement is incomplete', async () => {
+  const failure = new Error('CHILD_RETIREMENT_FAILED');
+  const database = { isOpen: true, close: vi.fn() } as unknown as SqliteDatabase;
+  const stack = {
+    db: database,
+    stopBackgroundWork: vi.fn(async () => undefined),
+    closeForDatabaseReplacement: vi.fn(async () => {
+      throw failure;
+    }),
+  } as unknown as CoreStack;
+  const release = vi.fn();
+  await expect(baselineCoreRuntimePlatformPolicy.retireUncomposedStartup(database, { release }, stack)).resolves.toEqual({
+    failures: [failure],
+    credentialCleanupSafe: false,
+  });
+  expect(database.close).not.toHaveBeenCalled();
+  expect(release).not.toHaveBeenCalled();
+});

@@ -60,6 +60,29 @@ it('keeps the Windows committed marker outside the baseline recovery protocol', 
   expect(readFileSync(committed, 'utf8')).toBe('windows-sentinel');
 });
 
+it('preserves both file generations when the restore candidate still owns the adopted database', async () => {
+  const root = temporaryDirectory();
+  const databasePath = join(root, 'sapilume.db');
+  const stagingPath = join(root, 'staged.db');
+  writeFileSync(databasePath, 'previous');
+  writeFileSync(stagingPath, 'candidate');
+  const failure = new Error('CANDIDATE_RETIREMENT_INCOMPLETE');
+  await expect(
+    adoptStagedDatabase(
+      databasePath,
+      stagingPath,
+      () => {
+        throw failure;
+      },
+      () => false,
+    ),
+  ).rejects.toBe(failure);
+  expect(readFileSync(databasePath, 'utf8')).toBe('candidate');
+  expect(readFileSync(`${databasePath}.pre-restore`, 'utf8')).toBe('previous');
+  recoverInterruptedSwitch(databasePath);
+  expect(readFileSync(databasePath, 'utf8')).toBe('previous');
+});
+
 it('keeps the baseline database physical owner on the exact three d0dd members', () => {
   expect(baselineDatabasePhysicalFiles.fileSetPaths('database.db')).toEqual(['database.db', 'database.db-wal', 'database.db-shm']);
 });

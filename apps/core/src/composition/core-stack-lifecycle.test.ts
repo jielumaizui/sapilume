@@ -85,11 +85,55 @@ it('keeps the baseline lifecycle independent of Windows checkpoint state', async
 
   await lifecycle.stopBackgroundWork();
   await lifecycle.closeForDatabaseReplacement();
-  expect(input.durableWorkRunner.stop).toHaveBeenCalledOnce();
+  expect(input.durableWorkRunner.stop).toHaveBeenCalledTimes(2);
   expect(input.portableArchive.stop).toHaveBeenCalledTimes(2);
-  expect(input.humanReadableExport.stop).not.toHaveBeenCalled();
+  expect(input.humanReadableExport.stop).toHaveBeenCalledTimes(2);
   expect(input.context.close).toHaveBeenCalledOnce();
   expect(input.officeParsePool.close).toHaveBeenCalledOnce();
+});
+
+it.each(['synchronous', 'asynchronous'] as const)('waits for the baseline export even when another writer fails %s', async (failureKind) => {
+  const failure = new Error('DURABLE_STOP_FAILED');
+  let releaseExport!: () => void;
+  const exportStopped = new Promise<void>((resolve) => {
+    releaseExport = resolve;
+  });
+  const input = owners({
+    durableStop: () => {
+      if (failureKind === 'synchronous') throw failure;
+      return Promise.reject(failure);
+    },
+    humanExportStop: () => exportStopped,
+  });
+  const lifecycle = createCoreStackLifecycle(input as never);
+  let settled = false;
+  const stopping = lifecycle
+    .stopBackgroundWork()
+    .catch((error: unknown) => error)
+    .finally(() => {
+      settled = true;
+    });
+  try {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(input.humanReadableExport.stop).toHaveBeenCalledOnce();
+    expect(settled).toBe(false);
+  } finally {
+    releaseExport();
+  }
+  await expect(stopping).resolves.toMatchObject({ errors: [failure] });
+});
+
+it('keeps baseline children alive until all writers drain and retries a failed retirement', async () => {
+  const failure = new Error('EXPORT_STOP_FAILED');
+  const humanExportStop = vi.fn().mockRejectedValueOnce(failure).mockResolvedValue(undefined);
+  const input = owners({ humanExportStop });
+  const lifecycle = createCoreStackLifecycle(input as never);
+  await expect(lifecycle.closeForDatabaseReplacement()).rejects.toMatchObject({ errors: [failure] });
+  expect(input.context.close).not.toHaveBeenCalled();
+  expect(input.officeParsePool.close).not.toHaveBeenCalled();
+  await expect(lifecycle.closeForDatabaseReplacement()).resolves.toBeUndefined();
+  expect(humanExportStop).toHaveBeenCalledTimes(2);
+  expect(input.context.close).toHaveBeenCalledOnce();
 });
 
 it.each(['synchronous', 'asynchronous'] as const)('settles every Windows writer and retries only the failed writer after a %s failure', async (failureKind) => {

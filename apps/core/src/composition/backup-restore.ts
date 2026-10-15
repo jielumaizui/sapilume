@@ -565,7 +565,12 @@ export function cleanupStagedRestore(stagingPath: string): void {
   removeDatabaseFileSet(stagingPath);
 }
 
-export async function adoptStagedDatabase(dbPath: string, stagingPath: string, validate: (adoptedPath: string) => void | Promise<void>): Promise<void> {
+export async function adoptStagedDatabase(
+  dbPath: string,
+  stagingPath: string,
+  validate: (adoptedPath: string) => void | Promise<void>,
+  canRollback: () => boolean = () => true,
+): Promise<void> {
   const parent = dirname(dbPath);
   const preRestore = `${dbPath}.pre-restore`;
   await removeDatabaseFileSetAsync(preRestore);
@@ -578,6 +583,9 @@ export async function adoptStagedDatabase(dbPath: string, stagingPath: string, v
     await removeDatabaseFileSetAsync(preRestore);
     fsyncDirectory(parent);
   } catch (error) {
+    // A live candidate still owns these files. Preserve both generations for
+    // retirement and the existing interrupted-switch recovery on the next boot.
+    if (!canRollback()) throw error;
     const failures: unknown[] = [error];
     try {
       await removeDatabaseFileSetAsync(dbPath);

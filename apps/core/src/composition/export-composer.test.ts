@@ -17,6 +17,7 @@ import { ReadModelStore } from '../support/read-models/read-model-store.js';
 import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { seedCognitionFixture } from '../test-support/cognition-fixture.mjs';
 import { commitFileFixture } from '../test-support/source-evidence-fixture.js';
+import { createCoreStackLifecycle } from './core-stack-lifecycle.js';
 import {
   type ExportCancelled,
   type ExportCutStale,
@@ -231,6 +232,33 @@ afterEach(() => {
     ...databases.map(() => () => databases.pop()?.close()),
     ...directories.map(() => () => rmSync(directories.pop()!, { recursive: true, force: true })),
   ]);
+});
+
+it.each(['shutdown', 'online-restore', 'direct-retirement'] as const)('drains a real export before %s retires SQLite', async (scenario) => {
+  const fixture = harness();
+  const lifecycle = createCoreStackLifecycle({
+    durableWorkRunner: { stop: async () => undefined },
+    portableArchive: { stop: async () => undefined },
+    humanReadableExport: fixture.coordinator,
+    context: { close: async () => undefined },
+    officeParsePool: { close: async () => undefined },
+  } as unknown as Parameters<typeof createCoreStackLifecycle>[0]);
+  const preview = fixture.coordinator.createPreview({ requestId: 'retirement', userId: 'user-1', includeEvidence: false });
+  const destinationPath = join(temporaryDirectory(), 'retirement-export');
+  const handle = fixture.coordinator.start({ previewId: preview.previewId, userId: 'user-1', destinationPath });
+  const result = handle.completion.catch((error: unknown) => error);
+
+  if (scenario !== 'direct-retirement') await lifecycle.stopBackgroundWork();
+  if (scenario !== 'online-restore') await lifecycle.closeForDatabaseReplacement();
+  const stateAtRetirement = fixture.coordinator.status().state;
+  const activitiesAtRetirement = fixture.activityLog.recent(5).map((entry) => entry.kind);
+  fixture.database.close();
+
+  expect(await result).toMatchObject({ code: 'EXPORT_CANCELLED' });
+  expect(stateAtRetirement).toBe('CANCELLED');
+  expect(activitiesAtRetirement).toContain('EXPORT_CANCELLED');
+  expect(existsSync(destinationPath)).toBe(false);
+  expect(readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-'))).toEqual([]);
 });
 
 describe('human-readable export previews', () => {

@@ -1610,3 +1610,10 @@ Mac R3（da71cd61 / 8dac49c）六格PASS，Hermes版本前检RED，两格未运�
 代码 `4deaf0476dac561cdc912752ba1fe7b9dc461a0d` / tree `112b753dcc911cd95d5a398e9210aecc079105d1`、蓝图 `5edc4b92ec2273b90606130ad2f60178fb0df4a5` 完整本地17/17、性能16/16、同提交Mac原生9/9全部PASS；普通4451/431条件跳过，浏览器129/9 Windows条件跳过。六个本轮最新正式Agent样本原生通过，独立Keychain/launchd/临时资料清理完成。最终同提交Node26.11.1与24.21.0/native pnpm12.13各9步骤关联矩阵通过，随后参考工具链恢复与质量通过。具体分母、官方样本、旧失败及当前原始回执见[最终审查结算](audits/20261014-runtime-dependencies/reaudit.md)和[机器摘要](audits/20261014-runtime-dependencies/final-verification.json)。
 
 当前记录后继仅文档，测试继续绑定原代码候选；Windows原生用户暂缓、macOS x64未实测，主checkout人类可读导出生命周期仍暂停。兼容性证据支持受控Mac试用，尚不批准日常主环境切换或正式发布；未合并main、push或读取真实profile。
+
+
+## 2026-10-15 导出关闭／在线恢复与 Agent 交付链路维护
+
+在兼容性后继80bc9146上恢复本轮生命周期任务。确认并修复：baseline漏排空人类可读导出及fail-fast关闭、资源未退出便释放实例锁/清理凭据、在线恢复暂停/部分退役失败恢复错误、失败候选丢失资源及不安全文件回滚；三个长驻Agent插件删除Context正文缓存，每次实际注入走现役Core exact replay。其余三个Agent对应路径未发现同类正文缓存。旧架构测试和反例中“Mac不得停止导出”的错误约束同步删除，Windows checkpoint owner保持独立。
+
+源码复审、完整构建/稳定runtime、类型/质量、生命周期124 PASS/8平台跳过、三插件65 PASS/4条件跳过、另三桥接包、判断/交付/架构53项、导出退役7反例、浏览器认知/可见性8项关联验证通过。失败过程及清单见[本轮审查](audits/20261015-export-agent-chain/README.md)。新增Mac原生用例验证本地合成provider的输入与可见终端输出对照，尚待原生执行，不代表真实模型收益。下一步固定候选，跑完整本地17-stage及同提交Mac9；Windows原生仍用户暂缓，不push、不读取真实profile，不作主环境切换结论。

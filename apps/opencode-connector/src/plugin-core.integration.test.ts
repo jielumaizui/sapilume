@@ -62,9 +62,14 @@ const OPENCODE_PLUGIN_CONFIGURED = {
     }),
 };
 describe('OpenCode plugin with the real isolated Core', () => {
-  it.each(process.platform === 'win32' ? [false, true] : [false])(
-    'uses one public user-turn identity through capture, Context revocation, and the deletion barrier (grounded Context: %s)',
-    async (groundedContext) => {
+  it.each([
+    [false, null],
+    [true, null],
+    [true, 'revoke'],
+    [true, 'delete'],
+  ] as const)(
+    'uses one public user-turn identity through capture, Context revocation, and the deletion barrier (grounded Context: %s; pending invalidation: %s)',
+    async (groundedContext, pendingInvalidation) => {
       const root = mkdtempSync(join(tmpdir(), 'sapilume-opencode-core-'));
       roots.push(root);
       const dataDir = join(root, 'data');
@@ -98,6 +103,7 @@ describe('OpenCode plugin with the real isolated Core', () => {
         userId: core.stack.userControl.getState().userId,
         scope: exactDataUseScope({ agent: connection.agentRegistrationId }),
       });
+      let contextSourceId: string | null = null;
       const statement = 'isolated user prompt must preserve the original source evidence';
       if (groundedContext) {
         const cognitionId = 'opencode-context-cognition';
@@ -118,6 +124,7 @@ describe('OpenCode plugin with the real isolated Core', () => {
             receivedAtMs: createdAtMs,
           }),
         );
+        contextSourceId = file.sourceId;
         seedCognitionFixture({
           database: core.stack.db,
           repository: new SqliteCognitionRepository(core.stack.db, new ReadModelStore(core.stack.db)),
@@ -185,8 +192,23 @@ describe('OpenCode plugin with the real isolated Core', () => {
           parts: [{ type: 'text', text: 'isolated user prompt' }],
         },
       );
+      if (pendingInvalidation === 'revoke') core.stack.dataLifecycle.revokeGrant(contextGrant.permissionId);
+      if (pendingInvalidation === 'delete') {
+        if (contextSourceId === null) throw new Error('Context basis missing');
+        const target = core.stack.sourceEvidence.findSourceDeletionTarget(contextSourceId);
+        if (target === null) throw new Error('Context basis deletion target missing');
+        core.stack.db.transaction(() => {
+          const pending = core.stack.sourceEvidence.markSourceDeletePending(contextSourceId!, target.sourceGeneration);
+          core.stack.dataLifecycle.beginSourceDeletion(contextSourceId!, pending.sourceGeneration);
+        });
+      }
       const system: string[] = [];
       await plugin['experimental.chat.system.transform']({ sessionID: 'native-session-1' }, { system });
+      if (pendingInvalidation !== null) {
+        expect(system).toEqual([]);
+        expect(toasts).toEqual([]);
+        return;
+      }
       if (groundedContext) {
         expect(system).toHaveLength(1);
         expect(system[0]).toContain(statement);

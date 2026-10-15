@@ -93,3 +93,45 @@ it('preserves the baseline startup-failure order without inventing a second clea
   expect(receipt).toEqual({ failures: [], credentialCleanupSafe: true });
   expect(events).toEqual(['server', 'watcher', 'background', 'runtime', 'owners', 'database', 'serialization']);
 });
+
+it('retains serialization after owner retirement fails, then releases it after an explicit close retry', async () => {
+  const events: string[] = [];
+  const { owner, stack } = baselineOwner(events);
+  const failure = new Error('OWNER_RETIREMENT_FAILED');
+  vi.mocked(stack.closeForDatabaseReplacement).mockRejectedValueOnce(failure);
+  owner.attachIngress({ server: { close: async () => undefined }, watcher: { close: async () => undefined } });
+  const running = owner.running({ url: 'http://localhost/', port: 43119, dataDir: 'data' });
+  await expect(running.close()).rejects.toMatchObject({ errors: [failure] });
+  expect(stack.db.isOpen).toBe(true);
+  expect(events).not.toContain('serialization');
+  await running.close();
+  expect(stack.db.isOpen).toBe(false);
+  expect(events.filter((event) => event === 'serialization')).toHaveLength(1);
+});
+
+it('does not authorize startup credential cleanup while its database owner is still alive', async () => {
+  const events: string[] = [];
+  const { owner, stack } = baselineOwner(events);
+  const failure = new Error('OWNER_RETIREMENT_FAILED');
+  vi.mocked(stack.closeForDatabaseReplacement).mockRejectedValueOnce(failure);
+  const receipt = await owner.retireStartupFailure();
+  expect(receipt).toEqual({ failures: [failure], credentialCleanupSafe: false });
+  expect(stack.db.isOpen).toBe(true);
+  expect(events).not.toContain('serialization');
+  await expect(owner.retireStartupFailure()).resolves.toEqual({ failures: [], credentialCleanupSafe: true });
+});
+
+it('keeps the database and serialization while ingress can still accept work', async () => {
+  const events: string[] = [];
+  const { owner, stack } = baselineOwner(events);
+  const failure = new Error('INGRESS_CLOSE_FAILED');
+  owner.attachIngress({ server: { close: vi.fn().mockRejectedValueOnce(failure).mockResolvedValue(undefined) }, watcher: { close: async () => undefined } });
+  const running = owner.running({ url: 'http://localhost/', port: 43119, dataDir: 'data' });
+  await expect(running.close()).rejects.toMatchObject({ errors: [failure] });
+  expect(stack.db.isOpen).toBe(true);
+  expect(stack.closeForDatabaseReplacement).not.toHaveBeenCalled();
+  expect(events).not.toContain('serialization');
+  await running.close();
+  expect(stack.db.isOpen).toBe(false);
+  expect(events.filter((event) => event === 'serialization')).toHaveLength(1);
+});

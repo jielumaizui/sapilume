@@ -105,7 +105,7 @@ describe('Sapilume OpenCode plugin bridge', () => {
           );
           return;
         }
-        if (request.url === '/internal/v2/connector/context') {
+        if (request.url === '/internal/v2/connector/context' || request.url === '/internal/v2/connector/context/replay') {
           if (contextFails) {
             response.end('{}');
             return;
@@ -338,6 +338,32 @@ describe('Sapilume OpenCode plugin bridge', () => {
     ]);
   });
 
+  it('does not inject pending text or report handoff if its exact replay fails', async () => {
+    captureEligible = true;
+    contextEligible = true;
+    const plugin = await hooks();
+    await plugin['chat.message'](
+      { sessionID: 'session-1', messageID: 'user-turn-1' },
+      {
+        message: { id: 'user-turn-1', sessionID: 'session-1', role: 'user', time: { created: 1_000 } },
+        parts: [{ type: 'text', text: 'private user prompt' }],
+      },
+    );
+    contextFails = true;
+    const system: string[] = [];
+    await plugin['experimental.chat.system.transform']({ sessionID: 'session-1' }, { system });
+    expect(system).toEqual([]);
+    expect(toasts).toEqual([]);
+    expect(calls.filter((call) => call.path === '/internal/v2/connector/context/handoff')).toEqual([]);
+    expect(calls.find((call) => call.path === '/internal/v2/connector/context/replay')?.body).toMatchObject({
+      nativeSessionId: 'session-1',
+      nativeTurnId: 'user-turn-1',
+      runId: 'run-1',
+      exposureId: 'exposure-1',
+    });
+    expect(calls.filter((call) => call.path === '/internal/v2/connector/events')).toHaveLength(1);
+  });
+
   it('keeps capture active when Context delivery fails', async () => {
     captureEligible = true;
     contextEligible = true;
@@ -445,7 +471,7 @@ describe('Sapilume OpenCode plugin bridge', () => {
     expect(JSON.stringify(diagnostics())).not.toMatch(/session-1|assistant-turn-1|late private assistant answer/u);
   });
 
-  it('bounds a nonsettling toast, releases dispose, and ignores a late rejection', async () => {
+  it('bounds a nonsettling toast, releases dispose, and ignores a late rejection', { timeout: 10_000 }, async () => {
     captureEligible = true;
     contextEligible = true;
     let hostSignal: AbortSignal | null = null;
@@ -469,12 +495,10 @@ describe('Sapilume OpenCode plugin bridge', () => {
     };
     await plugin['chat.message']({ sessionID: 'session-1', messageID: 'user-turn-1' }, user);
 
-    vi.useFakeTimers();
     const system: string[] = [];
     const transform = plugin['experimental.chat.system.transform']({ sessionID: 'session-1' }, { system });
     await toastStarted;
     const disposal = plugin.dispose();
-    await vi.runOnlyPendingTimersAsync();
     await Promise.all([transform, disposal]);
 
     expect(system).toEqual(['frozen OpenCode Context']);

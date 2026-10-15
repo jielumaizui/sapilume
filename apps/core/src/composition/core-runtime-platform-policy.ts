@@ -78,12 +78,14 @@ async function retireBaselineUncomposedStartup(
       failures.push(error);
     }
   }
-  try {
-    serialization.release();
-  } catch (error) {
-    failures.push(error);
+  if (!database.isOpen) {
+    try {
+      serialization.release();
+    } catch (error) {
+      failures.push(error);
+    }
   }
-  return { failures, credentialCleanupSafe: true };
+  return { failures, credentialCleanupSafe: !database.isOpen };
 }
 
 export const baselineCoreRuntimePlatformPolicy: CoreRuntimePlatformPolicy = Object.freeze({

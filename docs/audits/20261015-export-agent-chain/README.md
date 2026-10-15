@@ -1,0 +1,51 @@
+# 导出退役与 Agent 认知交付链路维护审查
+
+2026-10-15。基于兼容性维护后的产品 `80bc9146b241f51991c0c675b99a226e3388a6cc`、蓝图 `11a131bda1ad456f3cfea9c2a804397c42c4e284`；输入见 [baseline.json](baseline.json)。工作分支 `codex/export-agent-chain`。原主 checkout 的暂停修改保留，当前工作在隔离 checkout 续接。用户授权本地修复、测试和提交；Windows 原生暂缓，不 push，不接入真实 profile。
+
+## 问题、根因与修复
+
+| 编号 | 可复现问题和根因 | 现役 owner 的修复 | 回归依据 |
+| --- | --- | --- | --- |
+| L1 | macOS/baseline lifecycle 收到 humanReadableExport 却未调用 stop；数据库先关闭，导出后续分页报 connection not open | CoreStack lifecycle 纳入导出停止，并先排空全部写任务再关闭子资源 | [导出 RED](export-baseline-red.log.gz)：真实导出的关闭、在线恢复暂停、直接退役三路径；不是数据库损坏证据 |
+| L2 | Promise.all 的 fail-fast 与直接执行数组元素会提前返回，某个 stop 同步抛错甚至阻止其他 stop 启动 | 同一 lifecycle 用 allSettled 收集所有 stop/close 的同步与异步失败；失败不越过阶段 | 同步/异步失败、导出未结束、后续显式重试回归 |
+| L3 | 正常关闭和启动失败即使数据库/入口还活着也释放实例锁，启动失败无条件允许清理凭据 | 运行时仅在入口与全部数据库退役后释放锁；凭据清理结论来自实际关闭状态 | [关联 RED](lifecycle-associated-red.log.gz)、[启动 RED](retirement-associated-red.log.gz)；失败后显式重试、入口关闭失败 |
+| L4 | 在线恢复的 writer pause 位于 catch 外；子资源退役失败仍按“未退役”处理，重启部分关闭的旧栈 | 未开始子资源退役时恢复原栈；恢复自身失败保留两个错误；开始退役后失败关闭 admission，交由现有运行时退出 | 真实 HTTP restore 的 Context close 故障与 pause/resume 双故障 |
+| L5 | 恢复构建抛 CoreStackStartupFailure 时丢失携带的栈；候选仍活着也继续回滚文件并构建 fallback | 保留失败候选的数据库/子资源到运行时；文件 owner 依据候选关闭状态决定是否允许回滚；未清理完保留两代文件，退出后沿用现役 interrupted-switch recovery | [候选 RED](candidate-retirement-red.log.gz)；真实恢复构建/退役故障、两代文件保留与现役恢复回归 |
+| A1 | OpenCode 延迟 transform、Cline/OpenClaw 重复 provider 回调直接注入缓存正文；广义 preflight 不验证该 exposure 的删除/撤权代际 | 删除三处 pending/tracked 对象的正文；每次注入调用现有 exact replay，Core 核验 binding/session/Run/exposure/权限/删除和当前可读性；拒绝或不可用时不注入、不报交付 | [真实 Core 撤权/删除 RED](agent-pending-context-red.log.gz)、[重复回调 RED](agent-cached-context-red.log.gz)；不重复采集用户消息 |
+| V1 | 原 Mac native handoff 用例在交付后即终止进程，不能证明 provider 收到文本或用户终端出现输出 | OpenCode 原生用例增加本地合成 provider，分别验证授权与撤权后的 provider 请求和 CLI 输出；浏览器桥接认知测试补实际 Hive 可见性 | 新验证仍是合成机制证据；不会升级成真实模型收益或用户已读证据 |
+
+## 链路审查范围
+
+1. **接入**：六 Agent 使用各自原生 Hook/plugin/MCP，身份仍由当前 registry、binding 与 session generation 管理。没有新 Agent switch、其他 Agent fallback 或读取私有聊天数据库。
+2. **采集**：原生 USER/terminal event 先预检再读正文，Core inbox 提交到 SourceEvidence。撤权阻止新接收；已接受事件按合同排空；DeleteGeneration/Tombstone 阻止删除后复活。关联测试覆盖三插件真实 Core 采集、撤权、删除及迟到 terminal。
+3. **认知形成**：采集不是自动晋升为 Cognition。`f1-cognition-loop.spec.ts` 通过真实 Hook 子进程采集、MCP REMEMBER/exactQuote、Core 模型协议和本地 TLS 合成服务形成 Cognition，再从后续 Context 与实际 Hive 界面读取；没有将 seedCognitionFixture 当成形成证据。用于删除竞态的 seed fixture 仅服务该局部回归。
+4. **信息交付**：Context 仍由 Core 的 AgentRuntime/Context owner 生成与授权。Claude Code/Codex 的 Hook 按次请求；Codex 的显式刷新/replay 走 Core。Hermes 按次调用桥接，不保留待重放的正文。此次修复三个长驻插件的延迟/重复注入路径，未创建新协议或权限 owner。
+5. **用户可见**：Context pack、HANDOFF_REPORTED、受控 UI RENDER_CONFIRMED 是不同事实；原生插件的交付不自动升级为渲染确认。OpenCode toast 只说明本轮添加 Context，不证明用户已读全文。浏览器测试验证真实 DOM；CLI 合成输出验证终端通路。没有把其他五个 Agent 的 handoff 代签为完整可见输出。
+6. **行为变化**：授权与撤权两次真实 OpenCode 调用由本地确定性 provider 返回不同标记，检验输入确实传到 provider、响应确实走回原生终端。它不测量模型自主采纳、判断质量或人类收益。真实模型、实际用户阅读/采纳、14 自然日/100 合资格任务仍需另行授权和试用积累。主动复盘依设计只在安全交互断点交付，不新增后台强推到任意 Agent UI。
+
+## 删除与复杂度复审
+
+- 删除 baseline lifecycle 不含导出的 stop 路径和 fail-fast 子资源关闭；实际消费者是 baseline platform policy、运行时关闭与在线恢复。
+- 删除三个插件 pending/tracked Context 的 `text` 字段及使用；每次注入仅接受 Core replay 返回的正文，不保留失败时回退文本。
+- 删除 Cline/OpenClaw 重复回调中不足以授权旧 exposure 的广义 preflight，替换为现役 exact replay；初始采集前 preflight 保留。
+- 删除在线恢复两处重复且会遗失 startup stack 的候选关闭代码，统一到本组合内的候选退役函数。待清理资源仅由现有 runtime 持有，不增加 durable job、表、业务状态机或自动重试循环。
+- 不更改 Windows retirement/WAL 协议；共享插件修复由普通测试覆盖，Windows 原生仍未运行。
+- OpenCode toast watchdog 测试使用真实网络和真实 5 秒 watchdog；测试容器预算为 10 秒，产品 5 秒阈值未改。原 fake timer 会阻塞新增 replay 的网络调度，不能拿它作为产品故障或放宽产品阈值。
+
+## 验证状态
+
+本轮先保存基线失败，再修复、复审、运行关联验证。完整本地 17-stage 与 Mac 原生 9-cell 必须绑定后续同一干净代码候选；当前尚未执行完，不继承兼容性维护的 PASS。最终结果与完整失败历史将在验收后追加。
+
+
+### 提交前复审与关联结果
+
+- 生命周期/导出/恢复 7 文件：124 PASS / 8 平台条件 SKIP。
+- 三个修改插件单元及真实 Core 集成：Cline 27、OpenClaw 14、OpenCode 24 PASS / 4 条件 SKIP。另三个桥接包的完整测试通过，详见原始日志。
+- Core binding 与 durable-work 边界先通过；旧 Mac 排除导出的架构断言被拒绝并按 L1/L2 修正。复跑架构与判断/交付/Context 关联 53 PASS。
+- 构建、稳定 runtime、全 workspace 类型检查、源码质量通过。7 项导出退役反例全部被杀死；未改产品超时、覆盖阈值或 Windows 分母。
+- 浏览器关联 8/8 PASS：真实桥接采集→REMEMBER→Cognition→Context→Hive 可见、原文保留/删除、远程授权、恢复重启，以及实际 Run Inspector 渲染确认与 feedback。
+- 浏览器 R1 因构建回执过期被拒绝并中止，R2 因重新构建后缺少 stable-runtime 被拒绝；按真实构建 owner 补齐产物后 R3 通过。定向 mutation R1 缺少 pnpm script 环境入口，记前置失败；传入精确已验证入口后 R2 通过。旧失败日志保留，未冒充产品缺陷或 PASS。
+
+本地代码候选提交是正式 Mac 门“干净精确提交 + 蓝图候选绑定”的执行前提，不表示完整验收已通过。后续完整门与原生结果另行记录。
+
+原始日志以 gzip 无损保存，字节摘要见 [logs.json](logs.json)；压缩仅避免终端日志空白影响 Git 文本检查，不改写任何失败输出。

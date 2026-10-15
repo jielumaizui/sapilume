@@ -97,7 +97,6 @@ interface TrackedTurn {
   readonly context: PreparedContextHandoff | null;
 }
 interface PreparedContextHandoff {
-  readonly text: string;
   readonly nativeSessionId: string;
   readonly nativeTurnId: string;
   readonly runId: string;
@@ -268,7 +267,6 @@ class ClinePluginBridge {
     return contextText === null || deliveryIdentity === null
       ? null
       : {
-          text: contextText,
           nativeSessionId,
           nativeTurnId,
           runId: deliveryIdentity.runId,
@@ -276,6 +274,21 @@ class ClinePluginBridge {
           prepared,
         };
   }
+  async replayContext(context: PreparedContextHandoff): Promise<string | null> {
+    const delivery = await context.prepared.client.replayContext(
+      {
+        ...CLINE_CONNECTOR_IDENTITY,
+        connectorInstallationId: context.prepared.connectorInstallationId,
+        nativeSessionId: context.nativeSessionId,
+        nativeTurnId: context.nativeTurnId,
+        runId: context.runId,
+        exposureId: context.exposureId,
+      },
+      context.prepared.bindingSecret,
+    );
+    return agentConnectorContextForInjection(delivery);
+  }
+
   async reportContextHandoff(context: PreparedContextHandoff): Promise<void> {
     await context.prepared.client.reportContextHandoff(
       {
@@ -416,22 +429,22 @@ export function createSapilumeClinePlugin(options: ClinePluginFactoryOptions = {
           return undefined;
         }
       }
-      // beforeModel is also invoked for tool continuations. Recheck the
-      // canonical permission owner before re-injecting a provider-only message.
+      if (tracked.context === null) return undefined;
+      // Each provider request must re-read this exact exposure through Core.
+      let contextText: string | null;
       try {
-        const current = await bridge.prepare(nativeSessionId, user.id);
-        if (current === null || !current.decision.contextEligible) return undefined;
+        contextText = await bridge.replayContext(tracked.context);
       } catch (error) {
-        bridge.recordGap('USER_PROMPT_SUBMITTED', error, 'CLINE_CONTEXT_PREFLIGHT_FAILED');
+        bridge.recordGap('USER_PROMPT_SUBMITTED', error, 'CLINE_CONTEXT_REPLAY_FAILED');
         return undefined;
       }
-      if (tracked.context === null) return undefined;
+      if (contextText === null) return undefined;
       const output: { readonly messages: readonly ClineMessage[] } = {
         messages: [
           {
             id: `sapilume-context-${user.id}`,
             role: 'user',
-            content: [{ type: 'text', text: tracked.context.text }],
+            content: [{ type: 'text', text: contextText }],
             createdAt: Date.now(),
           },
           ...request.messages,

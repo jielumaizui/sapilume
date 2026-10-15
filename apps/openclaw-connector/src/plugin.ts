@@ -93,7 +93,6 @@ interface TrackedTurn {
 }
 
 interface PreparedContextHandoff {
-  readonly text: string;
   readonly nativeSessionId: string;
   readonly nativeTurnId: string;
   readonly runId: string;
@@ -294,13 +293,27 @@ class OpenClawPluginBridge {
     return contextText === null || deliveryIdentity === null
       ? null
       : {
-          text: contextText,
           nativeSessionId,
           nativeTurnId,
           runId: deliveryIdentity.runId,
           exposureId: deliveryIdentity.exposureId,
           prepared,
         };
+  }
+
+  async replayContext(context: PreparedContextHandoff): Promise<string | null> {
+    const delivery = await context.prepared.client.replayContext(
+      {
+        ...OPENCLAW_CONNECTOR_IDENTITY,
+        connectorInstallationId: context.prepared.connectorInstallationId,
+        nativeSessionId: context.nativeSessionId,
+        nativeTurnId: context.nativeTurnId,
+        runId: context.runId,
+        exposureId: context.exposureId,
+      },
+      context.prepared.bindingSecret,
+    );
+    return agentConnectorContextForInjection(delivery);
   }
 
   async reportContextHandoff(context: PreparedContextHandoff): Promise<void> {
@@ -447,9 +460,10 @@ export function createSapilumeOpenClawPlugin(options: OpenClawPluginFactoryOptio
               return;
             }
             try {
-              const current = await bridge.prepare(nativeSessionId, nativeTurnId);
-              if (!current?.decision.contextEligible || tracked.context === null) return;
-              const output = { appendContext: tracked.context.text };
+              if (tracked.context === null) return;
+              const text = await bridge.replayContext(tracked.context);
+              if (text === null) return;
+              const output = { appendContext: text };
               try {
                 await bridge.reportContextHandoff(tracked.context);
               } catch (error) {
@@ -457,7 +471,7 @@ export function createSapilumeOpenClawPlugin(options: OpenClawPluginFactoryOptio
               }
               return output;
             } catch (error) {
-              gap(environment, 'USER_PROMPT_SUBMITTED', error, 'OPENCLAW_CONTEXT_PREFLIGHT_FAILED');
+              gap(environment, 'USER_PROMPT_SUBMITTED', error, 'OPENCLAW_CONTEXT_REPLAY_FAILED');
               return;
             }
           }
@@ -478,7 +492,9 @@ export function createSapilumeOpenClawPlugin(options: OpenClawPluginFactoryOptio
             const context = await bridge.captureUser(prepared, nativeSessionId, nativeTurnId, payload);
             turns.set(nativeTurnId, { nativeSessionId, prepared, context });
             if (context === null) return;
-            const output = { appendContext: context.text };
+            const text = await bridge.replayContext(context);
+            if (text === null) return;
+            const output = { appendContext: text };
             try {
               await bridge.reportContextHandoff(context);
             } catch (error) {

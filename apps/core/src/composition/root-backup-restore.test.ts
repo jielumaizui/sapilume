@@ -10,8 +10,11 @@ import { ApplicationAdmissionGate } from '../support/request-quiescence.js';
 import { freePort, urlHttp as http, PLUGIN_NOT_INSTALLED_PROBE } from '../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
 import { openControlCenter } from './control-center-launcher.js';
-import { type CoreRuntimePlatformPolicy, windowsCoreRuntimePlatformPolicy } from './core-runtime-platform-policy.js';
+import { type CoreRuntimePlatformPolicy, baselineCoreRuntimePlatformPolicy, windowsCoreRuntimePlatformPolicy } from './core-runtime-platform-policy.js';
 import { type RunningCore, type StartCoreOptions, startCore as startProductionCore } from './root.js';
+import { CoreStackStartupFailure } from './core-stack-contract.js';
+import { BaselineCoreRuntimeComposition } from './running-core-lifecycle.js';
+import type { CoreStack } from './core-stack.js';
 import { requireWindowsRunningCoreShutdown } from './windows-core-runtime-composition.js';
 
 const tempDirs: string[] = [];
@@ -372,6 +375,72 @@ describe('online backup/restore through the loopback API', () => {
     },
     10_000,
   );
+
+  it('fails closed on baseline restore when a child owner cannot retire', async () => {
+    const dataDir = makeDataDir();
+    const platform = new FakePlatformAdapter(dataDir);
+    const core = await startTestCore(dataDir, platform);
+    const previousStack = core.stack;
+    const session = await bootstrapBrowserSession(dataDir, platform);
+    const created = await http('POST', `${session.base}/api/v1/backup/create`, session.headers, '{}');
+    expect(created.status, created.body).toBe(200);
+    const backup = JSON.parse(created.body) as { path: string };
+    const closeContext = previousStack.context.close.bind(previousStack.context);
+    const close = vi.spyOn(previousStack.context, 'close').mockRejectedValueOnce(new Error('CONTEXT_RETIREMENT_FAILED')).mockImplementation(closeContext);
+    const start = vi.spyOn(previousStack, 'startBackgroundWork');
+    try {
+      const restored = await http('POST', `${session.base}/api/v1/backup/restore`, session.headers, JSON.stringify({ path: backup.path }));
+      expect(restored.status, restored.body).toBe(500);
+      expect(JSON.parse(restored.body)).toMatchObject({ error: { code: 'RESTORE_SWITCH_FAILED' } });
+      expect(core.stack).toBe(previousStack);
+      expect(start).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(previousStack.db.isOpen).toBe(false));
+      expect(close).toHaveBeenCalledTimes(2);
+    } finally {
+      close.mockRestore();
+      start.mockRestore();
+    }
+  }, 10_000);
+
+  it('retains a failed restore candidate until its children close before recovering the prior database', async () => {
+    const dataDir = makeDataDir();
+    const platform = new FakePlatformAdapter(dataDir);
+    let failedCandidate: CoreStack | null = null;
+    let retired = false;
+    const policy: CoreRuntimePlatformPolicy = {
+      ...baselineCoreRuntimePlatformPolicy,
+      createComposition: (input) =>
+        new BaselineCoreRuntimeComposition({
+          ...input,
+          buildStack: (database) => {
+            const candidate = input.buildStack(database);
+            if (failedCandidate !== null) return candidate;
+            failedCandidate = candidate;
+            const close = candidate.closeForDatabaseReplacement.bind(candidate);
+            vi.spyOn(candidate, 'closeForDatabaseReplacement')
+              .mockRejectedValueOnce(new Error('CANDIDATE_CHILD_BUSY'))
+              .mockImplementation(async () => {
+                await close();
+                retired = true;
+              });
+            throw new CoreStackStartupFailure(candidate, new Error('CANDIDATE_START_FAILED'));
+          },
+        }),
+    };
+    const core = await startTestCore(dataDir, platform, policy);
+    const session = await bootstrapBrowserSession(dataDir, platform);
+    const created = await http('POST', `${session.base}/api/v1/backup/create`, session.headers, '{}');
+    expect(created.status, created.body).toBe(200);
+    const backup = JSON.parse(created.body) as { path: string };
+    const restored = await http('POST', `${session.base}/api/v1/backup/restore`, session.headers, JSON.stringify({ path: backup.path }));
+    expect(restored.status, restored.body).toBe(500);
+    expect(JSON.parse(restored.body)).toMatchObject({ error: { code: 'RESTORE_SWITCH_FAILED' } });
+    await core.close();
+    expect(retired).toBe(true);
+    expect(failedCandidate).not.toBeNull();
+    // The previous file remains recoverable; no fallback is booted alongside a live candidate.
+    expect(existsSync(join(dataDir, 'sapilume.db.pre-restore'))).toBe(true);
+  }, 10_000);
 
   it('reports a completed backup plus a durable warning when its support log fails', async () => {
     const dataDir = makeDataDir();

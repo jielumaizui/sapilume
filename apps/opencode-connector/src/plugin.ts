@@ -120,7 +120,6 @@ interface PreparedTurn {
 }
 
 interface PendingSystemContext {
-  readonly text: string;
   readonly nativeSessionId: string;
   readonly nativeTurnId: string;
   readonly runId: string;
@@ -395,13 +394,27 @@ class OpenCodePluginBridge {
     return contextText === null || deliveryIdentity === null
       ? null
       : {
-          text: contextText,
           nativeSessionId: input.nativeSessionId,
           nativeTurnId: input.nativeTurnId,
           runId: deliveryIdentity.runId,
           exposureId: deliveryIdentity.exposureId,
           prepared,
         };
+  }
+
+  async replayContext(context: PendingSystemContext): Promise<string | null> {
+    const delivery = await context.prepared.client.replayContext(
+      {
+        ...OPENCODE_CONNECTOR_IDENTITY,
+        connectorInstallationId: context.prepared.connectorInstallationId,
+        nativeSessionId: context.nativeSessionId,
+        nativeTurnId: context.nativeTurnId,
+        runId: context.runId,
+        exposureId: context.exposureId,
+      },
+      context.prepared.bindingSecret,
+    );
+    return agentConnectorContextForInjection(delivery);
   }
 
   async reportContextHandoff(context: PendingSystemContext, handoff: 'REPORTED' | 'FAILED'): Promise<void> {
@@ -745,8 +758,16 @@ export function createSapilumeOpenCodePlugin(options: OpenCodePluginFactoryOptio
           const context = pendingSystemContext.get(sessionID);
           if (context === undefined) return;
           pendingSystemContext.delete(sessionID);
+          let text: string | null;
           try {
-            output.system.push(context.text);
+            text = await bridge.replayContext(context);
+          } catch (error) {
+            bridge.gap('CONTEXT_HANDOFF', error, 'OPENCODE_CONTEXT_REPLAY_FAILED');
+            return;
+          }
+          if (text === null) return;
+          try {
+            output.system.push(text);
           } catch (error) {
             try {
               await bridge.reportContextHandoff(context, 'FAILED');

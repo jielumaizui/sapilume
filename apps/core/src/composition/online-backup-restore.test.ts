@@ -23,10 +23,12 @@ function baselineInput(stack: CoreStack) {
     installationId: 'installation',
     activeControlCenterPort: () => 8765,
     durableWorkPollIntervalMs: 321,
+    scheduleFailClosedShutdown: vi.fn(),
+    retainRetirementTarget: vi.fn(),
   };
 }
 
-it('preserves the baseline pause-failure behavior outside Windows', async () => {
+it('resumes the unchanged baseline stack after a failed writer pause', async () => {
   const pauseFailure = new Error('PAUSE_FAILED');
   const startBackgroundWork = vi.fn();
   const stack = {
@@ -41,8 +43,27 @@ it('preserves the baseline pause-failure behavior outside Windows', async () => 
   });
 
   await expect(routes.restore({ path: 'unused' }, runRestoreExclusive)).rejects.toBe(pauseFailure);
-  expect(startBackgroundWork).not.toHaveBeenCalled();
+  expect(startBackgroundWork).toHaveBeenCalledWith(321);
   expect(routes.status()).toEqual({ state: 'IDLE' });
+});
+
+it('fails closed and preserves both errors if the unchanged baseline stack cannot resume', async () => {
+  const pauseFailure = new Error('PAUSE_FAILED');
+  const resumeFailure = new Error('RESUME_FAILED');
+  const stack = {
+    stopBackgroundWork: vi.fn(async () => {
+      throw pauseFailure;
+    }),
+    startBackgroundWork: vi.fn(() => {
+      throw resumeFailure;
+    }),
+  } as unknown as CoreStack;
+  const input = baselineInput(stack);
+  const routes = createOnlineBackupRestore({ ...input, rewireServerStack: vi.fn() });
+  await expect(routes.restore({ path: 'unused' }, runRestoreExclusive)).rejects.toMatchObject({
+    errors: [pauseFailure, resumeFailure],
+  });
+  expect(input.scheduleFailClosedShutdown).toHaveBeenCalledOnce();
 });
 
 it('resumes the unchanged Windows stack when the restore pause fails', async () => {

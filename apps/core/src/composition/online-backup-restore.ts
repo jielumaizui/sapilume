@@ -18,7 +18,7 @@ import {
   sealStagedDatabase,
   stageRestoredDatabase,
 } from './backup-restore.js';
-import type { CoreStack } from './core-stack.js';
+import { type CoreStack, CoreStackStartupFailure } from './core-stack-contract.js';
 import type { WebSessionBootstrap } from './web-session-bootstrap.js';
 
 interface LiveCoreStack {
@@ -39,28 +39,52 @@ export function createOnlineBackupRestore(input: {
   readonly installationId: string;
   readonly activeControlCenterPort: () => number;
   readonly durableWorkPollIntervalMs: number;
+  readonly scheduleFailClosedShutdown: () => void;
+  readonly retainRetirementTarget: (database: CoreStack['db'], stack: CoreStack | null) => void;
 }): BackupRestoreRoutes {
   let operationInFlight = false;
   const progress = new BackupProgressTracker();
+
+  const resumeUnchangedStack = (error: unknown): never => {
+    try {
+      input.live.stack.startBackgroundWork(input.durableWorkPollIntervalMs);
+    } catch (resumeError) {
+      input.scheduleFailClosedShutdown();
+      throw new AggregateError([error, resumeError], 'restore failed and owner work could not resume');
+    }
+    throw error;
+  };
+
+  const closeCandidateAndRethrow = async (error: unknown, database: CoreStack['db'], builtStack: CoreStack | null): Promise<never> => {
+    const stack = error instanceof CoreStackStartupFailure ? error.coreStack : builtStack;
+    try {
+      await stack?.closeForDatabaseReplacement();
+      if (database.isOpen) database.close();
+    } catch (cleanupError) {
+      input.retainRetirementTarget(database, stack);
+      throw new AggregateError([error, cleanupError], 'restore candidate validation and retirement both failed');
+    }
+    throw error;
+  };
 
   const restorePrepared = async (
     restoreInput: { path: string; signal?: AbortSignal | undefined },
     runExclusive: <T>(operation: (admission: ApplicationExclusiveAdmission) => Promise<T>) => Promise<T>,
   ): Promise<{ restored: true; backup: BackupRestorePreview }> =>
     runExclusive(async (admission) => {
-      await input.live.stack.stopBackgroundWork();
       let staged: Awaited<ReturnType<typeof stageRestoredDatabase>>;
       try {
+        await input.live.stack.stopBackgroundWork();
         staged = await stageRestoredDatabase(input.backupDeps, restoreInput.path, (next) => progress.update(next), restoreInput.signal);
       } catch (error) {
-        input.live.stack.startBackgroundWork(input.durableWorkPollIntervalMs);
-        throw error;
+        return resumeUnchangedStack(error);
       }
 
       const previousDb = input.live.stack.db;
       let outcome: 'merged' | 'default-deny';
+      let retirementStarted = false;
       let liveStackRetired = false;
-      const adopted: { stack: CoreStack | null } = { stack: null };
+      const adopted: { stack: CoreStack | null; database: CoreStack['db'] | null } = { stack: null, database: null };
       try {
         const reconciliation = reconcileStagedRestore({
           staged,
@@ -77,51 +101,50 @@ export function createOnlineBackupRestore(input: {
         }
         await sealStagedDatabase(staged, restoreInput.signal);
         await input.live.stack.portableArchive.prepareForDatabaseReplacement(Date.now());
+        retirementStarted = true;
         await input.live.stack.closeForDatabaseReplacement();
         liveStackRetired = true;
         previousDb.checkpointWriteAheadLog();
         previousDb.close();
         progress.update({ phase: 'PUBLISH', processedBytes: 0, totalBytes: null });
-        await adoptStagedDatabase(input.backupDeps.dbPath, staged.stagingPath, async (adoptedPath) => {
-          const opened = openDatabase(adoptedPath, input.backupDeps.sqliteBusyTimeoutMs);
-          let candidate: CoreStack | null = null;
-          try {
-            runMigrations(opened, input.migrationsDir);
-            const nextStack = input.buildStack(opened);
-            candidate = nextStack;
-            nextStack.agentGateway.beginCoreEpoch();
-            await nextStack.agentGateway.syncCatalog({
-              initialDeploymentSync: false,
-              onCommit: (agentTypes) => {
-                for (const agentType of agentTypes) {
-                  nextStack.needsAttention.resolveFor('AGENT_REPROBE_FAILED', agentType);
-                }
-              },
-            });
-            await nextStack.durableWorkRunner.runDueNow({ inheritedExclusive: admission });
-            const issue = restorableDatabaseLogicalIssue(opened, input.installationId);
-            if (issue !== null) throw new Error(`RESTORED_DATABASE_STATE_CORRUPT: ${issue}`);
-            nextStack.activityLog.record(
-              'BACKUP_RESTORED',
-              'backup',
-              restoreInput.path,
-              outcome === 'merged'
-                ? `restored backup from ${new Date(staged.preview.createdAtMs).toISOString()}`
-                : `restored backup from ${new Date(staged.preview.createdAtMs).toISOString()} with default-deny permissions (current database unreadable)`,
-            );
-            adopted.stack = nextStack;
-          } catch (error) {
-            await candidate?.closeForDatabaseReplacement();
-            if (opened.isOpen) {
-              try {
-                opened.close();
-              } catch (closeError) {
-                throw new AggregateError([error, closeError], 'restored candidate validation and database close both failed');
-              }
+        await adoptStagedDatabase(
+          input.backupDeps.dbPath,
+          staged.stagingPath,
+          async (adoptedPath) => {
+            const opened = openDatabase(adoptedPath, input.backupDeps.sqliteBusyTimeoutMs);
+            adopted.database = opened;
+            let candidate: CoreStack | null = null;
+            try {
+              runMigrations(opened, input.migrationsDir);
+              const nextStack = input.buildStack(opened);
+              candidate = nextStack;
+              nextStack.agentGateway.beginCoreEpoch();
+              await nextStack.agentGateway.syncCatalog({
+                initialDeploymentSync: false,
+                onCommit: (agentTypes) => {
+                  for (const agentType of agentTypes) {
+                    nextStack.needsAttention.resolveFor('AGENT_REPROBE_FAILED', agentType);
+                  }
+                },
+              });
+              await nextStack.durableWorkRunner.runDueNow({ inheritedExclusive: admission });
+              const issue = restorableDatabaseLogicalIssue(opened, input.installationId);
+              if (issue !== null) throw new Error(`RESTORED_DATABASE_STATE_CORRUPT: ${issue}`);
+              nextStack.activityLog.record(
+                'BACKUP_RESTORED',
+                'backup',
+                restoreInput.path,
+                outcome === 'merged'
+                  ? `restored backup from ${new Date(staged.preview.createdAtMs).toISOString()}`
+                  : `restored backup from ${new Date(staged.preview.createdAtMs).toISOString()} with default-deny permissions (current database unreadable)`,
+              );
+              adopted.stack = nextStack;
+            } catch (error) {
+              await closeCandidateAndRethrow(error, opened, candidate);
             }
-            throw error;
-          }
-        });
+          },
+          () => adopted.database === null || !adopted.database.isOpen,
+        );
         if (adopted.stack === null) throw new Error('adopt callback did not produce a validated stack');
       } catch (error) {
         const cleanupFailures: unknown[] = [];
@@ -139,14 +162,21 @@ export function createOnlineBackupRestore(input: {
         }
         const restoreError =
           cleanupFailures.length === 0 ? error : new AggregateError([error, ...cleanupFailures], 'restore failed and staging cleanup was incomplete');
+        if (adopted.database !== null && adopted.database.isOpen) {
+          if (adopted.stack !== null) input.retainRetirementTarget(adopted.database, adopted.stack);
+          input.scheduleFailClosedShutdown();
+          throw new RestoreSwitchFailed(restoreError);
+        }
+        if (!retirementStarted) return resumeUnchangedStack(restoreError);
         if (!liveStackRetired) {
-          input.live.stack.startBackgroundWork(input.durableWorkPollIntervalMs);
-          throw restoreError;
+          input.scheduleFailClosedShutdown();
+          throw new RestoreSwitchFailed(restoreError);
         }
         if (previousDb.isOpen) {
           try {
             previousDb.close();
           } catch (closeError) {
+            input.scheduleFailClosedShutdown();
             throw new RestoreSwitchFailed(new AggregateError([restoreError, closeError], 'restore failed and the live database could not close'));
           }
         }
@@ -176,17 +206,10 @@ export function createOnlineBackupRestore(input: {
             input.rewireServerStack(recoveredStack);
             recoveredStack.startBackgroundWork(input.durableWorkPollIntervalMs);
           } catch (rollbackBootError) {
-            await fallbackStack?.closeForDatabaseReplacement();
-            if (fallback.isOpen) {
-              try {
-                fallback.close();
-              } catch (closeError) {
-                throw new AggregateError([rollbackBootError, closeError], 'rollback database boot and close both failed');
-              }
-            }
-            throw rollbackBootError;
+            await closeCandidateAndRethrow(rollbackBootError, fallback, fallbackStack);
           }
         } catch (rollbackError) {
+          input.scheduleFailClosedShutdown();
           throw new RestoreSwitchFailed(new AggregateError([restoreError, rollbackError], 'restore switch failed and the rollback could not boot either'));
         }
         throw new RestoreSwitchFailed(

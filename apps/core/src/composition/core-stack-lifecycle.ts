@@ -5,6 +5,12 @@ interface AsyncClosable {
   close(): Promise<void>;
 }
 
+async function settleOwners(message: string, operations: readonly (() => Promise<void>)[]): Promise<void> {
+  const results = await Promise.allSettled(operations.map(async (operation) => operation()));
+  const failures = results.flatMap((result) => (result.status === 'rejected' ? [result.reason] : []));
+  if (failures.length > 0) throw new AggregateError(failures, message);
+}
+
 export interface CoreStackLifecycle {
   /** Starts every post-HTTP owner-local background loop for this stack. */
   startBackgroundWork(intervalMs: number): void;
@@ -23,15 +29,26 @@ export function createCoreStackLifecycle(input: {
   readonly officeParsePool: AsyncClosable;
   readonly capabilityRuntime?: { quiesce(): Promise<void> };
 }): CoreStackLifecycle {
+  const stopBackgroundWork = (): Promise<void> =>
+    settleOwners('CORE_BACKGROUND_STOP_FAILED', [
+      () => input.durableWorkRunner.stop(),
+      () => input.portableArchive.stop(),
+      () => input.humanReadableExport.stop(),
+    ]);
+
   return {
     startBackgroundWork: (intervalMs) => {
       input.durableWorkRunner.start(intervalMs, { initialPass: false });
       input.portableArchive.startMaintenance(intervalMs);
     },
-    stopBackgroundWork: () => Promise.all([input.durableWorkRunner.stop(), input.portableArchive.stop()]).then(() => undefined),
-    closeForDatabaseReplacement: () =>
-      Promise.all([input.portableArchive.stop(), input.context.close(), input.officeParsePool.close(), input.capabilityRuntime?.quiesce()]).then(
-        () => undefined,
-      ),
+    stopBackgroundWork,
+    closeForDatabaseReplacement: async () => {
+      await stopBackgroundWork();
+      await settleOwners('CORE_CHILDREN_CLOSE_FAILED', [
+        () => input.context.close(),
+        () => input.officeParsePool.close(),
+        async () => input.capabilityRuntime?.quiesce(),
+      ]);
+    },
   };
 }

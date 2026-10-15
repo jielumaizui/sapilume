@@ -75,7 +75,7 @@ async function closeIngress(ingress: CoreRuntimeIngress): Promise<readonly unkno
   return failures;
 }
 
-/** Baseline runtime owner with the original cleanup order and retry state. */
+/** Owns baseline ingress, resource retirement and serialization until cleanup completes. */
 export class BaselineCoreRuntimeComposition implements CoreRuntimeComposition {
   readonly backupRestore: BackupRestoreRoutes;
   private ingress: CoreRuntimeIngress | null = null;
@@ -88,6 +88,7 @@ export class BaselineCoreRuntimeComposition implements CoreRuntimeComposition {
   private fullyClosed = false;
   private closeAttempt: Promise<void> | null = null;
   private gracefulExit: (() => void) | null = null;
+  private readonly pendingRetirements = new Map<CoreStack['db'], CoreStack | null>();
 
   constructor(private readonly input: CoreRuntimeCompositionInput) {
     this.backupRestore = createOnlineBackupRestore({
@@ -100,6 +101,11 @@ export class BaselineCoreRuntimeComposition implements CoreRuntimeComposition {
       installationId: input.installationId,
       activeControlCenterPort: input.activeControlCenterPort,
       durableWorkPollIntervalMs: input.durableWorkPollIntervalMs,
+      retainRetirementTarget: (database, stack) => this.pendingRetirements.set(database, stack),
+      scheduleFailClosedShutdown: () => {
+        input.admissionGate.close();
+        this.scheduleGracefulExit();
+      },
     });
   }
 
@@ -141,7 +147,7 @@ export class BaselineCoreRuntimeComposition implements CoreRuntimeComposition {
     this.gracefulExit = () => {
       setImmediate(() => {
         void close().catch((error) => {
-          process.stderr.write(`[sapilume] portable restore graceful exit failed (${error instanceof Error ? error.message : String(error)})\n`);
+          process.stderr.write(`[sapilume] Core graceful exit failed (${error instanceof Error ? error.message : String(error)})\n`);
         });
       });
     };
@@ -162,7 +168,7 @@ export class BaselineCoreRuntimeComposition implements CoreRuntimeComposition {
     this.clearRuntime(failures);
     await this.closeDatabase(failures);
     this.releaseSerialization(failures);
-    return { failures, credentialCleanupSafe: true };
+    return { failures, credentialCleanupSafe: this.databaseClosed && this.ingressClosed };
   }
 
   private async closeRuntime(): Promise<void> {
@@ -215,23 +221,33 @@ export class BaselineCoreRuntimeComposition implements CoreRuntimeComposition {
     }
   }
 
+  private get ingressClosed(): boolean {
+    return this.ingress === null || (this.serverClosed && this.watcherClosed);
+  }
+
   private async closeDatabase(failures: unknown[]): Promise<void> {
-    if (this.databaseClosed) return;
-    if (!this.input.live.stack.db.isOpen) {
-      this.databaseClosed = true;
-      return;
+    if (this.databaseClosed || !this.ingressClosed) return;
+    const targets = new Map(this.pendingRetirements);
+    targets.set(this.input.live.stack.db, this.input.live.stack);
+    for (const [database, stack] of targets) {
+      if (!database.isOpen) {
+        this.pendingRetirements.delete(database);
+        continue;
+      }
+      try {
+        await stack?.closeForDatabaseReplacement();
+        database.close();
+        this.pendingRetirements.delete(database);
+      } catch (error) {
+        this.pendingRetirements.set(database, stack);
+        failures.push(error);
+      }
     }
-    try {
-      await this.input.live.stack.closeForDatabaseReplacement();
-      this.input.live.stack.db.close();
-      this.databaseClosed = true;
-    } catch (error) {
-      failures.push(error);
-    }
+    this.databaseClosed = !this.input.live.stack.db.isOpen && this.pendingRetirements.size === 0;
   }
 
   private releaseSerialization(failures: unknown[]): void {
-    if (this.serializationReleased) return;
+    if (this.serializationReleased || !this.databaseClosed || !this.ingressClosed) return;
     try {
       this.input.serialization.release();
       this.serializationReleased = true;
