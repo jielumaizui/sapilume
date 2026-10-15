@@ -1624,3 +1624,10 @@ Mac R3（da71cd61 / 8dac49c）六格PASS，Hermes版本前检RED，两格未运�
 d787d9ee/150fa0aa完整本地17/17、性能16/16通过。Mac R1分页DNS失败；网络恢复后未改源码关联3/3及R2界面129/9通过，原失败保留。R2前六格通过、Hermes准备超时；同30秒预算的分段Hermes和Cline通过，OpenCode主回复输出断言失败，不能标九格PASS。详见[原生跟进](audits/20261015-export-agent-chain/README.md)。
 
 原生证据确认标题生成先消费一次性Context引用，主回复缺失Context；修复OpenCode现役turn引用生命周期，每次模型transform精确replay，首次通知，换轮/拒绝/失败清除，不缓存正文。删除一次性消费假设及重复未消费处理，新增多调用/撤权/下一轮失效回归，保留原生可见输出断言。关联全包28 PASS/4条件跳过、构建/类型通过，新候选待质量及完整验收；旧代码结果不代签。Windows原生仍用户暂缓，不push、不读取真实profile。
+
+
+## 2026-10-15 导出与 Agent 链路最终验收
+
+代码aab4aa97 / tree78f9992c、蓝图2585356，macOS15.7.4 ARM64：完整本地17/17、性能16/16、同候选完整Mac9/9全部PASS；普通4477/431条件跳过、浏览器129/9 Windows条件跳过、完整覆盖率及关键覆盖30个owner通过。六Agent原生均通过，OpenCode授权时主回复获得Context并显示合成输出、撤权后无私有Context的双路径通过；未放宽30秒Hermes准备预算或原生断言。专用Keychain/launchd/临时资料清理完成。完整清单、历次失败和机器回执见[最终审查](audits/20261015-export-agent-chain/README.md)。
+
+后继仅归档文档，不改签受测代码。证据支持受控Mac ARM64试用；Windows原生用户暂缓，macOS x64未实测，真实模型收益及14日/100任务待实际使用积累。原主checkout暂停差异保留；未合并main、push、访问真实profile、cutover或release。

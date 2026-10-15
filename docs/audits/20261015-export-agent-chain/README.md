@@ -65,3 +65,16 @@ Mac R2前6格通过，在Hermes新profile官方依赖准备超过30秒后停止�
 修复后OpenCode全包28 PASS/4条件跳过、完整构建、类型检查通过；源码质量与最终原生/全量验收另行记录。旧候选通过不代签新候选。Windows原生继续暂缓，不push或切换真实主环境。
 
 最终关联复跑28 PASS/4条件跳过；源码质量、类型检查和完整构建通过，diff检查与旧一次性路径复审完成。保留800行限制，未新增豁免。后续候选提交只为精确原生执行前提，完整验收尚待执行。
+
+## 最终验收与试用判断
+
+受测代码 `aab4aa97e88db46e981ad8c5561d096d8be21dd1` / tree `78f9992c9e19726f4223b3107b2d138186b79709`，蓝图输入 `2585356ecc96b2496b6c080eae241b6fe8bc1f04`；macOS 15.7.4 ARM64，参考 Node24.19.0/pnpm10.30.3。
+
+- 完整本地门 **17/17 PASS，0 RED，0 BLOCKED**；性能 **16/16 PASS**。
+- 普通测试 **4477 PASS / 431 条件 SKIP / 0 FAIL**；浏览器 **129 PASS / 9 Windows 条件 SKIP / 0 FAIL**；完整覆盖率及关键覆盖30个实际owner通过。
+- 同一代码候选的完整 **Mac 9/9 PASS**，单次不中断运行；没有拼接旧候选或R1/R2格子。六原生Agent：Claude Code2.1.299、Codex0.162.1、OpenClaw2026.10.3、Hermes0.22.0、OpenCode1.19.0、Cline3.0.71。Hermes保留30秒准备预算；OpenCode保留授权/撤权两次实际CLI的provider输入与终端输出断言。
+- 独立Keychain、launchd服务和临时根清理完成。原主checkout暂停差异sha256仍为 `f0835bbb26d3ff574a78471352df6d17294398c2ddb051b9c0563cd56e9e2a88`。
+
+[机器汇总](final-verification.json)、[完整门](full-aab4-plan-receipt.json)、[性能](full-aab4-performance-receipt.json)、[Mac回执](macos-aab4-full-result.json)与[Mac原始日志](macos-aab4-full.log.gz)。完整日志、历次失败、浏览器与覆盖率回执归档在蓝图 `04-P6执行证据/P6-07/export-agent-chain-20261015`；压缩日志摘要指向原始字节，旧失败不改写。后继归档提交只修改文档，测试结果仍绑定上述代码SHA。
+
+**判断：可以进入受控的个人Mac ARM64真实试用。** 先一个Agent、少量可恢复资料，逐项验证采集、检索、重启、撤权、删除、备份恢复，再扩大数据与自动学习用途。本轮没有执行安装切换或读取真实profile。Windows原生继续用户暂缓；macOS x64未实测。原生合成输出证明机制和可见通路，不证明真实模型采纳或用户收益；14自然日/100合资格任务仍需试用积累。尚不能据此宣称长期无人值守、全量资料托管或正式发布已具备完整证据。未合并main、push、cutover或release。

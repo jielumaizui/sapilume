@@ -1,0 +1,42 @@
+{
+  "productCommit": "aab4aa97e88db46e981ad8c5561d096d8be21dd1",
+  "productTree": "78f9992c9e19726f4223b3107b2d138186b79709",
+  "blueprintCommit": "2585356ecc96b2496b6c080eae241b6fe8bc1f04",
+  "planDigest": "sha256:322bd22893c7cbfa18d20e6c17478e1f25562a96addad8f62fa8043880a38d98",
+  "platform": "darwin",
+  "architecture": "arm64",
+  "osVersion": "15.7.4",
+  "status": "PASS",
+  "passedCells": 9,
+  "failedCells": 0,
+  "notRunCells": 0,
+  "totalCells": 9,
+  "cells": [
+    "shared-preflight",
+    "core-lifecycle-search-safety",
+    "control-center-render-a11y",
+    "claude-code",
+    "codex",
+    "openclaw",
+    "hermes",
+    "opencode",
+    "cline"
+  ],
+  "browser": {
+    "passed": 129,
+    "failed": 0,
+    "skipped": 9
+  },
+  "exitCode": 0,
+  "uninterrupted": true,
+  "logSha256": "e23719f06310688337cc14090e0fe4e99b838991f5ca03752f1d253aa020b29b",
+  "logBytes": 114428,
+  "cleanup": {
+    "tempRootAbsent": true,
+    "keychainAbsent": true,
+    "plistAbsent": true,
+    "launchdPrintExit": 113
+  },
+  "completedAt": "2026-10-15T18:03:56.531357+00:00",
+  "workingTree": ""
+}

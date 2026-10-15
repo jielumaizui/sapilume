@@ -1,0 +1,11 @@
+{
+  "productCommit": "aab4aa97e88db46e981ad8c5561d096d8be21dd1",
+  "productTree": "78f9992c9e19726f4223b3107b2d138186b79709",
+  "blueprintCommit": "2585356ecc96b2496b6c080eae241b6fe8bc1f04",
+  "platform": "darwin",
+  "architecture": "arm64",
+  "nodeVersion": "24.19.0",
+  "pnpmVersion": "10.30.3",
+  "denominator": 17,
+  "startedAt": "2026-10-15T14:53:55.298053+00:00"
+}
