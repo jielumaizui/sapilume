@@ -578,6 +578,49 @@ describe('Sapilume OpenClaw native plugin bridge', () => {
     expect(() => readOpenClawInstallationId(installationIdPath)).toThrow('OpenClaw plugin installation identity is invalid');
   });
 
+  it('preserves the exact pending turn after a terminal callback from another session', async () => {
+    captureEligible = true;
+    const host = api();
+    extension().register(host as never);
+    const identity = { sessionKey: 'session-owner', runId: 'shared-run-id' };
+    await host.handlers['agent_turn_prepare']?.({ ...identity, prompt: 'owner prompt' } as never, identity as never);
+    await host.handlers['agent_end']?.(
+      { ...identity, sessionKey: 'other-session', success: true, messages: [{ role: 'assistant', content: 'wrong result' }] } as never,
+      { ...identity, sessionKey: 'other-session' } as never,
+    );
+    await host.handlers['agent_end']?.({ ...identity, success: true, messages: [{ role: 'assistant', content: 'owner result' }] } as never, identity as never);
+    const results = calls.filter((call) => isEventCall(call, 'ASSISTANT_STOP_OBSERVED'));
+    expect(results).toHaveLength(1);
+    expect(results[0]?.body).toMatchObject({ nativeSessionId: identity.sessionKey, payload: 'owner result' });
+  });
+
+  it('reports an unsuccessful native run as UNKNOWN without reading or capturing assistant content', async () => {
+    captureEligible = true;
+    const host = api();
+    extension().register(host as never);
+    const identity = { sessionKey: 'session-failed', runId: 'run-failed' };
+    await host.handlers['agent_turn_prepare']?.({ ...identity, prompt: 'failed task' } as never, identity as never);
+    let reads = 0;
+    await host.handlers['agent_end']?.(
+      {
+        ...identity,
+        success: false,
+        get messages() {
+          reads += 1;
+          throw new Error('failed result must not be read');
+        },
+      } as never,
+      identity as never,
+    );
+    expect(reads).toBe(0);
+    expect(calls.filter((call) => isEventCall(call, 'ASSISTANT_STOP_OBSERVED'))).toHaveLength(0);
+    expect(calls.filter((call) => call.path === '/internal/v2/connector/run-boundary').at(-1)?.body).toMatchObject({
+      nativeSessionId: identity.sessionKey,
+      nativeTurnId: identity.runId,
+      boundary: 'UNKNOWN',
+    });
+  });
+
   it('rechecks Context eligibility on a repeated public prepare hook and never captures an opaque terminal message', async () => {
     captureEligible = true;
     contextEligible = true;

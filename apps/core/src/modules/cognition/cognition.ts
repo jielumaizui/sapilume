@@ -21,6 +21,7 @@ import {
   CognitionSubmitRequestSchema,
   CognitionTargetBusy,
   type CognitionTargetSpanRef,
+  type CognitionTargetHint,
   CognitionWorkInvariantViolation,
   type CurrentCognitionRevision,
   type DistillationSubjectRef,
@@ -106,6 +107,22 @@ export type {
   WindowContentResult,
   WindowPlanFacts,
 } from './cognition-persistence-contract.js';
+
+function explicitCommandInputDigest(input: ReturnType<typeof CognitionSubmitRequestSchema.parse>, targetHint: CognitionTargetHint | null): string {
+  return `sha256:${createHash('sha256')
+    .update(
+      JSON.stringify({
+        kind: input.kind,
+        commandText: normalizeStatementText(input.commandText),
+        targetHint,
+        useForEvolution: input.useForEvolution,
+        modelPurpose: input.modelPurpose,
+      }),
+      'utf8',
+    )
+    .digest('hex')}`;
+}
+
 /** Single cg_* owner; commit re-checks evidence, deletion, permission, proposal identity and head. */
 export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
   readonly participantId = 'cognition';
@@ -254,10 +271,15 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
     return this.dependencies.repository.transact(() => {
       const existing = this.dependencies.repository.findCommandByIdempotency(input.channel, input.callerIdempotencyKey);
       if (existing !== null) {
-        if (existing.useForEvolution !== input.useForEvolution)
-          throw new CognitionCommandInvalid('the correction improvement choice changed for this command id');
-        if (this.dependencies.repository.getOperation(existing.operationId)?.modelPurpose !== input.modelPurpose) {
-          throw new CognitionCommandInvalid('the model purpose changed for this command id');
+        // A retry uses the first accepted head, even after a direct command
+        // changed it. The owner, not the caller, captures expectedRevisionId.
+        const targetHint =
+          input.targetHint?.kind === 'COGNITION_ID' && existing.targetHint?.kind === 'COGNITION_ID'
+            ? { ...input.targetHint, expectedRevisionId: existing.targetHint.expectedRevisionId }
+            : input.targetHint;
+        const operation = this.dependencies.repository.getOperation(existing.operationId);
+        if (existing.agentRegistrationId !== input.agentRegistrationId || operation?.inputDigest !== explicitCommandInputDigest(input, targetHint)) {
+          throw new CognitionCommandInvalid('the caller or input changed for this command idempotency key');
         }
         return {
           commandId: existing.commandId,
@@ -299,18 +321,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
         modelPurpose: input.modelPurpose,
         triggerId,
         state: 'received',
-        inputDigest: `sha256:${createHash('sha256')
-          .update(
-            JSON.stringify({
-              kind: input.kind,
-              commandText: normalizeStatementText(input.commandText),
-              targetHint,
-              useForEvolution: input.useForEvolution,
-              modelPurpose: input.modelPurpose,
-            }),
-            'utf8',
-          )
-          .digest('hex')}`,
+        inputDigest: explicitCommandInputDigest(input, targetHint),
         permissionSnapshot: null,
         ...freezeCognitionOperationPolicy(this.dependencies.configuration, this.dependencies.policy, now, 'INTERPRETATION'),
         interpretationRounds: 0,

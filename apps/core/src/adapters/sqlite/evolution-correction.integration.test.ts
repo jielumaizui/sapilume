@@ -132,6 +132,10 @@ describe('Cognition correction Evolution boundary', () => {
     expect(core.stack.evolution.summary().signalCount).toBe(0);
     core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 1, mode: 'ARRANGE_ONLY' as const, remoteAttemptBudget: 0 });
     expect(await core.stack.commandRouter.submitBrowserCommand(correction)).toMatchObject({ commandId: result.commandId, finalResult: 'SAVED' });
+    await expect(core.stack.commandRouter.submitBrowserCommand({ ...correction, commandText: 'A different correction with the same key.' })).rejects.toThrow(
+      'command idempotency key',
+    );
+    expect(bodyRead).not.toHaveBeenCalled();
     const ordinary = await core.stack.commandRouter.submitBrowserCommand({
       ...correction,
       commandText: 'Another ordinary correction.',

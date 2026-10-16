@@ -1631,3 +1631,12 @@ d787d9ee/150fa0aa完整本地17/17、性能16/16通过。Mac R1分页DNS失败�
 代码aab4aa97 / tree78f9992c、蓝图2585356，macOS15.7.4 ARM64：完整本地17/17、性能16/16、同候选完整Mac9/9全部PASS；普通4477/431条件跳过、浏览器129/9 Windows条件跳过、完整覆盖率及关键覆盖30个owner通过。六Agent原生均通过，OpenCode授权时主回复获得Context并显示合成输出、撤权后无私有Context的双路径通过；未放宽30秒Hermes准备预算或原生断言。专用Keychain/launchd/临时资料清理完成。完整清单、历次失败和机器回执见[最终审查](audits/20261015-export-agent-chain/README.md)。
 
 后继仅归档文档，不改签受测代码。证据支持受控Mac ARM64试用；Windows原生用户暂缓，macOS x64未实测，真实模型收益及14日/100任务待实际使用积累。原主checkout暂停差异保留；未合并main、push、访问真实profile、cutover或release。
+
+
+## 2026-10-16 实际运行与跨 Agent 链路有界审核
+
+以产品 b450e4e4、蓝图 e98e4236 为基线，在 `codex/runtime-chain-audit` 审核实际运行入口、状态与信息消费者。确认并修复 OpenClaw 错会话终态提前消耗正确轮次、失败原生结束漏传停止观察、Cognition 同幂等键改变输入/调用者仍误回旧命令三项。只改两个现役生产 owner 文件；删除旧捕获方法与不完整重放判断，无协议/schema/第二状态来源或临时生产 wrapper。复审、根因、位置、RED→GREEN、覆盖缺口及标准见[完整审核](audits/20261015-runtime-chain/README.md)。
+
+关联 Core 543 PASS/20 条件跳过，六 connector + shared bridge 305 PASS/51 条件跳过，UI 48 PASS，Context/Run 原阈值性能 8 PASS，系统 Chrome 155.0.8059.84 浏览器原测试两项 PASS，回执 candidateUnchanged=true、无 unhandled error；合计 906 PASS/71 条件跳过。构建/稳定 runtime/类型/源码质量/静态不变量通过。六到六新集成测试覆盖 36 组合，使用合成模型、真实 Core/SQLite/Context worker 和现役 REMEMBER 命令；验证来源、接收身份、原文不外泄、跨身份 replay 拒绝及 B 撤权不影响 C。
+
+默认 Playwright Chromium 1248 缓存缺失、官方下载 TLS 重置，原命令 2 failed 按环境前置 BLOCKED 保留；不宣称默认浏览器门 PASS。系统 Chrome 首轮 reporter 因构建后文档改动拒绝候选，重新构建后同断言完整通过。没有修改测试阈值、重试或 checker。最终原始日志与文件 hash 见[验证清单](audits/20261015-runtime-chain/verification.json)。本次不是完整 17-stage / Mac 九格；其他五 Agent 等价原生输入到可见输出对照、真实收益/用户观察/长期使用仍有证据缺口，Windows 原生继续用户暂缓。历史 aab4aa97 回执不代签本次；无 push/main 合并/cutover，主 checkout 暂停差异保留。

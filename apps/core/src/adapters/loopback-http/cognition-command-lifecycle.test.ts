@@ -185,19 +185,24 @@ describe('Cognition HTTP command lifetime', () => {
           }).evidenceSpanId;
         });
         const startedAt = performance.now();
-        const response = await post('/api/v1/cognition-commands', {
+        const command = {
           operation: 'DISTILL',
           commandText: 'Extract the decision standard from these exact USER episodes.',
           idempotencyKey: randomUUID(),
           evidenceRefs: spanIds,
           modelPurpose: 'JUDGMENT_STANDARD_EXTRACTION',
-        });
+        };
+        const response = await post('/api/v1/cognition-commands', command);
         expect(response.status).toBe(200);
         const receipt = JSON.parse(response.body) as { outcome: string; operationId: string };
         expect(receipt.outcome).toBe('PROCESSING');
         expect(performance.now() - startedAt).toBeLessThan(10_000);
         expect(signals).toHaveLength(1);
         expect(signals[0]!.aborted).toBe(false);
+        const conflict = await post('/api/v1/cognition-commands', { ...command, commandText: 'A different instruction under the same key.' });
+        expect(conflict.status, conflict.body).toBe(400);
+        expect(conflict.body).toContain('COGNITION_COMMAND_INVALID');
+        expect(signals).toHaveLength(1);
         release();
         await vi.waitUntil(
           () => {

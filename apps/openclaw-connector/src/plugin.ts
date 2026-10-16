@@ -333,7 +333,21 @@ class OpenClawPluginBridge {
     );
   }
 
-  async captureAssistant(prepared: PreparedTurn, nativeSessionId: string, nativeTurnId: string, event: OpenClawAgentEndEvent): Promise<void> {
+  async finishRun(prepared: PreparedTurn, nativeSessionId: string, nativeTurnId: string, event: OpenClawAgentEndEvent): Promise<void> {
+    const boundary = event.success === true ? 'TERMINAL' : 'UNKNOWN';
+    await prepared.client.observeRunBoundary(
+      {
+        ...OPENCLAW_CONNECTOR_IDENTITY,
+        connectorInstallationId: prepared.connectorInstallationId,
+        nativeSessionId,
+        nativeTurnId,
+        eventId: runBoundaryEventId(boundary, nativeSessionId, nativeTurnId),
+        boundary,
+        observedAtMs: Date.now(),
+      },
+      prepared.bindingSecret,
+    );
+    if (boundary === 'UNKNOWN') return;
     const decision = await prepared.client.preflight(
       {
         ...OPENCLAW_CONNECTOR_IDENTITY,
@@ -342,18 +356,6 @@ class OpenClawPluginBridge {
         nativeTurnId,
         eventKind: 'ASSISTANT_STOP_OBSERVED',
         cwdHint: null,
-      },
-      prepared.bindingSecret,
-    );
-    await prepared.client.observeRunBoundary(
-      {
-        ...OPENCLAW_CONNECTOR_IDENTITY,
-        connectorInstallationId: prepared.connectorInstallationId,
-        nativeSessionId,
-        nativeTurnId,
-        eventId: runBoundaryEventId('TERMINAL', nativeSessionId, nativeTurnId),
-        boundary: 'TERMINAL',
-        observedAtMs: Date.now(),
       },
       prepared.bindingSecret,
     );
@@ -513,19 +515,19 @@ export function createSapilumeOpenClawPlugin(options: OpenClawPluginFactoryOptio
           if (nativeTurnId === null) return;
           const tracked = turns.get(nativeTurnId);
           if (tracked === undefined) return;
-          turns.delete(nativeTurnId);
           const nativeSessionId = matchingIdentifier(event.sessionKey, context.sessionKey);
-          if (nativeSessionId === null || nativeSessionId !== tracked.nativeSessionId || event.success !== true) {
+          if (nativeSessionId === null || nativeSessionId !== tracked.nativeSessionId) {
             gap(
               environment,
               'ASSISTANT_STOP_OBSERVED',
-              new Error('OpenClaw terminal hook is missing an exact successful session/run association'),
+              new Error('OpenClaw terminal hook is missing an exact session/run association'),
               'OPENCLAW_ASSISTANT_TURN_UNAVAILABLE',
             );
             return;
           }
+          turns.delete(nativeTurnId);
           try {
-            await bridge.captureAssistant(tracked.prepared, nativeSessionId, nativeTurnId, event);
+            await bridge.finishRun(tracked.prepared, nativeSessionId, nativeTurnId, event);
           } catch (error) {
             gap(environment, 'ASSISTANT_STOP_OBSERVED', error, 'OPENCLAW_ASSISTANT_CAPTURE_FAILED');
           }

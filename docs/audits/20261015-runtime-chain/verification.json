@@ -1,0 +1,300 @@
+{
+  "date": "2026-10-16",
+  "scope": "RELATED_RUNTIME_CHAIN_MAINTENANCE_NOT_FULL_ROOT_OR_NATIVE_GATE",
+  "baselineProductCommit": "b450e4e433b67293c7edfb351629bf404de51e91",
+  "blueprintInputCommit": "e98e4236be804e871f5ad1e1d964ee9bbb63eece",
+  "branch": "codex/runtime-chain-audit",
+  "platform": "darwin-arm64",
+  "osVersion": "15.7.4",
+  "node": "24.19.0",
+  "pnpm": "10.30.3",
+  "browser": "Google Chrome 155.0.8059.84 isolated Playwright channel chrome",
+  "testedSourceSha256": {
+    "apps/core/src/adapters/loopback-http/cognition-command-lifecycle.test.ts": "75c3e1f070786dfb52cac50b7f1d96d81550c76962a5fa34edad0676a51e2a8f",
+    "apps/core/src/adapters/sqlite/evolution-correction.integration.test.ts": "5f060297428d6a91784bb76e9027ac2f2c7994f67b4b4f539c894061ed26153a",
+    "apps/core/src/composition/runtime-cross-agent.integration.test.ts": "ae3b43775938e5057e1b0ffce065964a80647950cfab0fb101606feecf133ea7",
+    "apps/core/src/modules/cognition/cognition.ts": "5345a699aa50bd632810dc70ecc25d8acc4625fe388f5d578dfd60bc18238bbb",
+    "apps/openclaw-connector/src/plugin-core.integration.test.ts": "f83d6e4794c841cf21c2ad51e2f473929ee9c2678dd0811eb43b4b2465c80f97",
+    "apps/openclaw-connector/src/plugin.test.ts": "c656c62c4cfd5e6941fcccfa19e75fea6a5fa723cc6829c896d670d1baad0673",
+    "apps/openclaw-connector/src/plugin.ts": "190b3a27105ceb18f1a72cdd124076ab1a85ef8577e0c67ffc20541a7339abe6",
+    "tests/e2e/f1-cognition-loop.spec.ts": "43ac8fca5f889c622fbcaf60ee0eda33839d118fe96421086e72469517f54539"
+  },
+  "commandPrefix": "CI=true ./.sapilume-toolchains/node-v24.19.0-pnpm-10.30.3-darwin-arm64/runtime/bin/node scripts/run-locked-pnpm.mjs --node-archive \"$PWD/.sapilume-toolchains/artifacts/node-v24.19.0-darwin-arm64.tar.xz\" --node-headers-archive \"$PWD/.sapilume-toolchains/artifacts/node-v24.19.0-headers.tar.gz\" --",
+  "stages": [
+    {
+      "id": "build",
+      "commandArgs": "build",
+      "exitCode": 0,
+      "status": "PASS",
+      "passed": null,
+      "skipped": null,
+      "log": "logs/build-browser-final.log.gz"
+    },
+    {
+      "id": "stable-runtime",
+      "commandArgs": "build:stable-runtime",
+      "exitCode": 0,
+      "status": "PASS",
+      "passed": null,
+      "skipped": null,
+      "log": "logs/stable-runtime-browser-final.log.gz"
+    },
+    {
+      "id": "types",
+      "commandArgs": "typecheck",
+      "exitCode": 0,
+      "status": "PASS",
+      "passed": null,
+      "skipped": null,
+      "log": "logs/typecheck-final.log.gz"
+    },
+    {
+      "id": "quality",
+      "commandArgs": "check:source-quality",
+      "exitCode": 0,
+      "status": "PASS",
+      "passed": 12,
+      "skipped": 1,
+      "log": "logs/quality-final.log.gz"
+    },
+    {
+      "id": "static-invariants",
+      "commandArgs": "exec node scripts/check-p1-global-invariants.mjs",
+      "exitCode": 0,
+      "status": "PASS",
+      "passed": null,
+      "skipped": null,
+      "log": "logs/invariants.log.gz"
+    },
+    {
+      "id": "core",
+      "commandArgs": "--filter @sapilume/core exec vitest run src/composition/runtime-cross-agent.integration.test.ts src/composition/root-agent-adapter-composition.test.ts src/composition/core-stack-lifecycle.test.ts src/adapters/agent-connector src/modules/context src/modules/cognition src/modules/agent-runtime src/adapters/sqlite/global-cognition src/adapters/sqlite/global-agent-runtime.test.ts src/adapters/sqlite/evolution-correction.integration.test.ts src/application/application-command-router.test.ts src/adapters/loopback-http/cognition-command-lifecycle.test.ts src/adapters/loopback-http/agent-runtime-routes.test.ts src/adapters/loopback-http/agent-connector-routes.test.ts src/adapters/loopback-http/workshop-routes.test.ts",
+      "exitCode": 0,
+      "status": "PASS",
+      "passed": 543,
+      "skipped": 20,
+      "log": "logs/related-core.log.gz"
+    },
+    {
+      "id": "connectors",
+      "commandArgs": "--filter './apps/*-connector' --filter @sapilume/agent-connector-bridge test",
+      "exitCode": 0,
+      "status": "PASS",
+      "passed": 305,
+      "skipped": 51,
+      "log": "logs/related-connectors.log.gz"
+    },
+    {
+      "id": "ui-run",
+      "commandArgs": "--filter @sapilume/control-center exec vitest run src/features/agents/AgentRunsView.test.tsx src/features/agents/RunInspectorContent.test.tsx",
+      "exitCode": 0,
+      "status": "PASS",
+      "passed": 35,
+      "skipped": 0,
+      "log": "logs/related-ui.log.gz"
+    },
+    {
+      "id": "ui-command",
+      "commandArgs": "--filter @sapilume/control-center exec vitest run src/api/command-error.test.ts src/api/cognition-command-resume.test.ts src/features/cognition-hive/CognitionInspectorContent.test.tsx",
+      "exitCode": 0,
+      "status": "PASS",
+      "passed": 13,
+      "skipped": 0,
+      "log": "logs/related-ui-command.log.gz"
+    },
+    {
+      "id": "performance",
+      "commandArgs": "--filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p1-global-context.test.ts performance/p3-agent-runs.test.ts",
+      "exitCode": 0,
+      "status": "PASS",
+      "passed": 8,
+      "skipped": 0,
+      "log": "logs/related-performance.log.gz"
+    },
+    {
+      "id": "browser-system-chrome",
+      "commandArgs": "exec playwright test --config /tmp/sapilume-runtime-chain-audit-20261015/system-chrome.config.ts tests/e2e/f1-cognition-loop.spec.ts --grep 'two stateless v16 bridge|direct cognition actions'",
+      "exitCode": 0,
+      "status": "PASS",
+      "passed": 2,
+      "skipped": 0,
+      "log": "logs/related-browser-chrome-final.log.gz"
+    }
+  ],
+  "relatedTotal": {
+    "pass": 906,
+    "skip": 71,
+    "fail": 0,
+    "excludes": "quality script counts and the blocked default browser attempt"
+  },
+  "crossAgentPairs": {
+    "total": 36,
+    "crossAgent": 30,
+    "sameAgent": 6,
+    "testCount": 1
+  },
+  "blockedDefaultBrowser": {
+    "commandArgs": "exec playwright test tests/e2e/f1-cognition-loop.spec.ts --grep 'two stateless v16 bridge|direct cognition actions'",
+    "status": "BLOCKED_PREREQUISITE",
+    "exitCode": 1,
+    "runnerFailedTests": 2,
+    "reason": "Missing Chromium headless shell 1248; official download TLS reset with and without current system proxy",
+    "productAssertionFailed": false
+  },
+  "review": {
+    "confirmedFindings": 3,
+    "repairedFindings": 3,
+    "remainingConfirmedProductFindings": 0,
+    "productionFilesChanged": 2,
+    "reviewMethod": "SCOPED_SOURCE_SELF_REVIEW_AND_REGRESSIONS",
+    "nativeOutputGapV2": "OTHER_FIVE_AGENT_FULL_NATIVE_INPUT_OUTPUT_CONTRAST_NOT_ADDED"
+  },
+  "fullRootGate": "NOT_RUN_THIS_SCOPE",
+  "macNative": "NOT_RUN_THIS_SCOPE",
+  "windowsNative": "NOT_RUN_USER_DEFERRED",
+  "realModelAndUse": "NOT_VERIFIED",
+  "push": "NOT_PERFORMED",
+  "logIndex": [
+    {
+      "path": "logs/browser-download-diagnosis.log.gz",
+      "rawSha256": "37bc673708f2a563d61f4f8304624e0ea3338c90ada91b7ece9ff7d529b885b4"
+    },
+    {
+      "path": "logs/browser-install-proxy.log.gz",
+      "rawSha256": "0dbd7625f21235f4a73e014bf6d4454f6e15accb5ea3d3392a43cd4ed65de88e"
+    },
+    {
+      "path": "logs/browser-install.log.gz",
+      "rawSha256": "3533eb0ea24c54c57010f3bda14b30ed19c57d7daad8a14d23b112c06dfa36ad"
+    },
+    {
+      "path": "logs/build-baseline.log.gz",
+      "rawSha256": "60bfdce187486973db9b463c3d281e9c4c66b3066a5d4edccdc8829dfa9911e1"
+    },
+    {
+      "path": "logs/build-browser-final.log.gz",
+      "rawSha256": "0ab866c5e9046580bafcb761f00df58f7af6c496a150ed937134f032213d02a4"
+    },
+    {
+      "path": "logs/build-final.log.gz",
+      "rawSha256": "e19ba93ce02bb0aa54fc308a5caaf6f64e62c9cbbcf3b088d20d3c42673ee74d"
+    },
+    {
+      "path": "logs/build-fixed.log.gz",
+      "rawSha256": "8aa69d5e9b8face1ccc9aff8ec1abc34841eda18bccbd3023f7745c6cff78682"
+    },
+    {
+      "path": "logs/context-diagnosis.log.gz",
+      "rawSha256": "6f231810bc6e4a58ea0021f11a84b1cd684d1d53efd9ecb365eaaa59d273a934"
+    },
+    {
+      "path": "logs/context-prepare-diagnosis.log.gz",
+      "rawSha256": "461cc45fac5a7dfba16a25b42b274f3e932968db8cfa9d23ba3ee3b927b9119a"
+    },
+    {
+      "path": "logs/cross-agent-baseline-diagnosis.log.gz",
+      "rawSha256": "91796acf3d17a15bf77aa389e67b0918d22f101556d70274d2ff2124162d6ace"
+    },
+    {
+      "path": "logs/cross-agent-baseline-r2.log.gz",
+      "rawSha256": "084d9dfc92f1003c4a0700f0f128f503fa234de7fe4875d06befa6c74d70f055"
+    },
+    {
+      "path": "logs/cross-agent-baseline-r3.log.gz",
+      "rawSha256": "e0698837c6d58bf7493715527513bfa8f8373dadb2a2aacd602b0f829b81386e"
+    },
+    {
+      "path": "logs/cross-agent-baseline-r4.log.gz",
+      "rawSha256": "96107821b94c4164eae03910f1f455eb36f556bdbd5162de4fdd96fcc3cf6c67"
+    },
+    {
+      "path": "logs/cross-agent-baseline.log.gz",
+      "rawSha256": "4d521ef185a11fe3ddcc5eb4624fd2eeba3a1917aa27380fe1998ad686057696"
+    },
+    {
+      "path": "logs/cross-agent-green-diagnosis.log.gz",
+      "rawSha256": "cece782a24c73b3156083bc299e95269feebc576de0a2c22c6669bff3971a068"
+    },
+    {
+      "path": "logs/cross-agent-green-r1.log.gz",
+      "rawSha256": "da1b7d1ffd81074a7084ceb6af6054f24ed164f35c52b18bb21998be090f5905"
+    },
+    {
+      "path": "logs/cross-agent-green-r2.log.gz",
+      "rawSha256": "31e3d6d84cbc65496c881cc48a29dcbae825e9b45e11f25617763ffa2bfd75a1"
+    },
+    {
+      "path": "logs/cross-agent-green-r3.log.gz",
+      "rawSha256": "3996961971d8f061ce82b95247df7ccf9b1fdd9b62807499223d26257eddcc2f"
+    },
+    {
+      "path": "logs/cross-agent-green-r4.log.gz",
+      "rawSha256": "98903f5d26d5ca31fb6a78f18f3ab23d0529d7ecf0d0e5bb43b246254ebd7255"
+    },
+    {
+      "path": "logs/invariants.log.gz",
+      "rawSha256": "efabc5a2f96b09b05904f21ee93cf58110e016486e0c3ad41a737596ccdd6a0f"
+    },
+    {
+      "path": "logs/openclaw-green.log.gz",
+      "rawSha256": "0c4a5967e56e3a4506571c0b6011d11bb1118f052f9156fb2be42ad266d4368e"
+    },
+    {
+      "path": "logs/openclaw-red.log.gz",
+      "rawSha256": "f4611e5dfc31cb6de40dafe71e6dd8c913b7a4d463591b61df5fb0a78db41f14"
+    },
+    {
+      "path": "logs/quality-final.log.gz",
+      "rawSha256": "a89ccbc7bb0ab30376928450cfcb7d5032e85695d3c99b34d3d32ab35639c31d"
+    },
+    {
+      "path": "logs/related-browser-chrome-final.log.gz",
+      "rawSha256": "300f67b9891070b773b51966e2f8e7e046778cf0b40cc017f162bf4a87333894"
+    },
+    {
+      "path": "logs/related-browser-chrome.log.gz",
+      "rawSha256": "91a2385051a93543da7d728bcc6b35d19512428752350da753b548ad5d675bdc"
+    },
+    {
+      "path": "logs/related-browser.log.gz",
+      "rawSha256": "134275d72dddb88a37ba9c332bae7f1cc026e4e6b1bf85ef4eb36ec654b56f3c"
+    },
+    {
+      "path": "logs/related-connectors.log.gz",
+      "rawSha256": "c2c87cd61c34401b6d42466bbc722f1dd0ba516190c3b7d607fc6427fb5d6201"
+    },
+    {
+      "path": "logs/related-core.log.gz",
+      "rawSha256": "2103c28b2d77238f7f6886b78a368cccfa10a48cb5f523c9d3bf5f8cf6704994"
+    },
+    {
+      "path": "logs/related-performance.log.gz",
+      "rawSha256": "48b557aaa98e76e91de1c455e54a1f8b5a74a527cc0765d2151d5d16ab8e1ba7"
+    },
+    {
+      "path": "logs/related-ui-command.log.gz",
+      "rawSha256": "a24aaddcde2f0d8f125cb8a59fe2899c8aec425ad703ac9c8373f55d86f85425"
+    },
+    {
+      "path": "logs/related-ui.log.gz",
+      "rawSha256": "85680f088002b6103017a0f71f1c1a4261d748dc20b262645fa7d220b4feb87c"
+    },
+    {
+      "path": "logs/stable-runtime-browser-final.log.gz",
+      "rawSha256": "e36182a40a8385af7ca96689a8b85db2ee5161369b80da827e4d121e2c3e1e42"
+    },
+    {
+      "path": "logs/stable-runtime.log.gz",
+      "rawSha256": "e36182a40a8385af7ca96689a8b85db2ee5161369b80da827e4d121e2c3e1e42"
+    },
+    {
+      "path": "logs/typecheck-final.log.gz",
+      "rawSha256": "955dfe659827be3bcdcdc2d3713823666bdd2fad1807bfc637d64f168c8ecc20"
+    },
+    {
+      "path": "logs/typecheck-r1.log.gz",
+      "rawSha256": "81869dc9fb33ec49deabfa5a2d73abc1c308f38b2f490af82d8304743a5401cb"
+    }
+  ],
+  "candidateBinding": "Source/test hashes above identify the tested code over baseline; the local product commit contains these exact files plus documentation and evidence. Blueprint manifest binds its SHA/tree after commit. No prior candidate results are promoted."
+}

@@ -104,6 +104,10 @@ describe('OpenClaw plugin with the real isolated Core', () => {
     const context = { sessionKey: 'agent:main:channel', runId: 'run-1' } as never;
     await api.handlers['agent_turn_prepare']?.({ prompt: 'isolated OpenClaw user prompt', sessionKey: 'agent:main:channel', runId: 'run-1' } as never, context);
     await api.handlers['agent_end']?.(
+      { sessionKey: 'wrong-channel', runId: 'run-1', success: true, messages: [{ role: 'assistant', content: 'wrong-session result' }] } as never,
+      { sessionKey: 'wrong-channel', runId: 'run-1' } as never,
+    );
+    await api.handlers['agent_end']?.(
       {
         sessionKey: 'agent:main:channel',
         runId: 'run-1',
@@ -124,6 +128,35 @@ describe('OpenClaw plugin with the real isolated Core', () => {
         })?.sourceRevisionId,
       ).toEqual(expect.any(String)),
     );
+    const failedIdentity = { sessionKey: 'agent:main:channel', runId: 'run-failed' };
+    await api.handlers['agent_turn_prepare']?.({ ...failedIdentity, prompt: 'isolated unsuccessful task' } as never, failedIdentity as never);
+    const failedEvent = {
+      ...failedIdentity,
+      success: false,
+      get messages() {
+        throw new Error('failed output must not be read');
+      },
+    };
+    await api.handlers['agent_end']?.(failedEvent as never, failedIdentity as never);
+    const stopped = () =>
+      core.stack.db.get<{ stop_observed_at_ms: number | null; terminal_event_id: string | null; revision: number }>(
+        'SELECT stop_observed_at_ms, terminal_event_id, revision FROM ar_run_coordination_records WHERE agent_registration_id = ? AND native_turn_id = ?',
+        connection.agentRegistrationId,
+        failedIdentity.runId,
+      );
+    const observed = stopped();
+    expect(observed).toMatchObject({ stop_observed_at_ms: expect.any(Number), terminal_event_id: null });
+    await api.handlers['agent_end']?.(failedEvent as never, failedIdentity as never);
+    expect(stopped()).toEqual(observed);
+    expect(
+      core.stack.sourceEvidence.connectorCapture.findEvent({
+        agentRegistrationId: connection.agentRegistrationId,
+        connectorInstallationId: INSTALLATION_ID,
+        nativeSessionId: failedIdentity.sessionKey,
+        nativeTurnId: failedIdentity.runId,
+        eventKind: 'ASSISTANT_STOP_OBSERVED',
+      }),
+    ).toBeNull();
     const later = { sessionKey: 'agent:main:channel', runId: 'run-2' } as never;
     await api.handlers['agent_turn_prepare']?.({ prompt: 'pending deletion', sessionKey: 'agent:main:channel', runId: 'run-2' } as never, later);
     await core.stack.durableWorkRunner.runDueNow({ lanes: ['CAPTURE'] });
