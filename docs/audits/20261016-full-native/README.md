@@ -1,6 +1,8 @@
 # d597fa90 完整本地门与 Mac 原生验证
 
-当前结论：修复后精确候选 **90c0b474 / 蓝图 eadd4c1** 的完整受影响全局门、平台可靠性、standing 及 **Mac ARM64 原生九格 9/9 全部通过**。六个 Agent 均实际验证了精确 Context 输入、对应用户可见输出，以及撤权后新会话不再携带 Context。三项根因均在测试/门禁配置内修复，生产代码未改。最终证据见文末；原始失败保持原候选，未合并为新的 17/17 全量聚合。
+完整 17 阶段续跑：`f3917d85 / 068ed60` 在覆盖率阶段发现 F4 的旧测试摘要，已确认根因并修正两处登记，后继精确候选完整 17 阶段待执行。原始失败与中断见文末，不挪用前轮通过结果。
+
+前轮结论：修复后精确候选 **90c0b474 / 蓝图 eadd4c1** 的完整受影响全局门、平台可靠性、standing 及 **Mac ARM64 原生九格 9/9 全部通过**。六个 Agent 均实际验证了精确 Context 输入、对应用户可见输出，以及撤权后新会话不再携带 Context。三项根因均在测试/门禁配置内修复，生产代码未改。原始失败保持原候选，未合并为新的 17/17 全量聚合。
 
 ## 范围与候选
 
@@ -70,7 +72,7 @@ Mac R1 原生 OpenClaw 报 `estimated input 16344 ... 8192-token context`，在�
 
 复审检查两处输入与顶层/函数内消费者均覆盖，独立 RSS 超限/500ms 终止测试保留。构建、类型、源码质量及[原失败格全部关联用例](quickjs-fix-results.json)通过：124 PASS / 7 条件 SKIP；实际删除 guest 堆限制的临时变异被两条新输入断言杀死并恢复目标；现役 P6 runtime 三项变异均通过。后继精确候选的受影响完整门及 Mac 九格仍待执行，Windows 原生仍暂缓。
 
-## 最终精确候选验证与结论
+## 90c0b474 精确候选验证与结论
 
 产品 `90c0b47475ac7b93fea95b2408475371e15c94fb` / tree `352e07bca6aed6ba70a6d23881b5c0157d6d8a42`，蓝图输入 `eadd4c113cf189a5454f749e104eb7c6ef100254`，macOS 15.7.4 (24G517) ARM64，Node 24.19.0 / pnpm 10.30.3。以下两组均在这对干净精确提交上连续完成；后续提交只归档本节和原始证据，不声称在归档提交上重跑。
 
@@ -93,3 +95,16 @@ Mac R1 原生 OpenClaw 报 `estimated input 16344 ... 8192-token context`，在�
 临时根、独立 Keychain、plist 全部不存在，launchctl print 返回 113；两仓测试时干净、同一候选，主 checkout 的暂停差异 hash 保持原值。没有 push、main 合并或切入真实 profile。原 d597 完整 17 阶段仍是 16 PASS / 1 RED；本次是问题修复后的完整受影响门及原生九格通过，不把各轮结果拼成一次全量 PASS。
 
 工程证据支持进入受控的个人 Mac ARM64 真实试用：先少量可恢复资料，逐步开放自动学习和远程用途。14 个自然日/100 个合资格任务、真实模型收益、长期无人值守、Windows x64、macOS x64 与正式发布仍需各自证据。本轮未执行真实环境接入。
+
+
+## F4：完整 17 阶段续跑发现的覆盖证据登记遗漏
+
+**问题与影响。** 用户要求最终候选独立跑完整 17 阶段。产品 `f3917d85d11f5540a4e9b0f2e1d79a1534d1cc1d` / tree `2a5acbc10a07aa483d5890698b0d5052eeace396`、蓝图 `068ed60d4a933eed1c6097a145cf14fac0039595` 的普通测试4504 PASS/432条件SKIP、浏览器129 PASS/9 Windows条件SKIP均通过。覆盖率测试执行本身通过，但关键覆盖门报4项错误，不能把这次运行报成17/17。确认根因后以SIGINT结束剩余聚合；已核对11个所属进程均退出。[原始结果](full17-r1-result.json)保留7 PASS/1 RED/1 INTERRUPTED/8 NOT_RUN，完整原日志在[压缩归档](full17-r1.log.gz)，没有伪造聚合器最终回执。
+
+**代码位置与根因。** `scripts/critical-coverage-owners.v1.json` 的 `quickjs-guest.ts` 和 `quickjs-child-entry.ts` 两个既有owner仍登记旧 `quickjs-runtime.test.ts` 摘要 `b0f3b763…`；90c0b474修改两处OOM输入后，实际摘要为 `0ab2ed54…`。`scripts/check-critical-coverage.mjs:157` 检查审核摘要、`:174` 检查对应执行模块，因此同一遗漏产生两个owner各两项报错。它正确拒绝陈旧证据，检查器没有缺陷；前轮将修复影响范围漏算了关键覆盖登记，不能归因网络或产品运行故障。
+
+**证据与排除。** [冻结的精确执行证据](full17-coverage-root-cause.json)显示：两个生产source摘要均未变；测试模块摘要与当前文件相同；32项实际测试全部passed且无跳过；candidate为f3917d85且未变。直接运行原检查器可确定复现[相同4项错误](full17-coverage-repro-before.log.gz)。只在内存中替换这两处登记摘要、不写仓库文件，原检查器得到[30个替代owner通过、0失败](full17-coverage-diagnostic-in-memory.log.gz)。此诊断对照不是新的正式覆盖率结果。
+
+**修复及复审。** 复审真实QuickJS调用、隔离/确定性/超时/取消断言及F3两处输入变化后，原位更新两个 `testSourceSha256` 字段；owner、生产摘要、必需测试名称、分母、覆盖阈值和检查逻辑全部不变。旧摘要在该清单归零，不新增自动重签、wrapper、fallback或第二owner。开发指南补充修改已登记测试时同步复审并纳入coverage的既有工作要求。
+
+**验证与标准。** 构建、源码质量通过；[关联检查](full17-coverage-fix-focused.json)中原覆盖检查器回归12/12（含拒绝源码/断言变更、跳过、陈旧、错平台证据）和QuickJS32/32通过。已有回归准确拒绝本次错误，不再增加镜像测试。正式验收要求后继干净精确候选从阶段00至16一次执行，聚合17 PASS/0 RED/0 BLOCKED，覆盖门使用同候选真实E2E和coverage回执；不借用本轮或其他候选分项。Windows原生继续暂缓，不push。

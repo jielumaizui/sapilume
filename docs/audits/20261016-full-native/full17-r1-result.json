@@ -1,0 +1,125 @@
+{
+  "productCommit": "f3917d85d11f5540a4e9b0f2e1d79a1534d1cc1d",
+  "productTree": "2a5acbc10a07aa483d5890698b0d5052eeace396",
+  "blueprintCommit": "068ed60d4a933eed1c6097a145cf14fac0039595",
+  "blueprintTree": "3f83e2c8a2e76c827d7f04c7ec266ea345eca72f",
+  "platform": "darwin",
+  "architecture": "arm64",
+  "node": "24.19.0",
+  "pnpm": "10.30.3",
+  "startedAt": "2026-10-16T15:58:01.405527+00:00",
+  "command": [
+    "/Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/.sapilume-toolchains/node-v24.19.0-pnpm-10.30.3-darwin-arm64/runtime/bin/node",
+    "scripts/run-locked-pnpm.mjs",
+    "--node-archive",
+    "/Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/.sapilume-toolchains/artifacts/node-v24.19.0-darwin-arm64.tar.xz",
+    "--node-headers-archive",
+    "/Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/.sapilume-toolchains/artifacts/node-v24.19.0-headers.tar.gz",
+    "--",
+    "check:p2-06-local",
+    "--blueprint-root",
+    "/Users/zhuwei/Desktop/sapilume系统蓝图"
+  ],
+  "status": "RED_INTERRUPTED_AFTER_CONFIRMED_COVERAGE_FAILURE",
+  "exitCode": 130,
+  "canonicalAggregateReceipt": null,
+  "counts": {
+    "total": 17,
+    "pass": 7,
+    "red": 1,
+    "interrupted": 1,
+    "notRun": 8
+  },
+  "stages": [
+    {
+      "stage": 0,
+      "name": "toolchain-preflight",
+      "status": "PASS"
+    },
+    {
+      "stage": 1,
+      "name": "install",
+      "status": "PASS"
+    },
+    {
+      "stage": 2,
+      "name": "check:source-quality",
+      "status": "PASS"
+    },
+    {
+      "stage": 3,
+      "name": "build",
+      "status": "PASS"
+    },
+    {
+      "stage": 4,
+      "name": "typecheck",
+      "status": "PASS"
+    },
+    {
+      "stage": 5,
+      "name": "test",
+      "status": "PASS"
+    },
+    {
+      "stage": 6,
+      "name": "test:e2e",
+      "status": "PASS"
+    },
+    {
+      "stage": 7,
+      "name": "test:coverage",
+      "status": "RED"
+    },
+    {
+      "stage": 8,
+      "name": "test:performance",
+      "status": "INTERRUPTED"
+    },
+    {
+      "stage": 9,
+      "name": "test:p2-portable",
+      "status": "NOT_RUN"
+    },
+    {
+      "stage": 10,
+      "name": "test:p2-lifecycle",
+      "status": "NOT_RUN"
+    },
+    {
+      "stage": 11,
+      "name": "test:p2-restore",
+      "status": "NOT_RUN"
+    },
+    {
+      "stage": 12,
+      "name": "test:p2-package",
+      "status": "NOT_RUN"
+    },
+    {
+      "stage": 13,
+      "name": "test:p2-diagnostics",
+      "status": "NOT_RUN"
+    },
+    {
+      "stage": 14,
+      "name": "check:p2-standing",
+      "status": "NOT_RUN"
+    },
+    {
+      "stage": 15,
+      "name": "check:p1-global-invariants",
+      "status": "NOT_RUN"
+    },
+    {
+      "stage": 16,
+      "name": "check:p2-platform-reliability",
+      "status": "NOT_RUN"
+    }
+  ],
+  "reason": "Critical coverage rejected two stale reviewed QuickJS test digests. Stopped remaining aggregate after root cause confirmation to fix and rerun all17 on a new exact candidate. No synthesized PASS receipt.",
+  "trackedGateProcessesRemaining": 0,
+  "logSha256": "29f7e12b0b234005d7dedf39068535cfed677d968d6a4ec3b36aaa7a46631214",
+  "logBytes": 802686,
+  "completedAt": "2026-10-16T16:59:12.833103+00:00"
+}

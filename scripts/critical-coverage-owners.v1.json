@@ -451,7 +451,7 @@
     "evidence": [
       {
         "path": "apps/core/src/adapters/capability-runtime/quickjs-runtime.test.ts",
-        "testSourceSha256": "b0f3b763ba2752297e90be415dc9ce1df834ed1d8de6ee8670f192c742184523",
+        "testSourceSha256": "0ab2ed543d2933c243065216ef222409a17543d2fe295f9efe45e6fdf677eead",
         "testNamePatterns": [
           "computes nested typed JSON and repeats fixed clock/random deterministically$",
           "exposes no process, IO, module loader, callback or network capability$",
@@ -466,7 +466,7 @@
     "evidence": [
       {
         "path": "apps/core/src/adapters/capability-runtime/quickjs-runtime.test.ts",
-        "testSourceSha256": "b0f3b763ba2752297e90be415dc9ce1df834ed1d8de6ee8670f192c742184523",
+        "testSourceSha256": "0ab2ed543d2933c243065216ef222409a17543d2fe295f9efe45e6fdf677eead",
         "testNamePatterns": [
           "computes nested typed JSON and repeats fixed clock/random deterministically$",
           "owns one child, cancels in flight and quiesces before admitting any further work$",

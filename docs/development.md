@@ -85,6 +85,8 @@ $LockedNode = Join-Path $PWD '.sapilume-toolchains/node-v24.19.0-pnpm-10.30.3-wi
 
 完整脚本列表以 [package.json](../package.json) 为准。针对性修复先跑关联检查，候选稳定后再跑任务要求的完整分母；不要以一个子门代替聚合门。
 
+修改已在 `scripts/critical-coverage-owners.v1.json` 登记的测试文件时，先复审它对对应生产 owner 的实际断言，再同步精确测试摘要，并把 `test:coverage` 纳入受影响验证。不得通过自动刷新摘要、删除 owner 或放宽断言绕过证据复审。
+
 ## 浏览器与专项测试
 
 依赖安装完成后，首次运行浏览器门前通过同一 runner 执行：

@@ -1679,3 +1679,12 @@ Mac R1 前五格PASS、OpenClaw RED、后三格未运行，原回执保留。Ope
 同一干净候选的 Mac 九格连续9/9 PASS，计划 `sha256:9fadb127f6c71822cbd51d4adb148c995f804c3475f72bd0451400d863d99ead`。六个官方原生Agent均通过实际主模型精确Context输入、对应新用户可见输出、精确撤权后新会话无Context且有新基线回复。界面129 PASS/9 Windows条件SKIP，30000与300000条分页通过；Core124 PASS/7平台条件SKIP。隔离临时根/Keychain/plist消失，launchctl print113，未读真实profile或付费模型。详细分母、原始日志及原生版本见[最终审核报告](audits/20261016-full-native/README.md)。
 
 d597原17阶段16 PASS/1 RED和前两次Mac RED均保留；本轮最终结论是90c0b474完整受影响门与原生九格PASS，不拼成一次17/17。后继提交仅归档报告和证据，原测试身份不变。三项根因均为现役测试/门禁输入，0生产改动；全部旧输入原位删除，无wrapper/fallback/重试或阈值放宽。Windows原生暂缓，无push/main合并/cutover，主checkout暂停差异未改。可进入受控Mac ARM64试用；真实收益、14日/100任务、无人值守和发布仍待独立证据。
+
+
+### 2026-10-16 完整17阶段续跑与覆盖登记根因修复
+
+按用户追加要求，对干净产品f3917d85/蓝图068ed60从头执行完整本地17阶段。普通4504 PASS/432条件SKIP、浏览器129 PASS/9 Windows条件SKIP；覆盖率执行用例通过，但关键覆盖门发现QuickJS测试修复后的两处审核摘要仍旧，4项错误来自两个既有owner的摘要/执行匹配检查。确认根因后停止已判红的剩余聚合，记录7 PASS/1 RED/1 INTERRUPTED/8 NOT_RUN；原始日志、明确中断和不存在最终聚合回执均保留。
+
+复核两个生产源码摘要不变、QuickJS32项全部实际passed；只在内存中更新两处摘要的原检查器对照即30个替代owner通过，排除未执行、陈旧运行回执或生产源码变更。修复只原位重绑critical-coverage-owners.v1.json的两个testSourceSha256，保持owner/断言/阈值/检查器不变。构建与质量通过，检查器原回归12/12、QuickJS32/32通过；未增生产路径或重复测试。详见[F4报告](audits/20261016-full-native/README.md)。
+
+后继精确候选完整17阶段待执行，不把诊断或前轮通过项拼成全量PASS；前轮90c0b474/eadd4c1的Mac9/9仍保持原身份。Windows暂缓，无push/main合并/cutover，主checkout暂停差异未动。

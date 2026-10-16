@@ -1,0 +1,31 @@
+[
+  {
+    "name": "quality",
+    "arguments": [
+      "check:source-quality"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "coverage-checker",
+    "arguments": [
+      "exec",
+      "node",
+      "--test",
+      "scripts/check-critical-coverage.test.mjs"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "quickjs",
+    "arguments": [
+      "--filter",
+      "@sapilume/core",
+      "exec",
+      "vitest",
+      "run",
+      "src/adapters/capability-runtime/quickjs-runtime.test.ts"
+    ],
+    "exitCode": 0
+  }
+]

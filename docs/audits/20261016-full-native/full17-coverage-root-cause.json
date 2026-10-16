@@ -1,0 +1,238 @@
+{
+  "candidate": {
+    "productCommit": "f3917d85d11f5540a4e9b0f2e1d79a1534d1cc1d",
+    "inputDigest": "b94eba16bf4f746acaefd1dab141914445d041e0873a45446b085dbae7eaac4f",
+    "buildOutputsSha256": "73a6ea110afb213932fba2f94061bef5d13dd31c5a41e87fc869d9ffb832870e",
+    "platform": "darwin",
+    "architecture": "arm64",
+    "nodeVersion": "v24.19.0"
+  },
+  "candidateUnchanged": true,
+  "reason": "passed",
+  "records": [
+    {
+      "owner": "apps/core/src/adapters/capability-runtime/quickjs-guest.ts",
+      "productionSourceUnchanged": true,
+      "registeredTestSha256": "b0f3b763ba2752297e90be415dc9ce1df834ed1d8de6ee8670f192c742184523",
+      "actualTestSha256": "0ab2ed543d2933c243065216ef222409a17543d2fe295f9efe45e6fdf677eead",
+      "patterns": [
+        "computes nested typed JSON and repeats fixed clock/random deterministically$",
+        "exposes no process, IO, module loader, callback or network capability$",
+        "interrupts guest work within its two-second deadline before the parent hard stop$",
+        "owns one child, cancels in flight and quiesces before admitting any further work$"
+      ]
+    },
+    {
+      "owner": "apps/core/src/adapters/capability-runtime/quickjs-child-entry.ts",
+      "productionSourceUnchanged": true,
+      "registeredTestSha256": "b0f3b763ba2752297e90be415dc9ce1df834ed1d8de6ee8670f192c742184523",
+      "actualTestSha256": "0ab2ed543d2933c243065216ef222409a17543d2fe295f9efe45e6fdf677eead",
+      "patterns": [
+        "computes nested typed JSON and repeats fixed clock/random deterministically$",
+        "owns one child, cancels in flight and quiesces before admitting any further work$",
+        "interrupts guest work within its two-second deadline before the parent hard stop$"
+      ]
+    }
+  ],
+  "executedModules": [
+    {
+      "file": "apps/core/src/adapters/capability-runtime/quickjs-runtime.test.ts",
+      "errors": [],
+      "tests": [
+        {
+          "id": "710889982_0_0",
+          "name": "JSON_PURE_V1 real QuickJS child > computes nested typed JSON and repeats fixed clock/random deterministically",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_1",
+          "name": "JSON_PURE_V1 real QuickJS child > exposes no process, IO, module loader, callback or network capability",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_2",
+          "name": "JSON_PURE_V1 real QuickJS child > rejects accessor without invoking output getters or toJSON",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_3",
+          "name": "JSON_PURE_V1 real QuickJS child > rejects function without invoking output getters or toJSON",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_4",
+          "name": "JSON_PURE_V1 real QuickJS child > rejects symbol value without invoking output getters or toJSON",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_5",
+          "name": "JSON_PURE_V1 real QuickJS child > rejects symbol key without invoking output getters or toJSON",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_6",
+          "name": "JSON_PURE_V1 real QuickJS child > rejects BigInt without invoking output getters or toJSON",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_7",
+          "name": "JSON_PURE_V1 real QuickJS child > rejects cycle without invoking output getters or toJSON",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_8",
+          "name": "JSON_PURE_V1 real QuickJS child > rejects Promise without invoking output getters or toJSON",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_9",
+          "name": "JSON_PURE_V1 real QuickJS child > rejects pending asynchronous job without invoking output getters or toJSON",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_10",
+          "name": "JSON_PURE_V1 real QuickJS child > rejects NaN without invoking output getters or toJSON",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_11",
+          "name": "JSON_PURE_V1 real QuickJS child > rejects Infinity without invoking output getters or toJSON",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_12",
+          "name": "JSON_PURE_V1 real QuickJS child > rejects custom prototype without invoking output getters or toJSON",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_13",
+          "name": "JSON_PURE_V1 real QuickJS child > rejects Date without invoking output getters or toJSON",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_14",
+          "name": "JSON_PURE_V1 real QuickJS child > rejects toJSON without invoking output getters or toJSON",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_15",
+          "name": "JSON_PURE_V1 real QuickJS child > rejects array accessor without invoking output getters or toJSON",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_16",
+          "name": "JSON_PURE_V1 real QuickJS child > rejects sparse array without invoking output getters or toJSON",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_17",
+          "name": "JSON_PURE_V1 real QuickJS child > rejects oversize array without invoking output getters or toJSON",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_18",
+          "name": "JSON_PURE_V1 real QuickJS child > rejects oversize keys without invoking output getters or toJSON",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_19",
+          "name": "JSON_PURE_V1 real QuickJS child > rejects oversize string without invoking output getters or toJSON",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_20",
+          "name": "JSON_PURE_V1 real QuickJS child > rejects oversize UTF8 without invoking output getters or toJSON",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_21",
+          "name": "JSON_PURE_V1 real QuickJS child > retains trusted validation after global constructor/serializer replacement",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_22",
+          "name": "JSON_PURE_V1 real QuickJS child > allows shared values but rejects actual cycles and deep output",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_23",
+          "name": "JSON_PURE_V1 real QuickJS child > maps const transform = () => 1; to INVALID_PROGRAM",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_24",
+          "name": "JSON_PURE_V1 real QuickJS child > maps function transform() {throw new Error(\"boom\");} to PROGRAM_ERROR",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_25",
+          "name": "JSON_PURE_V1 real QuickJS child > maps function transform() {return new ArrayBuffer(64 * 1024 * 1024);} to OUT_OF_MEMORY",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_26",
+          "name": "JSON_PURE_V1 real QuickJS child > maps const memory = new ArrayBuffer(64 * 1024 * 1024); function transform(){return memory;} to OUT_OF_MEMORY",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_27",
+          "name": "JSON_PURE_V1 real QuickJS child > maps function transform() {function again(){return again()} return again();} to STACK_OVERFLOW",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_28",
+          "name": "JSON_PURE_V1 real QuickJS child > maps function transform() {while(true) {}} to DEADLINE",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_29",
+          "name": "JSON_PURE_V1 real QuickJS child > interrupts guest work within its two-second deadline before the parent hard stop",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_30",
+          "name": "JSON_PURE_V1 real QuickJS child > caps inputs before spawning and does not grow the runtime budget",
+          "project": "",
+          "state": "passed"
+        },
+        {
+          "id": "710889982_0_31",
+          "name": "JSON_PURE_V1 real QuickJS child > owns one child, cancels in flight and quiesces before admitting any further work",
+          "project": "",
+          "state": "passed"
+        }
+      ],
+      "sourceSha256": "0ab2ed543d2933c243065216ef222409a17543d2fe295f9efe45e6fdf677eead"
+    }
+  ]
+}
