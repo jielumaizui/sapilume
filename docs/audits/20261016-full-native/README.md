@@ -1,5 +1,7 @@
 # d597fa90 完整本地门与 Mac 原生验证
 
+当前结论：修复后精确候选 **90c0b474 / 蓝图 eadd4c1** 的完整受影响全局门、平台可靠性、standing 及 **Mac ARM64 原生九格 9/9 全部通过**。六个 Agent 均实际验证了精确 Context 输入、对应用户可见输出，以及撤权后新会话不再携带 Context。三项根因均在测试/门禁配置内修复，生产代码未改。最终证据见文末；原始失败保持原候选，未合并为新的 17/17 全量聚合。
+
 ## 范围与候选
 
 用户要求基于 `d597fa9032c11799e9ad55e04f4bdd1ae0a9cc1f` 执行完整本地门、Mac 原生九格，重点检查六 Agent 的真实模型输入、用户可见输出、撤权后新会话；发现根因后修复、复审、关联测试及受影响门禁、本地提交。Windows x64 原生继续暂缓，不 push。
@@ -67,3 +69,27 @@ Mac R1 原生 OpenClaw 报 `estimated input 16344 ... 8192-token context`，在�
 修复在同一现役测试表内把两处输入改成一次申请固定 64 MiB 的 ArrayBuffer。guest 已有堆占用使该申请直接触发其 64 MiB 限制，无需先累积接近 RSS 上限的大数组；输出仍严格要求 OUT_OF_MEMORY。40 次隔离对照均得到该错误。没有接受两个错误码、增加重试、改资源上限/采样频率/超时，未改变任何生产代码，两个旧大数组路径归零。
 
 复审检查两处输入与顶层/函数内消费者均覆盖，独立 RSS 超限/500ms 终止测试保留。构建、类型、源码质量及[原失败格全部关联用例](quickjs-fix-results.json)通过：124 PASS / 7 条件 SKIP；实际删除 guest 堆限制的临时变异被两条新输入断言杀死并恢复目标；现役 P6 runtime 三项变异均通过。后继精确候选的受影响完整门及 Mac 九格仍待执行，Windows 原生仍暂缓。
+
+## 最终精确候选验证与结论
+
+产品 `90c0b47475ac7b93fea95b2408475371e15c94fb` / tree `352e07bca6aed6ba70a6d23881b5c0157d6d8a42`，蓝图输入 `eadd4c113cf189a5454f749e104eb7c6ef100254`，macOS 15.7.4 (24G517) ARM64，Node 24.19.0 / pnpm 10.30.3。以下两组均在这对干净精确提交上连续完成；后续提交只归档本节和原始证据，不声称在归档提交上重跑。
+
+- [完整受影响门](memory-repair-gates-result.json)与[分母/日志摘要](memory-repair-gates-summary.json)：构建、stable runtime、完整全局、平台可靠性、standing 全部 PASS。全局包含 149 个 adverse behavior 文件、328 正常基线、579 变异（576 KILLED / 3 COVERAGE_REJECTED / 0 INCONCLUSIVE / 0 SURVIVED）、全部七个 P6 子门（再含 14 基线 / 17 KILLED）和最终静态检查。全部变异目标恢复，standing 49 PASS / 1 Windows 条件 SKIP。
+- [Mac 九格结果](macos-memory-result.json)与[精确执行计划](macos-memory-plan.json)：9 PASS / 0 FAIL / 0 NOT_RUN。共享前检、Core 生命周期/安全、界面及六 Agent 均通过。界面 129 PASS / 9 Windows 条件 SKIP / 0 FAIL，包含 30000 / 300000 条分页；[浏览器原始回执](macos-memory-browser-results.json.gz)确认候选不变、无未处理错误。Core 格 124 PASS / 7 平台条件 SKIP。
+
+| 官方原生样本 | 实际主模型输入含精确 Context | 对应该请求的新回复在客户端可见 | 撤权后新会话请求无 Context 且显示新基线回复 |
+| --- | --- | --- | --- |
+| Claude Code 2.1.299 | PASS | PASS | PASS |
+| Codex 0.162.1 | PASS | PASS | PASS |
+| OpenClaw 2026.10.3 | PASS | PASS | PASS |
+| Hermes 0.22.0 | PASS | PASS | PASS |
+| OpenCode 1.19.0 | PASS | PASS | PASS |
+| Cline 3.0.71 | PASS | PASS | PASS |
+
+上述输入从实际官方客户端发出的模型会话字段读取，排除工具说明/metadata；输出使用每次请求独立的新 marker 与客户端可见输出对应。撤权检查独立新会话和该次全部请求，防止旧会话缓存造成假阳性。模型为 loopback 合成 fixture，因此证明传输、渲染及权限链路，不证明真实模型推理收益。样本版本是验证记录，不是未来兼容上限。
+
+最终复审确认：从 d597 到本次修复仅改一条变异描述、Mac/Windows 两份合成模型窗口、一个共享内存测试表，0 生产文件改动；没有 wrapper、fallback、重试、宽松错误集合、资源阈值变化或废弃生产路径。四份现役测试/门禁文件的旧错误输入原位删除。Windows 共享测试代码已构建/类型检查，原生仍按用户要求暂缓。
+
+临时根、独立 Keychain、plist 全部不存在，launchctl print 返回 113；两仓测试时干净、同一候选，主 checkout 的暂停差异 hash 保持原值。没有 push、main 合并或切入真实 profile。原 d597 完整 17 阶段仍是 16 PASS / 1 RED；本次是问题修复后的完整受影响门及原生九格通过，不把各轮结果拼成一次全量 PASS。
+
+工程证据支持进入受控的个人 Mac ARM64 真实试用：先少量可恢复资料，逐步开放自动学习和远程用途。14 个自然日/100 个合资格任务、真实模型收益、长期无人值守、Windows x64、macOS x64 与正式发布仍需各自证据。本轮未执行真实环境接入。

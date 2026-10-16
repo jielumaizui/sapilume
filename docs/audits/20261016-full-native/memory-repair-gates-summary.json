@@ -1,0 +1,63 @@
+{
+  "productCommit": "90c0b47475ac7b93fea95b2408475371e15c94fb",
+  "productTree": "352e07bca6aed6ba70a6d23881b5c0157d6d8a42",
+  "recordSha256": "11f98b4799519cfadab646cf68d97d425c26b5a484271b5e3072e2c4c8d4de75",
+  "blueprintInputCommit": "fcb67447f94cf66c84c1e767dba6219110bf9435",
+  "blueprintCommit": "eadd4c113cf189a5454f749e104eb7c6ef100254",
+  "status": "PASS",
+  "scope": "full affected global/platform/standing gates with exact-candidate builds; not a fresh 17-stage aggregate",
+  "platform": "darwin",
+  "architecture": "arm64",
+  "nodeVersion": "24.19.0",
+  "pnpmVersion": "10.30.3",
+  "adverseBehaviorExecutableFiles": 149,
+  "global": {
+    "normalBaselines": 328,
+    "mutations": 579,
+    "killed": 576,
+    "coverageRejected": 3,
+    "inconclusive": 0,
+    "survived": 0
+  },
+  "p6Subgates": {
+    "count": 7,
+    "normalBaselines": 14,
+    "mutations": 17,
+    "killed": 17,
+    "allPassed": true
+  },
+  "finalStaticOutcome": "PASS",
+  "platformGate": "PASS",
+  "standing": {
+    "status": "PASS",
+    "tests": 50,
+    "passed": 49,
+    "skipped": 1,
+    "failed": 0
+  },
+  "allMutatedTargetsRestored": true,
+  "sourceInventorySha256": "3fc72aefbc234004a4b03b1c7dcb7f6722cb2b80631b6c789d3fbd981a027632",
+  "logs": {
+    "memory-repair-build.log": {
+      "bytes": 37387,
+      "sha256": "8377ad6fdc508212474ecfc922f71f8e59a7a3297ffec058f4761890b39d454a"
+    },
+    "memory-repair-stable-runtime.log": {
+      "bytes": 398,
+      "sha256": "e36182a40a8385af7ca96689a8b85db2ee5161369b80da827e4d121e2c3e1e42"
+    },
+    "memory-repair-global.log": {
+      "bytes": 17300146,
+      "sha256": "1a5af762dfcc1a8ba50a8897780839cd6cfb46492d1bc6bdcefc24c9df445a20"
+    },
+    "memory-repair-platform.log": {
+      "bytes": 67184,
+      "sha256": "870a71d7cf4fdbbb34be00dbd192234d6a67b9d4120d4fd5d3cab0bd65af6b0d"
+    },
+    "memory-repair-standing.log": {
+      "bytes": 6024,
+      "sha256": "ae05f6dbf78e6f3e7770a493882528bd4c6cc4e1e240343792ffd5a6abc3131c"
+    }
+  },
+  "completedAt": "2026-10-16T15:24:47.238771+00:00"
+}

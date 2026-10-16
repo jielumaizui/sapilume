@@ -1,0 +1,54 @@
+{
+  "productCommit": "90c0b47475ac7b93fea95b2408475371e15c94fb",
+  "productTree": "352e07bca6aed6ba70a6d23881b5c0157d6d8a42",
+  "recordSha256": "11f98b4799519cfadab646cf68d97d425c26b5a484271b5e3072e2c4c8d4de75",
+  "blueprintInputCommit": "fcb67447f94cf66c84c1e767dba6219110bf9435",
+  "blueprintCommit": "eadd4c113cf189a5454f749e104eb7c6ef100254",
+  "status": "PASS",
+  "scope": "full affected global/platform/standing gates with exact-candidate builds; not a fresh 17-stage aggregate",
+  "completedAt": "2026-10-16T15:24:47.238771+00:00",
+  "results": [
+    {
+      "label": "build",
+      "arguments": [
+        "build"
+      ],
+      "exitCode": 0,
+      "log": "memory-repair-build.log"
+    },
+    {
+      "label": "stable-runtime",
+      "arguments": [
+        "build:stable-runtime"
+      ],
+      "exitCode": 0,
+      "log": "memory-repair-stable-runtime.log"
+    },
+    {
+      "label": "global",
+      "arguments": [
+        "check:p1-global-invariants"
+      ],
+      "exitCode": 0,
+      "log": "memory-repair-global.log"
+    },
+    {
+      "label": "platform",
+      "arguments": [
+        "check:p2-platform-reliability"
+      ],
+      "exitCode": 0,
+      "log": "memory-repair-platform.log"
+    },
+    {
+      "label": "standing",
+      "arguments": [
+        "check:p2-standing",
+        "--blueprint-root",
+        "/Users/zhuwei/Desktop/sapilume\u7cfb\u7edf\u84dd\u56fe"
+      ],
+      "exitCode": 0,
+      "log": "memory-repair-standing.log"
+    }
+  ]
+}

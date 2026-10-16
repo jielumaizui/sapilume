@@ -1670,3 +1670,12 @@ Mac R1 前五格PASS、OpenClaw RED、后三格未运行，原回执保留。Ope
 根因与证据见 [F3 审核记录](audits/20261016-full-native/README.md)：原输入同时触及 guest 堆和 RSS 保护；临时 5ms 诊断采样捕获 270123008 字节 RSS、3.124ms 终止；正常 100ms 采样 140 次 OOM 不足以排除这个竞争。原位替换共享测试表的顶层/函数内两处输入为固定 64 MiB 单次 ArrayBuffer 分配，保持唯一 OUT_OF_MEMORY 断言和所有生产限额、时限、采样不变。0 生产文件变化，旧两处大数组路径删除，无 wrapper/fallback/retry。
 
 差异复审、构建、类型、源码质量通过；原失败格关联 124 PASS / 7 条件 SKIP，移除 guest 堆限制的实际变异被两目标断言杀死，现役 P6 runtime 3/3 变异通过。修复后的精确候选完整受影响门与 Mac 九格待执行；Windows、真实模型收益、长期使用、cutover/release 不代签，不 push，主 checkout 暂停差异未动。
+
+
+### 2026-10-16 同候选受影响门与 Mac 原生九格闭合
+
+精确受测产品 `90c0b47475ac7b93fea95b2408475371e15c94fb` / tree `352e07bca6aed6ba70a6d23881b5c0157d6d8a42`、蓝图 `eadd4c113cf189a5454f749e104eb7c6ef100254`，macOS 15.7.4 ARM64，Node24.19.0/pnpm10.30.3。构建、stable runtime、完整受影响全局门（149 adverse behavior 文件；328 基线、579 变异：576 KILLED/3 COVERAGE_REJECTED；七个P6子门再含14基线/17变异；最终静态）、平台可靠性及standing全部PASS，变异目标全部恢复。
+
+同一干净候选的 Mac 九格连续9/9 PASS，计划 `sha256:9fadb127f6c71822cbd51d4adb148c995f804c3475f72bd0451400d863d99ead`。六个官方原生Agent均通过实际主模型精确Context输入、对应新用户可见输出、精确撤权后新会话无Context且有新基线回复。界面129 PASS/9 Windows条件SKIP，30000与300000条分页通过；Core124 PASS/7平台条件SKIP。隔离临时根/Keychain/plist消失，launchctl print113，未读真实profile或付费模型。详细分母、原始日志及原生版本见[最终审核报告](audits/20261016-full-native/README.md)。
+
+d597原17阶段16 PASS/1 RED和前两次Mac RED均保留；本轮最终结论是90c0b474完整受影响门与原生九格PASS，不拼成一次17/17。后继提交仅归档报告和证据，原测试身份不变。三项根因均为现役测试/门禁输入，0生产改动；全部旧输入原位删除，无wrapper/fallback/重试或阈值放宽。Windows原生暂缓，无push/main合并/cutover，主checkout暂停差异未改。可进入受控Mac ARM64试用；真实收益、14日/100任务、无人值守和发布仍待独立证据。

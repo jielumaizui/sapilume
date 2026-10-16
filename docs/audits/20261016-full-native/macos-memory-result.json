@@ -1,0 +1,77 @@
+{
+  "productCommit": "90c0b47475ac7b93fea95b2408475371e15c94fb",
+  "productTree": "352e07bca6aed6ba70a6d23881b5c0157d6d8a42",
+  "blueprintCommit": "eadd4c113cf189a5454f749e104eb7c6ef100254",
+  "planDigest": "sha256:9fadb127f6c71822cbd51d4adb148c995f804c3475f72bd0451400d863d99ead",
+  "platform": "darwin",
+  "architecture": "arm64",
+  "osVersion": "15.7.4",
+  "osBuild": "24G517",
+  "status": "PASS",
+  "passedCells": 9,
+  "failedCells": 0,
+  "notRunCells": 0,
+  "totalCells": 9,
+  "cells": [
+    {
+      "cell": "shared-preflight",
+      "status": "PASS"
+    },
+    {
+      "cell": "core-lifecycle-search-safety",
+      "status": "PASS"
+    },
+    {
+      "cell": "control-center-render-a11y",
+      "status": "PASS"
+    },
+    {
+      "cell": "claude-code",
+      "status": "PASS",
+      "nativeVersion": "2.1.299 (Claude Code)"
+    },
+    {
+      "cell": "codex",
+      "status": "PASS",
+      "nativeVersion": "codex-cli 0.162.1"
+    },
+    {
+      "cell": "openclaw",
+      "status": "PASS",
+      "nativeVersion": "OpenClaw 2026.10.3 (59cb447)"
+    },
+    {
+      "cell": "hermes",
+      "status": "PASS",
+      "nativeVersion": "Hermes Agent v0.22.0 (2026.9.24) · upstream e06df9c2"
+    },
+    {
+      "cell": "opencode",
+      "status": "PASS",
+      "nativeVersion": "1.19.0"
+    },
+    {
+      "cell": "cline",
+      "status": "PASS",
+      "nativeVersion": "3.0.71"
+    }
+  ],
+  "browser": {
+    "passed": 129,
+    "failed": 0,
+    "skipped": 9,
+    "total": 138
+  },
+  "nativeAssertionScope": "All six official native clients: exact Context in actual main model input, matching fresh visible synthetic output, new session without Context after exact grant revocation. Not real-model benefit or longitudinal evidence.",
+  "exitCode": 0,
+  "uninterrupted": true,
+  "logSha256": "c319965a12d1602889361eff9aa1beef7974bfc182f0e6e754f1ade0ed58f259",
+  "logBytes": 114474,
+  "cleanup": {
+    "tempRootAbsent": true,
+    "keychainAbsent": true,
+    "plistAbsent": true,
+    "launchdPrintExit": 113
+  },
+  "completedAt": "2026-10-16T15:47:58.813592+00:00"
+}
