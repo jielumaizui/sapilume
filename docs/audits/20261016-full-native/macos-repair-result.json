@@ -1,0 +1,69 @@
+{
+  "productCommit": "0833685da7acac4aeadec6748b277624f19638e3",
+  "productTree": "0dbe10fc6673755782e0249b58ca0208d2cea51e",
+  "blueprintCommit": "fcb67447f94cf66c84c1e767dba6219110bf9435",
+  "planDigest": "sha256:5156f985b9c5183139ae96757a83e1ffe8221217ab7190d7ce433ab5a0b74e0f",
+  "platform": "darwin",
+  "architecture": "arm64",
+  "osVersion": "15.7.4",
+  "status": "RED",
+  "passedCells": 1,
+  "failedCells": 1,
+  "notRunCells": 7,
+  "totalCells": 9,
+  "cells": [
+    {
+      "cell": "shared-preflight",
+      "status": "PASS"
+    },
+    {
+      "cell": "core-lifecycle-search-safety",
+      "status": "FAIL (1)"
+    },
+    {
+      "cell": "control-center-render-a11y",
+      "status": "NOT_RUN"
+    },
+    {
+      "cell": "claude-code",
+      "status": "NOT_RUN"
+    },
+    {
+      "cell": "codex",
+      "status": "NOT_RUN"
+    },
+    {
+      "cell": "openclaw",
+      "status": "NOT_RUN"
+    },
+    {
+      "cell": "hermes",
+      "status": "NOT_RUN"
+    },
+    {
+      "cell": "opencode",
+      "status": "NOT_RUN"
+    },
+    {
+      "cell": "cline",
+      "status": "NOT_RUN"
+    }
+  ],
+  "failure": "quickjs-runtime top-level allocation expected OUT_OF_MEMORY but parent RSS guard returned RESOURCE_LIMIT",
+  "coreTests": {
+    "passed": 123,
+    "failed": 1,
+    "skipped": 7
+  },
+  "exitCode": 1,
+  "uninterrupted": true,
+  "logSha256": "b2d5742989d7f29096e1a0055b503cd34a94a34f0dc23682790eba754dd79301",
+  "logBytes": 29730,
+  "cleanup": {
+    "tempRootAbsent": true,
+    "keychainAbsent": true,
+    "plistAbsent": true,
+    "launchdPrintExit": 113
+  },
+  "completedAt": "2026-10-16T14:18:38.440293+00:00"
+}

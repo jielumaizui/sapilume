@@ -1,0 +1,119 @@
+{
+  "baseProductCommit": "0833685da7acac4aeadec6748b277624f19638e3",
+  "finding": "F3: an exact guest OOM fixture also transiently crosses the independent RSS guard",
+  "ordinarySampleIntervalMs": 100,
+  "originalTopAndCallSamples": 40,
+  "originalOutOfMemoryResults": 40,
+  "additionalOriginalTopSamples": 100,
+  "additionalOriginalOutOfMemoryResults": 100,
+  "diagnosticSampleIntervalMs": 5,
+  "diagnosticAttempts": 1,
+  "diagnosticResult": "RESOURCE_LIMIT",
+  "diagnosticPeakRssBytes": 270123008,
+  "rssLimitBytes": 268435456,
+  "terminationLatencyMs": 3.123958000000016,
+  "replacementSamples": 40,
+  "replacementOutOfMemoryResults": 40,
+  "productionChanged": false,
+  "limitsChanged": false,
+  "assertionStillExactOutOfMemory": true,
+  "coreCell": {
+    "passed": 124,
+    "skipped": 7,
+    "failed": 0
+  },
+  "guestHeapRemovedMutation": "KILLED_BY_BOTH_REPLACEMENT_ASSERTIONS_TARGET_RESTORED",
+  "existingP6RuntimeAdverse": "3_OF_3_KILLED",
+  "archives": {
+    "repair-build.log": {
+      "bytes": 37385,
+      "sha256": "728153c7b194227e4813480b3ac9c6924ad7058e33e0c4640c5a040f1951a815",
+      "archive": "repair-build.log.gz",
+      "archiveSha256": "4e83d42a5320694e09689296a0e818c17084fe4cbded48d543377533b06b58cb"
+    },
+    "repair-stable-runtime.log": {
+      "bytes": 398,
+      "sha256": "e36182a40a8385af7ca96689a8b85db2ee5161369b80da827e4d121e2c3e1e42",
+      "archive": "repair-stable-runtime.log.gz",
+      "archiveSha256": "9c10478d432fc8baa4ad6fea06f3040a40c1ebcf87565bf52979850a464c22a9"
+    },
+    "repair-global.log": {
+      "bytes": 17300322,
+      "sha256": "a14d0fcd6c59a80ee78446a4239a2c6d83145f2ba944caf0ff4275e8a1c819c8",
+      "archive": "repair-global.log.gz",
+      "archiveSha256": "4e36ef3b41db4244c557e1ece051a75293ea18298ab0a57253d924da2291326c"
+    },
+    "repair-platform.log": {
+      "bytes": 67187,
+      "sha256": "66345ed0518163b4056f7e10856848ee5c9ea625ea8829e5338bf62d99057a85",
+      "archive": "repair-platform.log.gz",
+      "archiveSha256": "1e5d1ef8a24cddc1452c5cf49182ec19e81017b2ed174e9dac0f647fc0e4cae3"
+    },
+    "repair-standing.log": {
+      "bytes": 6034,
+      "sha256": "daefd407674ea7dca3bcdb908b1c94f2a02b8a912c58ac65436374e55b5c7aa2",
+      "archive": "repair-standing.log.gz",
+      "archiveSha256": "ffa065a007b96e2ebe5055e68ceee372fe28cb2bef986cd3afa4d5eae8d84871"
+    },
+    "macos-repair.log": {
+      "bytes": 29730,
+      "sha256": "b2d5742989d7f29096e1a0055b503cd34a94a34f0dc23682790eba754dd79301",
+      "archive": "macos-repair.log.gz",
+      "archiveSha256": "71001bb77e3286c96597c7d0f9624a9f745368052d47673499bc5016d8c4704b"
+    },
+    "quickjs-memory-comparison.json": {
+      "bytes": 25515,
+      "sha256": "5d0ca3f4d3a00769506d99d5f899d36f8e03b328c85182bc5326d87ee37a722e",
+      "archive": "quickjs-memory-comparison.json.gz",
+      "archiveSha256": "75135d9bd0f616f5e8cbdc23c2cdc6b55a0c109497cbeb85f3f7b8fd831ca81f"
+    },
+    "quickjs-memory-race.json": {
+      "bytes": 28503,
+      "sha256": "da773c8387a864a2e6ba61f90ff11f213b6ada4f16ec2e0bc5d4639d5cfd2088",
+      "archive": "quickjs-memory-race.json.gz",
+      "archiveSha256": "2dcf2958f3b214d4e74c0d7a0d6754cb60a7682047f68086f22f691442be4183"
+    },
+    "quickjs-rss-phase.json": {
+      "bytes": 1131,
+      "sha256": "f9ca91769f53f9aa024fada76db724ffdebae09ad5877db46a4ea40598114c53",
+      "archive": "quickjs-rss-phase.json.gz",
+      "archiveSha256": "75401ff1f5390e36cd2e4097f5d888b0301472443d9138b49d3b1ad11220a76f"
+    },
+    "quickjs-fix-build.log": {
+      "bytes": 37384,
+      "sha256": "9c4c507acf2e2dee79343551b053723d75aefa3fc96cc39e966d93d2a487b8ce",
+      "archive": "quickjs-fix-build.log.gz",
+      "archiveSha256": "aac1805ff9d6e99b6033479fe008063344d23e31f43464764b8dd251334f09aa"
+    },
+    "quickjs-fix-typecheck.log": {
+      "bytes": 1497,
+      "sha256": "43cd1fc3864554796214b283067bd24b618bdb6e233eff0e66df3cb625bd24fa",
+      "archive": "quickjs-fix-typecheck.log.gz",
+      "archiveSha256": "2ce734ee4191bba27335888814c45e6afe62175dbe3e3dcd945926d256c79ed5"
+    },
+    "quickjs-fix-quality.log": {
+      "bytes": 2399,
+      "sha256": "0d8b7a491c34a15ac50e4a29a3f87625c418ce8031ffae4884d8358cdcf44058",
+      "archive": "quickjs-fix-quality.log.gz",
+      "archiveSha256": "114a6a775a723af989293eca3a9a1914b0fbead1862ebc3aec4dec97a5f1e893"
+    },
+    "quickjs-fix-core-cell.log": {
+      "bytes": 8501,
+      "sha256": "0d75a327edf898baa47ce015d705202ce7a37b87ee4ddc01802a40c9aa8c832b",
+      "archive": "quickjs-fix-core-cell.log.gz",
+      "archiveSha256": "791953074bdcf3a130fe3bba81114f3cf073b43614930dc5a41f62f0ac991074"
+    },
+    "quickjs-fix-heap-mutation.log": {
+      "bytes": 24541,
+      "sha256": "acddc7985ce1fb8e64d2e58d6bb8d30076e8b31031fb9596075358506016e256",
+      "archive": "quickjs-fix-heap-mutation.log.gz",
+      "archiveSha256": "7740f62cb40aae25b682737ca6f02fa2c6a758776ab9bf00dd03831121ca4595"
+    },
+    "quickjs-fix-p6-runtime-adverse.log": {
+      "bytes": 3194703,
+      "sha256": "a0d29fb624c47917d513e28fd8e1eb668f1d7087559b513a7aadf51bed28503d",
+      "archive": "quickjs-fix-p6-runtime-adverse.log.gz",
+      "archiveSha256": "76d955680c2ae6f3be8812866e164fc0bb1981a84921aec9b5858a6b99a540f9"
+    }
+  }
+}

@@ -94,8 +94,9 @@ describe.runIf(capabilityRuntimePlatformSupported)('JSON_PURE_V1 real QuickJS ch
   it.each([
     ['const transform = () => 1;', 'INVALID_PROGRAM'],
     ['function transform() {throw new Error("boom");}', 'PROGRAM_ERROR'],
-    ['function transform() {return new Array(20000000).fill("x");}', 'OUT_OF_MEMORY'],
-    ['const memory = new Array(20000000).fill("x"); function transform(){return memory;}', 'OUT_OF_MEMORY'],
+    // A single allocation reaches the 64 MiB guest limit without racing the independent 256 MiB child RSS guard.
+    ['function transform() {return new ArrayBuffer(64 * 1024 * 1024);}', 'OUT_OF_MEMORY'],
+    ['const memory = new ArrayBuffer(64 * 1024 * 1024); function transform(){return memory;}', 'OUT_OF_MEMORY'],
     ['function transform() {function again(){return again()} return again();}', 'STACK_OVERFLOW'],
     ['function transform() {while(true) {}}', 'DEADLINE'],
   ])(

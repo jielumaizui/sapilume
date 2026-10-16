@@ -49,3 +49,21 @@ Mac R1 原生 OpenClaw 报 `estimated input 16344 ... 8192-token context`，在�
 完整受影响全局门与修复候选 Mac 九格仍待执行。原始 RED 回执不可修改，不把不同候选或诊断子集拼成全量 PASS。后续结果追加于此。
 
 14 日/100 合资格任务、真实模型收益、长期使用、Windows、macOS x64、cutover/release 不由这些隔离测试证明。主 checkout 的原暂停差异保持原 hash；没有 push 或合并 main。
+
+## 修复候选 0833685d：完整受影响门通过，Mac 第二格 RED
+
+产品 `0833685da7acac4aeadec6748b277624f19638e3` / tree `0dbe10fc6673755782e0249b58ca0208d2cea51e`、蓝图 `fcb67447f94cf66c84c1e767dba6219110bf9435` 的[受影响门结果](repair-gates-result.json)和[分母摘要](repair-gates-summary.json)为 PASS：构建、stable runtime、149 个 adverse behavior 文件、328 正常基线及 579 变异（576 KILLED / 3 COVERAGE_REJECTED）、七个 P6 子门（14 基线 / 17 变异）、最终静态检查、平台可靠性、standing 全部通过。所有变异目标恢复。这个结果不是新一轮 17 阶段全量聚合，不与父候选拼成 17/17。
+
+同一产品/蓝图的[已授权 Mac 计划](macos-repair-plan.json)完整执行遇到新失败，[结果保持 RED](macos-repair-result.json)：共享前检通过；Core 格 123 PASS / 1 FAIL / 7 条件 SKIP；后续七格未运行。失败为以下 F3，未到达 OpenClaw 修复验收。专用临时根、Keychain、plist 均不存在，launchctl print 返回 113。
+
+## F3：guest 内存测试同时触发两层独立保护
+
+位置：`apps/core/src/adapters/capability-runtime/quickjs-runtime.test.ts:94` 的函数内与顶层大数组分配；关联生产 owner 是 `quickjs-guest.ts` 的 64 MiB 堆限制、`quickjs-runtime.ts` 的 256 MiB RSS 观测及 `bounded-child-process.ts` 的越线终止。
+
+原输入 `new Array(20000000).fill("x")` 期待唯一结果 OUT_OF_MEMORY；本轮正式 Mac 第二格的顶层用例却返回 RESOURCE_LIMIT。影响是原生门偶发误报；代码与设计要求父侧 RSS 超限正常终止并报告 RESOURCE_LIMIT，不能为了测试把它改写成 guest OOM。
+
+[对照证据](quickjs-memory-evidence.json)：保持生产限额和 100ms 采样的原输入在隔离复查中共 140 次均返回 OOM，说明不能用一次绿色重跑否定原失败。只将临时诊断观测频率改为 5ms，第一例便捕获 270123008 字节 RSS（超过 268435456 阈值），父侧 3.124ms 内确认终止并返回 RESOURCE_LIMIT；所有 child 已清理。由此确认原输入会短暂跨越两个限制，具体首先报告哪一层受采样时序影响。5ms 仅存在于 `/tmp` 诊断，不进入产品。
+
+修复在同一现役测试表内把两处输入改成一次申请固定 64 MiB 的 ArrayBuffer。guest 已有堆占用使该申请直接触发其 64 MiB 限制，无需先累积接近 RSS 上限的大数组；输出仍严格要求 OUT_OF_MEMORY。40 次隔离对照均得到该错误。没有接受两个错误码、增加重试、改资源上限/采样频率/超时，未改变任何生产代码，两个旧大数组路径归零。
+
+复审检查两处输入与顶层/函数内消费者均覆盖，独立 RSS 超限/500ms 终止测试保留。构建、类型、源码质量及[原失败格全部关联用例](quickjs-fix-results.json)通过：124 PASS / 7 条件 SKIP；实际删除 guest 堆限制的临时变异被两条新输入断言杀死并恢复目标；现役 P6 runtime 三项变异均通过。后继精确候选的受影响完整门及 Mac 九格仍待执行，Windows 原生仍暂缓。

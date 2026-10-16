@@ -1,0 +1,74 @@
+{
+  "status": "PASS",
+  "baseProductCommit": "0833685da7acac4aeadec6748b277624f19638e3",
+  "candidateState": "reviewed uncommitted single test-file change",
+  "results": [
+    {
+      "label": "build",
+      "arguments": [
+        "build"
+      ],
+      "exitCode": 0,
+      "log": "quickjs-fix-build.log"
+    },
+    {
+      "label": "typecheck",
+      "arguments": [
+        "typecheck"
+      ],
+      "exitCode": 0,
+      "log": "quickjs-fix-typecheck.log"
+    },
+    {
+      "label": "quality",
+      "arguments": [
+        "check:source-quality"
+      ],
+      "exitCode": 0,
+      "log": "quickjs-fix-quality.log"
+    },
+    {
+      "label": "core-cell",
+      "arguments": [
+        "--filter",
+        "@sapilume/core",
+        "exec",
+        "vitest",
+        "run",
+        "src/adapters/loopback-http/judgment-routes.test.ts",
+        "src/adapters/sqlite/judgment-feedback.integration.test.ts",
+        "src/modules/source-evidence/external-evidence-search.test.ts",
+        "src/adapters/external-search/public-web-transport.test.ts",
+        "src/adapters/capability-runtime/quickjs-runtime.test.ts",
+        "src/adapters/capability-runtime/quickjs-child.integration.test.ts",
+        "src/adapters/capability-runtime/quickjs-packaged-runtime.test.ts",
+        "src/adapters/capability-runtime/quickjs-bootstrap.test.ts",
+        "src/modules/action/action-lifecycle.test.ts",
+        "src/support/request-quiescence.test.ts",
+        "src/composition/backup-restore.test.ts",
+        "src/modules/evolution/capability-learning-lifecycle.test.ts"
+      ],
+      "exitCode": 0,
+      "log": "quickjs-fix-core-cell.log"
+    },
+    {
+      "label": "heap-mutation",
+      "arguments": [
+        "exec",
+        "node",
+        "/tmp/sapilume-d597-full-20261016/probe-quickjs-heap-mutation.mjs"
+      ],
+      "exitCode": 0,
+      "log": "quickjs-fix-heap-mutation.log"
+    },
+    {
+      "label": "p6-runtime-adverse",
+      "arguments": [
+        "test:p6-capability-runtime-adverse"
+      ],
+      "exitCode": 0,
+      "log": "quickjs-fix-p6-runtime-adverse.log"
+    }
+  ],
+  "completedAt": "2026-10-16T14:25:23.607821+00:00"
+}

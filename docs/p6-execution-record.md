@@ -1661,3 +1661,12 @@ d787d9ee/150fa0aa完整本地17/17、性能16/16通过。Mac R1分页DNS失败�
 Mac R1 前五格PASS、OpenClaw RED、后三格未运行，原回执保留。OpenClaw原生完整提示超过夹具声明的8192窗口；无Sapilume插件的官方gateway/agent对照同样发送前溢出，单独改窗口32768后发送53271字节合成请求并显示新回复，输出上限1024不变。Mac/Windows两份原生夹具原位修正声明，保留完整提示、超时、Context/可见新响应/撤权断言及provider请求上限。原批准计划内Hermes/OpenCode/Cline另做3/3诊断子集，不能拼成九格PASS。专用系统对象两次均清理完成。
 
 复审及关联验证：完整构建、类型、质量、分类器11项、模型/fixture42项通过；实际身份变异由四个目标断言杀死并恢复文件。独立命令遗漏npm_execpath和临时selector引用旧TypeScript路径的调用错误已定位、更正并保留，不修改生产路径。具体问题、证据、修复/删除范围、验证标准见[本轮报告](audits/20261016-full-native/README.md)。仅三个测试/门禁文件与证据文档变化，无生产逻辑或性能阈值变化；后续在精确修复候选运行完整受影响全局门和Mac九格，不把旧候选结果改签。Windows原生仍用户暂缓，未push/main合并/真实profile访问/cutover。
+
+
+### 2026-10-16 修复候选 Mac 内存夹具边界复核
+
+`0833685d` / 蓝图 `fcb67447` 的完整受影响全局门通过：149 adverse behavior 文件、328 正常基线、579 变异（576 KILLED / 3 COVERAGE_REJECTED），七个 P6 子门再含 14 基线 / 17 变异，最终静态、平台可靠性、standing 均通过；不是新 17 阶段全量聚合。同候选 Mac 九格为 1 PASS / 1 RED / 7 NOT_RUN：QuickJS 顶层大数组 OOM 用例被合法 RSS 保护先终止。原始回执保持 RED，隔离 Keychain/launchd/临时根已清理。
+
+根因与证据见 [F3 审核记录](audits/20261016-full-native/README.md)：原输入同时触及 guest 堆和 RSS 保护；临时 5ms 诊断采样捕获 270123008 字节 RSS、3.124ms 终止；正常 100ms 采样 140 次 OOM 不足以排除这个竞争。原位替换共享测试表的顶层/函数内两处输入为固定 64 MiB 单次 ArrayBuffer 分配，保持唯一 OUT_OF_MEMORY 断言和所有生产限额、时限、采样不变。0 生产文件变化，旧两处大数组路径删除，无 wrapper/fallback/retry。
+
+差异复审、构建、类型、源码质量通过；原失败格关联 124 PASS / 7 条件 SKIP，移除 guest 堆限制的实际变异被两目标断言杀死，现役 P6 runtime 3/3 变异通过。修复后的精确候选完整受影响门与 Mac 九格待执行；Windows、真实模型收益、长期使用、cutover/release 不代签，不 push，主 checkout 暂停差异未动。

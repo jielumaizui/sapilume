@@ -1,0 +1,54 @@
+{
+  "productCommit": "0833685da7acac4aeadec6748b277624f19638e3",
+  "productTree": "0dbe10fc6673755782e0249b58ca0208d2cea51e",
+  "recordSha256": "0743932973db7c6103aa528916e7a654392124da2b6da462dce3cd05a1b53a26",
+  "blueprintInputCommit": "9aca5f15c9f5742b165895f74ebf9c37033e7cab",
+  "blueprintCommit": "fcb67447f94cf66c84c1e767dba6219110bf9435",
+  "status": "PASS",
+  "scope": "full affected global/platform/standing gates with exact-candidate builds; not a fresh 17-stage aggregate",
+  "completedAt": "2026-10-16T14:15:16.371513+00:00",
+  "results": [
+    {
+      "label": "build",
+      "arguments": [
+        "build"
+      ],
+      "exitCode": 0,
+      "log": "repair-build.log"
+    },
+    {
+      "label": "stable-runtime",
+      "arguments": [
+        "build:stable-runtime"
+      ],
+      "exitCode": 0,
+      "log": "repair-stable-runtime.log"
+    },
+    {
+      "label": "global",
+      "arguments": [
+        "check:p1-global-invariants"
+      ],
+      "exitCode": 0,
+      "log": "repair-global.log"
+    },
+    {
+      "label": "platform",
+      "arguments": [
+        "check:p2-platform-reliability"
+      ],
+      "exitCode": 0,
+      "log": "repair-platform.log"
+    },
+    {
+      "label": "standing",
+      "arguments": [
+        "check:p2-standing",
+        "--blueprint-root",
+        "/Users/zhuwei/Desktop/sapilume\u7cfb\u7edf\u84dd\u56fe"
+      ],
+      "exitCode": 0,
+      "log": "repair-standing.log"
+    }
+  ]
+}

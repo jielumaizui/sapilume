@@ -1,0 +1,63 @@
+{
+  "productCommit": "0833685da7acac4aeadec6748b277624f19638e3",
+  "productTree": "0dbe10fc6673755782e0249b58ca0208d2cea51e",
+  "recordSha256": "0743932973db7c6103aa528916e7a654392124da2b6da462dce3cd05a1b53a26",
+  "blueprintInputCommit": "9aca5f15c9f5742b165895f74ebf9c37033e7cab",
+  "blueprintCommit": "fcb67447f94cf66c84c1e767dba6219110bf9435",
+  "status": "PASS",
+  "scope": "full affected global/platform/standing gates with exact-candidate builds; not a fresh 17-stage aggregate",
+  "platform": "darwin",
+  "architecture": "arm64",
+  "nodeVersion": "24.19.0",
+  "pnpmVersion": "10.30.3",
+  "adverseBehaviorExecutableFiles": 149,
+  "global": {
+    "normalBaselines": 328,
+    "mutations": 579,
+    "killed": 576,
+    "coverageRejected": 3,
+    "inconclusive": 0,
+    "survived": 0
+  },
+  "p6Subgates": {
+    "count": 7,
+    "normalBaselines": 14,
+    "mutations": 17,
+    "killed": 17,
+    "allPassed": true
+  },
+  "finalStaticOutcome": "PASS",
+  "platformGate": "PASS",
+  "standing": {
+    "status": "PASS",
+    "tests": 50,
+    "passed": 49,
+    "skipped": 1,
+    "failed": 0
+  },
+  "allMutatedTargetsRestored": true,
+  "sourceInventorySha256": "035ac9a9b550d30f99943d00f2973850c9c0cdd4c95849c5e90706bd810cd355",
+  "logs": {
+    "repair-build.log": {
+      "bytes": 37385,
+      "sha256": "728153c7b194227e4813480b3ac9c6924ad7058e33e0c4640c5a040f1951a815"
+    },
+    "repair-stable-runtime.log": {
+      "bytes": 398,
+      "sha256": "e36182a40a8385af7ca96689a8b85db2ee5161369b80da827e4d121e2c3e1e42"
+    },
+    "repair-global.log": {
+      "bytes": 17300322,
+      "sha256": "a14d0fcd6c59a80ee78446a4239a2c6d83145f2ba944caf0ff4275e8a1c819c8"
+    },
+    "repair-platform.log": {
+      "bytes": 67187,
+      "sha256": "66345ed0518163b4056f7e10856848ee5c9ea625ea8829e5338bf62d99057a85"
+    },
+    "repair-standing.log": {
+      "bytes": 6034,
+      "sha256": "daefd407674ea7dca3bcdb908b1c94f2a02b8a912c58ac65436374e55b5c7aa2"
+    }
+  },
+  "completedAt": "2026-10-16T14:15:16.371513+00:00"
+}
