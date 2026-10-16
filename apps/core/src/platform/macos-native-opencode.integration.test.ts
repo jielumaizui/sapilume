@@ -1,8 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { OPENCODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/opencode-connector-extension-contract';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -11,10 +9,11 @@ import { OpenCodePluginInstaller } from '../adapters/opencode/opencode-plugin-in
 import { FileOpenCodePluginProbe } from '../adapters/opencode/opencode-plugin-probe.js';
 import { OpenCodeInstallationProbe } from '../adapters/opencode/platform/opencode-probe.js';
 import { defaultOpenCodeBridgePluginPath } from '../composition/paths.js';
-import { OPENCODE_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
-import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { RunningCore } from '../composition/root.js';
+import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
+import { OPENCODE_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
 import { assertMacosNativeDecisionHandoff, nativeHandoffReceipt, startMacosNativeDecisionCore } from '../test-support/macos-native-decision-handoff.js';
+import { assertNativeContextOutput, type NativeContextProvider, startNativeContextProvider } from '../test-support/native-context-provider.js';
 import { TestProcessResourceOwner } from '../test-support/test-process-resource-owner.js';
 
 const formal = process.platform === 'darwin' && process.env['SAPILUME_MACOS_REAL_TESTS'] === '1';
@@ -25,21 +24,27 @@ if (formal && process.env['SAPILUME_MACOS_REAL_AGENT'] !== 'opencode') {
 let core: RunningCore | null = null;
 let root: string | null = null;
 let resources: TestProcessResourceOwner | null = null;
-let modelCatalog: Server | null = null;
+let provider: NativeContextProvider | null = null;
 
 afterEach(async () => {
-  await resources?.close();
+  const failures: unknown[] = [];
+  for (const cleanup of [() => resources?.close(), () => core?.close(), () => provider?.close()]) {
+    try {
+      await cleanup();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
   resources = null;
-  await core?.close();
   core = null;
-  if (modelCatalog !== null) await new Promise<void>((resolveClose) => modelCatalog!.close(() => resolveClose()));
-  modelCatalog = null;
+  provider = null;
+  if (failures.length > 0) throw new AggregateError(failures, 'Native macOS fixture cleanup failed');
   if (root !== null) rmSync(root, { recursive: true, force: true });
   root = null;
 });
 
 describe.skipIf(!formal)('OpenCode native macOS Context handoff', () => {
-  it('carries P5 Context into native provider input and visible synthetic output, then withholds it after revocation', { timeout: 90_000 }, async () => {
+  it('carries P5 Context into native provider input and visible synthetic output, then withholds it after revocation', { timeout: 150_000 }, async () => {
     const tempRoot = process.env['SAPILUME_MACOS_REAL_TEMP_ROOT'];
     const keychainPath = process.env['SAPILUME_MACOS_REAL_KEYCHAIN'];
     const executable = process.env['SAPILUME_MACOS_REAL_AGENT_EXECUTABLE'];
@@ -62,45 +67,7 @@ describe.skipIf(!formal)('OpenCode native macOS Context handoff', () => {
     mkdirSync(xdgCacheDir);
     mkdirSync(xdgDataDir);
     writeFileSync(join(uiDir, 'index.html'), '<title>Sapilume</title>');
-    const providerRequests: Array<{ readonly withContext: boolean }> = [];
-    modelCatalog = createServer((request, response) => {
-      if (!request.url?.endsWith('/chat/completions')) {
-        response.writeHead(200, { 'content-type': 'application/json' }).end('{}');
-        return;
-      }
-      const chunks: Buffer[] = [];
-      request.on('data', (chunk: Buffer) => chunks.push(chunk));
-      request.on('end', () => {
-        const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { messages: unknown; stream?: boolean };
-        const withContext = JSON.stringify(body.messages).includes('Sapilume decision support:');
-        providerRequests.push({ withContext });
-        // Deterministic transport evidence only: this does not measure real-model benefit.
-        const content = withContext
-          ? 'SAPILUME_CONTEXT_VISIBLE: check maintenance history before choosing.'
-          : 'SAPILUME_BASELINE_VISIBLE: no private decision context.';
-        const base = { id: 'synthetic-native-response', created: 1, model: 'synthetic' };
-        if (body.stream) {
-          response.writeHead(200, { 'content-type': 'text/event-stream' });
-          const chunk = { ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant', content }, finish_reason: null }] };
-          const terminal = { ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] };
-          response.write(`data: ${JSON.stringify(chunk)}\n\n`);
-          response.write(`data: ${JSON.stringify(terminal)}\n\n`);
-          response.end('data: [DONE]\n\n');
-        } else {
-          response.writeHead(200, { 'content-type': 'application/json' });
-          response.end(
-            JSON.stringify({
-              ...base,
-              object: 'chat.completion',
-              choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }],
-              usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 },
-            }),
-          );
-        }
-      });
-    });
-    await new Promise<void>((resolveListen) => modelCatalog!.listen(0, '127.0.0.1', resolveListen));
-    const modelCatalogPort = (modelCatalog.address() as AddressInfo).port;
+    provider = await startNativeContextProvider();
     writeFileSync(
       join(configDir, 'opencode.json'),
       JSON.stringify({
@@ -108,7 +75,7 @@ describe.skipIf(!formal)('OpenCode native macOS Context handoff', () => {
           sapilume_local: {
             npm: '@ai-sdk/openai-compatible',
             name: 'Sapilume isolated local test',
-            options: { baseURL: `http://127.0.0.1:${modelCatalogPort}/v1`, apiKey: 'synthetic-only' },
+            options: { baseURL: `${provider.url}/v1`, apiKey: 'synthetic-only' },
             models: { synthetic: { name: 'Synthetic', limit: { context: 8192, output: 1024 } } },
           },
         },
@@ -191,7 +158,7 @@ describe.skipIf(!formal)('OpenCode native macOS Context handoff', () => {
                 XDG_CACHE_HOME: xdgCacheDir,
                 XDG_DATA_HOME: xdgDataDir,
                 OPENCODE_CONFIG_DIR: configDir,
-                OPENCODE_MODELS_URL: `http://127.0.0.1:${modelCatalogPort}/api.json`,
+                OPENCODE_MODELS_URL: `${provider!.url}/api.json`,
                 OPENCODE_DISABLE_DEFAULT_PLUGINS: '1',
                 npm_config_offline: 'true',
                 SAPILUME_DATA_DIR: dataDir,
@@ -210,11 +177,12 @@ describe.skipIf(!formal)('OpenCode native macOS Context handoff', () => {
           true,
         );
         let output = '';
+        let diagnostics = '';
         child.stdout?.on('data', (chunk: Buffer) => {
           output = `${output}${chunk.toString('utf8')}`.slice(-8_192);
         });
         child.stderr?.on('data', (chunk: Buffer) => {
-          output = `${output}${chunk.toString('utf8')}`.slice(-8_192);
+          diagnostics = `${diagnostics}${chunk.toString('utf8')}`.slice(-8_192);
         });
         let closed = false;
         child.once('close', () => {
@@ -223,27 +191,26 @@ describe.skipIf(!formal)('OpenCode native macOS Context handoff', () => {
         const deadline = Date.now() + 30_000;
         while (!closed && Date.now() < deadline) await new Promise((resolveWait) => setTimeout(resolveWait, 100));
         await resources!.stopChild(child);
-        expect(closed, output).toBe(true);
-        expect(child.exitCode, output).toBe(0);
+        expect(closed, `${output}\n${diagnostics}`).toBe(true);
+        expect(child.exitCode, `${output}\n${diagnostics}`).toBe(0);
         return output;
       };
-      const output = await runNative();
-      const receipt = nativeHandoffReceipt(core);
-      expect(providerRequests.some((request) => request.withContext)).toBe(true);
-      expect(output).toContain('SAPILUME_CONTEXT_VISIBLE:');
-      const gapsFile = join(dataDir, 'platform-diagnostics.jsonl');
-      const gaps = existsSync(gapsFile) ? readFileSync(gapsFile, 'utf8') : '';
-      expect(receipt, JSON.stringify({ gaps, nativeOutput: output })).toBeDefined();
-      assertMacosNativeDecisionHandoff({ core, standardRevisionId: fixture.standardRevisionId, receipt: receipt! });
-      const grants = core.stack.dataLifecycle.listCurrentGrantedGrants('CONTEXT_DELIVERY', core.stack.userControl.getState().userId);
-      expect(grants).toHaveLength(1);
-      core.stack.dataLifecycle.revokeGrant(grants[0]!.permissionId);
-      providerRequests.length = 0;
-      const revokedOutput = await runNative();
-      expect(providerRequests.length).toBeGreaterThan(0);
-      expect(providerRequests.every((request) => !request.withContext)).toBe(true);
-      expect(revokedOutput).toContain('SAPILUME_BASELINE_VISIBLE:');
-      expect(revokedOutput).not.toContain('SAPILUME_CONTEXT_VISIBLE:');
+      for (const revoked of [false, true]) {
+        const fromRequest = provider.requests.length;
+        const output = await runNative();
+        if (revoked) {
+          assertNativeContextOutput(provider, fromRequest, output, null);
+        } else {
+          const receipt = nativeHandoffReceipt(core);
+          expect(receipt, output).toBeDefined();
+          assertMacosNativeDecisionHandoff({ core, standardRevisionId: fixture.standardRevisionId, receipt: receipt! });
+          const block = core.stack.context.explain({ packId: receipt!.pack_id })!.decisionSupport!.block!.content;
+          assertNativeContextOutput(provider, fromRequest, output, block);
+          const grants = core.stack.dataLifecycle.listCurrentGrantedGrants('CONTEXT_DELIVERY', core.stack.userControl.getState().userId);
+          expect(grants).toHaveLength(1);
+          core.stack.dataLifecycle.revokeGrant(grants[0]!.permissionId);
+        }
+      }
     } finally {
       execFileSync('/usr/bin/security', ['delete-keychain', keychainPath]);
     }

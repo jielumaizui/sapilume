@@ -1,0 +1,387 @@
+{
+  "status": "SCOPED_REVIEW_AND_RELATED_VALIDATION_PASS",
+  "productParent": "f1ad30cdee9b9ee8b28270ddb9b2fcd272f60069",
+  "blueprintInput": "5b49d1a357f623c00cdf7a1ee99060567743dd47",
+  "platform": "darwin-arm64",
+  "node": "24.19.0",
+  "pnpm": "10.30.3",
+  "date": "2026-10-16",
+  "candidateBinding": {
+    "kind": "PRODUCT_PARENT_AND_CODE_INPUT_HASHES",
+    "codeInputsSha256": "be4df13a70b31fdc6b0f45a5d3d467100f86d1bd825c622e65d97fa50b21b8d7",
+    "scope": "git tracked plus nonignored files excluding docs/** and *.md; final local commit is bound by blueprint manifest; documentation/evidence additions follow testing without production changes",
+    "changedCodeSha256": {
+      "apps/core/src/adapters/remote-model/llm-json-client.test.ts": "29b774219fdfffbe7942c4a70fe0eef609f0d90eb49ad4804f6dea558c0e21f5",
+      "apps/core/src/adapters/remote-model/llm-json-client.ts": "895ac6b5ba26ec3e59b5e5ed740a5d164c9efb5b1118c93d34bf2cdcefbbbb67",
+      "apps/core/src/composition/runtime-cross-agent.integration.test.ts": "e37d34dc96f52032e5ed7c9f3c1bb35fad363ea8874d04196ad40e6eb738fe2e",
+      "apps/core/src/modules/evolution/capability-gap-discovery.test.ts": "58023a0c115cb5edeee5a1c7cb5499d9c1a0b4013d39fce440fd56ee07618290",
+      "apps/core/src/platform/macos-native-claude-code.integration.test.ts": "41da906ebae3ce8e8b77dd6e2ae9fefa6bf6f00049c0465ae725abddf0ee8477",
+      "apps/core/src/platform/macos-native-cline.integration.test.ts": "8519fa4df17d8105d727391d87085ff596cffe72d8fad160fb58b1917d65dca7",
+      "apps/core/src/platform/macos-native-codex.integration.test.ts": "2127007a31e40519e739e7c0397d910003df706579819f07cfcdea9572061e61",
+      "apps/core/src/platform/macos-native-hermes.integration.test.ts": "06e5bea1a8b569368212560233180a702bf20983b84792bbc69b133ba1344e60",
+      "apps/core/src/platform/macos-native-openclaw.integration.test.ts": "51b86e28fc7e1c4004d3997b993a6b3f4bb60eb72b3d1e3bbfdf9a1fc215bf2e",
+      "apps/core/src/platform/macos-native-opencode.integration.test.ts": "f3b688695280b4b218ba6b23a6de8956f45224833e70c00696718b2d99d13ce6",
+      "apps/core/src/platform/windows-native-claude-code.integration.test.ts": "f54fbeeec3e1ec943db9ab6efa1a1774a72c5674c35226ef338a67b1f31fdfae",
+      "apps/core/src/platform/windows-native-cline.integration.test.ts": "3cb39c946276d736fec52c7b18054a29d12b61e22f37839df20caed6e5e1c0f9",
+      "apps/core/src/platform/windows-native-codex.integration.test.ts": "1b9670c1a7b8d94605d1312e3e78266eb00849fdc38a7ea52f5c2e6a581dd008",
+      "apps/core/src/platform/windows-native-hermes.integration.test.ts": "1ebda5cb02bc63863d188d6a00263df5116322fff0e7c95c83d8452bcfd54a23",
+      "apps/core/src/platform/windows-native-openclaw.integration.test.ts": "5fd56af4c54a79195c138eda6fa9b8a30b726e24f298291876e8e26167fb3ee6",
+      "apps/core/src/platform/windows-native-opencode.integration.test.ts": "7bb0258770a0bf44382389e06005e33a7fdbf42e4e20fa85a0490881283d69a5",
+      "apps/core/src/test-support/native-context-provider.ts": "e942994a59d198bcfe8784e483e11eefb86cd81fbe0014db871acd0a8f6ef71a",
+      "apps/core/src/test-support/native-context-provider.test.ts": "c74e759c32699f535b3e5c336199975fb12b944cd4a2aba3dd2d4ecae1a94df1"
+    }
+  },
+  "checks": {
+    "build": "PASS",
+    "stableRuntime": "PASS",
+    "workspaceTypecheck": "PASS",
+    "sourceQuality": "PASS",
+    "staticInvariants": "PASS",
+    "diffCheck": "PASS"
+  },
+  "testRuns": [
+    {
+      "name": "Core remote adapters, command lifecycle, cross-Agent, native provider fixture and export",
+      "files": 22,
+      "passed": 265,
+      "skipped": 1,
+      "failed": 0,
+      "skipReason": "opt-in paid model test run separately"
+    },
+    {
+      "name": "six connector packages plus shared bridge",
+      "passed": 305,
+      "skipped": 51,
+      "failed": 0,
+      "skipReason": "platform/native conditional tests; not counted as native proof"
+    },
+    {
+      "name": "Evolution, Action, capability runtime/SQLite and autonomy setup",
+      "files": 55,
+      "passed": 311,
+      "skipped": 1,
+      "failed": 0,
+      "skipReason": "Windows native process working-set test on Mac; includes new exact-source grant regression"
+    },
+    {
+      "name": "Evolution composition, remote wire, policy, routes and permission boundaries",
+      "files": 11,
+      "passed": 45,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "name": "default Chromium original cross-process/restart and direct cognition actions",
+      "passed": 2,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "name": "default Chromium P6 capability learning/activation/product proposal",
+      "passed": 3,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "name": "P6 core 1000-problem/episode/task performance",
+      "passed": 1,
+      "failed": 0
+    },
+    {
+      "name": "P6 browser 1000-task performance, keyboard, a11y and native Chrome zoom",
+      "passed": 1,
+      "failed": 0
+    }
+  ],
+  "countsArePerRunNotADeduplicatedFullSuite": true,
+  "realRemote": {
+    "model": "deepseek-ai/DeepSeek-V3.2",
+    "endpoint": "https://api.siliconflow.cn/v1/chat/completions",
+    "content": "synthetic only",
+    "calls": 5,
+    "knownTotalTokens": 5123,
+    "answers": [
+      "UNKNOWN",
+      "BETA",
+      "UNKNOWN"
+    ],
+    "result": "PASS",
+    "testFilteredSkips": 2,
+    "boundary": "one Core-port cross-Agent behavior contrast; not six native clients or L1/L2/L3/real-user benefit"
+  },
+  "retainedFailures": {
+    "fingerprintRegressionBeforeRepair": "2 FAIL,29 PASS",
+    "Qwen3.8SchemaAndObject": "deadline after send, unknown final usage, separate stream diagnosis only reasoning at 60s",
+    "Qwen3InstructBeforeRepair": "HTTP 200 rejected for empty fingerprint",
+    "Qwen3InstructAfterRepair": "relation-reference-out-of-window, correct business validation; not validated",
+    "browserFirstAfterBuild": "missing stable-runtime setup, corrected original build order",
+    "staticFirstInvocation": "nonexistent script name; actual owner run passed"
+  },
+  "nativeTestCoverage": {
+    "agents": [
+      "claude-code",
+      "codex",
+      "openclaw",
+      "hermes",
+      "cline",
+      "opencode"
+    ],
+    "platformFiles": 12,
+    "assertions": [
+      "exact context in main model input",
+      "fresh corresponding response in stdout or PTY",
+      "fresh session after revoke excludes context and shows baseline"
+    ],
+    "execution": "NOT_RUN_USER_DEFERRED"
+  },
+  "deferred": {
+    "fullAggregateGate": "NOT_RUN_USER_DEFERRED",
+    "macNative": "NOT_RUN_USER_DEFERRED",
+    "windowsNative": "NOT_RUN_USER_DEFERRED"
+  },
+  "unprovenEvidence": {
+    "realModelGeneralCapabilityBenefit": "NOT_VERIFIED_L1_L2_L3",
+    "longitudinalRealUse": "NO_14_NATURAL_DAY_100_ELIGIBLE_TASK_RECEIPT; no fabricated clock/task evidence",
+    "newLearnedCapabilityReuse": "NO_5_NEW_TASK_3_NATURAL_DAY_RECEIPT"
+  },
+  "push": "NOT_PERFORMED",
+  "cutover": "NOT_PERFORMED",
+  "mainCheckout": "PAUSED_CHANGES_PRESERVED",
+  "artifacts": [
+    {
+      "path": "evidence/fingerprint-red.log.gz",
+      "rawSha256": "a7ad253d68d768cd269e9d53ba9655a2ba990d1c3882d3d5f6465d3cc60eb838",
+      "bytes": 5219,
+      "encoding": "gzip"
+    },
+    {
+      "path": "evidence/real-chat-envelope.json",
+      "rawSha256": "466141968bce3670e6dfc8d962656abe88dec3c0f81c0975a61f224d6de42eb4",
+      "bytes": 600,
+      "encoding": "utf-8"
+    },
+    {
+      "path": "evidence/remote-r1.log.gz",
+      "rawSha256": "f8749ed23f6be0d2f04330daa25368a0bbe5083f916b0a904dc02e3433937304",
+      "bytes": 1968,
+      "encoding": "gzip"
+    },
+    {
+      "path": "evidence/remote-r1.json",
+      "rawSha256": "59026f9c9b1b7ee3c365d8e7eed4a3566f7bf44709322073b715abc83c792cfb",
+      "bytes": 238,
+      "encoding": "utf-8"
+    },
+    {
+      "path": "evidence/remote-r2.log.gz",
+      "rawSha256": "5305020270c6d3afbc4b7b47567707b6ad4caa9c01d7598b70bd1ac7dcc18f8c",
+      "bytes": 1968,
+      "encoding": "gzip"
+    },
+    {
+      "path": "evidence/remote-r2.json",
+      "rawSha256": "2cdcb401d0b01847f1d9f9ddf0c964114da8054baeb6299768fadf41a50a2c68",
+      "bytes": 250,
+      "encoding": "utf-8"
+    },
+    {
+      "path": "evidence/remote-instruct.log.gz",
+      "rawSha256": "39aef1891067c9111f5e2c0b731604bb2ec4f7c2be04fa83245b5025ce88cce1",
+      "bytes": 2020,
+      "encoding": "gzip"
+    },
+    {
+      "path": "evidence/remote-instruct.json",
+      "rawSha256": "37e50c683ca9031265677b62dc62a1ccbbb3e4f42030b67c7dbaeab68a2f137a",
+      "bytes": 635,
+      "encoding": "utf-8"
+    },
+    {
+      "path": "evidence/remote-instruct-fixed.log.gz",
+      "rawSha256": "e7d69edecf63b4c11410014d4e6563db3e1db85052c2c4e99e29dab179744786",
+      "bytes": 2015,
+      "encoding": "gzip"
+    },
+    {
+      "path": "evidence/remote-instruct-fixed.json",
+      "rawSha256": "4b58e887c35d2d7cf6be45e4c539ac706ba496f7fce5bcbe3d4e871d4cffa9b4",
+      "bytes": 1006,
+      "encoding": "utf-8"
+    },
+    {
+      "path": "evidence/remote-deepseek.log.gz",
+      "rawSha256": "50d85531c135d16f7c6a2dd3e1a09116c408597ef7d500f5c7d652290cd04ef0",
+      "bytes": 411,
+      "encoding": "gzip"
+    },
+    {
+      "path": "evidence/remote-deepseek.json",
+      "rawSha256": "0ed6469377c596a03c726d56f2ef1738c741a3b945bfe734869d217dcab18113",
+      "bytes": 2488,
+      "encoding": "utf-8"
+    },
+    {
+      "path": "evidence/stream-smoke.json",
+      "rawSha256": "5638baf860d08a2d6e07247d1ee0985300d2d452ddf06497270570f642333a1f",
+      "bytes": 526,
+      "encoding": "utf-8"
+    },
+    {
+      "path": "evidence/stream-smoke.log.gz",
+      "rawSha256": "6709a3c93d46bac3e43bcc1b4fc003ec23acfb947cf1f625f2de78c6a17e2b61",
+      "bytes": 415,
+      "encoding": "gzip"
+    },
+    {
+      "path": "evidence/chromium-install.log.gz",
+      "rawSha256": "5b0f8c3c13679a8cd7b07ed9707f5b55f8429efa0ef4def7a0748264fe331751",
+      "bytes": 6811,
+      "encoding": "gzip"
+    },
+    {
+      "path": "evidence/browser-default.log.gz",
+      "rawSha256": "bebfefe3963334df254b4a16c32b6d88292012d2789f3d339585b9a2e556378d",
+      "bytes": 3410,
+      "encoding": "gzip"
+    },
+    {
+      "path": "evidence/browser-default-r2.log.gz",
+      "rawSha256": "bf60b05aa3ae3793f7d35d520ec090338d739d33c1c5af863917e781f1d1f869",
+      "bytes": 1358,
+      "encoding": "gzip"
+    },
+    {
+      "path": "evidence/browser-before-parser-fix.json",
+      "rawSha256": "9d907e563a3f0f78011739cd4345a196eb4d643a204fc575dbe7d4f3630525ae",
+      "bytes": 1097,
+      "encoding": "utf-8"
+    },
+    {
+      "path": "evidence/browser-parser-final.log.gz",
+      "rawSha256": "9931deaa9356f1d1697f28ec9d18629e1081e12fcea322c6a7f332d66d68f014",
+      "bytes": 1358,
+      "encoding": "gzip"
+    },
+    {
+      "path": "evidence/browser-parser-final.json",
+      "rawSha256": "468c2eb463f049ddc99b45084e548b2b31e10774674386d40cb35056cf22f9c7",
+      "bytes": 1097,
+      "encoding": "utf-8"
+    },
+    {
+      "path": "evidence/build-parser.log.gz",
+      "rawSha256": "aa2966c22a509c92fff43417fc5974227965c5e7449866f30bcb5f990824e089",
+      "bytes": 37383,
+      "encoding": "gzip"
+    },
+    {
+      "path": "evidence/core-final.log.gz",
+      "rawSha256": "016483c45080fd98181a4e87750ae4b2773194ca0f90e17f80fe1044db7b5315",
+      "bytes": 6971,
+      "encoding": "gzip"
+    },
+    {
+      "path": "evidence/connectors-final.log.gz",
+      "rawSha256": "7556e231c8536152ee20666b8ff1289ae34e10177353f52bd70f2d330ea5c9fc",
+      "bytes": 9785,
+      "encoding": "gzip"
+    },
+    {
+      "path": "evidence/self-evolution-related.log.gz",
+      "rawSha256": "8dd3dc53f6b086553ac390a311dd80bfab26b4feea39f7abb27d7edff99aa565",
+      "bytes": 33882,
+      "encoding": "gzip"
+    },
+    {
+      "path": "evidence/evolution-boundaries.log.gz",
+      "rawSha256": "f72ff6e18f4f034d152196b4b2271120aafaae53102a69fbabbe77dfc968b799",
+      "bytes": 5010,
+      "encoding": "gzip"
+    },
+    {
+      "path": "evidence/build-final.log.gz",
+      "rawSha256": "3aa099fc344b2a5e228aa472ce5467a61a8a940004cfcc3d1ccd3c981c089d95",
+      "bytes": 37383,
+      "encoding": "gzip"
+    },
+    {
+      "path": "evidence/stable-runtime-final.log.gz",
+      "rawSha256": "e36182a40a8385af7ca96689a8b85db2ee5161369b80da827e4d121e2c3e1e42",
+      "bytes": 398,
+      "encoding": "gzip"
+    },
+    {
+      "path": "evidence/quality-final.log.gz",
+      "rawSha256": "eaa99662ada558f1576cdb59c7b57dbdfda783a6e98089a4746945432514f022",
+      "bytes": 2396,
+      "encoding": "gzip"
+    },
+    {
+      "path": "evidence/typecheck-final.log.gz",
+      "rawSha256": "dbe902f20c0db81a75c7d83206d0a4670fca6d90f8e39de5fe0e1595905c4268",
+      "bytes": 1497,
+      "encoding": "gzip"
+    },
+    {
+      "path": "evidence/static-final.log.gz",
+      "rawSha256": "cf635501fc0f99b95e3201b139153819b57b4f81a0e6ad83d39547672196e013",
+      "bytes": 816,
+      "encoding": "gzip"
+    },
+    {
+      "path": "evidence/static-final-r2.log.gz",
+      "rawSha256": "efabc5a2f96b09b05904f21ee93cf58110e016486e0c3ad41a737596ccdd6a0f",
+      "bytes": 14048,
+      "encoding": "gzip"
+    },
+    {
+      "path": "evidence/evolution-browser.log.gz",
+      "rawSha256": "c4727dba9c63886193179e785e8292fdea197b2bc2c00a7cc466f15245e873c7",
+      "bytes": 770,
+      "encoding": "gzip"
+    },
+    {
+      "path": "evidence/evolution-browser.json",
+      "rawSha256": "6c04c8bc0bbb1b1804bf63e1805734e940f851c52b531ccf9fa3f826f704d200",
+      "bytes": 1446,
+      "encoding": "utf-8"
+    },
+    {
+      "path": "evidence/evolution-performance-core.log.gz",
+      "rawSha256": "7c769a51f04d277fc68523722962aad0120b19f5a4c3b20bab6440c8949ea512",
+      "bytes": 727,
+      "encoding": "gzip"
+    },
+    {
+      "path": "evidence/evolution-performance-browser.log.gz",
+      "rawSha256": "78b3083e5e2c0e2be7394d786710c255df05dad1330a4b4bb4149595eda763cc",
+      "bytes": 934,
+      "encoding": "gzip"
+    }
+  ],
+  "commands": {
+    "runner": "CI=true ./.sapilume-toolchains/node-v24.19.0-pnpm-10.30.3-darwin-arm64/runtime/bin/node scripts/run-locked-pnpm.mjs --node-archive \"$PWD/.sapilume-toolchains/artifacts/node-v24.19.0-darwin-arm64.tar.xz\" --node-headers-archive \"$PWD/.sapilume-toolchains/artifacts/node-v24.19.0-headers.tar.gz\" -- <pnpm arguments>",
+    "build": [
+      "build",
+      "build:stable-runtime"
+    ],
+    "checks": [
+      "typecheck",
+      "check:source-quality"
+    ],
+    "static": "./.sapilume-toolchains/node-v24.19.0-pnpm-10.30.3-darwin-arm64/runtime/bin/node scripts/check-p1-global-invariants.mjs",
+    "core": "--filter @sapilume/core exec vitest run src/adapters/remote-model src/adapters/cognition-model src/composition/evolution-model-route.integration.test.ts src/adapters/loopback-http/cognition-command-lifecycle.test.ts src/composition/runtime-cross-agent.integration.test.ts src/test-support/native-context-provider.test.ts src/composition/core-stack-lifecycle.test.ts src/composition/export-composer.test.ts src/adapters/sqlite/evolution-correction.integration.test.ts",
+    "connectors": "--filter @sapilume/agent-connector-bridge --filter @sapilume/claude-code-connector --filter @sapilume/codex-connector --filter @sapilume/hermes-connector --filter @sapilume/cline-connector --filter @sapilume/openclaw-connector --filter @sapilume/opencode-connector test",
+    "evolution": "--filter @sapilume/core exec vitest run src/modules/evolution src/modules/action src/adapters/capability-runtime src/adapters/sqlite/capability src/adapters/sqlite/evolution src/application/autonomy-setup src/composition/p6",
+    "evolutionBoundaries": "--filter @sapilume/core exec vitest run src/modules/user-control/autonomy-policy.test.ts src/modules/user-control/autonomy-envelope.test.ts src/modules/data-lifecycle/evolution-analysis-grant.test.ts src/adapters/evolution-guidance src/adapters/loopback-http/evolution-routes.test.ts src/adapters/loopback-http/capability-routes.test.ts src/composition/evolution-context-remote.integration.test.ts src/composition/evolution-nudge.integration.test.ts src/composition/evolution-retry.integration.test.ts src/composition/evolution-model-route-remote.integration.test.ts src/composition/evolution-guidance.integration.test.ts",
+    "browsers": [
+      "exec playwright test tests/e2e/f1-cognition-loop.spec.ts:274 tests/e2e/f1-cognition-loop.spec.ts:553",
+      "exec playwright test tests/e2e/p6-capability-learning.spec.ts"
+    ],
+    "performance": [
+      "--filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p6-capability.test.ts",
+      "exec playwright test --config playwright.performance.config.ts tests/performance/p6-capability.spec.ts"
+    ],
+    "paidExperiment": "SAPILUME_REMOTE_CHAIN_TESTS=1 SAPILUME_REMOTE_CHAIN_ENDPOINT=https://api.siliconflow.cn/v1/chat/completions SAPILUME_REMOTE_CHAIN_MODEL=deepseek-ai/DeepSeek-V3.2 SAPILUME_REMOTE_CHAIN_REPORT=/tmp/sapilume-chain-completion-20261016/remote-deepseek.json NODE_USE_ENV_PROXY=1 HTTPS_PROXY=http://127.0.0.1:17891 <runner> --filter @sapilume/core exec vitest run src/composition/runtime-cross-agent.integration.test.ts -t \"uses a real remote model\""
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "probe": "synthetic-smoke-stream-diagnostic",
+  "inputBytes": 8720,
+  "firstByteMs": 8372,
+  "elapsedMs": 60003,
+  "reasoningChars": 3687,
+  "text": "",
+  "status": 200,
+  "error": "TimeoutError",
+  "finish": null,
+  "usage": {
+    "prompt_tokens": 2002,
+    "completion_tokens": 874,
+    "total_tokens": 2876,
+    "completion_tokens_details": {
+      "reasoning_tokens": 874
+    },
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    },
+    "prompt_cache_hit_tokens": 0,
+    "prompt_cache_miss_tokens": 2002
+  }
+}

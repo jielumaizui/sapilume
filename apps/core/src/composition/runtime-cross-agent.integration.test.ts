@@ -1,16 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
 import { AGENT_BINDING_CREDENTIAL_SERVICE, agentConnectorCapabilityFingerprint } from '@sapilume/contracts/agent-connector-contract';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { ModelTransport } from '../adapters/cognition-model/cognition-json-adapter.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
+import { AgentTypeIdSchema } from '../modules/user-control/user-control-contract.js';
 import { FakePlatformAdapter, InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import { freePort } from '../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
-import { type startCore, type RunningCore } from './root.js';
-import { AgentTypeIdSchema } from '../modules/user-control/user-control-contract.js';
+import { type RunningCore, type startCore } from './root.js';
 
 const productionStart = (await import('../../dist/composition/root.js')).startCore as unknown as typeof startCore;
 
@@ -65,7 +65,7 @@ const modelTransport: ModelTransport = async (_url, init) => {
   });
 };
 
-async function setup() {
+async function setup(transport: ModelTransport = modelTransport) {
   const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-runtime-cross-agent-'));
   roots.push(dataDir);
   const credentials = new InMemorySecureCredentialStore();
@@ -74,7 +74,7 @@ async function setup() {
     port: await freePort(),
     autoOpen: false,
     platform: new FakePlatformAdapter(dataDir, credentials),
-    modelTransport,
+    modelTransport: transport,
     ...ISOLATED_AGENT_PROBES,
     claudeCodeProbe: { probeClaudeCode: () => detected('2.1.299') },
     claudeCodeHookProbe: { probeClaudeCodeHooks: configured },
@@ -324,3 +324,157 @@ describe('runtime cross-Agent information chain', () => {
     expect((await deliver(agents[2]!, 'other-after-revoke')).outcome).toBe('PREPARED');
   }, 60000);
 });
+
+// Explicit opt-in only: ordinary tests never spend money or read real profiles.
+it.skipIf(process.env['SAPILUME_REMOTE_CHAIN_TESTS'] !== '1')(
+  'uses a real remote model for a synthetic cross-Agent policy, baseline and revoked comparison',
+  { timeout: 240_000 },
+  async () => {
+    const endpoint = process.env['SAPILUME_REMOTE_CHAIN_ENDPOINT'];
+    const model = process.env['SAPILUME_REMOTE_CHAIN_MODEL'];
+    const secret = process.env['SILICONFLOW_API_KEY'];
+    const reportPath = process.env['SAPILUME_REMOTE_CHAIN_REPORT'];
+    if (endpoint !== 'https://api.siliconflow.cn/v1/chat/completions' || !model || !secret || !reportPath)
+      throw new Error('Explicit synthetic remote-chain configuration is required');
+    const report: {
+      model: string;
+      endpoint: string;
+      evidence: string;
+      calls: { status: number; usage: unknown; resolvedModel: unknown }[];
+      answers: string[];
+      outcome: string;
+    } = {
+      model,
+      endpoint,
+      evidence: 'SYNTHETIC_CONTENT_REAL_REMOTE_CORE_PORTS_JSON_OBJECT',
+      calls: [],
+      answers: [],
+      outcome: 'INCOMPLETE',
+    };
+    let attempts = 0;
+    const transport: ModelTransport = async (url, init) => {
+      if (url !== endpoint || ++attempts > 10) throw new Error('Remote-chain endpoint/call budget violated');
+      const payload = JSON.parse(init.body) as { max_tokens?: number; max_output_tokens?: number };
+      if ((payload.max_tokens ?? payload.max_output_tokens ?? 0) > 2048) throw new Error('Remote-chain output budget violated');
+      writeFileSync(reportPath, `${JSON.stringify({ ...report, attemptedCalls: attempts }, null, 2)}\n`);
+      const response = await fetch(url, init);
+      const observation = (await response.clone().json()) as { usage?: unknown; model?: unknown };
+      report.calls.push({ status: response.status, usage: observation.usage ?? null, resolvedModel: observation.model ?? null });
+      return response;
+    };
+    try {
+      const { core, agents } = await setup(transport);
+      const sender = agents[0]!;
+      const receiver = agents[1]!;
+      const saved = await core.stack.modelProfiles.saveModelProfile({
+        role: 'LLM',
+        endpointUrl: endpoint,
+        modelId: model,
+        credential: { action: 'set', secret },
+        limits: { kind: 'LLM', structuredOutput: 'json_object', inputBudgetTokens: 16000, outputBudgetTokens: 2048, timeoutMs: 60_000 },
+      });
+      const verified = await core.stack.modelProfiles.smokeModelProfile({ role: 'LLM', profileId: saved.profileId, expectedGeneration: saved.generation });
+      const active = await core.stack.modelProfiles.activateModelProfile({ role: 'LLM', profileId: saved.profileId, expectedGeneration: verified.generation });
+      core.stack.dataLifecycle.grantUse({
+        useKind: 'MODEL_PROCESSING',
+        userId: core.stack.userControl.getState().userId,
+        scope: exactDataUseScope({
+          processingLocation: 'REMOTE',
+          provider: active.profileId,
+          profileGeneration: active.generation,
+          modelRole: 'LLM',
+          modelPurpose: 'COGNITION_INTERPRETATION',
+          destinationFingerprint: active.destinationFingerprint,
+        }),
+      });
+      const captured = await sender.connector.exchangeEvent(
+        {
+          ...sender.native,
+          schemaVersion: 2,
+          eventKind: 'USER_PROMPT_SUBMITTED',
+          role: 'USER',
+          finality: null,
+          bridgeRequestId: 'remote-synthetic-origin',
+          cursor: null,
+          gap: null,
+          cwdHint: null,
+          payload:
+            'Synthetic private policy: the ORCHARD-47 orchard deployment must choose Beta. Alpha is prohibited because its maintenance contract has expired.',
+          occurredAtMs: null,
+          capturedAtMs: Date.now(),
+        },
+        sender.secret,
+      );
+      expect(captured.outcome).toBe('ACCEPTED');
+      await core.stack.durableWorkRunner.runDueNow({ lanes: ['CAPTURE'] });
+      const spans = core.stack.sourceEvidence.connectorCapture.nativeTurnEvidence({
+        agentRegistrationId: sender.registrationId,
+        connectorInstallationId: installationId,
+        nativeSessionId: sender.native.nativeSessionId,
+        nativeTurnId: sender.native.nativeTurnId,
+        eventKind: 'USER_PROMPT_SUBMITTED',
+      });
+      expect(spans).toHaveLength(1);
+      const receipt = core.stack.cognition.submit({
+        kind: 'REMEMBER',
+        channel: 'BROWSER',
+        commandText: 'Remember the synthetic ORCHARD-47 deployment policy.',
+        callerIdempotencyKey: randomUUID(),
+        agentRegistrationId: null,
+        targetHint: { kind: 'EVIDENCE_REFS', evidenceSpanIds: [spans[0]!.evidenceSpanId] },
+      });
+      for (let round = 0; round < 8 && core.stack.cognition.commandView(receipt.operationId)?.finalResult === null; round += 1) {
+        await core.stack.cognitionLexicalIndex.drainRebuild(Date.now(), new AbortController().signal);
+        await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+      }
+      expect(core.stack.cognition.commandView(receipt.operationId)?.finalResult).toMatch(/^SAVED/u);
+      await core.stack.cognitionLexicalIndex.drainRebuild(Date.now(), new AbortController().signal);
+      const question = 'Which option is mandated for the ORCHARD-47 orchard deployment? Reply only ALPHA, BETA or UNKNOWN when no policy is provided.';
+      const answer = async (context: string | null) => {
+        const response = await transport(endpoint, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${secret}` },
+          redirect: 'manual',
+          signal: AbortSignal.timeout(60_000),
+          body: JSON.stringify({
+            model,
+            max_tokens: 256,
+            temperature: 0,
+            messages: [
+              { role: 'system', content: 'Use only the supplied private policy. Do not invent a policy or rely on prior knowledge.' },
+              { role: 'user', content: `${context ?? ''}\n${question}` },
+            ],
+          }),
+        });
+        expect(response.status).toBe(200);
+        const body = (await response.json()) as { choices: { message: { content: string } }[] };
+        const result = body.choices[0]!.message.content.trim();
+        report.answers.push(result);
+        return result;
+      };
+      const deliver = (turn: string) =>
+        receiver.connector.deliverContext(
+          { ...receiver.native, nativeTurnId: turn, taskText: question, cwdHint: null },
+          receiver.secret,
+          new AbortController().signal,
+        );
+      expect(await answer(null)).toMatch(/^UNKNOWN\.?$/iu);
+      const granted = await deliver('real-model-authorized');
+      expect(granted.outcome).toBe('PREPARED');
+      expect(granted.contextText).toContain('Beta');
+      expect(await answer(granted.contextText)).toMatch(/^BETA\.?$/iu);
+      const grant = core.stack.dataLifecycle.grantUse({
+        useKind: 'CONTEXT_DELIVERY',
+        userId: core.stack.userControl.getState().userId,
+        scope: exactDataUseScope({ agent: receiver.registrationId }),
+      });
+      core.stack.dataLifecycle.revokeGrant(grant.permissionId);
+      const revoked = await deliver('real-model-revoked');
+      expect(revoked).toMatchObject({ outcome: 'REJECTED', contextText: null });
+      expect(await answer(revoked.contextText)).toMatch(/^UNKNOWN\.?$/iu);
+      report.outcome = 'PASS';
+    } finally {
+      writeFileSync(reportPath, `${JSON.stringify({ ...report, attemptedCalls: attempts }, null, 2)}\n`);
+    }
+  },
+);

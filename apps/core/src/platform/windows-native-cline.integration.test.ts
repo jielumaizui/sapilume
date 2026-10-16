@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { Socket } from 'node:net';
 import { dirname, join } from 'node:path';
@@ -11,6 +11,7 @@ import { FileClinePluginProbe } from '../adapters/cline/cline-plugin-probe.js';
 import { ClineInstallationProbe } from '../adapters/cline/platform/cline-probe.js';
 import { defaultClineBridgePluginPath } from '../composition/paths.js';
 import type { RunningCore } from '../composition/root.js';
+import { assertNativeContextOutput, type NativeContextProvider, startNativeContextProvider } from '../test-support/native-context-provider.js';
 import { windowsAgentCellCommand } from '../test-support/windows-agent-cell.js';
 import { assertWindowsNativeDecisionHandoff, nativeHandoffReceipt, startWindowsNativeDecisionCore } from '../test-support/windows-native-decision-handoff.js';
 import {
@@ -25,12 +26,13 @@ if (formal && cellCommand === null) throw new Error('Missing exact Windows nativ
 
 let core: RunningCore | null = null;
 let root: string | null = null;
+let provider: NativeContextProvider | null = null;
 let resources: TestProcessResourceOwner | null = null;
 let closeProxy: (() => Promise<void>) | null = null;
 
 afterEach(async () => {
   const failures: unknown[] = [];
-  for (const cleanup of [() => resources?.close(), () => core?.close(), () => closeProxy?.()]) {
+  for (const cleanup of [() => resources?.close(), () => core?.close(), () => provider?.close(), () => closeProxy?.()]) {
     try {
       await cleanup();
     } catch (error) {
@@ -39,6 +41,7 @@ afterEach(async () => {
   }
   resources = null;
   core = null;
+  provider = null;
   closeProxy = null;
 
   if (failures.length > 0) throw new AggregateError(failures, 'Native Windows fixture cleanup failed');
@@ -47,7 +50,9 @@ afterEach(async () => {
 });
 
 describe.skipIf(!formal)('Cline native Windows Context handoff', () => {
-  it('carries one P5 decision block through the official CLI plugin into the Core exposure', { timeout: 90_000 }, async () => {
+  it('carries exact Context into native model input and visible output, and withholds it in a fresh session after revocation', {
+    timeout: 150_000,
+  }, async () => {
     const tempRoot = process.env['RUNNER_TEMP'];
     const executable = cellCommand?.executable;
     if (!tempRoot || !executable) {
@@ -63,6 +68,7 @@ describe.skipIf(!formal)('Cline native Windows Context handoff', () => {
     mkdirSync(uiDir);
     mkdirSync(workDir);
     writeFileSync(join(uiDir, 'index.html'), '<title>Sapilume</title>');
+    provider = await startNativeContextProvider();
     // Reject outbound update/telemetry requests immediately; an unbound proxy
     // port makes the native CLI wait for connection retries even for --version.
     const proxy = createServer((_request, response) => {
@@ -121,7 +127,7 @@ describe.skipIf(!formal)('Cline native Windows Context handoff', () => {
           '--modelid',
           'synthetic',
           '--baseurl',
-          'http://127.0.0.1:9/v1',
+          `${provider.url}/v1`,
           '--config',
           clineHome,
           '--data-dir',
@@ -142,59 +148,71 @@ describe.skipIf(!formal)('Cline native Windows Context handoff', () => {
       });
       core = fixture.core;
       resources = new TestProcessResourceOwner();
-      const child = resources.trackChild(
-        spawn(
-          executable,
-          [
-            '--json',
-            '--auto-approve',
-            'false',
-            '--provider',
-            'openai-compatible',
-            '--key',
-            'synthetic-only',
-            '--model',
-            'synthetic',
-            '--timeout',
-            '30',
-            '--config',
-            clineHome,
-            '--data-dir',
-            clineData,
-            'Should I choose production dependency Alpha or Beta? Check maintenance history and exit cost.',
-          ],
-          {
-            cwd: workDir,
-            env: nativeEnvironment,
-            windowsHide: true,
-            stdio: ['ignore', 'pipe', 'pipe'],
-          },
-        ),
-        true,
-      );
-      let output = '';
-      child.stdout?.on('data', (chunk: Buffer) => {
-        output = `${output}${chunk.toString('utf8')}`.slice(-8_192);
-      });
-      child.stderr?.on('data', (chunk: Buffer) => {
-        output = `${output}${chunk.toString('utf8')}`.slice(-8_192);
-      });
-      let closed = false;
-      child.once('close', () => {
-        closed = true;
-      });
-      const deadline = Date.now() + 45_000;
-      let receipt: ReturnType<typeof nativeHandoffReceipt>;
-      while (Date.now() < deadline) {
-        receipt = nativeHandoffReceipt(core);
-        if (receipt !== undefined || closed) break;
-        await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+      for (const revoked of [false, true]) {
+        const fromRequest = provider!.requests.length;
+        const child = resources.trackChild(
+          spawn(
+            executable,
+            [
+              '--json',
+              '--auto-approve',
+              'false',
+              '--provider',
+              'openai-compatible',
+              '--key',
+              'synthetic-only',
+              '--model',
+              'synthetic',
+              '--timeout',
+              '30',
+              '--config',
+              clineHome,
+              '--data-dir',
+              clineData,
+              'Should I choose production dependency Alpha or Beta? Check maintenance history and exit cost.',
+            ],
+            {
+              cwd: workDir,
+              env: nativeEnvironment,
+              windowsHide: true,
+              stdio: ['ignore', 'pipe', 'pipe'],
+            },
+          ),
+          true,
+        );
+        let output = '';
+        let diagnostics = '';
+        child.stdout?.on('data', (chunk: Buffer) => {
+          output = `${output}${chunk.toString('utf8')}`.slice(-8_192);
+        });
+        child.stderr?.on('data', (chunk: Buffer) => {
+          diagnostics = `${diagnostics}${chunk.toString('utf8')}`.slice(-8_192);
+        });
+        let closed = false;
+        child.once('close', () => {
+          closed = true;
+        });
+        const deadline = Date.now() + 45_000;
+        while (Date.now() < deadline) {
+          if (closed) break;
+          await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+        }
+        expect(closed, `${output}\n${diagnostics}`).toBe(true);
+        expect(child.exitCode, `${output}\n${diagnostics}`).toBe(0);
+        await resources.stopChild(child);
+        if (revoked) {
+          assertNativeContextOutput(provider!, fromRequest, output, null);
+        } else {
+          const receipt = nativeHandoffReceipt(core);
+          expect(receipt, `${output}\n${diagnostics}`).toBeDefined();
+          assertWindowsNativeDecisionHandoff({ core, standardRevisionId: fixture.standardRevisionId, receipt: receipt! });
+          const block = core.stack.context.explain({ packId: receipt!.pack_id })!.decisionSupport!.block!.content;
+          assertNativeContextOutput(provider!, fromRequest, output, block);
+          const grants = core.stack.dataLifecycle.listCurrentGrantedGrants('CONTEXT_DELIVERY', core.stack.userControl.getState().userId);
+          expect(grants).toHaveLength(1);
+          core.stack.dataLifecycle.revokeGrant(grants[0]!.permissionId);
+        }
       }
-      await resources.stopChild(child);
-      const gapsFile = join(dataDir, 'platform-diagnostics.jsonl');
-      const gaps = existsSync(gapsFile) ? readFileSync(gapsFile, 'utf8') : '';
-      expect(receipt, JSON.stringify({ gaps, nativeOutput: output })).toBeDefined();
-      assertWindowsNativeDecisionHandoff({ core, standardRevisionId: fixture.standardRevisionId, receipt: receipt! });
     }
   });
 });

@@ -1,0 +1,99 @@
+{
+  "model": "deepseek-ai/DeepSeek-V3.2",
+  "endpoint": "https://api.siliconflow.cn/v1/chat/completions",
+  "evidence": "SYNTHETIC_CONTENT_REAL_REMOTE_CORE_PORTS_JSON_OBJECT",
+  "calls": [
+    {
+      "status": 200,
+      "usage": {
+        "prompt_tokens": 1980,
+        "completion_tokens": 225,
+        "total_tokens": 2205,
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "prompt_cache_hit_tokens": 0,
+        "prompt_cache_miss_tokens": 1980
+      },
+      "resolvedModel": "deepseek-ai/DeepSeek-V3.2"
+    },
+    {
+      "status": 200,
+      "usage": {
+        "prompt_tokens": 1984,
+        "completion_tokens": 686,
+        "total_tokens": 2670,
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "prompt_cache_hit_tokens": 0,
+        "prompt_cache_miss_tokens": 1984
+      },
+      "resolvedModel": "deepseek-ai/DeepSeek-V3.2"
+    },
+    {
+      "status": 200,
+      "usage": {
+        "prompt_tokens": 54,
+        "completion_tokens": 2,
+        "total_tokens": 56,
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "prompt_cache_hit_tokens": 0,
+        "prompt_cache_miss_tokens": 54
+      },
+      "resolvedModel": "deepseek-ai/DeepSeek-V3.2"
+    },
+    {
+      "status": 200,
+      "usage": {
+        "prompt_tokens": 134,
+        "completion_tokens": 2,
+        "total_tokens": 136,
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "prompt_cache_hit_tokens": 0,
+        "prompt_cache_miss_tokens": 134
+      },
+      "resolvedModel": "deepseek-ai/DeepSeek-V3.2"
+    },
+    {
+      "status": 200,
+      "usage": {
+        "prompt_tokens": 54,
+        "completion_tokens": 2,
+        "total_tokens": 56,
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "prompt_cache_hit_tokens": 0,
+        "prompt_cache_miss_tokens": 54
+      },
+      "resolvedModel": "deepseek-ai/DeepSeek-V3.2"
+    }
+  ],
+  "answers": [
+    "UNKNOWN",
+    "BETA",
+    "UNKNOWN"
+  ],
+  "outcome": "PASS",
+  "attemptedCalls": 5
+}

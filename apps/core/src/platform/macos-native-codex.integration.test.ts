@@ -1,16 +1,17 @@
-import { spawn, execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { RUNTIME_DESCRIPTOR_FILENAME } from '@sapilume/contracts/runtime-descriptor';
 import { afterEach, describe, expect, it } from 'vitest';
-import { defaultCodexBridgeMainPath, codexPluginTemplatesDir } from '../composition/paths.js';
-import type { RunningCore } from '../composition/root.js';
-import { assertMacosNativeDecisionHandoff, nativeHandoffReceipt, startMacosNativeDecisionCore } from '../test-support/macos-native-decision-handoff.js';
-import { TestProcessResourceOwner } from '../test-support/test-process-resource-owner.js';
 import { ProcessCodexCliRunner } from '../adapters/codex/codex-cli-process.js';
 import { CodexPluginInstaller } from '../adapters/codex/codex-plugin-installer.js';
 import { FileCodexPluginProbe } from '../adapters/codex/codex-plugin-probe.js';
 import { PosixCodexProbe } from '../adapters/codex/platform/posix-codex-probe.js';
+import { codexPluginTemplatesDir, defaultCodexBridgeMainPath } from '../composition/paths.js';
+import type { RunningCore } from '../composition/root.js';
+import { assertMacosNativeDecisionHandoff, nativeHandoffReceipt, startMacosNativeDecisionCore } from '../test-support/macos-native-decision-handoff.js';
+import { assertNativeContextOutput, type NativeContextProvider, startNativeContextProvider } from '../test-support/native-context-provider.js';
+import { TestProcessResourceOwner } from '../test-support/test-process-resource-owner.js';
 
 const formal = process.platform === 'darwin' && process.env['SAPILUME_MACOS_REAL_TESTS'] === '1';
 const agent = process.env['SAPILUME_MACOS_REAL_AGENT'];
@@ -18,19 +19,30 @@ if (formal && agent !== 'codex') throw new Error('Codex native handoff test was 
 
 let core: RunningCore | null = null;
 let root: string | null = null;
+let provider: NativeContextProvider | null = null;
 let resources: TestProcessResourceOwner | null = null;
 
 afterEach(async () => {
-  await resources?.close();
+  const failures: unknown[] = [];
+  for (const cleanup of [() => resources?.close(), () => core?.close(), () => provider?.close()]) {
+    try {
+      await cleanup();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
   resources = null;
-  await core?.close();
   core = null;
+  provider = null;
+  if (failures.length > 0) throw new AggregateError(failures, 'Native macOS fixture cleanup failed');
   if (root !== null) rmSync(root, { recursive: true, force: true });
   root = null;
 });
 
 describe.skipIf(!formal)('Codex native macOS Context handoff', () => {
-  it('carries one P5 decision block through the official CLI Hook into the Core exposure', { timeout: 90_000 }, async () => {
+  it('carries exact Context into native model input and visible output, and withholds it in a fresh session after revocation', {
+    timeout: 150_000,
+  }, async () => {
     const tempRoot = process.env['SAPILUME_MACOS_REAL_TEMP_ROOT'];
     const keychainPath = process.env['SAPILUME_MACOS_REAL_KEYCHAIN'];
     const executable = process.env['SAPILUME_MACOS_REAL_AGENT_EXECUTABLE'];
@@ -47,6 +59,7 @@ describe.skipIf(!formal)('Codex native macOS Context handoff', () => {
     mkdirSync(uiDir);
     mkdirSync(workDir);
     writeFileSync(join(uiDir, 'index.html'), '<title>Sapilume</title>');
+    provider = await startNativeContextProvider();
     const password = `sapilume-codex-${process.pid}`;
     execFileSync('/usr/bin/security', ['create-keychain', '-p', password, keychainPath]);
     execFileSync('/usr/bin/security', ['unlock-keychain', '-p', password, keychainPath]);
@@ -64,7 +77,7 @@ describe.skipIf(!formal)('Codex native macOS Context handoff', () => {
         '-c',
         'model_provider="sapilume_loopback"',
         '-c',
-        'model_providers.sapilume_loopback={name="Sapilume local",base_url="http://127.0.0.1:9/v1",env_key="SAPILUME_FAKE_KEY",wire_api="responses"}',
+        `model_providers.sapilume_loopback={name="Sapilume local",base_url="${provider!.url}/v1",env_key="SAPILUME_FAKE_KEY",wire_api="responses"}`,
         prompt,
       ];
       const nativeEnvironment = {
@@ -107,36 +120,50 @@ describe.skipIf(!formal)('Codex native macOS Context handoff', () => {
       });
       core = fixture.core;
 
-      const child = resources.trackChild(
-        spawn(executable, nativeArgs('Should I choose production dependency Alpha or Beta? Check maintenance history and exit cost.'), {
-          cwd: workDir,
-          env: { ...nativeEnvironment, SAPILUME_DATA_DIR: dataDir },
-          detached: true,
-          stdio: ['ignore', 'pipe', 'pipe'],
-        }),
-        true,
-      );
-      let hostOutput = '';
-      child.stdout?.on('data', (chunk: Buffer) => {
-        hostOutput = `${hostOutput}${chunk.toString('utf8')}`.slice(-16_384);
-      });
-      child.stderr?.on('data', (chunk: Buffer) => {
-        hostOutput = `${hostOutput}${chunk.toString('utf8')}`.slice(-16_384);
-      });
-      let closed = false;
-      child.once('close', () => {
-        closed = true;
-      });
-      const deadline = Date.now() + 30_000;
-      let receipt: ReturnType<typeof nativeHandoffReceipt>;
-      while (Date.now() < deadline) {
-        receipt = nativeHandoffReceipt(core);
-        if (receipt !== undefined || closed || hostOutput.includes('hook: UserPromptSubmit Completed')) break;
-        await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+      for (const revoked of [false, true]) {
+        const fromRequest = provider!.requests.length;
+        const child = resources.trackChild(
+          spawn(executable, nativeArgs('Should I choose production dependency Alpha or Beta? Check maintenance history and exit cost.'), {
+            cwd: workDir,
+            env: { ...nativeEnvironment, SAPILUME_DATA_DIR: dataDir },
+            detached: true,
+            stdio: ['ignore', 'pipe', 'pipe'],
+          }),
+          true,
+        );
+        let hostOutput = '';
+        let diagnostics = '';
+        child.stdout?.on('data', (chunk: Buffer) => {
+          hostOutput = `${hostOutput}${chunk.toString('utf8')}`.slice(-16_384);
+        });
+        child.stderr?.on('data', (chunk: Buffer) => {
+          diagnostics = `${diagnostics}${chunk.toString('utf8')}`.slice(-16_384);
+        });
+        let closed = false;
+        child.once('close', () => {
+          closed = true;
+        });
+        const deadline = Date.now() + 30_000;
+        while (Date.now() < deadline) {
+          if (closed) break;
+          await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+        }
+        expect(closed, `${hostOutput}\n${diagnostics}`).toBe(true);
+        expect(child.exitCode, `${hostOutput}\n${diagnostics}`).toBe(0);
+        await resources.stopChild(child);
+        if (revoked) {
+          assertNativeContextOutput(provider!, fromRequest, hostOutput, null);
+        } else {
+          const receipt = nativeHandoffReceipt(core);
+          expect(receipt, `${hostOutput}\n${diagnostics}`).toBeDefined();
+          assertMacosNativeDecisionHandoff({ core, standardRevisionId: fixture.standardRevisionId, receipt: receipt! });
+          const block = core.stack.context.explain({ packId: receipt!.pack_id })!.decisionSupport!.block!.content;
+          assertNativeContextOutput(provider!, fromRequest, hostOutput, block);
+          const grants = core.stack.dataLifecycle.listCurrentGrantedGrants('CONTEXT_DELIVERY', core.stack.userControl.getState().userId);
+          expect(grants).toHaveLength(1);
+          core.stack.dataLifecycle.revokeGrant(grants[0]!.permissionId);
+        }
       }
-      await resources.stopChild(child);
-      expect(receipt, hostOutput).toBeDefined();
-      assertMacosNativeDecisionHandoff({ core, standardRevisionId: fixture.standardRevisionId, receipt: receipt! });
       expect(existsSync(join(dataDir, RUNTIME_DESCRIPTOR_FILENAME))).toBe(true);
     } finally {
       execFileSync('/usr/bin/security', ['delete-keychain', keychainPath]);

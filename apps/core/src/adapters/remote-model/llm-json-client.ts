@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CognitionModelPermanentFailure, type CognitionModelCallOptions } from '../../modules/cognition/cognition-model-port.js';
+import { type CognitionModelCallOptions, CognitionModelPermanentFailure } from '../../modules/cognition/cognition-model-port.js';
 import type { LlmStructuredOutputMode, ModelAdapterKind } from '../../modules/user-control/user-control-contract.js';
 import { postRemoteModelJson, type RemoteModelTransportConfig } from './remote-model-transport.js';
 
@@ -20,7 +20,7 @@ export const LLM_MAX_CONTENT_BYTES = 1024 * 1024;
 const ContentSchema = z.string().refine((value) => Buffer.byteLength(value, 'utf8') <= LLM_MAX_CONTENT_BYTES);
 const ChatEnvelopeSchema = z.object({
   model: z.string().min(1),
-  system_fingerprint: z.string().min(1).max(512).nullable().optional(),
+  system_fingerprint: z.string().max(512).nullable().optional(),
   choices: z
     .array(
       z.object({
@@ -144,7 +144,9 @@ export async function postLlmJson(
       model = parsed.data.model;
       responseCount = parsed.data.choices.length;
       content = parsed.data.choices[0]!.message.content;
-      fingerprint = parsed.data.system_fingerprint ?? null;
+      // Compatible providers may explicitly report no optional fingerprint.
+      // Required model identity is still checked independently below.
+      fingerprint = parsed.data.system_fingerprint || null;
       break;
     }
     case 'OPENAI_RESPONSES': {

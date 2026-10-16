@@ -1640,3 +1640,15 @@ d787d9ee/150fa0aa完整本地17/17、性能16/16通过。Mac R1分页DNS失败�
 关联 Core 543 PASS/20 条件跳过，六 connector + shared bridge 305 PASS/51 条件跳过，UI 48 PASS，Context/Run 原阈值性能 8 PASS，系统 Chrome 155.0.8059.84 浏览器原测试两项 PASS，回执 candidateUnchanged=true、无 unhandled error；合计 906 PASS/71 条件跳过。构建/稳定 runtime/类型/源码质量/静态不变量通过。六到六新集成测试覆盖 36 组合，使用合成模型、真实 Core/SQLite/Context worker 和现役 REMEMBER 命令；验证来源、接收身份、原文不外泄、跨身份 replay 拒绝及 B 撤权不影响 C。
 
 默认 Playwright Chromium 1248 缓存缺失、官方下载 TLS 重置，原命令 2 failed 按环境前置 BLOCKED 保留；不宣称默认浏览器门 PASS。系统 Chrome 首轮 reporter 因构建后文档改动拒绝候选，重新构建后同断言完整通过。没有修改测试阈值、重试或 checker。最终原始日志与文件 hash 见[验证清单](audits/20261015-runtime-chain/verification.json)。本次不是完整 17-stage / Mac 九格；其他五 Agent 等价原生输入到可见输出对照、真实收益/用户观察/长期使用仍有证据缺口，Windows 原生继续用户暂缓。历史 aab4aa97 回执不代签本次；无 push/main 合并/cutover，主 checkout 暂停差异保留。
+
+## 2026-10-16 链路验证补齐与自进化续审
+
+基于产品 f1ad30cd、蓝图 5b49d1a3，用户授权完成范围内修复、关联验证及两仓本地提交，完整根门和 Mac/Windows 原生执行明确暂缓。六 Agent × 两平台现役 native 测试均补齐完整 Context 模型输入、对应新回复在 stdout/PTY 可见、撤权新会话基线对照；删除旧 Mac OpenCode 重复 provider，统一使用仅测试的有界三协议 fixture。十二个文件通过类型检查，fixture 11 条验证随 Core 关联套件通过；原生执行没有代签。默认 Chromium 1248 官方下载已成功，原两条关联浏览器测试在默认配置通过。
+
+真实远程合成实验发现统一 Chat parser 将合法 HTTP 200 的空 `system_fingerprint` 当错误，影响 Cognition/Context/Evolution 共用入口。原 owner 接受空 optional metadata 并归一为 null；模型身份、业务 schema、refusal/tool/length 与字段长度约束保留。旧实现回归 2 FAIL/29 PASS，修复后 31/31 PASS。DeepSeek-V3.2 的实际 Core 跨 Agent 实验 5 次 HTTP 200、5123 已知 tokens，无 Context→有 Context→撤权得到 UNKNOWN→BETA→UNKNOWN。Qwen3.8 超时与 Qwen3 Instruct 的越界 relation 引用失败分别保留，不能把一次成功推为所有模型兼容或普遍收益。
+
+追加自进化审核覆盖事实诊断、精确权限、候选/训练/独立评估、学习方法固定 24 比较、资格/激活 CAS、新 TASK/输出消费者、反馈回退、暂停/撤权/删除/重启/恢复与费用预算。没有确认需另改生产路径的新问题；授权游标疑点由现有 grant digest 重置机制排除，并补一条完整权限变更回归。工程模拟和 mock scorer 不作为真实 L2/L3 证明。
+
+构建、稳定 runtime、全 workspace 类型、质量和静态不变量通过。按各命令分别计：Core 22 文件 265 PASS/1 付费条件 SKIP；六 Connector+bridge 305 PASS/51 条件 SKIP；Evolution/Action 等 55 文件 311 PASS/1 Windows 条件 SKIP；其余自进化跨模块边界 11 文件 45 PASS；默认 Chromium 两条原链 + 三条自进化链 PASS；P6 Core/浏览器性能各 1 PASS，1000 条负载及原阈值/200%/400% 缩放通过。不同命令有交叉覆盖，不相加冒充全量门。证据、复审、删除清单、执行命令、源文件 hash 和剩余真实证据见[续审文档](audits/20261016-chain-completion/README.md)及[验证记录](audits/20261016-chain-completion/verification.json)。
+
+本轮仅一份生产文件变化，其余为测试及文档；无新 owner/schema/调度循环/生产 fallback，无真实 profile/内容访问。14 自然日/100 合资格任务、已学能力跨三日五次新任务复用及真实 L2/L3 收益仍无归档实证，不能在修复会话中制造自然时间或用户反馈。完整根门、Mac/Windows 原生按用户要求未运行；未 push、未合并主 checkout、未 cutover/release。主 checkout 的原暂停差异保持不变。

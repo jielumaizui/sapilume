@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { freezeModelDestination, type ModelAdapterKind } from '../../modules/user-control/user-control-contract.js';
-import { postLlmJson, type LlmJsonRequest } from './llm-json-client.js';
+import { type LlmJsonRequest, postLlmJson } from './llm-json-client.js';
 
 const schema = {
   name: 'test_object',
@@ -128,4 +128,37 @@ it.each([
   await expect(postLlmJson({ ...base, adapterKind, transport: async () => Response.json(envelope) }, request, options(), 16000)).rejects.toMatchObject({
     code: 'MODEL_OUTPUT_INVALID',
   });
+});
+
+it.each([undefined, null, '', 'fp-preserved'])('treats optional Chat fingerprint %j as metadata, not model identity', async (system_fingerprint) => {
+  // A real SiliconFlow successful response supplies the empty string here.
+  const result = await postLlmJson(
+    { ...base, transport: async () => Response.json({ ...envelopes.OPENAI_COMPATIBLE, system_fingerprint }) },
+    request,
+    options(),
+    16000,
+  );
+  expect(result).toMatchObject({ model: request.model, content: '{"value":1}', fingerprint: system_fingerprint || null });
+});
+
+it.each([4, {}, 'x'.repeat(513)])('rejects invalid Chat fingerprint metadata %j', async (system_fingerprint) => {
+  await expect(
+    postLlmJson({ ...base, transport: async () => Response.json({ ...envelopes.OPENAI_COMPATIBLE, system_fingerprint }) }, request, options(), 16000),
+  ).rejects.toMatchObject({ code: 'MODEL_OUTPUT_INVALID' });
+});
+
+it.each([
+  { model: 'wrong-model' },
+  { choices: [{ finish_reason: 'length', message: { content: '{"value":1}' } }] },
+  { choices: [{ finish_reason: 'stop', message: { content: '{"value":1}', refusal: 'refused' } }] },
+  { choices: [{ finish_reason: 'stop', message: { content: '{"value":1}', tool_calls: [{ function: { name: 'tool' } }] } }] },
+])('empty metadata cannot bypass model identity or answer validation: %j', async (change) => {
+  await expect(
+    postLlmJson(
+      { ...base, transport: async () => Response.json({ ...envelopes.OPENAI_COMPATIBLE, system_fingerprint: '', ...change }) },
+      request,
+      options(),
+      16000,
+    ),
+  ).rejects.toMatchObject({ code: 'model' in change ? 'MODEL_IDENTITY_DRIFT' : 'MODEL_OUTPUT_INVALID' });
 });

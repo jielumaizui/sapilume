@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { defaultClinePluginDir } from '@sapilume/agent-connector-bridge/cline-profile-paths';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -10,6 +10,7 @@ import { ClineInstallationProbe } from '../adapters/cline/platform/cline-probe.j
 import { defaultClineBridgePluginPath } from '../composition/paths.js';
 import type { RunningCore } from '../composition/root.js';
 import { assertMacosNativeDecisionHandoff, nativeHandoffReceipt, startMacosNativeDecisionCore } from '../test-support/macos-native-decision-handoff.js';
+import { assertNativeContextOutput, type NativeContextProvider, startNativeContextProvider } from '../test-support/native-context-provider.js';
 import { TestProcessResourceOwner } from '../test-support/test-process-resource-owner.js';
 
 const formal = process.platform === 'darwin' && process.env['SAPILUME_MACOS_REAL_TESTS'] === '1';
@@ -19,19 +20,30 @@ if (formal && process.env['SAPILUME_MACOS_REAL_AGENT'] !== 'cline') {
 
 let core: RunningCore | null = null;
 let root: string | null = null;
+let provider: NativeContextProvider | null = null;
 let resources: TestProcessResourceOwner | null = null;
 
 afterEach(async () => {
-  await resources?.close();
+  const failures: unknown[] = [];
+  for (const cleanup of [() => resources?.close(), () => core?.close(), () => provider?.close()]) {
+    try {
+      await cleanup();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
   resources = null;
-  await core?.close();
   core = null;
+  provider = null;
+  if (failures.length > 0) throw new AggregateError(failures, 'Native macOS fixture cleanup failed');
   if (root !== null) rmSync(root, { recursive: true, force: true });
   root = null;
 });
 
 describe.skipIf(!formal)('Cline native macOS Context handoff', () => {
-  it('carries one P5 decision block through the official CLI plugin into the Core exposure', { timeout: 90_000 }, async () => {
+  it('carries exact Context into native model input and visible output, and withholds it in a fresh session after revocation', {
+    timeout: 150_000,
+  }, async () => {
     const tempRoot = process.env['SAPILUME_MACOS_REAL_TEMP_ROOT'];
     const keychainPath = process.env['SAPILUME_MACOS_REAL_KEYCHAIN'];
     const executable = process.env['SAPILUME_MACOS_REAL_AGENT_EXECUTABLE'];
@@ -48,6 +60,7 @@ describe.skipIf(!formal)('Cline native macOS Context handoff', () => {
     mkdirSync(uiDir);
     mkdirSync(workDir);
     writeFileSync(join(uiDir, 'index.html'), '<title>Sapilume</title>');
+    provider = await startNativeContextProvider();
     const nativeEnvironment: NodeJS.ProcessEnv = {
       PATH: `${dirname(executable)}:${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`,
       HOME: root,
@@ -87,7 +100,7 @@ describe.skipIf(!formal)('Cline native macOS Context handoff', () => {
           '--modelid',
           'synthetic',
           '--baseurl',
-          'http://127.0.0.1:9/v1',
+          `${provider.url}/v1`,
           '--config',
           clineHome,
           '--data-dir',
@@ -109,59 +122,71 @@ describe.skipIf(!formal)('Cline native macOS Context handoff', () => {
       });
       core = fixture.core;
       resources = new TestProcessResourceOwner();
-      const child = resources.trackChild(
-        spawn(
-          executable,
-          [
-            '--json',
-            '--auto-approve',
-            'false',
-            '--provider',
-            'openai-compatible',
-            '--key',
-            'synthetic-only',
-            '--model',
-            'synthetic',
-            '--timeout',
-            '30',
-            '--config',
-            clineHome,
-            '--data-dir',
-            clineData,
-            'Should I choose production dependency Alpha or Beta? Check maintenance history and exit cost.',
-          ],
-          {
-            cwd: workDir,
-            env: nativeEnvironment,
-            detached: true,
-            stdio: ['ignore', 'pipe', 'pipe'],
-          },
-        ),
-        true,
-      );
-      let output = '';
-      child.stdout?.on('data', (chunk: Buffer) => {
-        output = `${output}${chunk.toString('utf8')}`.slice(-8_192);
-      });
-      child.stderr?.on('data', (chunk: Buffer) => {
-        output = `${output}${chunk.toString('utf8')}`.slice(-8_192);
-      });
-      let closed = false;
-      child.once('close', () => {
-        closed = true;
-      });
-      const deadline = Date.now() + 45_000;
-      let receipt: ReturnType<typeof nativeHandoffReceipt>;
-      while (Date.now() < deadline) {
-        receipt = nativeHandoffReceipt(core);
-        if (receipt !== undefined || closed) break;
-        await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+      for (const revoked of [false, true]) {
+        const fromRequest = provider!.requests.length;
+        const child = resources.trackChild(
+          spawn(
+            executable,
+            [
+              '--json',
+              '--auto-approve',
+              'false',
+              '--provider',
+              'openai-compatible',
+              '--key',
+              'synthetic-only',
+              '--model',
+              'synthetic',
+              '--timeout',
+              '30',
+              '--config',
+              clineHome,
+              '--data-dir',
+              clineData,
+              'Should I choose production dependency Alpha or Beta? Check maintenance history and exit cost.',
+            ],
+            {
+              cwd: workDir,
+              env: nativeEnvironment,
+              detached: true,
+              stdio: ['ignore', 'pipe', 'pipe'],
+            },
+          ),
+          true,
+        );
+        let output = '';
+        let diagnostics = '';
+        child.stdout?.on('data', (chunk: Buffer) => {
+          output = `${output}${chunk.toString('utf8')}`.slice(-8_192);
+        });
+        child.stderr?.on('data', (chunk: Buffer) => {
+          diagnostics = `${diagnostics}${chunk.toString('utf8')}`.slice(-8_192);
+        });
+        let closed = false;
+        child.once('close', () => {
+          closed = true;
+        });
+        const deadline = Date.now() + 45_000;
+        while (Date.now() < deadline) {
+          if (closed) break;
+          await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+        }
+        expect(closed, `${output}\n${diagnostics}`).toBe(true);
+        expect(child.exitCode, `${output}\n${diagnostics}`).toBe(0);
+        await resources.stopChild(child);
+        if (revoked) {
+          assertNativeContextOutput(provider!, fromRequest, output, null);
+        } else {
+          const receipt = nativeHandoffReceipt(core);
+          expect(receipt, `${output}\n${diagnostics}`).toBeDefined();
+          assertMacosNativeDecisionHandoff({ core, standardRevisionId: fixture.standardRevisionId, receipt: receipt! });
+          const block = core.stack.context.explain({ packId: receipt!.pack_id })!.decisionSupport!.block!.content;
+          assertNativeContextOutput(provider!, fromRequest, output, block);
+          const grants = core.stack.dataLifecycle.listCurrentGrantedGrants('CONTEXT_DELIVERY', core.stack.userControl.getState().userId);
+          expect(grants).toHaveLength(1);
+          core.stack.dataLifecycle.revokeGrant(grants[0]!.permissionId);
+        }
       }
-      await resources.stopChild(child);
-      const gapsFile = join(dataDir, 'platform-diagnostics.jsonl');
-      const gaps = existsSync(gapsFile) ? readFileSync(gapsFile, 'utf8') : '';
-      expect(receipt, JSON.stringify({ gaps, nativeOutput: output })).toBeDefined();
-      assertMacosNativeDecisionHandoff({ core, standardRevisionId: fixture.standardRevisionId, receipt: receipt! });
     } finally {
       execFileSync('/usr/bin/security', ['delete-keychain', keychainPath]);
     }

@@ -1,0 +1,9 @@
+{
+  "model": "Qwen/Qwen3.8-27B",
+  "endpoint": "https://api.siliconflow.cn/v1/chat/completions",
+  "evidence": "SYNTHETIC_CONTENT_REAL_REMOTE_CORE_PORTS",
+  "calls": [],
+  "answers": [],
+  "outcome": "INCOMPLETE",
+  "attemptedCalls": 1
+}

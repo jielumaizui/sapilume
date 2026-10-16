@@ -1,0 +1,28 @@
+{
+  "id": "01a143e157a382da76dac65f26926ca9",
+  "object": "chat.completion",
+  "created": 1792140204,
+  "model": "Qwen/Qwen3-30B-A3B-Instruct-2507",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "{\"value\":1}"
+      },
+      "finish_reason": "stop",
+      "logprobs": null
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 17,
+    "completion_tokens": 5,
+    "total_tokens": 22,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    },
+    "prompt_cache_hit_tokens": 0,
+    "prompt_cache_miss_tokens": 17
+  },
+  "system_fingerprint": ""
+}

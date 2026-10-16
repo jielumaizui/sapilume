@@ -1,0 +1,24 @@
+{
+  "model": "Qwen/Qwen3-30B-A3B-Instruct-2507",
+  "endpoint": "https://api.siliconflow.cn/v1/chat/completions",
+  "evidence": "SYNTHETIC_CONTENT_REAL_REMOTE_CORE_PORTS_JSON_OBJECT",
+  "calls": [
+    {
+      "status": 200,
+      "usage": {
+        "prompt_tokens": 1987,
+        "completion_tokens": 644,
+        "total_tokens": 2631,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "prompt_cache_hit_tokens": 0,
+        "prompt_cache_miss_tokens": 1987
+      },
+      "resolvedModel": "Qwen/Qwen3-30B-A3B-Instruct-2507"
+    }
+  ],
+  "answers": [],
+  "outcome": "INCOMPLETE",
+  "attemptedCalls": 1
+}

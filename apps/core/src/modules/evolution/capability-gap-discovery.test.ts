@@ -1,8 +1,8 @@
-import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
 import { SqliteConfigurationRepository } from '../../adapters/sqlite/configuration-repository.js';
 import { SqliteEvolutionRepository } from '../../adapters/sqlite/evolution-repository.js';
 import type { RunningCore, startCore } from '../../composition/root.js';
@@ -127,6 +127,48 @@ describe.runIf(capabilityRuntimePlatformSupported)('durable CG/Action revision d
     expect(f.core.stack.db.get('SELECT count(*) AS count FROM ev_capability_gaps')).toEqual({ count: 0 });
     const cursor = f.repository.capabilityRevisionCursor(f.programmeId);
     expect(f.repository.capabilityRevisionChanges(f.core.stack.userControl.getState().userId, cursor).changed).toBe(false);
+  });
+
+  it('reconsiders the same durable episodes after exact source authority changes without inventing a new task or model call', async () => {
+    const f = await history(3),
+      { dataLifecycle, evolution, userControl, db } = f.core.stack,
+      userId = userControl.getState().userId;
+    for (const grant of dataLifecycle.listCurrentGrantedGrants('EVOLUTION_ANALYSIS', userId)) dataLifecycle.revokeGrant(grant.permissionId);
+    const facts = f.repository.capabilityEpisodeFacts(userId, 'CHANGE_EXPLANATION_V1');
+    const partial = dataLifecycle.grantUse({
+      useKind: 'EVOLUTION_ANALYSIS',
+      userId,
+      scope: exactDataUseScope({ operation: f.programmeId, source: facts[0]!.goal.sourceId }),
+    });
+    evolution.scanFeedback(Date.now(), false);
+    const blocked = f.repository.automaticCapabilityGap(userId)!;
+    expect(blocked).toMatchObject({ state: 'BLOCKED', nextStep: 'VERIFY_PERMISSION', candidateCount: 0 });
+    const cursor = f.repository.capabilityRevisionCursor(f.programmeId);
+    expect(f.repository.capabilityRevisionChanges(userId, cursor).changed).toBe(false);
+    const before = {
+      requests: f.requests.length,
+      tasks: db.get('SELECT count(*) AS count FROM ac_executions'),
+      episodes: db.get('SELECT count(*) AS count FROM cg_problem_episodes'),
+    };
+    const complete = dataLifecycle.grantUse({ useKind: 'EVOLUTION_ANALYSIS', userId, scope: exactDataUseScope({ operation: f.programmeId }) });
+    evolution.scanFeedback(Date.now(), false);
+    const ready = f.repository.automaticCapabilityGap(userId)!;
+    expect(ready).toMatchObject({ gapId: blocked.gapId, generation: blocked.generation, state: 'READY', nextStep: 'BUILD_METHOD', candidateCount: 0 });
+    expect(ready.episodes).toHaveLength(3);
+    evolution.scanFeedback(Date.now(), false);
+    expect(f.repository.automaticCapabilityGap(userId)).toEqual(ready);
+    dataLifecycle.revokeGrant(complete.permissionId);
+    evolution.scanFeedback(Date.now(), false);
+    expect(f.repository.automaticCapabilityGap(userId)).toMatchObject({ gapId: blocked.gapId, state: 'BLOCKED', nextStep: 'VERIFY_PERMISSION' });
+    dataLifecycle.revokeGrant(partial.permissionId);
+    expect(evolution.scanFeedback(Date.now(), false).state).toBe('PERMISSION_REQUIRED');
+    expect({
+      requests: f.requests.length,
+      tasks: db.get('SELECT count(*) AS count FROM ac_executions'),
+      episodes: db.get('SELECT count(*) AS count FROM cg_problem_episodes'),
+    }).toEqual(before);
+    expect(db.get('SELECT count(*) AS count FROM ev_learning_attempts')).toEqual({ count: 0 });
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
   });
 
   it('advances at most 25 durable rows per owner and rolls a failed scan back with its diagnosis', async () => {

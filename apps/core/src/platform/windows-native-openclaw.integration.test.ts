@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { OPENCLAW_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/openclaw-connector-extension-contract';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -9,6 +10,7 @@ import { OpenClawInstallationProbe } from '../adapters/openclaw/platform/opencla
 import { defaultOpenClawBridgePluginPath } from '../composition/paths.js';
 import type { RunningCore } from '../composition/root.js';
 import { freePort } from '../test-support/core-start-fixture.js';
+import { assertNativeContextOutput, type NativeContextProvider, startNativeContextProvider } from '../test-support/native-context-provider.js';
 import { windowsAgentCellCommand } from '../test-support/windows-agent-cell.js';
 import { assertWindowsNativeDecisionHandoff, nativeHandoffReceipt, startWindowsNativeDecisionCore } from '../test-support/windows-native-decision-handoff.js';
 import {
@@ -23,11 +25,12 @@ if (formal && cellCommand === null) throw new Error('Missing exact Windows nativ
 
 let core: RunningCore | null = null;
 let root: string | null = null;
+let provider: NativeContextProvider | null = null;
 let resources: TestProcessResourceOwner | null = null;
 
 afterEach(async () => {
   const failures: unknown[] = [];
-  for (const cleanup of [() => resources?.close(), () => core?.close()]) {
+  for (const cleanup of [() => resources?.close(), () => core?.close(), () => provider?.close()]) {
     try {
       await cleanup();
     } catch (error) {
@@ -36,6 +39,7 @@ afterEach(async () => {
   }
   resources = null;
   core = null;
+  provider = null;
 
   if (failures.length > 0) throw new AggregateError(failures, 'Native Windows fixture cleanup failed');
   if (root !== null) rmSync(root, { recursive: true, force: true });
@@ -43,7 +47,9 @@ afterEach(async () => {
 });
 
 describe.skipIf(!formal)('OpenClaw native Windows Context handoff', () => {
-  it('carries one P5 decision block through the official Gateway plugin into the Core exposure', { timeout: 120_000 }, async () => {
+  it('carries exact Context into native model input and visible output, and withholds it in a fresh session after revocation', {
+    timeout: 150_000,
+  }, async () => {
     const tempRoot = process.env['RUNNER_TEMP'];
     const executable = cellCommand?.executable;
     if (!tempRoot || !executable) {
@@ -59,6 +65,7 @@ describe.skipIf(!formal)('OpenClaw native Windows Context handoff', () => {
     mkdirSync(uiDir);
     mkdirSync(workDir);
     writeFileSync(join(uiDir, 'index.html'), '<title>Sapilume</title>');
+    provider = await startNativeContextProvider();
     const gatewayPort = await freePort();
     writeFileSync(
       configPath,
@@ -68,7 +75,7 @@ describe.skipIf(!formal)('OpenClaw native Windows Context handoff', () => {
           mode: 'replace',
           providers: {
             sapilume_local: {
-              baseUrl: 'http://127.0.0.1:9/v1',
+              baseUrl: `${provider.url}/v1`,
               apiKey: 'synthetic-only',
               api: 'openai-completions',
               models: [{ id: 'synthetic', name: 'Synthetic', contextWindow: 8192, maxTokens: 1024 }],
@@ -150,49 +157,63 @@ describe.skipIf(!formal)('OpenClaw native Windows Context handoff', () => {
         await new Promise((resolveWait) => setTimeout(resolveWait, 100));
       }
       expect(ready, gatewayOutput).toBe(true);
-      const agent = resources.trackChild(
-        spawn(
-          executable,
-          [
-            'agent',
-            '--agent',
-            'main',
-            '--message',
-            'Should I choose production dependency Alpha or Beta? Check maintenance history and exit cost.',
-            '--model',
-            'sapilume_local/synthetic',
-            '--timeout',
-            '30',
-            '--json',
-          ],
-          { cwd: workDir, env: nativeEnvironment, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
-        ),
-        true,
-      );
-      let agentOutput = '';
-      agent.stdout?.on('data', (chunk: Buffer) => {
-        agentOutput = `${agentOutput}${chunk.toString('utf8')}`.slice(-8_192);
-      });
-      agent.stderr?.on('data', (chunk: Buffer) => {
-        agentOutput = `${agentOutput}${chunk.toString('utf8')}`.slice(-8_192);
-      });
-      let closed = false;
-      agent.once('close', () => {
-        closed = true;
-      });
-      const deadline = Date.now() + 45_000;
-      let receipt: ReturnType<typeof nativeHandoffReceipt>;
-      while (Date.now() < deadline) {
-        receipt = nativeHandoffReceipt(core);
-        if (receipt !== undefined || closed) break;
-        await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+      for (const revoked of [false, true]) {
+        const fromRequest = provider!.requests.length;
+        const agent = resources.trackChild(
+          spawn(
+            executable,
+            [
+              'agent',
+              '--agent',
+              'main',
+              '--session-id',
+              randomUUID(),
+              '--message',
+              'Should I choose production dependency Alpha or Beta? Check maintenance history and exit cost.',
+              '--model',
+              'sapilume_local/synthetic',
+              '--timeout',
+              '30',
+              '--json',
+            ],
+            { cwd: workDir, env: nativeEnvironment, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
+          ),
+          true,
+        );
+        let agentOutput = '';
+        let diagnostics = '';
+        agent.stdout?.on('data', (chunk: Buffer) => {
+          agentOutput = `${agentOutput}${chunk.toString('utf8')}`.slice(-8_192);
+        });
+        agent.stderr?.on('data', (chunk: Buffer) => {
+          diagnostics = `${diagnostics}${chunk.toString('utf8')}`.slice(-8_192);
+        });
+        let closed = false;
+        agent.once('close', () => {
+          closed = true;
+        });
+        const deadline = Date.now() + 45_000;
+        while (Date.now() < deadline) {
+          if (closed) break;
+          await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+        }
+        expect(closed, `${agentOutput}\n${diagnostics}`).toBe(true);
+        expect(agent.exitCode, `${agentOutput}\n${diagnostics}`).toBe(0);
+        await resources.stopChild(agent);
+        if (revoked) {
+          assertNativeContextOutput(provider!, fromRequest, agentOutput, null);
+        } else {
+          const receipt = nativeHandoffReceipt(core);
+          expect(receipt, `${agentOutput}\n${diagnostics}`).toBeDefined();
+          assertWindowsNativeDecisionHandoff({ core, standardRevisionId: fixture.standardRevisionId, receipt: receipt! });
+          const block = core.stack.context.explain({ packId: receipt!.pack_id })!.decisionSupport!.block!.content;
+          assertNativeContextOutput(provider!, fromRequest, agentOutput, block);
+          const grants = core.stack.dataLifecycle.listCurrentGrantedGrants('CONTEXT_DELIVERY', core.stack.userControl.getState().userId);
+          expect(grants).toHaveLength(1);
+          core.stack.dataLifecycle.revokeGrant(grants[0]!.permissionId);
+        }
       }
-      await resources.stopChild(agent);
       await resources.stopChild(gateway);
-      const gapsFile = join(dataDir, 'platform-diagnostics.jsonl');
-      const gaps = existsSync(gapsFile) ? readFileSync(gapsFile, 'utf8') : '';
-      expect(receipt, JSON.stringify({ gaps, gatewayOutput, agentOutput })).toBeDefined();
-      assertWindowsNativeDecisionHandoff({ core, standardRevisionId: fixture.standardRevisionId, receipt: receipt! });
     }
   });
 });
