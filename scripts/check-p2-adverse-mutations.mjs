@@ -62,7 +62,8 @@ const inlineMutations = [
     search: 'if (model !== request.model)',
     replacement: 'if (false)',
     suite: 'src/adapters/remote-model/llm-json-client.test.ts',
-    expectedFailureTestPattern: 'rejects a response from a different model',
+    expectedFailureTestPattern:
+      'rejects a response from a different model|^empty metadata cannot bypass model identity or answer validation: \\{"model":"wrong-model"\\}$',
   },
   {
     name: 'embedding response identity',

@@ -1,0 +1,228 @@
+{
+  "productCommit": "d597fa9032c11799e9ad55e04f4bdd1ae0a9cc1f",
+  "productTree": "3627ed8aa975d15eeb86cd2e57ca3ca2e2f023c1",
+  "blueprintCommit": "9aca5f15c9f5742b165895f74ebf9c37033e7cab",
+  "platform": "darwin",
+  "architecture": "arm64",
+  "node": "24.19.0",
+  "pnpm": "10.30.3",
+  "exitCode": 1,
+  "status": "RED",
+  "counts": {
+    "total": 17,
+    "pass": 16,
+    "red": 1,
+    "blocked": 0
+  },
+  "fullReceipt": {
+    "schema": "P2_COMPLETE_GATE_PLAN_RECEIPT_V1",
+    "status": "RED",
+    "counts": {
+      "total": 17,
+      "pass": 16,
+      "red": 1,
+      "blocked": 0
+    },
+    "results": [
+      {
+        "label": "stage-00:toolchain-preflight",
+        "command": [
+          "/Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/scripts/check-node-runtime-version.mjs"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-01:install",
+        "command": [
+          "install",
+          "--offline",
+          "--frozen-lockfile"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-02:check:source-quality",
+        "command": [
+          "check:source-quality"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-03:build",
+        "command": [
+          "build"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-04:typecheck",
+        "command": [
+          "typecheck"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-05:test",
+        "command": [
+          "test"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-06:test:e2e",
+        "command": [
+          "test:e2e"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-07:test:coverage",
+        "command": [
+          "test:coverage"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-08:test:performance",
+        "command": [
+          "test:performance"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-09:test:p2-portable",
+        "command": [
+          "test:p2-portable"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-10:test:p2-lifecycle",
+        "command": [
+          "test:p2-lifecycle"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-11:test:p2-restore",
+        "command": [
+          "test:p2-restore"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-12:test:p2-package",
+        "command": [
+          "test:p2-package"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-13:test:p2-diagnostics",
+        "command": [
+          "test:p2-diagnostics"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-14:check:p2-standing",
+        "command": [
+          "check:p2-standing",
+          "--blueprint-root",
+          "/Users/zhuwei/Desktop/sapilume\u7cfb\u7edf\u84dd\u56fe"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-15:check:p1-global-invariants",
+        "command": [
+          "check:p1-global-invariants"
+        ],
+        "status": "RED",
+        "timedOut": false,
+        "directStatus": 1,
+        "detail": null
+      },
+      {
+        "label": "stage-16:check:p2-platform-reliability",
+        "command": [
+          "check:p2-platform-reliability"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      }
+    ],
+    "blocker": null
+  },
+  "global": {
+    "baselines": 328,
+    "baselineNonzero": 0,
+    "mutations": 579,
+    "outcomes": {
+      "COVERAGE_REJECTED": 3,
+      "INCONCLUSIVE": 1,
+      "KILLED": 575
+    },
+    "notRunAfterFailure": [
+      "p6-problem-action-adverse",
+      "p6-capability-runtime-adverse",
+      "p6-capability-validation-adverse",
+      "p6-native-capability-adverse",
+      "p6-adaptive-cognition-adverse",
+      "p6-autonomy-adverse",
+      "p6-learning-method-adverse",
+      "check-p1-global-invariants static final"
+    ]
+  },
+  "logSha256": "c939e1512203494b1339e7296c3808877abde5b6b5424d943f9452a7ab4ab1e8",
+  "logBytes": 17788363,
+  "completedAt": "2026-10-16T12:41:43.182453+00:00",
+  "workingTree": ""
+}

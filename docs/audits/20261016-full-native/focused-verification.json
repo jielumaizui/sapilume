@@ -1,0 +1,82 @@
+{
+  "candidate": "uncommitted three-file test/gate repair after d597fa90",
+  "scope": "associated checks only; not full aggregate or native",
+  "status": "PASS",
+  "build": 0,
+  "typecheck": 0,
+  "sourceQuality": 0,
+  "mutationRunnerTests": {
+    "pass": 11,
+    "fail": 0
+  },
+  "modelProviderTests": {
+    "pass": 42,
+    "fail": 0
+  },
+  "identityMutation": {
+    "outcome": "KILLED",
+    "targetAssertions": 4,
+    "targetRestored": true,
+    "sourceInventorySha256": "958e9af03a41580b984c78960a444acbaae10de4bdc9962fac03e1bd452e828d"
+  },
+  "invocationFailuresRetained": [
+    "pnpm exec node omitted npm_execpath; nested guard PNPM_ENTRYPOINT_MISSING before tests",
+    "temporary selector imported pre-TypeScript-7 path; corrected selector reads the current descriptor without a duplicate table"
+  ],
+  "logs": [
+    {
+      "path": "fix-focused-build.log.gz",
+      "originalSha256": "2f1e656586af1900a0fece432fcfbc349665ef9d27037e8273556d81fc3b49a2",
+      "originalBytes": 37387,
+      "compressedSha256": "d9b001e5b5e9429b2871e40135cd5ada64eacfb771db0e56f3f5df4ee36a29b8"
+    },
+    {
+      "path": "fix-focused-typecheck.log.gz",
+      "originalSha256": "13337dd5b7f2b1876edef1ce401e0c123fe849e01c22c0364edfdb2b5f13a8e4",
+      "originalBytes": 1497,
+      "compressedSha256": "6b21477139e0223871d7d5103d1ff7317d19e4240a755c753342e67e49691e97"
+    },
+    {
+      "path": "fix-focused-quality.log.gz",
+      "originalSha256": "3f6a8de3cddd0f60ff72c651262af71ecdc7869ec6ef9d72a9155d4357ad0663",
+      "originalBytes": 2396,
+      "compressedSha256": "e41e62bfbd1e2743ad1797770435311a664204a1680a3bad808710f141e69433"
+    },
+    {
+      "path": "fix-focused-mutation-runner.log.gz",
+      "originalSha256": "5b8a3cb3f9f76a7115ed0ed8680fd3a742f1e76ced992172211d9f0d2766a462",
+      "originalBytes": 2548,
+      "compressedSha256": "5940cbe403678fb1e8a8b545ba33b8b0805b0c3292c43b97eed490a1753d71f4"
+    },
+    {
+      "path": "runner-child-repro.log.gz",
+      "originalSha256": "f88f19c95a30f6c00cb2e934d6f3813bda415fc4088cb29a73822d9fc65bcb2c",
+      "originalBytes": 2700,
+      "compressedSha256": "9ced2e56cff47e18de671869033a1398850614be8ca7df4716676248b80dddc9"
+    },
+    {
+      "path": "fix-focused-r2-mutation-runner.log.gz",
+      "originalSha256": "1d1f4bdc0fe8b4f80fd2152d78bebaed27af548fb0e86375d4c637cb5cb4956f",
+      "originalBytes": 1166,
+      "compressedSha256": "cd252b682189e5c13bf11915ead623f16b224cb3ac297ee34113e83f2c18c0f9"
+    },
+    {
+      "path": "fix-focused-r2-model-provider.log.gz",
+      "originalSha256": "d95db1a7895aec015ea418d9f86838555deeb7c7046acef8e665677d38d08146",
+      "originalBytes": 390,
+      "compressedSha256": "f7e64649e16e5520fc62f93bc31d3f7b4e164327773ca31642132be991a330c6"
+    },
+    {
+      "path": "fix-focused-r2-actual-identity-mutation.log.gz",
+      "originalSha256": "0874fe6abec5c816c332451a1e89b9a0d6889b2f9f405292c6c320289c5ef479",
+      "originalBytes": 1216,
+      "compressedSha256": "7d08c21a9a1df91eb95de9c567a1d635cc81b21aaa6920707108dd6984560b03"
+    },
+    {
+      "path": "fix-focused-identity-actual.log.gz",
+      "originalSha256": "5c6a19a1c6a59b294acda1aa597a06554cd0eb04c361bc8df92b13443c55b4ea",
+      "originalBytes": 48730,
+      "compressedSha256": "dc7d68238bd462bcd23f550c096425381edf25c08af90142327720e90b559dd8"
+    }
+  ]
+}

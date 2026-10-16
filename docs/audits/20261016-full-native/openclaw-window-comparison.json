@@ -1,0 +1,27 @@
+[
+  {
+    "contextWindow": 8192,
+    "maxTokens": 1024,
+    "sapilumePluginInstalled": false,
+    "exitCode": 1,
+    "requests": [],
+    "visibleMarker": false,
+    "contextOverflow": true
+  },
+  {
+    "contextWindow": 32768,
+    "maxTokens": 1024,
+    "sapilumePluginInstalled": false,
+    "exitCode": 0,
+    "requests": [
+      {
+        "path": "/v1/chat/completions",
+        "bytes": 53271,
+        "inputContainsPrompt": true,
+        "inputContainsSapilume": false
+      }
+    ],
+    "visibleMarker": true,
+    "contextOverflow": false
+  }
+]

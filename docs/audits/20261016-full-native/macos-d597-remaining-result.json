@@ -1,0 +1,35 @@
+{
+  "purpose": "diagnostic subset of approved exact plan, not a full nine-cell result",
+  "productCommit": "d597fa9032c11799e9ad55e04f4bdd1ae0a9cc1f",
+  "productTree": "3627ed8aa975d15eeb86cd2e57ca3ca2e2f023c1",
+  "blueprintCommit": "9aca5f15c9f5742b165895f74ebf9c37033e7cab",
+  "planDigest": "sha256:cdd9f92f74cf5ff753064e5775e4d10e86a9f85b320f1764dc48608bda6ad7bb",
+  "platform": "darwin",
+  "architecture": "arm64",
+  "status": "PASS",
+  "cells": [
+    {
+      "cell": "hermes",
+      "status": "PASS"
+    },
+    {
+      "cell": "opencode",
+      "status": "PASS"
+    },
+    {
+      "cell": "cline",
+      "status": "PASS"
+    }
+  ],
+  "totalCells": 3,
+  "exitCode": 0,
+  "logSha256": "8f044ae6839b5a4162c05553da8ac073d8aed78380b537975b3953d19d2f0324",
+  "logBytes": 25414,
+  "cleanup": {
+    "tempRootAbsent": true,
+    "keychainAbsent": true,
+    "plistAbsent": true,
+    "launchdPrintExit": 113
+  },
+  "completedAt": "2026-10-16T13:07:01.282398+00:00"
+}

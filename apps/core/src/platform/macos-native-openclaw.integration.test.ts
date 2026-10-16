@@ -77,7 +77,8 @@ describe.skipIf(!formal)('OpenClaw native macOS Context handoff', () => {
               baseUrl: `${provider.url}/v1`,
               apiKey: 'synthetic-only',
               api: 'openai-completions',
-              models: [{ id: 'synthetic', name: 'Synthetic', contextWindow: 8192, maxTokens: 1024 }],
+              // The native system/tool prompt alone exceeds 8K; keep the complete prompt in this synthetic fixture.
+              models: [{ id: 'synthetic', name: 'Synthetic', contextWindow: 32768, maxTokens: 1024 }],
             },
           },
         },

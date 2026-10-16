@@ -1,0 +1,21 @@
+{
+  "old": {
+    "outcome": "INCONCLUSIVE",
+    "reason": "unrelated test failed: [\"src/adapters/remote-model/llm-json-client.test.ts\",\"\",\"empty metadata cannot bypass model identity or answer validation: {\\\"model\\\":\\\"wrong-model\\\"}\",\"214487056_18\"]"
+  },
+  "corrected": {
+    "outcome": "KILLED",
+    "reason": "target behavior assertion failed",
+    "failedTests": [
+      "[\"src/adapters/remote-model/llm-json-client.test.ts\",\"\",\"OPENAI_COMPATIBLE structured call > rejects a response from a different model\",\"214487056_0_3\"]",
+      "[\"src/adapters/remote-model/llm-json-client.test.ts\",\"\",\"OPENAI_RESPONSES structured call > rejects a response from a different model\",\"214487056_1_3\"]",
+      "[\"src/adapters/remote-model/llm-json-client.test.ts\",\"\",\"ANTHROPIC_MESSAGES structured call > rejects a response from a different model\",\"214487056_2_3\"]",
+      "[\"src/adapters/remote-model/llm-json-client.test.ts\",\"\",\"empty metadata cannot bypass model identity or answer validation: {\\\"model\\\":\\\"wrong-model\\\"}\",\"214487056_18\"]"
+    ]
+  },
+  "stillRejectsUnrelated": {
+    "outcome": "INCONCLUSIVE",
+    "reason": "unrelated test failed: [\"src/adapters/remote-model/llm-json-client.test.ts\",\"\",\"OPENAI_COMPATIBLE structured call > uses only the selected protocol in json_schema mode and settles actual usage once\",\"214487056_0_0\"]"
+  },
+  "proposedPattern": "rejects a response from a different model|^empty metadata cannot bypass model identity or answer validation: \\{\"model\":\"wrong-model\"\\}$"
+}

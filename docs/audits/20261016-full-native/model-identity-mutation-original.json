@@ -1,0 +1,535 @@
+{
+  "baseline": {
+    "execution": {
+      "productCommit": "d597fa9032c11799e9ad55e04f4bdd1ae0a9cc1f",
+      "sourceInventorySha256": "90e2fa9c181ea2a647362cdbfaa9152a9414ed18a3813a3e0b5969ed76853de9",
+      "platform": "darwin",
+      "architecture": "arm64",
+      "nodeVersion": "v24.19.0"
+    },
+    "baselineSelection": [
+      "@sapilume/core",
+      false,
+      "src/adapters/remote-model/llm-json-client.test.ts",
+      null
+    ],
+    "mutations": [
+      "model response identity"
+    ],
+    "actualExitCode": 0,
+    "testReport": {
+      "reason": "passed",
+      "unhandledErrors": [],
+      "hookFailures": [],
+      "modules": [
+        {
+          "file": "src/adapters/remote-model/llm-json-client.test.ts",
+          "errors": [],
+          "tests": [
+            {
+              "id": "214487056_0_0",
+              "name": "OPENAI_COMPATIBLE structured call > uses only the selected protocol in json_schema mode and settles actual usage once",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_0_1",
+              "name": "OPENAI_COMPATIBLE structured call > uses only the selected protocol in json_object mode and settles actual usage once",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_0_2",
+              "name": "OPENAI_COMPATIBLE structured call > never falls back to another protocol on provider rejection",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_0_3",
+              "name": "OPENAI_COMPATIBLE structured call > rejects a response from a different model",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_1_0",
+              "name": "OPENAI_RESPONSES structured call > uses only the selected protocol in json_schema mode and settles actual usage once",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_1_1",
+              "name": "OPENAI_RESPONSES structured call > uses only the selected protocol in json_object mode and settles actual usage once",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_1_2",
+              "name": "OPENAI_RESPONSES structured call > never falls back to another protocol on provider rejection",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_1_3",
+              "name": "OPENAI_RESPONSES structured call > rejects a response from a different model",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_2_0",
+              "name": "ANTHROPIC_MESSAGES structured call > uses only the selected protocol in json_schema mode and settles actual usage once",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_2_1",
+              "name": "ANTHROPIC_MESSAGES structured call > uses only the selected protocol in json_object mode and settles actual usage once",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_2_2",
+              "name": "ANTHROPIC_MESSAGES structured call > never falls back to another protocol on provider rejection",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_2_3",
+              "name": "ANTHROPIC_MESSAGES structured call > rejects a response from a different model",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_3",
+              "name": "refuses incomplete or non-answer output: OPENAI_RESPONSES",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_4",
+              "name": "refuses incomplete or non-answer output: OPENAI_RESPONSES",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_5",
+              "name": "refuses incomplete or non-answer output: OPENAI_RESPONSES",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_6",
+              "name": "refuses incomplete or non-answer output: ANTHROPIC_MESSAGES",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_7",
+              "name": "refuses incomplete or non-answer output: ANTHROPIC_MESSAGES",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_8",
+              "name": "refuses incomplete or non-answer output: ANTHROPIC_MESSAGES",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_9",
+              "name": "refuses incomplete or non-answer output: ANTHROPIC_MESSAGES",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_10",
+              "name": "refuses incomplete or non-answer output: OPENAI_COMPATIBLE",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_11",
+              "name": "treats optional Chat fingerprint undefined as metadata, not model identity",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_12",
+              "name": "treats optional Chat fingerprint null as metadata, not model identity",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_13",
+              "name": "treats optional Chat fingerprint \"\" as metadata, not model identity",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_14",
+              "name": "treats optional Chat fingerprint \"fp-preserved\" as metadata, not model identity",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_15",
+              "name": "rejects invalid Chat fingerprint metadata 4",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_16",
+              "name": "rejects invalid Chat fingerprint metadata {}",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_17",
+              "name": "rejects invalid Chat fingerprint metadata \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_18",
+              "name": "empty metadata cannot bypass model identity or answer validation: {\"model\":\"wrong-model\"}",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_19",
+              "name": "empty metadata cannot bypass model identity or answer validation: {\"choices\":[{\"finish_reason\":\"length\",\"message\":{\"content\":\"{\\\"value\\\":1}\"}}]}",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_20",
+              "name": "empty metadata cannot bypass model identity or answer validation: {\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"{\\\"value\\\":1}\",\"refusal\":\"refused\"}}]}",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_21",
+              "name": "empty metadata cannot bypass model identity or answer validation: {\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"{\\\"value\\\":1}\",\"tool_calls\":[{\"function\":{\"name\":\"tool\"}}]}}]}",
+              "project": "",
+              "state": "passed"
+            }
+          ]
+        }
+      ]
+    },
+    "stdout": "\n RUN  v5.0.4 /private/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/s2m-HCONG5/apps/core\n\n ✓ src/adapters/remote-model/llm-json-client.test.ts (31 tests) 21ms\n\n Test Files  1 passed (1)\n      Tests  31 passed (31)\n   Start at  04:51:00\n   Duration  143ms (import 46%, transform 26%, tests 23%, setup 2%, worker 2%)\n\n",
+    "stderr": ""
+  },
+  "mutation": {
+    "execution": {
+      "productCommit": "d597fa9032c11799e9ad55e04f4bdd1ae0a9cc1f",
+      "sourceInventorySha256": "90e2fa9c181ea2a647362cdbfaa9152a9414ed18a3813a3e0b5969ed76853de9",
+      "platform": "darwin",
+      "architecture": "arm64",
+      "nodeVersion": "v24.19.0"
+    },
+    "mutation": "model response identity",
+    "target": "apps/core/src/adapters/remote-model/llm-json-client.ts",
+    "patchSha256": "432579c483d4afcabd5b24065b56b5e1c288dd2a59156a3dc3e65284e3214b9a",
+    "originalSha256": "895ac6b5ba26ec3e59b5e5ed740a5d164c9efb5b1118c93d34bf2cdcefbbbb67",
+    "restoredSha256": "895ac6b5ba26ec3e59b5e5ed740a5d164c9efb5b1118c93d34bf2cdcefbbbb67",
+    "buildCommand": "source-only",
+    "testCommand": [
+      "pnpm",
+      "--config.verifyDepsBeforeRun=false",
+      "--config.offline=true",
+      "--filter",
+      "@sapilume/core",
+      "exec",
+      "vitest",
+      "run",
+      "src/adapters/remote-model/llm-json-client.test.ts"
+    ],
+    "expectedFailure": "TARGET_ASSERTION",
+    "expectedFailureTestPattern": "rejects a response from a different model",
+    "actualExitCode": 1,
+    "outcome": "INCONCLUSIVE",
+    "reason": "unrelated test failed: [\"src/adapters/remote-model/llm-json-client.test.ts\",\"\",\"empty metadata cannot bypass model identity or answer validation: {\\\"model\\\":\\\"wrong-model\\\"}\",\"214487056_18\"]",
+    "testReport": {
+      "reason": "failed",
+      "unhandledErrors": [],
+      "hookFailures": [],
+      "modules": [
+        {
+          "file": "src/adapters/remote-model/llm-json-client.test.ts",
+          "errors": [],
+          "tests": [
+            {
+              "id": "214487056_0_0",
+              "name": "OPENAI_COMPATIBLE structured call > uses only the selected protocol in json_schema mode and settles actual usage once",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_0_1",
+              "name": "OPENAI_COMPATIBLE structured call > uses only the selected protocol in json_object mode and settles actual usage once",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_0_2",
+              "name": "OPENAI_COMPATIBLE structured call > never falls back to another protocol on provider rejection",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_0_3",
+              "name": "OPENAI_COMPATIBLE structured call > rejects a response from a different model",
+              "project": "",
+              "state": "failed",
+              "errors": [
+                {
+                  "message": "promise resolved \"{ model: 'different', …(3) }\" instead of rejecting",
+                  "showDiff": true,
+                  "expected": "Error {\n  \"message\": \"rejected promise\",\n}",
+                  "actual": "{\n  \"content\": \"{\\\"value\\\":1}\",\n  \"fingerprint\": null,\n  \"model\": \"different\",\n  \"responseCount\": 1,\n}",
+                  "diff": "- Expected\n+ Received\n\n- Error {\n-   \"message\": \"rejected promise\",\n+ {\n+   \"content\": \"{\\\"value\\\":1}\",\n+   \"fingerprint\": null,\n+   \"model\": \"different\",\n+   \"responseCount\": 1,\n  }",
+                  "name": "AssertionError",
+                  "ok": false,
+                  "stack": "Error: promise resolved \"{ model: 'different', …(3) }\" instead of rejecting\n    at _Assertion.__VITEST_REJECTS__ (file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/vitest@5.0.4_@types+node@26.6.5_@vitest+coverage-v8@5.0.4_happy-dom@21.0.1_vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_/node_modules/vitest/dist/chunks/index.uwTEEBsB.js:2480:33)\n    at _Assertion.propertyGetter (file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/chai@6.3.0/node_modules/chai/index.js:1607:27)\n    at Reflect.get (<anonymous>)\n    at Object.proxyGetter [as get] (file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/chai@6.3.0/node_modules/chai/index.js:1696:22)\n    at /private/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/s2m-HCONG5/apps/core/src/adapters/remote-model/llm-json-client.test.ts:111:94\n    at file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/vitest@5.0.4_@types+node@26.6.5_@vitest+coverage-v8@5.0.4_happy-dom@21.0.1_vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_/node_modules/vitest/dist/chunks/run.Cm2sd7-x.js:1632:35\n    at file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/vitest@5.0.4_@types+node@26.6.5_@vitest+coverage-v8@5.0.4_happy-dom@21.0.1_vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_/node_modules/vitest/dist/chunks/run.Cm2sd7-x.js:2794:26\n    at file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/vitest@5.0.4_@types+node@26.6.5_@vitest+coverage-v8@5.0.4_happy-dom@21.0.1_vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_/node_modules/vitest/dist/chunks/run.Cm2sd7-x.js:3334:20\n    at new Promise (<anonymous>)\n    at runWithCancel (file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/vitest@5.0.4_@types+node@26.6.5_@vitest+coverage-v8@5.0.4_happy-dom@21.0.1_vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_/node_modules/vitest/dist/chunks/run.Cm2sd7-x.js:3329:10)",
+                  "stacks": [
+                    {
+                      "method": "",
+                      "file": "/private/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/s2m-HCONG5/apps/core/src/adapters/remote-model/llm-json-client.test.ts",
+                      "line": 111,
+                      "column": 94
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "214487056_1_0",
+              "name": "OPENAI_RESPONSES structured call > uses only the selected protocol in json_schema mode and settles actual usage once",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_1_1",
+              "name": "OPENAI_RESPONSES structured call > uses only the selected protocol in json_object mode and settles actual usage once",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_1_2",
+              "name": "OPENAI_RESPONSES structured call > never falls back to another protocol on provider rejection",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_1_3",
+              "name": "OPENAI_RESPONSES structured call > rejects a response from a different model",
+              "project": "",
+              "state": "failed",
+              "errors": [
+                {
+                  "message": "promise resolved \"{ model: 'different', …(3) }\" instead of rejecting",
+                  "showDiff": true,
+                  "expected": "Error {\n  \"message\": \"rejected promise\",\n}",
+                  "actual": "{\n  \"content\": \"{\\\"value\\\":1}\",\n  \"fingerprint\": null,\n  \"model\": \"different\",\n  \"responseCount\": 1,\n}",
+                  "diff": "- Expected\n+ Received\n\n- Error {\n-   \"message\": \"rejected promise\",\n+ {\n+   \"content\": \"{\\\"value\\\":1}\",\n+   \"fingerprint\": null,\n+   \"model\": \"different\",\n+   \"responseCount\": 1,\n  }",
+                  "name": "AssertionError",
+                  "ok": false,
+                  "stack": "Error: promise resolved \"{ model: 'different', …(3) }\" instead of rejecting\n    at _Assertion.__VITEST_REJECTS__ (file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/vitest@5.0.4_@types+node@26.6.5_@vitest+coverage-v8@5.0.4_happy-dom@21.0.1_vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_/node_modules/vitest/dist/chunks/index.uwTEEBsB.js:2480:33)\n    at _Assertion.propertyGetter (file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/chai@6.3.0/node_modules/chai/index.js:1607:27)\n    at Reflect.get (<anonymous>)\n    at Object.proxyGetter [as get] (file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/chai@6.3.0/node_modules/chai/index.js:1696:22)\n    at /private/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/s2m-HCONG5/apps/core/src/adapters/remote-model/llm-json-client.test.ts:111:94\n    at file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/vitest@5.0.4_@types+node@26.6.5_@vitest+coverage-v8@5.0.4_happy-dom@21.0.1_vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_/node_modules/vitest/dist/chunks/run.Cm2sd7-x.js:1632:35\n    at file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/vitest@5.0.4_@types+node@26.6.5_@vitest+coverage-v8@5.0.4_happy-dom@21.0.1_vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_/node_modules/vitest/dist/chunks/run.Cm2sd7-x.js:2794:26\n    at file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/vitest@5.0.4_@types+node@26.6.5_@vitest+coverage-v8@5.0.4_happy-dom@21.0.1_vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_/node_modules/vitest/dist/chunks/run.Cm2sd7-x.js:3334:20\n    at new Promise (<anonymous>)\n    at runWithCancel (file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/vitest@5.0.4_@types+node@26.6.5_@vitest+coverage-v8@5.0.4_happy-dom@21.0.1_vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_/node_modules/vitest/dist/chunks/run.Cm2sd7-x.js:3329:10)",
+                  "stacks": [
+                    {
+                      "method": "",
+                      "file": "/private/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/s2m-HCONG5/apps/core/src/adapters/remote-model/llm-json-client.test.ts",
+                      "line": 111,
+                      "column": 94
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "214487056_2_0",
+              "name": "ANTHROPIC_MESSAGES structured call > uses only the selected protocol in json_schema mode and settles actual usage once",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_2_1",
+              "name": "ANTHROPIC_MESSAGES structured call > uses only the selected protocol in json_object mode and settles actual usage once",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_2_2",
+              "name": "ANTHROPIC_MESSAGES structured call > never falls back to another protocol on provider rejection",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_2_3",
+              "name": "ANTHROPIC_MESSAGES structured call > rejects a response from a different model",
+              "project": "",
+              "state": "failed",
+              "errors": [
+                {
+                  "message": "promise resolved \"{ model: 'different', …(3) }\" instead of rejecting",
+                  "showDiff": true,
+                  "expected": "Error {\n  \"message\": \"rejected promise\",\n}",
+                  "actual": "{\n  \"content\": \"{\\\"value\\\":1}\",\n  \"fingerprint\": null,\n  \"model\": \"different\",\n  \"responseCount\": 1,\n}",
+                  "diff": "- Expected\n+ Received\n\n- Error {\n-   \"message\": \"rejected promise\",\n+ {\n+   \"content\": \"{\\\"value\\\":1}\",\n+   \"fingerprint\": null,\n+   \"model\": \"different\",\n+   \"responseCount\": 1,\n  }",
+                  "name": "AssertionError",
+                  "ok": false,
+                  "stack": "Error: promise resolved \"{ model: 'different', …(3) }\" instead of rejecting\n    at _Assertion.__VITEST_REJECTS__ (file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/vitest@5.0.4_@types+node@26.6.5_@vitest+coverage-v8@5.0.4_happy-dom@21.0.1_vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_/node_modules/vitest/dist/chunks/index.uwTEEBsB.js:2480:33)\n    at _Assertion.propertyGetter (file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/chai@6.3.0/node_modules/chai/index.js:1607:27)\n    at Reflect.get (<anonymous>)\n    at Object.proxyGetter [as get] (file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/chai@6.3.0/node_modules/chai/index.js:1696:22)\n    at /private/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/s2m-HCONG5/apps/core/src/adapters/remote-model/llm-json-client.test.ts:111:94\n    at file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/vitest@5.0.4_@types+node@26.6.5_@vitest+coverage-v8@5.0.4_happy-dom@21.0.1_vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_/node_modules/vitest/dist/chunks/run.Cm2sd7-x.js:1632:35\n    at file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/vitest@5.0.4_@types+node@26.6.5_@vitest+coverage-v8@5.0.4_happy-dom@21.0.1_vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_/node_modules/vitest/dist/chunks/run.Cm2sd7-x.js:2794:26\n    at file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/vitest@5.0.4_@types+node@26.6.5_@vitest+coverage-v8@5.0.4_happy-dom@21.0.1_vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_/node_modules/vitest/dist/chunks/run.Cm2sd7-x.js:3334:20\n    at new Promise (<anonymous>)\n    at runWithCancel (file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/vitest@5.0.4_@types+node@26.6.5_@vitest+coverage-v8@5.0.4_happy-dom@21.0.1_vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_/node_modules/vitest/dist/chunks/run.Cm2sd7-x.js:3329:10)",
+                  "stacks": [
+                    {
+                      "method": "",
+                      "file": "/private/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/s2m-HCONG5/apps/core/src/adapters/remote-model/llm-json-client.test.ts",
+                      "line": 111,
+                      "column": 94
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "214487056_3",
+              "name": "refuses incomplete or non-answer output: OPENAI_RESPONSES",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_4",
+              "name": "refuses incomplete or non-answer output: OPENAI_RESPONSES",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_5",
+              "name": "refuses incomplete or non-answer output: OPENAI_RESPONSES",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_6",
+              "name": "refuses incomplete or non-answer output: ANTHROPIC_MESSAGES",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_7",
+              "name": "refuses incomplete or non-answer output: ANTHROPIC_MESSAGES",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_8",
+              "name": "refuses incomplete or non-answer output: ANTHROPIC_MESSAGES",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_9",
+              "name": "refuses incomplete or non-answer output: ANTHROPIC_MESSAGES",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_10",
+              "name": "refuses incomplete or non-answer output: OPENAI_COMPATIBLE",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_11",
+              "name": "treats optional Chat fingerprint undefined as metadata, not model identity",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_12",
+              "name": "treats optional Chat fingerprint null as metadata, not model identity",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_13",
+              "name": "treats optional Chat fingerprint \"\" as metadata, not model identity",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_14",
+              "name": "treats optional Chat fingerprint \"fp-preserved\" as metadata, not model identity",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_15",
+              "name": "rejects invalid Chat fingerprint metadata 4",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_16",
+              "name": "rejects invalid Chat fingerprint metadata {}",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_17",
+              "name": "rejects invalid Chat fingerprint metadata \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_18",
+              "name": "empty metadata cannot bypass model identity or answer validation: {\"model\":\"wrong-model\"}",
+              "project": "",
+              "state": "failed",
+              "errors": [
+                {
+                  "message": "promise resolved \"{ model: 'wrong-model', …(3) }\" instead of rejecting",
+                  "showDiff": true,
+                  "expected": "Error {\n  \"message\": \"rejected promise\",\n}",
+                  "actual": "{\n  \"content\": \"{\\\"value\\\":1}\",\n  \"fingerprint\": null,\n  \"model\": \"wrong-model\",\n  \"responseCount\": 1,\n}",
+                  "diff": "- Expected\n+ Received\n\n- Error {\n-   \"message\": \"rejected promise\",\n+ {\n+   \"content\": \"{\\\"value\\\":1}\",\n+   \"fingerprint\": null,\n+   \"model\": \"wrong-model\",\n+   \"responseCount\": 1,\n  }",
+                  "name": "AssertionError",
+                  "ok": false,
+                  "stack": "Error: promise resolved \"{ model: 'wrong-model', …(3) }\" instead of rejecting\n    at _Assertion.__VITEST_REJECTS__ (file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/vitest@5.0.4_@types+node@26.6.5_@vitest+coverage-v8@5.0.4_happy-dom@21.0.1_vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_/node_modules/vitest/dist/chunks/index.uwTEEBsB.js:2480:33)\n    at _Assertion.propertyGetter (file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/chai@6.3.0/node_modules/chai/index.js:1607:27)\n    at Reflect.get (<anonymous>)\n    at Object.proxyGetter [as get] (file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/chai@6.3.0/node_modules/chai/index.js:1696:22)\n    at /private/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/s2m-HCONG5/apps/core/src/adapters/remote-model/llm-json-client.test.ts:163:4\n    at file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/vitest@5.0.4_@types+node@26.6.5_@vitest+coverage-v8@5.0.4_happy-dom@21.0.1_vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_/node_modules/vitest/dist/chunks/run.Cm2sd7-x.js:2882:64\n    at file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/vitest@5.0.4_@types+node@26.6.5_@vitest+coverage-v8@5.0.4_happy-dom@21.0.1_vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_/node_modules/vitest/dist/chunks/run.Cm2sd7-x.js:1632:35\n    at file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/vitest@5.0.4_@types+node@26.6.5_@vitest+coverage-v8@5.0.4_happy-dom@21.0.1_vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_/node_modules/vitest/dist/chunks/run.Cm2sd7-x.js:2794:26\n    at file:///Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/node_modules/.pnpm/vitest@5.0.4_@types+node@26.6.5_@vitest+coverage-v8@5.0.4_happy-dom@21.0.1_vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_/node_modules/vitest/dist/chunks/run.Cm2sd7-x.js:3334:20\n    at new Promise (<anonymous>)",
+                  "stacks": [
+                    {
+                      "method": "",
+                      "file": "/private/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/s2m-HCONG5/apps/core/src/adapters/remote-model/llm-json-client.test.ts",
+                      "line": 163,
+                      "column": 4
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "214487056_19",
+              "name": "empty metadata cannot bypass model identity or answer validation: {\"choices\":[{\"finish_reason\":\"length\",\"message\":{\"content\":\"{\\\"value\\\":1}\"}}]}",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_20",
+              "name": "empty metadata cannot bypass model identity or answer validation: {\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"{\\\"value\\\":1}\",\"refusal\":\"refused\"}}]}",
+              "project": "",
+              "state": "passed"
+            },
+            {
+              "id": "214487056_21",
+              "name": "empty metadata cannot bypass model identity or answer validation: {\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"{\\\"value\\\":1}\",\"tool_calls\":[{\"function\":{\"name\":\"tool\"}}]}}]}",
+              "project": "",
+              "state": "passed"
+            }
+          ]
+        }
+      ]
+    },
+    "stdout": "\n RUN  v5.0.4 /private/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/s2m-HCONG5/apps/core\n\n ❯ src/adapters/remote-model/llm-json-client.test.ts (31 tests | 4 failed) 22ms\n   ❯ OPENAI_COMPATIBLE structured call (4)\n     ✓ uses only the selected protocol in json_schema mode and settles actual usage once 13ms\n     ✓ uses only the selected protocol in json_object mode and settles actual usage once 0ms\n     ✓ never falls back to another protocol on provider rejection 1ms\n     × rejects a response from a different model 2ms\n   ❯ OPENAI_RESPONSES structured call (4)\n     ✓ uses only the selected protocol in json_schema mode and settles actual usage once 1ms\n     ✓ uses only the selected protocol in json_object mode and settles actual usage once 0ms\n     ✓ never falls back to another protocol on provider rejection 0ms\n     × rejects a response from a different model 0ms\n   ❯ ANTHROPIC_MESSAGES structured call (4)\n     ✓ uses only the selected protocol in json_schema mode and settles actual usage once 1ms\n     ✓ uses only the selected protocol in json_object mode and settles actual usage once 0ms\n     ✓ never falls back to another protocol on provider rejection 0ms\n     × rejects a response from a different model 0ms\n   ✓ refuses incomplete or non-answer output: OPENAI_RESPONSES 0ms\n   ✓ refuses incomplete or non-answer output: OPENAI_RESPONSES 0ms\n   ✓ refuses incomplete or non-answer output: OPENAI_RESPONSES 0ms\n   ✓ refuses incomplete or non-answer output: ANTHROPIC_MESSAGES 0ms\n   ✓ refuses incomplete or non-answer output: ANTHROPIC_MESSAGES 0ms\n   ✓ refuses incomplete or non-answer output: ANTHROPIC_MESSAGES 0ms\n   ✓ refuses incomplete or non-answer output: ANTHROPIC_MESSAGES 0ms\n   ✓ refuses incomplete or non-answer output: OPENAI_COMPATIBLE 0ms\n   ✓ treats optional Chat fingerprint undefined as metadata, not model identity 0ms\n   ✓ treats optional Chat fingerprint null as metadata, not model identity 0ms\n   ✓ treats optional Chat fingerprint \"\" as metadata, not model identity 0ms\n   ✓ treats optional Chat fingerprint \"fp-preserved\" as metadata, not model identity 0ms\n   ✓ rejects invalid Chat fingerprint metadata 4 0ms\n   ✓ rejects invalid Chat fingerprint metadata {} 0ms\n   ✓ rejects invalid Chat fingerprint metadata \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\" 0ms\n   × empty metadata cannot bypass model identity or answer validation: {\"model\":\"wrong-model\"} 0ms\n   ✓ empty metadata cannot bypass model identity or answer validation: {\"choices\":[{\"finish_reason\":\"length\",\"message\":{\"content\":\"{\\\"value\\\":1}\"}}]} 0ms\n   ✓ empty metadata cannot bypass model identity or answer validation: {\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"{\\\"value\\\":1}\",\"refusal\":\"refused\"}}]} 0ms\n   ✓ empty metadata cannot bypass model identity or answer validation: {\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"{\\\"value\\\":1}\",\"tool_calls\":[{\"function\":{\"name\":\"tool\"}}]}}]} 0ms\n\n Test Files  1 failed (1)\n      Tests  4 failed | 27 passed (31)\n   Start at  05:04:57\n   Duration  150ms (import 46%, tests 26%, transform 23%, setup 3%, worker 2%)\n\nundefined\n/private/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/s2m-HCONG5/apps/core:\n ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL  Command failed with exit code 1: vitest run --reporter=default --reporter=/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/s2m-HCONG5/scripts/vitest-execution-reporter.mjs src/adapters/remote-model/llm-json-client.test.ts\n",
+    "stderr": "\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 4 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  src/adapters/remote-model/llm-json-client.test.ts > OPENAI_COMPATIBLE structured call > rejects a response from a different model\n FAIL  src/adapters/remote-model/llm-json-client.test.ts > OPENAI_RESPONSES structured call > rejects a response from a different model\n FAIL  src/adapters/remote-model/llm-json-client.test.ts > ANTHROPIC_MESSAGES structured call > rejects a response from a different model\nAssertionError: promise resolved \"{ model: 'different', …(3) }\" instead of rejecting\n\n- Expected\n+ Received\n\n- Error {\n-   \"message\": \"rejected promise\",\n+ {\n+   \"content\": \"{\\\"value\\\":1}\",\n+   \"fingerprint\": null,\n+   \"model\": \"different\",\n+   \"responseCount\": 1,\n  }\n\n ❯ src/adapters/remote-model/llm-json-client.test.ts:111:94\n    109|   it('rejects a response from a different model', async () => {\n    110|     const transport = async () => Response.json({ ...envelopes[adapter…\n    111|     await expect(postLlmJson({ ...base, adapterKind, transport }, requ…\n       |                                                                                              ^\n    112|   });\n    113| });\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/4]⎯\n\n FAIL  src/adapters/remote-model/llm-json-client.test.ts > empty metadata cannot bypass model identity or answer validation: {\"model\":\"wrong-model\"}\nAssertionError: promise resolved \"{ model: 'wrong-model', …(3) }\" instead of rejecting\n\n- Expected\n+ Received\n\n- Error {\n-   \"message\": \"rejected promise\",\n+ {\n+   \"content\": \"{\\\"value\\\":1}\",\n+   \"fingerprint\": null,\n+   \"model\": \"wrong-model\",\n+   \"responseCount\": 1,\n  }\n\n ❯ src/adapters/remote-model/llm-json-client.test.ts:163:4\n    161|       16000,\n    162|     ),\n    163|   ).rejects.toMatchObject({ code: 'model' in change ? 'MODEL_IDENTITY_…\n       |    ^\n    164| });\n    165|\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/4]⎯\n\n",
+    "targetRestored": true
+  }
+}

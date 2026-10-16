@@ -1,0 +1,68 @@
+{
+  "productCommit": "d597fa9032c11799e9ad55e04f4bdd1ae0a9cc1f",
+  "productTree": "3627ed8aa975d15eeb86cd2e57ca3ca2e2f023c1",
+  "blueprintCommit": "9aca5f15c9f5742b165895f74ebf9c37033e7cab",
+  "planDigest": "sha256:cdd9f92f74cf5ff753064e5775e4d10e86a9f85b320f1764dc48608bda6ad7bb",
+  "platform": "darwin",
+  "architecture": "arm64",
+  "osVersion": "15.7.4",
+  "status": "RED",
+  "passedCells": 5,
+  "failedCells": 1,
+  "notRunCells": 3,
+  "totalCells": 9,
+  "cells": [
+    {
+      "cell": "shared-preflight",
+      "status": "PASS"
+    },
+    {
+      "cell": "core-lifecycle-search-safety",
+      "status": "PASS"
+    },
+    {
+      "cell": "control-center-render-a11y",
+      "status": "PASS"
+    },
+    {
+      "cell": "claude-code",
+      "status": "PASS"
+    },
+    {
+      "cell": "codex",
+      "status": "PASS"
+    },
+    {
+      "cell": "openclaw",
+      "status": "FAIL (1)"
+    },
+    {
+      "cell": "hermes",
+      "status": "NOT_RUN"
+    },
+    {
+      "cell": "opencode",
+      "status": "NOT_RUN"
+    },
+    {
+      "cell": "cline",
+      "status": "NOT_RUN"
+    }
+  ],
+  "browser": {
+    "passed": 129,
+    "failed": 0,
+    "skipped": 9
+  },
+  "exitCode": 1,
+  "uninterrupted": true,
+  "logSha256": "9ed246d6c4c2218ee12508abdf1ab847d971ffa200b36ecf838c017fa4fadd12",
+  "logBytes": 110480,
+  "cleanup": {
+    "tempRootAbsent": true,
+    "keychainAbsent": true,
+    "plistAbsent": true,
+    "launchdPrintExit": 113
+  },
+  "completedAt": "2026-10-16T13:03:16.371617+00:00"
+}

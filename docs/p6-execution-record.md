@@ -1652,3 +1652,12 @@ d787d9ee/150fa0aa完整本地17/17、性能16/16通过。Mac R1分页DNS失败�
 构建、稳定 runtime、全 workspace 类型、质量和静态不变量通过。按各命令分别计：Core 22 文件 265 PASS/1 付费条件 SKIP；六 Connector+bridge 305 PASS/51 条件 SKIP；Evolution/Action 等 55 文件 311 PASS/1 Windows 条件 SKIP；其余自进化跨模块边界 11 文件 45 PASS；默认 Chromium 两条原链 + 三条自进化链 PASS；P6 Core/浏览器性能各 1 PASS，1000 条负载及原阈值/200%/400% 缩放通过。不同命令有交叉覆盖，不相加冒充全量门。证据、复审、删除清单、执行命令、源文件 hash 和剩余真实证据见[续审文档](audits/20261016-chain-completion/README.md)及[验证记录](audits/20261016-chain-completion/verification.json)。
 
 本轮仅一份生产文件变化，其余为测试及文档；无新 owner/schema/调度循环/生产 fallback，无真实 profile/内容访问。14 自然日/100 合资格任务、已学能力跨三日五次新任务复用及真实 L2/L3 收益仍无归档实证，不能在修复会话中制造自然时间或用户反馈。完整根门、Mac/Windows 原生按用户要求未运行；未 push、未合并主 checkout、未 cutover/release。主 checkout 的原暂停差异保持不变。
+
+
+## 2026-10-16 完整门与六 Agent 原生输入／可见输出验证修复候选
+
+以 d597fa90 / 蓝图 9aca5f15 执行完整本地门：16 PASS / 1 RED / 0 BLOCKED，普通 4504 PASS / 432 条件 SKIP、浏览器129/9 Windows条件跳过、性能16/16、覆盖率通过。全局变异正常基线328通过，579项中575 KILLED、3覆盖策略拒绝、1 INCONCLUSIVE；后接七个P6子门及末尾静态检查未执行。唯一异常是新增空元数据模型身份回归未登记进原变异期望失败集合，旧三协议与新断言均正确拦截变异；现役清单追加精确参数名称，分类器与生产身份校验不变。
+
+Mac R1 前五格PASS、OpenClaw RED、后三格未运行，原回执保留。OpenClaw原生完整提示超过夹具声明的8192窗口；无Sapilume插件的官方gateway/agent对照同样发送前溢出，单独改窗口32768后发送53271字节合成请求并显示新回复，输出上限1024不变。Mac/Windows两份原生夹具原位修正声明，保留完整提示、超时、Context/可见新响应/撤权断言及provider请求上限。原批准计划内Hermes/OpenCode/Cline另做3/3诊断子集，不能拼成九格PASS。专用系统对象两次均清理完成。
+
+复审及关联验证：完整构建、类型、质量、分类器11项、模型/fixture42项通过；实际身份变异由四个目标断言杀死并恢复文件。独立命令遗漏npm_execpath和临时selector引用旧TypeScript路径的调用错误已定位、更正并保留，不修改生产路径。具体问题、证据、修复/删除范围、验证标准见[本轮报告](audits/20261016-full-native/README.md)。仅三个测试/门禁文件与证据文档变化，无生产逻辑或性能阈值变化；后续在精确修复候选运行完整受影响全局门和Mac九格，不把旧候选结果改签。Windows原生仍用户暂缓，未push/main合并/真实profile访问/cutover。

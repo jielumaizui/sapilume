@@ -1,0 +1,14 @@
+{
+  "recordedAt": "2026-10-16T10:05:09.806753+00:00",
+  "productCommit": "d597fa9032c11799e9ad55e04f4bdd1ae0a9cc1f",
+  "productTree": "3627ed8aa975d15eeb86cd2e57ca3ca2e2f023c1",
+  "productDirty": "",
+  "blueprintCommit": "9aca5f15c9f5742b165895f74ebf9c37033e7cab",
+  "blueprintDirty": "",
+  "architecture": "arm64",
+  "osVersion": "15.7.4",
+  "macPlanDigest": "sha256:cdd9f92f74cf5ff753064e5775e4d10e86a9f85b320f1764dc48608bda6ad7bb",
+  "launchdAbsentExit": 113,
+  "testRootAbsent": true,
+  "windows": "NOT_RUN_USER_DEFERRED"
+}
