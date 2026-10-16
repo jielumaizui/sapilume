@@ -1,0 +1,187 @@
+{
+  "schema": "P2_COMPLETE_GATE_PLAN_RECEIPT_V1",
+  "status": "PASS",
+  "counts": {
+    "total": 17,
+    "pass": 17,
+    "red": 0,
+    "blocked": 0
+  },
+  "results": [
+    {
+      "label": "stage-00:toolchain-preflight",
+      "command": [
+        "/Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/scripts/check-node-runtime-version.mjs"
+      ],
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "label": "stage-01:install",
+      "command": [
+        "install",
+        "--offline",
+        "--frozen-lockfile"
+      ],
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "label": "stage-02:check:source-quality",
+      "command": [
+        "check:source-quality"
+      ],
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "label": "stage-03:build",
+      "command": [
+        "build"
+      ],
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "label": "stage-04:typecheck",
+      "command": [
+        "typecheck"
+      ],
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "label": "stage-05:test",
+      "command": [
+        "test"
+      ],
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "label": "stage-06:test:e2e",
+      "command": [
+        "test:e2e"
+      ],
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "label": "stage-07:test:coverage",
+      "command": [
+        "test:coverage"
+      ],
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "label": "stage-08:test:performance",
+      "command": [
+        "test:performance"
+      ],
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "label": "stage-09:test:p2-portable",
+      "command": [
+        "test:p2-portable"
+      ],
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "label": "stage-10:test:p2-lifecycle",
+      "command": [
+        "test:p2-lifecycle"
+      ],
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "label": "stage-11:test:p2-restore",
+      "command": [
+        "test:p2-restore"
+      ],
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "label": "stage-12:test:p2-package",
+      "command": [
+        "test:p2-package"
+      ],
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "label": "stage-13:test:p2-diagnostics",
+      "command": [
+        "test:p2-diagnostics"
+      ],
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "label": "stage-14:check:p2-standing",
+      "command": [
+        "check:p2-standing",
+        "--blueprint-root",
+        "/Users/zhuwei/Desktop/sapilume系统蓝图"
+      ],
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "label": "stage-15:check:p1-global-invariants",
+      "command": [
+        "check:p1-global-invariants"
+      ],
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "label": "stage-16:check:p2-platform-reliability",
+      "command": [
+        "check:p2-platform-reliability"
+      ],
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    }
+  ],
+  "blocker": null
+}

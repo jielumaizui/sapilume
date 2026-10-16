@@ -1,0 +1,216 @@
+{
+  "productCommit": "bb85b2cfd34baed735fe0347eeb2c6583ce84053",
+  "productTree": "6c1e5dd17b88d502de88ee3a7057aa85eff06e50",
+  "blueprintCommit": "bc0eea1bd407a08ca73c05793d39e01384fd3149",
+  "blueprintTree": "a1d4384550d1e92675486edbfb0e68880ec6bee8",
+  "platform": "darwin",
+  "architecture": "arm64",
+  "node": "24.19.0",
+  "pnpm": "10.30.3",
+  "startedAt": "2026-10-16T17:04:14.869862+00:00",
+  "command": [
+    "/Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/.sapilume-toolchains/node-v24.19.0-pnpm-10.30.3-darwin-arm64/runtime/bin/node",
+    "scripts/run-locked-pnpm.mjs",
+    "--node-archive",
+    "/Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/.sapilume-toolchains/artifacts/node-v24.19.0-darwin-arm64.tar.xz",
+    "--node-headers-archive",
+    "/Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/.sapilume-toolchains/artifacts/node-v24.19.0-headers.tar.gz",
+    "--",
+    "check:p2-06-local",
+    "--blueprint-root",
+    "/Users/zhuwei/Desktop/sapilume系统蓝图"
+  ],
+  "completedAt": "2026-10-16T19:52:13.800762+00:00",
+  "exitCode": 0,
+  "candidateUnchangedAndClean": true,
+  "status": "PASS",
+  "fullReceipt": {
+    "schema": "P2_COMPLETE_GATE_PLAN_RECEIPT_V1",
+    "status": "PASS",
+    "counts": {
+      "total": 17,
+      "pass": 17,
+      "red": 0,
+      "blocked": 0
+    },
+    "results": [
+      {
+        "label": "stage-00:toolchain-preflight",
+        "command": [
+          "/Users/zhuwei/.codex/worktrees/node-forward-compatibility/sapilume/scripts/check-node-runtime-version.mjs"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-01:install",
+        "command": [
+          "install",
+          "--offline",
+          "--frozen-lockfile"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-02:check:source-quality",
+        "command": [
+          "check:source-quality"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-03:build",
+        "command": [
+          "build"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-04:typecheck",
+        "command": [
+          "typecheck"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-05:test",
+        "command": [
+          "test"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-06:test:e2e",
+        "command": [
+          "test:e2e"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-07:test:coverage",
+        "command": [
+          "test:coverage"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-08:test:performance",
+        "command": [
+          "test:performance"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-09:test:p2-portable",
+        "command": [
+          "test:p2-portable"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-10:test:p2-lifecycle",
+        "command": [
+          "test:p2-lifecycle"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-11:test:p2-restore",
+        "command": [
+          "test:p2-restore"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-12:test:p2-package",
+        "command": [
+          "test:p2-package"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-13:test:p2-diagnostics",
+        "command": [
+          "test:p2-diagnostics"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-14:check:p2-standing",
+        "command": [
+          "check:p2-standing",
+          "--blueprint-root",
+          "/Users/zhuwei/Desktop/sapilume系统蓝图"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-15:check:p1-global-invariants",
+        "command": [
+          "check:p1-global-invariants"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      },
+      {
+        "label": "stage-16:check:p2-platform-reliability",
+        "command": [
+          "check:p2-platform-reliability"
+        ],
+        "status": "PASS",
+        "timedOut": false,
+        "directStatus": 0,
+        "detail": null
+      }
+    ],
+    "blocker": null
+  },
+  "logBytes": 21194715,
+  "logSha256": "0e0955e1b13056661315f5ae0fc0d76921811d4bb7dcebe979d76d96ef9a37bb"
+}

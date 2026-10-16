@@ -1,0 +1,143 @@
+{
+  "schema": "P2_WINDOWS_PERFORMANCE_PLAN_RECEIPT_V2",
+  "status": "PASS",
+  "aggregateDeadlineMilliseconds": 52080000,
+  "elapsedMilliseconds": 2398379,
+  "completed": [
+    "test:performance:p1-global:backup-large",
+    "test:performance:p1-global:source",
+    "test:performance:p1-global:context",
+    "test:performance:p1-global:projection",
+    "test:performance:p1-global:hive",
+    "test:performance:p1-global:web",
+    "test:performance:p2-consolidation",
+    "test:performance:p2-hybrid",
+    "test:performance:p2-quality",
+    "test:performance:p2-evidence-answer",
+    "test:performance:p2-agents",
+    "test:performance:p3-run",
+    "test:performance:p4-evolution",
+    "test:performance:p5-judgment-evidence",
+    "test:performance:p6-capability",
+    "test:performance:p2-platform-reliability"
+  ],
+  "current": null,
+  "results": [
+    {
+      "script": "test:performance:p1-global:backup-large",
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "script": "test:performance:p1-global:source",
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "script": "test:performance:p1-global:context",
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "script": "test:performance:p1-global:projection",
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "script": "test:performance:p1-global:hive",
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "script": "test:performance:p1-global:web",
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "script": "test:performance:p2-consolidation",
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "script": "test:performance:p2-hybrid",
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "script": "test:performance:p2-quality",
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "script": "test:performance:p2-evidence-answer",
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "script": "test:performance:p2-agents",
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "script": "test:performance:p3-run",
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "script": "test:performance:p4-evolution",
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "script": "test:performance:p5-judgment-evidence",
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "script": "test:performance:p6-capability",
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    },
+    {
+      "script": "test:performance:p2-platform-reliability",
+      "status": "PASS",
+      "timedOut": false,
+      "directStatus": 0,
+      "detail": null
+    }
+  ],
+  "notExecuted": [],
+  "failure": null,
+  "failures": [],
+  "blocker": null
+}

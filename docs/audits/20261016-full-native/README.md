@@ -1,6 +1,6 @@
 # d597fa90 完整本地门与 Mac 原生验证
 
-完整 17 阶段续跑：`f3917d85 / 068ed60` 在覆盖率阶段发现 F4 的旧测试摘要，已确认根因并修正两处登记，后继精确候选完整 17 阶段待执行。原始失败与中断见文末，不挪用前轮通过结果。
+当前结论：修复候选 **bb85b2cf / 蓝图 bc0eea1** 已在同一次完整执行中通过 **17/17 本地门禁**，0 RED / 0 BLOCKED；性能 16/16、覆盖率和全部全局/P6/平台检查通过。受测 SHA/tree 在全程保持不变且两仓干净，未复用其他候选分项。F4 仅修复两处已审核测试摘要登记，0 生产代码改动。完整分母与原始回执见文末。
 
 前轮结论：修复后精确候选 **90c0b474 / 蓝图 eadd4c1** 的完整受影响全局门、平台可靠性、standing 及 **Mac ARM64 原生九格 9/9 全部通过**。六个 Agent 均实际验证了精确 Context 输入、对应用户可见输出，以及撤权后新会话不再携带 Context。三项根因均在测试/门禁配置内修复，生产代码未改。原始失败保持原候选，未合并为新的 17/17 全量聚合。
 
@@ -108,3 +108,21 @@ Mac R1 原生 OpenClaw 报 `estimated input 16344 ... 8192-token context`，在�
 **修复及复审。** 复审真实QuickJS调用、隔离/确定性/超时/取消断言及F3两处输入变化后，原位更新两个 `testSourceSha256` 字段；owner、生产摘要、必需测试名称、分母、覆盖阈值和检查逻辑全部不变。旧摘要在该清单归零，不新增自动重签、wrapper、fallback或第二owner。开发指南补充修改已登记测试时同步复审并纳入coverage的既有工作要求。
 
 **验证与标准。** 构建、源码质量通过；[关联检查](full17-coverage-fix-focused.json)中原覆盖检查器回归12/12（含拒绝源码/断言变更、跳过、陈旧、错平台证据）和QuickJS32/32通过。已有回归准确拒绝本次错误，不再增加镜像测试。正式验收要求后继干净精确候选从阶段00至16一次执行，聚合17 PASS/0 RED/0 BLOCKED，覆盖门使用同候选真实E2E和coverage回执；不借用本轮或其他候选分项。Windows原生继续暂缓，不push。
+
+
+## bb85b2cf：最终完整 17 阶段一次通过
+
+产品 `bb85b2cfd34baed735fe0347eeb2c6583ce84053` / tree `6c1e5dd17b88d502de88ee3a7057aa85eff06e50`，蓝图输入 `bc0eea1bd407a08ca73c05793d39e01384fd3149` / tree `a1d4384550d1e92675486edbfb0e68880ec6bee8`。2026-10-16 17:04:14—19:52:13 UTC，在 macOS ARM64、Node 24.19.0 / pnpm 10.30.3 下通过既有 `run-locked-pnpm.mjs` 执行完整 `check:p2-06-local`；两仓在开始和结束均为同一干净候选。
+
+[完整结果](full17-r2-result.json)、[聚合器原始回执](full17-r2-receipt.json)和[核对后的分母摘要](full17-r2-summary.json)：**17 PASS / 0 RED / 0 BLOCKED**，所有阶段退出 0、无阶段超时。阶段 00—16 包括工具链、离线冻结安装、源码质量、构建、类型、普通测试、浏览器、覆盖率、性能、便携导出、生命周期、恢复、包升级、诊断、standing、完整全局及平台可靠性。
+
+- 普通测试：4504 PASS / 432 条件 SKIP / 0 FAIL。Core 3551 PASS / 381 条件 SKIP；跳过项保留，不计为执行通过。
+- 浏览器：129 PASS / 9 Windows 条件 SKIP / 0 FAIL，包含 30000 / 300000 条分页；[精确执行回执](full17-r2-browser-results.json.gz)绑定当前受测候选，无未处理错误或 hook failure。
+- 覆盖率：所有既有阈值通过，30 个执行型替代 owner 通过；两个 Windows 专用 SQLite owner 明确 NOT_APPLICABLE。[各 workspace 覆盖统计](full17-r2-coverage-totals.json)及 [QuickJS 32/32 实际执行](full17-r2-quickjs-execution.json)保留。Core 行 85.65%、语句 82.13%、函数 79.92%、分支 74.33%。正式检查直接读取本轮执行证据，未使用诊断覆盖或放宽规则，F4 已闭环。
+- 性能：[16/16 完整叶门回执](full17-r2-performance-receipt.json)，无未执行项。该共享 runner 的 schema 名含 WINDOWS，但本次实际平台为 darwin ARM64，不能算作 Windows 原生证据。
+- 完整全局：149 个 adverse behavior 文件、328 正常基线、579 变异（576 KILLED / 3 COVERAGE_REJECTED / 0 INCONCLUSIVE / 0 SURVIVED）；七个 P6 子门另含 14 正常基线 / 17 KILLED；最终静态检查通过。
+- 平台可靠性：静态检查、311 项静态变异、3 项行为基线 / 3 KILLED 全通过。standing 为 49 PASS / 1 Windows 条件 SKIP。所有行为变异目标的原始/恢复摘要相等。
+
+[完整原日志](full17-r2.log.gz)解压后 21194715 字节，SHA-256 `0e0955e1b13056661315f5ae0fc0d76921811d4bb7dcebe979d76d96ef9a37bb`。与 R1 及旧候选证据分别存档，未覆盖失败、拼接结果或修改分母。最终复审再次确认只更新原 owner 内两个已审核测试摘要；生产摘要、断言、阈值和检查器均未改变，无新增 wrapper、fallback、循环或废弃路径。主 checkout 暂停差异保持 7793 字节及 SHA-256 `f0835bbb26d3ff574a78471352df6d17294398c2ddb051b9c0563cd56e9e2a88`。
+
+本次后续提交只归档这些证据和执行记录，不声称在归档提交上重新跑过全量。Mac 原生九格仍严格绑定此前 `90c0b474 / eadd4c1` 的 9/9；本轮两处覆盖登记变化未重跑原生九格，也不将旧 Mac 回执改签为 bb85b2cf。Windows 原生继续按用户要求暂缓，无 push、main 合并、真实 profile 接入或 release。

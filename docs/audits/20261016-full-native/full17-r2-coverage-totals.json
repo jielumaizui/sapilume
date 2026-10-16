@@ -1,0 +1,442 @@
+{
+  "core": {
+    "total": {
+      "lines": {
+        "total": 49048,
+        "covered": 42013,
+        "skipped": 0,
+        "pct": 85.65
+      },
+      "statements": {
+        "total": 74119,
+        "covered": 60878,
+        "skipped": 0,
+        "pct": 82.13
+      },
+      "functions": {
+        "total": 19361,
+        "covered": 15475,
+        "skipped": 0,
+        "pct": 79.92
+      },
+      "branches": {
+        "total": 69867,
+        "covered": 51937,
+        "skipped": 0,
+        "pct": 74.33
+      },
+      "branchesTrue": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      }
+    },
+    "candidate": {
+      "productCommit": "bb85b2cfd34baed735fe0347eeb2c6583ce84053",
+      "inputDigest": "6513efcafc84908163e3ec3ec35787971580b2a095a27d69e473bd748f55eb62",
+      "buildOutputsSha256": "7426171bccc8c33241f9c545b6fa4c7b62dc254171e79f2a26c3517b6d87fb1d",
+      "platform": "darwin",
+      "architecture": "arm64",
+      "nodeVersion": "v24.19.0"
+    },
+    "summarySha256": "46ec46354853e1d6abed7e2346737b0a166d2a563777833b0a28ffd700b72278",
+    "executionFileSha256": "ed036dfecc6218b0c32c28f9e114a932c79ee8a045b9cc997fb1f6a73fe2f432"
+  },
+  "agent-connector-bridge": {
+    "total": {
+      "lines": {
+        "total": 697,
+        "covered": 621,
+        "skipped": 0,
+        "pct": 89.09
+      },
+      "statements": {
+        "total": 774,
+        "covered": 666,
+        "skipped": 0,
+        "pct": 86.04
+      },
+      "functions": {
+        "total": 180,
+        "covered": 158,
+        "skipped": 0,
+        "pct": 87.77
+      },
+      "branches": {
+        "total": 446,
+        "covered": 366,
+        "skipped": 0,
+        "pct": 82.06
+      },
+      "branchesTrue": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": "Unknown"
+      }
+    },
+    "candidate": {
+      "productCommit": "bb85b2cfd34baed735fe0347eeb2c6583ce84053",
+      "inputDigest": "6513efcafc84908163e3ec3ec35787971580b2a095a27d69e473bd748f55eb62",
+      "buildOutputsSha256": "7426171bccc8c33241f9c545b6fa4c7b62dc254171e79f2a26c3517b6d87fb1d",
+      "platform": "darwin",
+      "architecture": "arm64",
+      "nodeVersion": "v24.19.0"
+    },
+    "summarySha256": "3882c4f99b49524423ad85ec4fdcfec36009e2066a011cc815f5f31b4753f370",
+    "executionFileSha256": "f97d0899c13874d43a214eb058b5b5c731c8d75193fe20044bcd83d46c5d2f42"
+  },
+  "opencode-connector": {
+    "total": {
+      "lines": {
+        "total": 273,
+        "covered": 248,
+        "skipped": 0,
+        "pct": 90.84
+      },
+      "statements": {
+        "total": 300,
+        "covered": 266,
+        "skipped": 0,
+        "pct": 88.66
+      },
+      "functions": {
+        "total": 48,
+        "covered": 47,
+        "skipped": 0,
+        "pct": 97.91
+      },
+      "branches": {
+        "total": 200,
+        "covered": 167,
+        "skipped": 0,
+        "pct": 83.5
+      },
+      "branchesTrue": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": "Unknown"
+      }
+    },
+    "candidate": {
+      "productCommit": "bb85b2cfd34baed735fe0347eeb2c6583ce84053",
+      "inputDigest": "6513efcafc84908163e3ec3ec35787971580b2a095a27d69e473bd748f55eb62",
+      "buildOutputsSha256": "7426171bccc8c33241f9c545b6fa4c7b62dc254171e79f2a26c3517b6d87fb1d",
+      "platform": "darwin",
+      "architecture": "arm64",
+      "nodeVersion": "v24.19.0"
+    },
+    "summarySha256": "795074c5288069e978cd88ef11dd82089581d4095144eb9d7c4167034047f6f0",
+    "executionFileSha256": "1621c5b293f196228626c9b8037f0fbeb68cf33bf4960653a1af5ba779c9ac29"
+  },
+  "contracts": {
+    "total": {
+      "lines": {
+        "total": 151,
+        "covered": 151,
+        "skipped": 0,
+        "pct": 100
+      },
+      "statements": {
+        "total": 158,
+        "covered": 158,
+        "skipped": 0,
+        "pct": 100
+      },
+      "functions": {
+        "total": 27,
+        "covered": 27,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 96,
+        "covered": 96,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branchesTrue": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": "Unknown"
+      }
+    },
+    "candidate": {
+      "productCommit": "bb85b2cfd34baed735fe0347eeb2c6583ce84053",
+      "inputDigest": "6513efcafc84908163e3ec3ec35787971580b2a095a27d69e473bd748f55eb62",
+      "buildOutputsSha256": "7426171bccc8c33241f9c545b6fa4c7b62dc254171e79f2a26c3517b6d87fb1d",
+      "platform": "darwin",
+      "architecture": "arm64",
+      "nodeVersion": "v24.19.0"
+    },
+    "summarySha256": "461f536cdbbab6feea86ac7ecdb821d8cc9543cb10e2dcb31b896e2c2ff10e0e",
+    "executionFileSha256": "4a9e9ff408773603085a7d473a30d7beb2996e57131dcb6253ca05423580e67a"
+  },
+  "claude-code-connector": {
+    "total": {
+      "lines": {
+        "total": 247,
+        "covered": 188,
+        "skipped": 0,
+        "pct": 76.11
+      },
+      "statements": {
+        "total": 289,
+        "covered": 222,
+        "skipped": 0,
+        "pct": 76.81
+      },
+      "functions": {
+        "total": 42,
+        "covered": 30,
+        "skipped": 0,
+        "pct": 71.42
+      },
+      "branches": {
+        "total": 179,
+        "covered": 129,
+        "skipped": 0,
+        "pct": 72.06
+      },
+      "branchesTrue": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": "Unknown"
+      }
+    },
+    "candidate": {
+      "productCommit": "bb85b2cfd34baed735fe0347eeb2c6583ce84053",
+      "inputDigest": "6513efcafc84908163e3ec3ec35787971580b2a095a27d69e473bd748f55eb62",
+      "buildOutputsSha256": "7426171bccc8c33241f9c545b6fa4c7b62dc254171e79f2a26c3517b6d87fb1d",
+      "platform": "darwin",
+      "architecture": "arm64",
+      "nodeVersion": "v24.19.0"
+    },
+    "summarySha256": "d2d590e36f2c47ad6faf845d3e5ac28732bee97f13172a168edfe72e0daea566",
+    "executionFileSha256": "f758540aa86bfde1ca1c6fc32522647fef95edfc81e277f34a2991f84e917900"
+  },
+  "openclaw-connector": {
+    "total": {
+      "lines": {
+        "total": 180,
+        "covered": 170,
+        "skipped": 0,
+        "pct": 94.44
+      },
+      "statements": {
+        "total": 201,
+        "covered": 181,
+        "skipped": 0,
+        "pct": 90.04
+      },
+      "functions": {
+        "total": 28,
+        "covered": 28,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 150,
+        "covered": 124,
+        "skipped": 0,
+        "pct": 82.66
+      },
+      "branchesTrue": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": "Unknown"
+      }
+    },
+    "candidate": {
+      "productCommit": "bb85b2cfd34baed735fe0347eeb2c6583ce84053",
+      "inputDigest": "6513efcafc84908163e3ec3ec35787971580b2a095a27d69e473bd748f55eb62",
+      "buildOutputsSha256": "7426171bccc8c33241f9c545b6fa4c7b62dc254171e79f2a26c3517b6d87fb1d",
+      "platform": "darwin",
+      "architecture": "arm64",
+      "nodeVersion": "v24.19.0"
+    },
+    "summarySha256": "36a5447e4a9701653d191dc7ca5beacf215a1cc5b3a935702072b69082d0e866",
+    "executionFileSha256": "8828af82b08677c4eaf534aeb683763ae3bbb656526861b4e33b12da58a0ac53"
+  },
+  "control-center": {
+    "total": {
+      "lines": {
+        "total": 7800,
+        "covered": 5614,
+        "skipped": 0,
+        "pct": 71.97
+      },
+      "statements": {
+        "total": 8976,
+        "covered": 6222,
+        "skipped": 0,
+        "pct": 69.31
+      },
+      "functions": {
+        "total": 2553,
+        "covered": 1624,
+        "skipped": 0,
+        "pct": 63.61
+      },
+      "branches": {
+        "total": 7989,
+        "covered": 5246,
+        "skipped": 0,
+        "pct": 65.66
+      },
+      "branchesTrue": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      }
+    },
+    "candidate": {
+      "productCommit": "bb85b2cfd34baed735fe0347eeb2c6583ce84053",
+      "inputDigest": "6513efcafc84908163e3ec3ec35787971580b2a095a27d69e473bd748f55eb62",
+      "buildOutputsSha256": "7426171bccc8c33241f9c545b6fa4c7b62dc254171e79f2a26c3517b6d87fb1d",
+      "platform": "darwin",
+      "architecture": "arm64",
+      "nodeVersion": "v24.19.0"
+    },
+    "summarySha256": "c34884feb8e9f9c04a2723ec16f1e09010100071d2ef0ed9b0d4f179c0bded7c",
+    "executionFileSha256": "ed5dfc9ae496add6851c3461dcc1c6ae6677bb9f7fc5190f34c8042760ad8e39"
+  },
+  "codex-connector": {
+    "total": {
+      "lines": {
+        "total": 322,
+        "covered": 282,
+        "skipped": 0,
+        "pct": 87.57
+      },
+      "statements": {
+        "total": 338,
+        "covered": 292,
+        "skipped": 0,
+        "pct": 86.39
+      },
+      "functions": {
+        "total": 69,
+        "covered": 65,
+        "skipped": 0,
+        "pct": 94.2
+      },
+      "branches": {
+        "total": 243,
+        "covered": 176,
+        "skipped": 0,
+        "pct": 72.42
+      },
+      "branchesTrue": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": "Unknown"
+      }
+    },
+    "candidate": {
+      "productCommit": "bb85b2cfd34baed735fe0347eeb2c6583ce84053",
+      "inputDigest": "6513efcafc84908163e3ec3ec35787971580b2a095a27d69e473bd748f55eb62",
+      "buildOutputsSha256": "7426171bccc8c33241f9c545b6fa4c7b62dc254171e79f2a26c3517b6d87fb1d",
+      "platform": "darwin",
+      "architecture": "arm64",
+      "nodeVersion": "v24.19.0"
+    },
+    "summarySha256": "acd95ef80eb4c52cb469d88408a8218e76024820ce36a7192efece7b035c1eba",
+    "executionFileSha256": "0f72fcb14605f4c1205365c0d92b6673b14c6a2ac90391524c33a2fc590926ba"
+  },
+  "cline-connector": {
+    "total": {
+      "lines": {
+        "total": 170,
+        "covered": 159,
+        "skipped": 0,
+        "pct": 93.52
+      },
+      "statements": {
+        "total": 183,
+        "covered": 165,
+        "skipped": 0,
+        "pct": 90.16
+      },
+      "functions": {
+        "total": 28,
+        "covered": 28,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 129,
+        "covered": 110,
+        "skipped": 0,
+        "pct": 85.27
+      },
+      "branchesTrue": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": "Unknown"
+      }
+    },
+    "candidate": {
+      "productCommit": "bb85b2cfd34baed735fe0347eeb2c6583ce84053",
+      "inputDigest": "6513efcafc84908163e3ec3ec35787971580b2a095a27d69e473bd748f55eb62",
+      "buildOutputsSha256": "7426171bccc8c33241f9c545b6fa4c7b62dc254171e79f2a26c3517b6d87fb1d",
+      "platform": "darwin",
+      "architecture": "arm64",
+      "nodeVersion": "v24.19.0"
+    },
+    "summarySha256": "777d6f83e0f3a8894ffc304e96c070e053c7d084e3951da789f6190bc9bd55ec",
+    "executionFileSha256": "879568b451fa0916fb2acc9a04b9910e695de5d35ddaf912805643c740bca212"
+  },
+  "hermes-connector": {
+    "total": {
+      "lines": {
+        "total": 120,
+        "covered": 107,
+        "skipped": 0,
+        "pct": 89.16
+      },
+      "statements": {
+        "total": 133,
+        "covered": 113,
+        "skipped": 0,
+        "pct": 84.96
+      },
+      "functions": {
+        "total": 27,
+        "covered": 27,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 86,
+        "covered": 60,
+        "skipped": 0,
+        "pct": 69.76
+      },
+      "branchesTrue": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": "Unknown"
+      }
+    },
+    "candidate": {
+      "productCommit": "bb85b2cfd34baed735fe0347eeb2c6583ce84053",
+      "inputDigest": "6513efcafc84908163e3ec3ec35787971580b2a095a27d69e473bd748f55eb62",
+      "buildOutputsSha256": "7426171bccc8c33241f9c545b6fa4c7b62dc254171e79f2a26c3517b6d87fb1d",
+      "platform": "darwin",
+      "architecture": "arm64",
+      "nodeVersion": "v24.19.0"
+    },
+    "summarySha256": "b573c03e9ebaffa89fd7a8dfa8fdcb60ad56b6cfda1c5775bc4fbfbf1c34a118",
+    "executionFileSha256": "cc95b8257cf76284201789d865f7eb004b3399b076ca40ff3341f32c530de297"
+  }
+}

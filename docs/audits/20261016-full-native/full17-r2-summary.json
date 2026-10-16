@@ -1,0 +1,190 @@
+{
+  "productCommit": "bb85b2cfd34baed735fe0347eeb2c6583ce84053",
+  "productTree": "6c1e5dd17b88d502de88ee3a7057aa85eff06e50",
+  "blueprintCommit": "bc0eea1bd407a08ca73c05793d39e01384fd3149",
+  "blueprintTree": "a1d4384550d1e92675486edbfb0e68880ec6bee8",
+  "platform": "darwin",
+  "architecture": "arm64",
+  "node": "24.19.0",
+  "pnpm": "10.30.3",
+  "startedAt": "2026-10-16T17:04:14.869862+00:00",
+  "completedAt": "2026-10-16T19:52:13.800762+00:00",
+  "status": "PASS",
+  "candidateUnchangedAndClean": true,
+  "logBytes": 21194715,
+  "logSha256": "0e0955e1b13056661315f5ae0fc0d76921811d4bb7dcebe979d76d96ef9a37bb",
+  "scope": "Fresh canonical complete17 aggregate on one unchanged clean candidate; no reused prior cells",
+  "full17": {
+    "total": 17,
+    "pass": 17,
+    "red": 0,
+    "blocked": 0
+  },
+  "ordinary": {
+    "passed": 4504,
+    "conditionalSkipped": 432,
+    "failed": 0,
+    "workspaces": [
+      {
+        "workspace": "packages/contracts",
+        "passed": 11,
+        "skipped": 0
+      },
+      {
+        "workspace": "packages/agent-connector-bridge",
+        "passed": 101,
+        "skipped": 44
+      },
+      {
+        "workspace": "apps/claude-code-connector",
+        "passed": 42,
+        "skipped": 0
+      },
+      {
+        "workspace": "apps/codex-connector",
+        "passed": 78,
+        "skipped": 3
+      },
+      {
+        "workspace": "apps/cline-connector",
+        "passed": 27,
+        "skipped": 0
+      },
+      {
+        "workspace": "apps/hermes-connector",
+        "passed": 13,
+        "skipped": 0
+      },
+      {
+        "workspace": "apps/openclaw-connector",
+        "passed": 16,
+        "skipped": 0
+      },
+      {
+        "workspace": "apps/opencode-connector",
+        "passed": 28,
+        "skipped": 4
+      },
+      {
+        "workspace": "apps/core",
+        "passed": 3551,
+        "skipped": 381
+      },
+      {
+        "workspace": "apps/control-center",
+        "passed": 637,
+        "skipped": 0
+      }
+    ]
+  },
+  "browser": {
+    "passed": 129,
+    "skipped": 9
+  },
+  "criticalCoverage": {
+    "executedAlternateOwners": 30,
+    "passed": true,
+    "windowsOnlyNotApplicable": 2,
+    "quickjsPassed": 32
+  },
+  "performance": {
+    "passed": 16,
+    "total": 16,
+    "elapsedMilliseconds": 2398379,
+    "platform": "darwin-arm64",
+    "schemaNameIsNotWindowsNativeEvidence": true
+  },
+  "adverseBehaviorExecutableFiles": 149,
+  "globalAndP6Groups": [
+    {
+      "normalBaselines": 328,
+      "mutations": 579,
+      "outcomes": {
+        "KILLED": 576,
+        "COVERAGE_REJECTED": 3
+      },
+      "allTargetsRestored": true,
+      "summary": "P2 adverse mutation gate: PASS (576 behavior mutations killed, 3 coverage policies rejected)"
+    },
+    {
+      "normalBaselines": 2,
+      "mutations": 3,
+      "outcomes": {
+        "KILLED": 3
+      },
+      "allTargetsRestored": true,
+      "summary": "P2 adverse mutation gate: PASS (3 behavior mutations killed, 0 coverage policies rejected)"
+    },
+    {
+      "normalBaselines": 3,
+      "mutations": 3,
+      "outcomes": {
+        "KILLED": 3
+      },
+      "allTargetsRestored": true,
+      "summary": "P2 adverse mutation gate: PASS (3 behavior mutations killed, 0 coverage policies rejected)"
+    },
+    {
+      "normalBaselines": 2,
+      "mutations": 4,
+      "outcomes": {
+        "KILLED": 4
+      },
+      "allTargetsRestored": true,
+      "summary": "P2 adverse mutation gate: PASS (4 behavior mutations killed, 0 coverage policies rejected)"
+    },
+    {
+      "normalBaselines": 2,
+      "mutations": 2,
+      "outcomes": {
+        "KILLED": 2
+      },
+      "allTargetsRestored": true,
+      "summary": "P2 adverse mutation gate: PASS (2 behavior mutations killed, 0 coverage policies rejected)"
+    },
+    {
+      "normalBaselines": 3,
+      "mutations": 3,
+      "outcomes": {
+        "KILLED": 3
+      },
+      "allTargetsRestored": true,
+      "summary": "P2 adverse mutation gate: PASS (3 behavior mutations killed, 0 coverage policies rejected)"
+    },
+    {
+      "normalBaselines": 1,
+      "mutations": 1,
+      "outcomes": {
+        "KILLED": 1
+      },
+      "allTargetsRestored": true,
+      "summary": "P2 adverse mutation gate: PASS (1 behavior mutations killed, 0 coverage policies rejected)"
+    },
+    {
+      "normalBaselines": 1,
+      "mutations": 1,
+      "outcomes": {
+        "KILLED": 1
+      },
+      "allTargetsRestored": true,
+      "summary": "P2 adverse mutation gate: PASS (1 behavior mutations killed, 0 coverage policies rejected)"
+    }
+  ],
+  "globalFinalStatic": "PASS",
+  "platformGate": {
+    "status": "PASS",
+    "staticMutationsKilled": 311,
+    "behaviorBaselines": 3,
+    "behaviorMutationsKilled": 3,
+    "windowsNative": "NOT_RUN_USER_DEFERRED"
+  },
+  "standing": {
+    "passed": 49,
+    "skippedWindows": 1,
+    "failed": 0
+  },
+  "productionFilesChangedThisRepair": 0,
+  "nativeMacRerunThisRegistryOnlyRepair": false,
+  "priorNativeMacCandidate": "90c0b47475ac7b93fea95b2408475371e15c94fb",
+  "push": "NOT_PERFORMED"
+}

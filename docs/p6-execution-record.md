@@ -1688,3 +1688,12 @@ d597原17阶段16 PASS/1 RED和前两次Mac RED均保留；本轮最终结论是
 复核两个生产源码摘要不变、QuickJS32项全部实际passed；只在内存中更新两处摘要的原检查器对照即30个替代owner通过，排除未执行、陈旧运行回执或生产源码变更。修复只原位重绑critical-coverage-owners.v1.json的两个testSourceSha256，保持owner/断言/阈值/检查器不变。构建与质量通过，检查器原回归12/12、QuickJS32/32通过；未增生产路径或重复测试。详见[F4报告](audits/20261016-full-native/README.md)。
 
 后继精确候选完整17阶段待执行，不把诊断或前轮通过项拼成全量PASS；前轮90c0b474/eadd4c1的Mac9/9仍保持原身份。Windows暂缓，无push/main合并/cutover，主checkout暂停差异未动。
+
+
+### 2026-10-16 最终完整 17 阶段验收：bb85b2cf / bc0eea1
+
+用户要求后继最终候选独立跑完全部 17 阶段。F4 两处已审核 QuickJS 测试摘要登记修复后，产品 `bb85b2cfd34baed735fe0347eeb2c6583ce84053` / tree `6c1e5dd17b88d502de88ee3a7057aa85eff06e50`、蓝图 `bc0eea1bd407a08ca73c05793d39e01384fd3149` 在 macOS ARM64、正式锁定 Node 24.19.0 / pnpm 10.30.3 上连续完成完整本地门。2026-10-16 17:04:14—19:52:13 UTC，两仓候选与干净状态不变，聚合 **17 PASS / 0 RED / 0 BLOCKED**，未复用先前分项。
+
+普通测试 4504 PASS / 432 条件 SKIP；浏览器 129 PASS / 9 Windows 条件 SKIP；覆盖率全部阈值及 30 个执行型替代 owner 通过，2 个 Windows 专用 owner 不适用；性能 16/16。完整全局包含 149 个行为文件、328 正常基线、579 变异（576 KILLED / 3 COVERAGE_REJECTED）、全部七个 P6 子门（14 基线 / 17 KILLED）和末尾静态检查。平台可靠性包含 311 静态变异及 3 行为基线 / 3 KILLED；standing 49 PASS / 1 Windows 条件 SKIP。所有变异目标恢复。
+
+[报告与完整证据](audits/20261016-full-native/README.md)保留 R1 原始 RED/中断、F4 根因/复审/关联检查，以及本轮精确结果、聚合回执、浏览器、覆盖、QuickJS、性能和原始压缩日志。本轮验收确认 F4 修复闭环，0 生产代码变动、无规则放宽或补丁替代路径。后继提交仅归档文档和证据；Mac 原生 9/9 继续绑定旧 `90c0b474 / eadd4c1`，没有改签为本轮候选。Windows 原生按用户要求暂缓；主 checkout 暂停差异保持原 hash；未 push、合并 main、接入真实 profile 或发布。
