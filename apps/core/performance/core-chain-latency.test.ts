@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate as nextTurn, setTimeout as delay } from 'node:timers/promises';
 import { expect, it, vi } from 'vitest';
+import { observeFirstCapturePass } from './core-chain-arrival-phase.js';
 import { historyEvent, rangeReport, SyntheticHistoryReader } from '../src/test-support/conversation-history-fixture.js';
 import { canonicalDataUseScopeJson, exactDataUseScope } from '../src/modules/data-lifecycle/data-lifecycle-contract.js';
 import type { ModelTransport } from '../src/adapters/cognition-model/cognition-json-adapter.js';
@@ -76,12 +77,15 @@ async function chainSample(
   const receiver = fixture.agents.find((a) => a.agentType === receiverType)!;
   const commits = observeChainCommits(fixture);
   const contextObserver = observeContext(fixture);
+  const firstCapture = observeFirstCapturePass(core.stack.durableWorkRunner);
   try {
     const tickStart = performance.now();
     core.stack.durableWorkRunner.start(250, { lanes: ['CAPTURE', 'MAINTENANCE'], initialPass: false });
     await delay(50);
     core.stack.durableWorkRunner.start(250, { lanes: ['MODEL'], initialPass: false });
     await delay(Math.max(0, tickStart + 250 + phase - performance.now()));
+    const firstCaptureCompletedAt = await firstCapture.waitUntilArrival(tickStart + 250 + phase);
+    firstCapture.close();
     const t0 = performance.now();
     expect((await sendEvent(sender, 'USER_PROMPT_SUBMITTED', 'chain-turn')).outcome).toBe('ACCEPTED');
     const t1 = performance.now();
@@ -163,6 +167,7 @@ async function chainSample(
       ...contextObserver.timing(),
       localEndToEndMs: t6 - t0,
       observedArrivalPhaseMs: t0 - tickStart - 250,
+      observedFirstCapturePassCompletedMs: firstCaptureCompletedAt - tickStart,
       observerPollMs: 2,
       event: 'SYNTHETIC_EVENT',
       vectorReadiness: 'NOT_REQUESTED',
@@ -172,6 +177,7 @@ async function chainSample(
       oracle: { revision, contextText: normalizeDeliveredReferences(fixture, delivered.contextText) },
     };
   } finally {
+    firstCapture.close();
     contextObserver.close();
     commits.close();
   }

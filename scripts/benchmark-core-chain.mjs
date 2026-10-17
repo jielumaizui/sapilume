@@ -223,6 +223,7 @@ export function parseArguments(args) {
 }
 
 const HARNESS_PATHS = [
+  'apps/core/performance/core-chain-arrival-phase.ts',
   'apps/core/performance/core-chain-latency.test.ts',
   'apps/core/performance/core-chain-retrieval.test.ts',
   'apps/core/performance/p2-source-span-read.test.ts',

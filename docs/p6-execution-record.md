@@ -1950,3 +1950,18 @@ A=fe305984b81d66ca208c0c874753290a5166680e，B=42c177ebac94b191d30101094ef5224bf
 测量根因是Source采集已完成但MODEL尚未把received变为无模型终态，harness提前读取业务快照。六种受控执行顺序直接证明此状态转换、相同最终完整oracle，并证明错误终态/意外模型调用仍被拒绝。仅测试提交ee1fc3143232aaeb59a7b34a54dfbb007b3383f0增加14行：在原计时与resourceObserver.close之后，W01及C02允许采集模式等待唯一新操作达到blocked_model_setup；原30秒期限、全部旧断言和完整业务比较不变。无生产代码、调度、计时或RSS采样变更。审核、build、typecheck、源码质量通过；实际W01+六Agent×四权限模式25用例/30正式观察样本通过并完成进程清理，W01与旧A完整oracle相等。临时探针移出源码，源和结果保留证据。
 
 当前P02_LOCAL_IMPLEMENTED / P02_MAIN_GATE_PASS / FINAL_ACCEPTANCE_BLOCKED。17stage通过只属于42c177eb，不转签后继ee1fc314或文档提交；后继测试侧修复不能解释15项统计不确定，未再跑完整final。旧A仍是旧harness，后续正式比较必须重新冻结同hash两臂且保持原身份约束，禁止将旧部分矩阵续跑拼接成PASS。§39 selection/20MiB BLOB/GC仍待优化，旧133msUNKNOWN，P01不动。主目录、原A native和正式蓝图保持；无push/合并/发布。证据implementation-v6；桌面§40.5为最新状态。
+
+
+### 核心链路性能：剩余15项归因与相位前置条件隔离修复（2026-10-17）
+
+只复核原final的15项INCONCLUSIVE；156段原记录经原validateSegment校验，原compareSegments/nonRegression逐值重现全部区间。未重跑完整矩阵。L01—L06共432样本中181次实际到达早于名义相位；72个ordinal0中26次capture等待约3—7ms，其余约250ms。最大同ordinal配对差主要来自capture跨轮询周期，不能称P02选择器确定退步。七个S目标的selection子指标中五项WITHIN_RESOLUTION，S10/S13仍INCONCLUSIVE；这些只用于归因，不新增或替换原正式门。
+
+固定一次L03/S02/S08/S13同次数字诊断，全部原oracle相等；L03观察到Context与既有MAINTENANCE重叠而无该区间GC，不能倒推旧L03/L06尾部。S02 ordinal11的约6.317ms数据库transaction落在真实Context commit内，另有同次GC慢点；没有修改检查点。S13新样本约8.291ms中有1.937ms minor GC，但旧B2的连续慢点仍UNKNOWN，没有为了重现再次跑它。
+
+S08/S10/S12原样本每请求143次内容SQL、568MiB BLOB，~98% Context均值位于selection之外。S08数字诊断33请求最终external约18749.52MiB，191次major GC；Context平均203.742ms，其中内容读取186.377ms、GC pause交叠8.771ms，不能把背景GC或剩余读取成本按暂停时长简单相加。追加唯一S08只读sqlite3_db_status探针，原缓存/SQL/断言不变：30正式请求平均123237.633 cache miss、24627.4 hit、cache_used=65.813965MiB。证明页缓存未命中与GC并存，不把计数冒充物理磁盘读取量/时长。临时C扩展和两批TS探针均移至外部证据，未写入产品；未试调cache_size、mmap、GC或重试旧方案。§23.3禁止连接PRAGMA变化，database-integrity原断言固定64MiB；不能擅自扩容或改断言通过。
+
+测试侧隔离候选仅补齐chainSample到达前置条件：观察现役runLanePass的首次CAPTURE完成，并确认原绝对相位时刻已到；观察器在t0前恢复原方法。250ms、MODEL 50ms偏移、六相位、原t0..t6计时及全部旧断言保持，W01代码完全未改，生产源码无差异。六个实际runner/fake-clock相位用例与未完成/错误传递用例7/7通过；故意去掉完成条件的反例2项正确失败。原统计脚本11项通过，双臂build、性能类型检查、源码质量通过。
+
+固定L03/L06各一组ABBA、每段1预热+6正式，共48正式；两臂与各自旧记录完整oracle相等、全部实际相位条件成立。L03端到端CI[-5.985750,0.034708]ms为WITHIN_RESOLUTION；L06端到端[-4.173626,-2.293624]、Context[-2.460126,-0.860250]为NO_REGRESSION；L03 Context[-5.091250,1.618125]仍INCONCLUSIVE。报告保留TARGETED_NOT_ACCEPTED，不加组数、不复跑碰运气。修正相位机制得到验证，不等于15项或全部性能已接受。
+
+此候选保存在隔离分支codex/core-chain-arrival-v7；原交付分支codex/core-chain-delivery-p02仍为58ab7fc3。临时A侧同hash测试修复已完整撤回并恢复自身build，基线fe305984未改签；未来正式比较仍须重新冻结同hash两臂。当前生产42c177eb、P01、W01、旧133ms、原15项历史判定及17stage/final证据不变。完整验收NOT_RUN，剩余Context阻断未解除；无push/merge/release或外部平台/真实profile操作。证据remaining-15-v7；桌面§41为最新接手状态。
