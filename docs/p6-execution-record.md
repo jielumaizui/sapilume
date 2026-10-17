@@ -1937,3 +1937,16 @@ P02正式72段已在A=5ef3204f87be19c498b1b4c9c67d6589eecdcf17、B=bd39d4a0bda69
 新增三项关联突变实际执行完成：vector generation/ambiguity直接KILLED；reranker current eligibility的旧登记漏掉新增HEAD变化测试，该测试和两项旧测试均正确AssertionError拒绝。只补精确HEAD测试名，对同一原始报告重放分类KILLED，额外无关失败仍INCONCLUSIVE。没有改业务断言、变异、阈值或采样，原失败保留。
 
 最终standing要求修复为正式4e031860之后的直接非merge提交，实验分支含历史拒绝/撤回/merge，因此保留其全部历史，另建交付链：native A沿用5ef3204f完整tree，P02 B沿用本次相同生产源码及上述精确测试登记修正。不改standing门，不把旧SHA结果改签新SHA。最终候选重新构建，隔离蓝图绑定其精确parent/tree/记录摘要，再沿原17stage与完整final矩阵验证。P01不动，§39 selection/GC仍待优化，旧133ms仍UNKNOWN；主目录和正式蓝图不受这次隔离绑定修改。
+
+
+### 核心链路性能：完整本地门通过，final阻断与业务快照测量修复（2026-10-17）
+
+A=fe305984b81d66ca208c0c874753290a5166680e，B=42c177ebac94b191d30101094ef5224bfdb41972，隔离蓝图b6bfca2a2c7dcfb9cf3e735aa2d80a5ab5ff15b7。B原完整17stage=17PASS/0RED/0BLOCKED；七项关联突变在现役登记下实际KILLED并全部还原。Mac ARM64本地隔离证据，平台跳过不改PASS，不代签Windows/真实用户/模型。
+
+原final计划566段；315段通过编排校验，第316段W01 A2单测完成但与B2的ordinal=0业务oracle不等，退出1；其后250段NOT_RUN。差异仅operation.state=blocked_model_setup/received，采集内容及零模型调用相同。全部原数据和失败保留，不重跑/拼接。离线以原validateSegment/compareSegments/nonRegression复核已完整26场景38指标：15NO_REGRESSION/8WITHIN_RESOLUTION/15INCONCLUSIVE/0REGRESSION，不是完整接受。
+
+本次R03 selection p95 287.494291→170.116291ms、ratio95上界0.61151452，Context291.344292→175.124458ms、上界0.61986852；B峰值177.4375MiB，原0.90和256MiB满足。六个旧A/R03超限仍FAILED。15个未过项为L01—L06 localEndToEnd、L03/L06 Context、S02/S04/S07/S08/S10/S12/S13 Context；不能凭点估计改善或R03收益改签。
+
+测量根因是Source采集已完成但MODEL尚未把received变为无模型终态，harness提前读取业务快照。六种受控执行顺序直接证明此状态转换、相同最终完整oracle，并证明错误终态/意外模型调用仍被拒绝。仅测试提交ee1fc3143232aaeb59a7b34a54dfbb007b3383f0增加14行：在原计时与resourceObserver.close之后，W01及C02允许采集模式等待唯一新操作达到blocked_model_setup；原30秒期限、全部旧断言和完整业务比较不变。无生产代码、调度、计时或RSS采样变更。审核、build、typecheck、源码质量通过；实际W01+六Agent×四权限模式25用例/30正式观察样本通过并完成进程清理，W01与旧A完整oracle相等。临时探针移出源码，源和结果保留证据。
+
+当前P02_LOCAL_IMPLEMENTED / P02_MAIN_GATE_PASS / FINAL_ACCEPTANCE_BLOCKED。17stage通过只属于42c177eb，不转签后继ee1fc314或文档提交；后继测试侧修复不能解释15项统计不确定，未再跑完整final。旧A仍是旧harness，后续正式比较必须重新冻结同hash两臂且保持原身份约束，禁止将旧部分矩阵续跑拼接成PASS。§39 selection/20MiB BLOB/GC仍待优化，旧133msUNKNOWN，P01不动。主目录、原A native和正式蓝图保持；无push/合并/发布。证据implementation-v6；桌面§40.5为最新状态。
