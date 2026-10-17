@@ -1,0 +1,71 @@
+{
+  "productCommit": "69810e06e3129c93a5f586e2367f34a459059440",
+  "productTree": "c0ce9450af1bcc539b230467591d1483c1bb50a8",
+  "blueprintCommit": "81f7d22dc53b0aa6d51d7368351589d32a3dae17",
+  "blueprintTree": "91184a077097ce90171963206564138c1c2d889c",
+  "startedAt": "2026-10-17T04:16:09.853194+00:00",
+  "completedAt": "2026-10-17T04:38:31.082529+00:00",
+  "planDigest": "sha256:39b6e81f28766024a86d5681ce9c115d26244bbc398501277e68a1f92a90d9e6",
+  "platform": "darwin",
+  "architecture": "arm64",
+  "osVersion": "15.7.4",
+  "osBuild": "24G517",
+  "node": "24.19.0",
+  "pnpm": "10.30.3",
+  "exitCode": 0,
+  "status": "PASS",
+  "counts": {
+    "pass": 9,
+    "fail": 0,
+    "notRun": 0,
+    "total": 9
+  },
+  "cells": [
+    {
+      "cell": "shared-preflight",
+      "status": "PASS"
+    },
+    {
+      "cell": "core-lifecycle-search-safety",
+      "status": "PASS"
+    },
+    {
+      "cell": "control-center-render-a11y",
+      "status": "PASS"
+    },
+    {
+      "cell": "claude-code",
+      "status": "PASS"
+    },
+    {
+      "cell": "codex",
+      "status": "PASS"
+    },
+    {
+      "cell": "openclaw",
+      "status": "PASS"
+    },
+    {
+      "cell": "hermes",
+      "status": "PASS"
+    },
+    {
+      "cell": "opencode",
+      "status": "PASS"
+    },
+    {
+      "cell": "cline",
+      "status": "PASS"
+    }
+  ],
+  "candidateUnchanged": true,
+  "repositoriesClean": true,
+  "cleanup": {
+    "temporaryRootAbsent": true,
+    "keychainAbsent": true,
+    "plistAbsent": true,
+    "launchdPrintExit": 113
+  },
+  "logBytes": 114756,
+  "logSha256": "9fb3cec05a6ea489b98cc9db1936f590f40878f52d86665929613818fc1d132b"
+}

@@ -143,3 +143,27 @@ Mac R1 原生 OpenClaw 报 `estimated input 16344 ... 8192-token context`，在�
 **验证标准与状态。** 实进程超时及主动中断必须在 profile 删除前确认 TERM-resistant 后代已退出；失败诊断与清理错误必须保留；精确版本、隔离环境、准备失败拒绝合同继续通过。随后执行构建、源码质量、完整 build-contract、受影响平台可靠性门及 standing；固定后继干净候选重新从第一格连续完成九格 9 PASS / 0 FAIL / 0 NOT_RUN，结束时临时目录/Keychain/plist/launchd 全部清理。此处记录候选提交前事实，后续正式结果追加，不与 bb85 的六格或旧 90c0 的九格拼接。Windows 继续暂缓；本轮不 push、不接入真实 profile。
 
 候选提交前[复审](macos-process-fix-review.json)及[关联验证](macos-process-fix-focused.json)通过：构建、源码质量、build-contract 51/51；平台回归 80 PASS / 17 Windows 条件 SKIP，静态变异 311 KILLED，行为基线 3 PASS / 3 KILLED。所有临时变异恢复。此关联结果绑定修复工作树文件摘要，不冒充旧 HEAD 的干净提交结果；正式 Mac 九格另在新候选执行。
+
+
+## 69810e06 / 81f7d22：新候选完整 Mac 九格通过
+
+受测产品 `69810e06e3129c93a5f586e2367f34a459059440` / tree `c0ce9450af1bcc539b230467591d1483c1bb50a8`，蓝图 `81f7d22dc53b0aa6d51d7368351589d32a3dae17` / tree `91184a077097ce90171963206564138c1c2d889c`；macOS 15.7.4 (24G517) ARM64，Node 24.19.0 / pnpm 10.30.3。2026-10-17 04:16:09—04:38:31 UTC 按[精确计划](macos-process-fixed-plan.json)从第一格连续执行，**9 PASS / 0 FAIL / 0 NOT_RUN**，见[原始结果](macos-process-fixed-result.json)和[逐格及六 Agent 核对](macos-process-fixed-summary.json)。开始/结束两仓干净且候选未变，未借用旧候选的六格或九格。
+
+共享前检 6/6；Core 124 PASS / 7 条件 SKIP；界面 129 PASS / 9 Windows 条件 SKIP，30000/300000 条分页分别 7.7/10.7 秒通过。[浏览器回执](macos-process-fixed-browser-results.json.gz)绑定相同候选、无未处理错误/钩子失败。Agent 格的条件 SKIP 保留，以下六个原生交接用例均实际执行通过：
+
+| 官方原生样本 | 精确 Context 进入实际主模型请求 | 对应该请求的新回复在客户端可见 | 撤权后全部新会话请求无 Context、显示新基线回复 |
+| --- | --- | --- | --- |
+| Claude Code 2.1.299 | PASS | PASS | PASS |
+| Codex 0.162.1 | PASS | PASS | PASS |
+| OpenClaw 2026.10.3 | PASS | PASS | PASS |
+| Hermes 0.22.0 | PASS | PASS | PASS |
+| OpenCode 1.19.0 | PASS | PASS | PASS |
+| Cline 3.0.71 | PASS | PASS | PASS |
+
+Hermes 官方准备及后续原生插件运行均成功；F5 已由实进程回归、官方冷准备对照、完整平台门和新候选正式九格共同验证。模型仍为 loopback 合成 fixture；证据证明原生传输、可见渲染与撤权，不把合成回复当作真实推理收益，也不把样本版本作为未来兼容上限。
+
+[最终复审](macos-process-fixed-final-review.json)确认本轮修复源文件摘要未变、0 生产文件变化、六原生功能断言未改、无新增发现；独立临时目录/Keychain/plist 均不存在、launchctl print 返回 113。旧失败目录及两次诊断 profile 也已清理；主 checkout 暂停差异仍为原 7793 字节/hash。完整[原日志](macos-process-fixed.log.gz)解压 114756 字节，SHA-256 `9fb3cec05a6ea489b98cc9db1936f590f40878f52d86665929613818fc1d132b`。
+
+本轮代码修复已在 `69810e06` 本地提交；后续只归档上述结果和执行记录，不声称在归档提交重跑。完整 17 阶段 PASS 仍严格属于 `bb85b2cf / bc0eea1`；新候选通过的是本轮完整受影响检查与 Mac 九格，未重新运行完整 17 阶段，也未拼接成同候选全量结论。
+
+**接入判断：可以使用本轮验证候选进入个人 Mac ARM64 受控真实试用。** 先少量可恢复资料、逐步开启自动学习和远程用途，继续积累真实任务反馈。Windows 原生按用户要求暂缓；真实模型收益、14 自然日/100 合资格任务、长期无人值守、macOS x64 和正式发布仍需独立证据。本轮未接入真实 profile、未合并主 checkout、未 push 或 release。

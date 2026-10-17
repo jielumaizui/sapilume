@@ -1,0 +1,56 @@
+{
+  "testedProductCommit": "69810e06e3129c93a5f586e2367f34a459059440",
+  "testedProductTree": "c0ce9450af1bcc539b230467591d1483c1bb50a8",
+  "testedBlueprintCommit": "81f7d22dc53b0aa6d51d7368351589d32a3dae17",
+  "reviewedFilesUnchanged": true,
+  "sixNativeSuitesActuallyExecuted": true,
+  "productionChanges": 0,
+  "candidateCleanAndUnchangedDuringNativeRun": true,
+  "nativeCounts": {
+    "pass": 9,
+    "fail": 0,
+    "notRun": 0,
+    "total": 9
+  },
+  "cleanup": {
+    "temporaryRootAbsent": true,
+    "keychainAbsent": true,
+    "plistAbsent": true,
+    "launchdPrintExit": 113
+  },
+  "oldFailedRootAbsent": true,
+  "diagnosticProfilesCleaned": [
+    {
+      "path": "/tmp/sapilume-macos-real-bb85-hermes-probe-r1",
+      "realpath": "/private/tmp/sapilume-macos-real-bb85-hermes-probe-r1",
+      "device": 16777230,
+      "inode": 413892725,
+      "files": 20543,
+      "bytes": 571302195,
+      "openFilePids": [],
+      "lsofExit": 1,
+      "removed": true
+    },
+    {
+      "path": "/tmp/sapilume-macos-real-bb85-hermes-probe-r2",
+      "realpath": "/private/tmp/sapilume-macos-real-bb85-hermes-probe-r2",
+      "device": 16777230,
+      "inode": 413920535,
+      "files": 20543,
+      "bytes": 571302192,
+      "openFilePids": [],
+      "lsofExit": 1,
+      "removed": true
+    }
+  ],
+  "primaryCheckoutDiffBytes": 7793,
+  "primaryCheckoutDiffSha256": "f0835bbb26d3ff574a78471352df6d17294398c2ddb051b9c0563cd56e9e2a88",
+  "rawLogSha256": "9fb3cec05a6ea489b98cc9db1936f590f40878f52d86665929613818fc1d132b",
+  "rawLogBytes": 114756,
+  "newReviewFindings": [],
+  "full17": "PASS_ONLY_ON_BB85_BC0_NOT_REPORTED_AS_RETESTED_ON_69810",
+  "readiness": "CONTROLLED_PERSONAL_MAC_ARM64_TRIAL_ON_TESTED_CANDIDATE",
+  "windows": "USER_DEFERRED",
+  "push": "NOT_PERFORMED",
+  "cutover": "NOT_PERFORMED"
+}

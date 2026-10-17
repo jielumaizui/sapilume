@@ -1706,3 +1706,12 @@ d597原17阶段16 PASS/1 RED和前两次Mac RED均保留；本轮最终结论是
 最小实进程复现确认超时返回时后代存活并迟到写入；修复前两个回归分别拒绝该现象及原错误丢失。修复在 Mac runner 准备/版本 owner：异步独立进程组，先有限 TERM/KILL 并确认退出再清理，保留执行及清理错误；冷准备 120 秒、版本查询 15 秒。官方 Hermes 新 profile 准备 49.111 秒、版本查询 0.619 秒成功。原生交接、六 Agent 输入/可见输出/撤权断言、产品行为和性能门槛未改。
 
 复审与构建、源码质量、51 项 build-contract、平台 80 PASS/17 条件 SKIP、311 静态变异及 3 行为基线/变异全部通过。旧同步准备/30秒冷准备/信号立即删目录路径删除，所有现役调用者及静态消费者同步更新，无 fallback 或重试。后继干净候选完整九格待执行；bb85 的17/17保持原身份，不改签成新候选全量。Windows原生继续暂缓，无push、main合并或真实环境接入。主checkout暂停差异保持原hash。
+
+
+## 2026-10-16 准备进程修复候选完整 Mac 原生九格验收
+
+产品 `69810e06e3129c93a5f586e2367f34a459059440` / tree `c0ce9450af1bcc539b230467591d1483c1bb50a8`，蓝图 `81f7d22dc53b0aa6d51d7368351589d32a3dae17`；Mac ARM64、Node24.19.0/pnpm10.30.3。2026-10-17 04:16:09—04:38:31 UTC，同一干净精确候选完整九格 **9 PASS/0 FAIL/0 NOT_RUN**。[完整报告](audits/20261016-full-native/README.md)、[结果](audits/20261016-full-native/macos-process-fixed-result.json)、[分母与六Agent核对](audits/20261016-full-native/macos-process-fixed-summary.json)及原始日志已归档。
+
+共享前检6/6、Core124 PASS/7条件SKIP、UI129 PASS/9 Windows条件SKIP，3万/30万分页通过。Claude Code2.1.299、Codex0.162.1、OpenClaw2026.10.3、Hermes0.22.0、OpenCode1.19.0、Cline3.0.71六原生交接均实际执行：精确Context进入主模型输入、对应新回复可见、撤权新会话全部请求无Context且显示新基线回复。Hermes冷准备通过，F5闭环；合成模型不代签真实收益。
+
+最终复审无新增发现、修复源文件与已审摘要一致、0生产修改；临时根/Keychain/plist清理且launchd对象不存在，旧失败及诊断目录清理完成，主checkout暂停差异保持。此后本地提交只归档证据，不改写受测SHA。完整17/17仍独立绑定bb85b2cf/bc0eea1，新修复候选仅报告本轮受影响检查及完整Mac九格，不拼接。可以在本轮验证候选上进入受控个人Mac ARM64真实试用；Windows原生暂缓，长期/真实模型/正式发布仍待独立证据。未push、main合并、读取真实profile或执行cutover。
