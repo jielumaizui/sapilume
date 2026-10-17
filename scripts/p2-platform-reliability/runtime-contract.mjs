@@ -50,17 +50,17 @@ export function checkPlatformRuntimeContract(context) {
   requireText(macosRealRunner, 'runMacosAgentVersionProbe(command, (argumentsList, timeout) =>', 'macOS-real Agent cell bypasses the native probe owner');
   requireText(
     macosRealRunner,
-    `spawnSync(command.nativeExecutable, argumentsList, {
-            cwd: plan.repositoryRoot,
-            encoding: 'utf8',
-            timeout,
-            env: isolatedEnvironment,`,
+    `runMacosNativeCommand(command.nativeExecutable, argumentsList, {
+              cwd: plan.repositoryRoot,
+              timeout,
+              env: isolatedEnvironment,
+              signal: controller.signal,`,
     'macOS-real native preparation/version probe bypasses the reviewed executable, deadline or isolated environment',
   );
   requireText(macosRealScope, 'verifyMacosAgentVersion(command, result);', 'macOS-real native probe bypasses exact version verification');
   requireText(
     macosRealScope,
-    'if (prepared.status !== 0 || prepared.error !== undefined) invalid(`${command.cell} native profile preparation failed`);',
+    'if (prepared.status !== 0 || prepared.error !== undefined) invalid(`${command.cell} native profile preparation failed: ${nativeDiagnostic(prepared)}`);',
     'macOS-real native probe proceeds after profile preparation failure',
   );
   requireText(macosRealRunner, 'mkdirSync(plan.tempRoot, { recursive: false, mode: 0o700 })', 'macOS-real temporary root is not exclusively created');

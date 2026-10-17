@@ -1,0 +1,30 @@
+[
+  {
+    "args": [
+      "plugins",
+      "list",
+      "--enabled",
+      "--user",
+      "--json"
+    ],
+    "timeout": 120000,
+    "elapsedMs": 49111,
+    "status": 0,
+    "signal": null,
+    "error": null,
+    "stdout": "[]\n",
+    "stderr": "hermes: preparing dependencies for this data root (the checkout's updates belong to /private/tmp/sapilume-macos-real-d597-agents-20261016/hermes)...\nPreparing the isolated Hermes runtime…\n  → Installing Python dependencies…\n  ✓ Installing Python dependencies\n  → Installing Python dependencies…\n  ✓ Installing Python dependencies\n"
+  },
+  {
+    "args": [
+      "--version"
+    ],
+    "timeout": 15000,
+    "elapsedMs": 619,
+    "status": 0,
+    "signal": null,
+    "error": null,
+    "stdout": "Hermes Agent v0.22.0 (2026.9.24) · upstream e06df9c2\nInstall directory: /private/tmp/sapilume-macos-real-d597-agents-20261016/hermes/source\nInstall method: git\nPython: 3.14.7\nOpenAI SDK: 2.24.0\n",
+    "stderr": ""
+  }
+]

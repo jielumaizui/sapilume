@@ -1,0 +1,25 @@
+{
+  "realpath": "/private/tmp/sapilume-macos-real-bb85-20261016-r1",
+  "stat": {
+    "dev": 16777230,
+    "ino": 413766410
+  },
+  "files": [
+    {
+      "path": "profiles/hermes/hermes/logs/update_receipts/latest.json",
+      "bytes": 507,
+      "modified": 1792209776.338088
+    },
+    {
+      "path": "profiles/hermes/hermes/logs/update_receipts/.pm-write.lock",
+      "bytes": 0,
+      "modified": 1792209776.3373048
+    },
+    {
+      "path": "profiles/hermes/hermes/logs/update_receipts/pm_20261017T040256Z-sync-83414-4faac3ac01a646289b4ec9462d8833db.json",
+      "bytes": 507,
+      "modified": 1792209776.3376322
+    }
+  ],
+  "processes": []
+}

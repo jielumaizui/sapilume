@@ -1,0 +1,41 @@
+{
+  "baseProductCommit": "aaa8fca9b28a7da804a7faa4c4f889f39642eae6",
+  "reviewedSourceSha256": {
+    "scripts/macos-real-process.mjs": "3646038c6273b7838421cc83a5579fb12459ee5eddbea520572a39ac1e299534",
+    "scripts/macos-real-scope.mjs": "26a311bdd41ac6006d22f07be6aad4e3b5a4d8dca8f1b73f698a663f52f1df19",
+    "scripts/macos-real-scope.test.mjs": "5eaac6bc213f7794cab0b90e1a157929128258ab854b64ba8ab875a824895f1e",
+    "scripts/run-macos-real-tests.mjs": "41f69ccbb03d6397ddadd2298c31f9537db15c23fe1bb47c0a1966dd5dc6472a",
+    "scripts/p2-platform-reliability/runtime-contract.mjs": "5026e471cc73a116ba34aead3b94a619b8240b65f1b85da01e585eaf79ba9df2",
+    "scripts/p2-platform-reliability/mutations/runtime.mjs": "347282a1efebf90a0a80ba03ef412ccab1d902c6536a0d453c8efc8ccbf74947"
+  },
+  "findings": [],
+  "verified": [
+    "all native probe callers await the single process owner",
+    "timeout and interruption drain a TERM-resistant real descendant before profile cleanup",
+    "original preparation and cleanup errors retained together",
+    "cold preparation and version deadlines distinct; 49.111s official preparation passes",
+    "exact executable/version/environment checks retained in static mutations",
+    "six native input-visible-output-revocation suites unchanged",
+    "no production files, functional assertions or performance thresholds modified"
+  ],
+  "removedPaths": [
+    "synchronous native preparation/version spawnSync",
+    "30s cold-dependency preparation deadline",
+    "immediate profile deletion from signal handler",
+    "unreported native preparation exception"
+  ],
+  "buildContract": {
+    "pass": 51,
+    "fail": 0
+  },
+  "platform": {
+    "pass": 80,
+    "conditionalSkip": 17,
+    "fail": 0,
+    "staticMutationsKilled": 311,
+    "behaviorBaselines": 3,
+    "behaviorMutationsKilled": 3
+  },
+  "freshFull17": false,
+  "nativeNineCells": "PENDING_NEW_CLEAN_CANDIDATE"
+}

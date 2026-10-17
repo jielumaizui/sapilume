@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { posix as macosPath } from 'node:path';
 import test from 'node:test';
 
+import { runMacosNativeCommand, runMacosRealWithCleanup } from './macos-real-process.mjs';
 import {
   assertMacosPlatformCandidate,
   authorizeMacosRealExecution,
@@ -9,6 +12,111 @@ import {
   runMacosAgentVersionProbe,
   verifyMacosAgentVersion,
 } from './macos-real-scope.mjs';
+
+function processExists(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error.code !== 'ESRCH') throw error;
+    return false;
+  }
+}
+
+for (const interruption of ['timeout', 'abort']) {
+  test(`native ${interruption} drains a TERM-resistant descendant before profile cleanup`, { skip: process.platform === 'win32' }, async () => {
+    const root = mkdtempSync(macosPath.join(tmpdir(), 'sapilume-native-process-'));
+    const pidFile = macosPath.join(root, 'descendant.pid');
+    const writer = macosPath.join(root, 'writer.mjs');
+    const parent = macosPath.join(root, 'parent.mjs');
+    writeFileSync(
+      writer,
+      `import { writeFileSync } from 'node:fs';
+      writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+      process.on('SIGTERM', () => {});
+      setInterval(() => writeFileSync(${JSON.stringify(macosPath.join(root, 'late.txt'))}, 'late'), 10);
+      setTimeout(() => process.exit(0), 10000);`,
+    );
+    writeFileSync(
+      parent,
+      `import { spawn } from 'node:child_process';
+      spawn(process.execPath, [${JSON.stringify(writer)}], { stdio: 'ignore' });
+      setInterval(() => {}, 1000);`,
+    );
+    const controller = new AbortController();
+    const timer = interruption === 'abort' ? setTimeout(() => controller.abort(), 600) : null;
+    let pid;
+    try {
+      const result = await runMacosNativeCommand(process.execPath, [parent], {
+        cwd: root,
+        env: process.env,
+        timeout: interruption === 'timeout' ? 600 : 3000,
+        signal: controller.signal,
+      });
+      pid = Number(readFileSync(pidFile, 'utf8'));
+      assert.equal(result.error?.code, interruption === 'timeout' ? 'ETIMEDOUT' : 'ABORT_ERR');
+      assert.equal(processExists(pid), false, 'preparation descendant must be stopped before deleting its profile');
+      rmSync(root, { recursive: true });
+    } finally {
+      clearTimeout(timer);
+      if (pid !== undefined && processExists(pid)) process.kill(pid, 'SIGKILL');
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
+test('native command preserves its exit status and bounded diagnostic output', { skip: process.platform === 'win32' }, async () => {
+  const result = await runMacosNativeCommand(
+    process.execPath,
+    ['-e', "process.stdout.write('native output');process.stderr.write('original error');process.exitCode=7"],
+    {
+      cwd: tmpdir(),
+      env: process.env,
+      timeout: 3000,
+    },
+  );
+  assert.equal(result.status, 7);
+  assert.equal(result.stdout, 'native output');
+  assert.equal(result.stderr, 'original error');
+});
+
+test('native runner preserves preparation and cleanup failures together', async () => {
+  const primary = new Error('native preparation failed');
+  const cleanup = new Error('profile cleanup failed');
+  await assert.rejects(
+    runMacosRealWithCleanup(
+      () => {
+        throw primary;
+      },
+      () => {
+        throw cleanup;
+      },
+    ),
+    (error) => {
+      assert.deepEqual(error.errors, [primary, cleanup]);
+      return true;
+    },
+  );
+  await assert.rejects(
+    runMacosRealWithCleanup(
+      () => {
+        throw primary;
+      },
+      () => {},
+    ),
+    (error) => error === primary,
+  );
+  await assert.rejects(
+    runMacosRealWithCleanup(
+      () => {},
+      () => {
+        throw cleanup;
+      },
+    ),
+    (error) => error === cleanup,
+  );
+});
 
 const input = {
   platform: 'darwin',
@@ -200,13 +308,13 @@ test('native Agent cell fails closed when its real CLI is absent, wrong, or unpa
   assert.throws(() => verifyMacosAgentVersion(agent, { status: 0, stdout: 'unknown\n', stderr: '' }), /native CLI version differs/u);
 });
 
-test('prepares a fresh Hermes profile through its native CLI before requiring the exact version', () => {
+test('prepares a fresh Hermes profile through its native CLI before requiring the exact version', async () => {
   const hermes = buildMacosRealPlan(input).childProcesses.find(({ cell }) => cell === 'hermes');
   assert.deepEqual(hermes.nativePreparationArguments, ['plugins', 'list', '--enabled', '--user', '--json']);
   let prepared = false;
-  const result = runMacosAgentVersionProbe(hermes, (args, timeout) => {
+  const result = await runMacosAgentVersionProbe(hermes, (args, timeout) => {
     if (args[0] === 'plugins') {
-      assert.equal(timeout, 30_000);
+      assert.equal(timeout, 120_000);
       prepared = true;
       return { status: 0, stdout: '[]\n', stderr: '' };
     }
@@ -219,31 +327,36 @@ test('prepares a fresh Hermes profile through its native CLI before requiring th
   assert.equal(result, 'Hermes Agent v0.22.0');
 });
 
-test('native preparation failures stop before version probing and do not admit a wrong version', () => {
+test('native preparation failures stop before version probing and do not admit a wrong version', async () => {
   const hermes = buildMacosRealPlan(input).childProcesses.find(({ cell }) => cell === 'hermes');
   for (const failure of [
     { status: 1, stderr: 'prepare failed' },
-    { status: null, error: new Error('timeout') },
+    { status: null, error: Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }), stderr: 'dependency synchronization stalled' },
   ]) {
     let calls = 0;
-    assert.throws(
+    await assert.rejects(
       () =>
         runMacosAgentVersionProbe(hermes, () => {
           calls += 1;
           return failure;
         }),
-      /native profile preparation failed/u,
+      (error) => {
+        assert.match(error.message, /native profile preparation failed/u);
+        assert.ok(error.message.includes(failure.stderr));
+        if (failure.error !== undefined) assert.match(error.message, /ETIMEDOUT/u);
+        return true;
+      },
     );
     assert.equal(calls, 1);
   }
-  assert.throws(
+  await assert.rejects(
     () => runMacosAgentVersionProbe(hermes, (args) => ({ status: 0, stdout: args[0] === 'plugins' ? '[]' : 'Hermes Agent v0.20.6' })),
     /native CLI version differs/u,
   );
   const claude = buildMacosRealPlan(input).childProcesses[3];
   assert.equal(claude.nativePreparationArguments, undefined);
   assert.equal(
-    runMacosAgentVersionProbe(claude, (args) => {
+    await runMacosAgentVersionProbe(claude, (args) => {
       assert.deepEqual(args, ['--version']);
       return { status: 0, stdout: 'Claude Code 2.1.299' };
     }),

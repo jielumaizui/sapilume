@@ -278,8 +278,8 @@ export const RUNTIME_PLATFORM_MUTATIONS = Object.freeze([
     mutation: [
       'macOS-real native probe inherits the developer environment',
       'scripts/run-macos-real-tests.mjs',
-      '            env: isolatedEnvironment,',
-      '            env: process.env,',
+      '              env: isolatedEnvironment,',
+      '              env: process.env,',
     ],
   },
   {
@@ -296,7 +296,7 @@ export const RUNTIME_PLATFORM_MUTATIONS = Object.freeze([
     mutation: [
       'macOS-real native probe ignores profile preparation failure',
       'scripts/macos-real-scope.mjs',
-      'if (prepared.status !== 0 || prepared.error !== undefined) invalid(`${command.cell} native profile preparation failed`);',
+      'if (prepared.status !== 0 || prepared.error !== undefined) invalid(`${command.cell} native profile preparation failed: ${nativeDiagnostic(prepared)}`);',
       'void prepared;',
     ],
   },

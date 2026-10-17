@@ -126,3 +126,20 @@ Mac R1 原生 OpenClaw 报 `estimated input 16344 ... 8192-token context`，在�
 [完整原日志](full17-r2.log.gz)解压后 21194715 字节，SHA-256 `0e0955e1b13056661315f5ae0fc0d76921811d4bb7dcebe979d76d96ef9a37bb`。与 R1 及旧候选证据分别存档，未覆盖失败、拼接结果或修改分母。最终复审再次确认只更新原 owner 内两个已审核测试摘要；生产摘要、断言、阈值和检查器均未改变，无新增 wrapper、fallback、循环或废弃路径。主 checkout 暂停差异保持 7793 字节及 SHA-256 `f0835bbb26d3ff574a78471352df6d17294398c2ddb051b9c0563cd56e9e2a88`。
 
 本次后续提交只归档这些证据和执行记录，不声称在归档提交上重新跑过全量。Mac 原生九格仍严格绑定此前 `90c0b474 / eadd4c1` 的 9/9；本轮两处覆盖登记变化未重跑原生九格，也不将旧 Mac 回执改签为 bb85b2cf。Windows 原生继续按用户要求暂缓，无 push、main 合并、真实 profile 接入或 release。
+
+
+## F5：bb85 原生验收暴露的准备进程生命周期问题
+
+**原候选结果。** 产品 `bb85b2cfd34baed735fe0347eeb2c6583ce84053` / 蓝图 `bc0eea1bd407a08ca73c05793d39e01384fd3149` 的[完整九格计划](macos-bb85-plan.json)于 2026-10-17 03:41:52—04:02:57 UTC 执行，[原始结果](macos-bb85-result.json)保持 RED：前六格（前检、Core、界面、Claude、Codex、OpenClaw）通过；Hermes 在准备阶段失败，未运行其原生 suite，OpenCode/Cline 未启动。旧 runner 没有输出准备失败的 cell 标记，因此机械摘要是 6 PASS / 0 FAIL / 3 NOT_RUN，不代表没有错误。Core 124 PASS / 7 条件 SKIP；界面 129 PASS / 9 Windows SKIP，[浏览器回执](macos-bb85-browser-results.json.gz)无未处理错误。完整[原日志](macos-bb85.log.gz)为 101387 字节，SHA-256 `70b63fa87655cb85e53def4e6982e32420838bfef96b5db11e0aaccc60f0fdc2`。
+
+**根因、位置与影响。** `scripts/macos-real-scope.mjs` 原先用 30 秒等待 Hermes 全新 profile 的官方依赖准备；`scripts/run-macos-real-tests.mjs` 用同步子进程执行，只收回直接进程；其 finally 随即删除目录。后代还在写入时，删除报 ENOTEMPTY，覆盖了准备失败。影响是 Mac 验证提前终止、丢失原错误并残留隔离测试文件；不涉及 Sapilume SQLite、产品导出 owner 或真实 profile。没有证据支持把该错误归因于用户断网或关闭 Codex。
+
+**证据。** [冻结的残留清单](macos-bb85-failure-residue.json)含 Hermes PM 依赖同步回执，最终报告 BrokenPipeError，与父进程超时关闭管道后仍在写入一致。[最小实进程复现](macos-probe-owner-repro.json)保留正式 30 秒参数，仅在诊断执行器用 600ms 触发同一超时路径：返回 ETIMEDOUT 后后代仍活着且发生迟到写入。两条[修复前回归](macos-process-regression-red.log.gz)分别证明后代未收回、清理错误覆盖原错误；临时构造 helper 的一次语法错误不作根因证据。官方原生冷准备第一次[对照成功](macos-hermes-preparation-before.json)耗时 21.5 秒；修复后使用新 profile 的[官方对照](macos-hermes-preparation-fixed.json)耗时 49.1 秒、版本查询 0.6 秒，说明一次快速绿色重跑不能否定原 30 秒预算问题。
+
+**修复方案与实际修改。** 在同一 Mac runner 的准备/版本执行路径引入窄进程 owner `scripts/macos-real-process.mjs`：通过独立 POSIX 进程组执行；成功、失败、超时或中断后均收回所属后代，先 TERM、至多 2 秒后 KILL、再至多 2 秒确认退出，随后才返回并允许 profile 清理。输出上限仍为 1 MiB。准备使用独立 120 秒安装预算，版本查询仍为 15 秒；准备失败仍拒绝运行 Agent suite。异步 probe 的所有现役调用者原子更新；错误保留退出状态、错误码和限长 stderr，执行及清理双失败以 AggregateError 同时记录。runner 的信号处理等待执行收束，不再立刻删除目录；准备异常明确输出该格 FAIL。
+
+**复审与删除边界。** 只变更 Mac 验证 runner、既有 scope 回归、两个静态门/变异消费者及指南。旧同步 native probe、30 秒冷安装预算、吞掉准备诊断和信号中立即删除目录的路径原位删除。无生产模块/Agent adapter/协议修改，无功能断言或性能阈值放宽，无重试、fallback、无限循环；进程等待有明确上界。六个 Agent 的主模型输入、对应新 marker 的用户可见输出以及撤权后新会话全部请求检查保持不变，见[断言复审](macos-six-agent-assertion-review.json)。
+
+**验证标准与状态。** 实进程超时及主动中断必须在 profile 删除前确认 TERM-resistant 后代已退出；失败诊断与清理错误必须保留；精确版本、隔离环境、准备失败拒绝合同继续通过。随后执行构建、源码质量、完整 build-contract、受影响平台可靠性门及 standing；固定后继干净候选重新从第一格连续完成九格 9 PASS / 0 FAIL / 0 NOT_RUN，结束时临时目录/Keychain/plist/launchd 全部清理。此处记录候选提交前事实，后续正式结果追加，不与 bb85 的六格或旧 90c0 的九格拼接。Windows 继续暂缓；本轮不 push、不接入真实 profile。
+
+候选提交前[复审](macos-process-fix-review.json)及[关联验证](macos-process-fix-focused.json)通过：构建、源码质量、build-contract 51/51；平台回归 80 PASS / 17 Windows 条件 SKIP，静态变异 311 KILLED，行为基线 3 PASS / 3 KILLED。所有临时变异恢复。此关联结果绑定修复工作树文件摘要，不冒充旧 HEAD 的干净提交结果；正式 Mac 九格另在新候选执行。

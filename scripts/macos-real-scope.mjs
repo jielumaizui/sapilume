@@ -214,21 +214,26 @@ export function assertMacosPlatformCandidate(manifest, productCommit, productTre
   }
 }
 
+function nativeDiagnostic(result) {
+  return `exit=${result.status}, error=${result.error?.code ?? result.error?.message ?? 'none'}; ${(result.stderr ?? '').trim().slice(-4096)}`;
+}
+
 export function verifyMacosAgentVersion(command, result) {
-  if (result.status !== 0 || result.error !== undefined) invalid(`${command.cell} native CLI did not run`);
+  if (result.status !== 0 || result.error !== undefined) invalid(`${command.cell} native CLI did not run: ${nativeDiagnostic(result)}`);
   const actual = /\bv?(\d+\.\d+\.\d+)\b/u.exec(result.stdout)?.[1] ?? null;
   if (actual !== command.nativeVersion) invalid(`${command.cell} native CLI version differs: expected ${command.nativeVersion}, observed ${actual}`);
   return actual;
 }
 
-export function runMacosAgentVersionProbe(command, execute) {
+export async function runMacosAgentVersionProbe(command, execute) {
   // Hermes metadata commands do not initialize a new profile's dependency environment.
-  // Run its public plugin-list command once, under the same isolated profile.
+  // The public plugin-list command prepares a full cold dependency environment,
+  // with a separate bounded setup budget; version lookup stays at 15 seconds.
   if (command.nativePreparationArguments !== undefined) {
-    const prepared = execute(command.nativePreparationArguments, 30_000);
-    if (prepared.status !== 0 || prepared.error !== undefined) invalid(`${command.cell} native profile preparation failed`);
+    const prepared = await execute(command.nativePreparationArguments, 120_000);
+    if (prepared.status !== 0 || prepared.error !== undefined) invalid(`${command.cell} native profile preparation failed: ${nativeDiagnostic(prepared)}`);
   }
-  const result = execute(['--version'], 15_000);
+  const result = await execute(['--version'], 15_000);
   verifyMacosAgentVersion(command, result);
   return result.stdout.trim();
 }

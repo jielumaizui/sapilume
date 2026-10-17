@@ -136,7 +136,7 @@ macOS ARM64 正式九单元入口为 `pnpm test:macos-real`，默认拒绝执行
 随后由原生 CLI 加载实际 Sapilume 插件并完成原有 60 秒交接断言。缺失前置依赖会失败，不在交接窗口内隐式下载安装；
 不使用当前用户缓存或配置。原生安装准备不代表平台门通过。
 
-Hermes 0.22 的隔离安装须完成官方 PM 与 source completion。全新 `HERMES_HOME` 的 metadata 命令不会初始化依赖环境，因此 Mac 计划先在同一隔离 profile 执行官方 `plugins list --enabled --user --json`，再检查精确版本；准备失败即停止，后续仍须完成原生插件与 Context 交接测试。
+Hermes 0.22 的隔离安装须完成官方 PM 与 source completion。全新 `HERMES_HOME` 的 metadata 命令不会初始化依赖环境，因此 Mac 计划先在同一隔离 profile 执行官方 `plugins list --enabled --user --json`，再检查精确版本；冷依赖准备最多 120 秒，版本查询仍为 15 秒；runner 在超时或中断后先终止并等待所属进程组退出，再删除隔离 profile。准备失败即停止，原始错误与清理错误分别保留；后续仍须完成原生插件与 Context 交接测试。
 
 Windows x64 的 remote orchestrator 是 [p2-windows-validation.yml](../.github/workflows/p2-windows-validation.yml)：同 commit 的一个 shared preflight 通过后展开六 Agent 与 Core lifecycle 七个 suite，共八 cells；至少一个 x64 实机证据另行结算。Windows ARM64 不受支持，不创建本地 Windows VM。
 

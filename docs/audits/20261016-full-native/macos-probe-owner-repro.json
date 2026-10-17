@@ -1,0 +1,13 @@
+{
+  "primary": "MACOS_REAL_SCOPE_INVALID: hermes native profile preparation failed",
+  "execution": {
+    "productionTimeout": 30000,
+    "diagnosticTimeout": 600,
+    "status": null,
+    "error": "ETIMEDOUT",
+    "signal": "SIGTERM"
+  },
+  "survivingDescendant": 85070,
+  "lateWriteObserved": true,
+  "verdict": "RED: native probe returned before descendant stopped"
+}

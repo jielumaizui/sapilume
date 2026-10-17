@@ -1,0 +1,101 @@
+{
+  "candidate": "bb85b2cfd34baed735fe0347eeb2c6583ce84053",
+  "blueprint": "bc0eea1bd407a08ca73c05793d39e01384fd3149",
+  "scope": "Read-only audit of existing executed assertions; runtime verdict remains pending",
+  "agents": [
+    {
+      "agent": "claude-code",
+      "sampleVersion": "2.1.299",
+      "testFile": "apps/core/src/platform/macos-native-claude-code.integration.test.ts",
+      "testSha256": "41da906ebae3ce8e8b77dd6e2ae9fefa6bf6f00049c0465ae725abddf0ee8477",
+      "matchingAssertionLines": [
+        166,
+        172
+      ],
+      "revokeGrantLines": [
+        175
+      ],
+      "separateRequestWindows": true
+    },
+    {
+      "agent": "codex",
+      "sampleVersion": "0.162.1",
+      "testFile": "apps/core/src/platform/macos-native-codex.integration.test.ts",
+      "testSha256": "2127007a31e40519e739e7c0397d910003df706579819f07cfcdea9572061e61",
+      "matchingAssertionLines": [
+        155,
+        161
+      ],
+      "revokeGrantLines": [
+        164
+      ],
+      "separateRequestWindows": true
+    },
+    {
+      "agent": "openclaw",
+      "sampleVersion": "2026.10.3",
+      "testFile": "apps/core/src/platform/macos-native-openclaw.integration.test.ts",
+      "testSha256": "f2f720ecb3943ef0f863f153a7336165f5bf1c80ee67e3fd895aa9fd23303a66",
+      "matchingAssertionLines": [
+        203,
+        209
+      ],
+      "revokeGrantLines": [
+        212
+      ],
+      "separateRequestWindows": true
+    },
+    {
+      "agent": "hermes",
+      "sampleVersion": "0.22.0",
+      "testFile": "apps/core/src/platform/macos-native-hermes.integration.test.ts",
+      "testSha256": "06e5bea1a8b569368212560233180a702bf20983b84792bbc69b133ba1344e60",
+      "matchingAssertionLines": [
+        150,
+        156
+      ],
+      "revokeGrantLines": [
+        159
+      ],
+      "separateRequestWindows": true
+    },
+    {
+      "agent": "opencode",
+      "sampleVersion": "1.19.0",
+      "testFile": "apps/core/src/platform/macos-native-opencode.integration.test.ts",
+      "testSha256": "f3b688695280b4b218ba6b23a6de8956f45224833e70c00696718b2d99d13ce6",
+      "matchingAssertionLines": [
+        202,
+        208
+      ],
+      "revokeGrantLines": [
+        211
+      ],
+      "separateRequestWindows": true
+    },
+    {
+      "agent": "cline",
+      "sampleVersion": "3.0.71",
+      "testFile": "apps/core/src/platform/macos-native-cline.integration.test.ts",
+      "testSha256": "8519fa4df17d8105d727391d87085ff596cffe72d8fad160fb58b1917d65dca7",
+      "matchingAssertionLines": [
+        178,
+        184
+      ],
+      "revokeGrantLines": [
+        187
+      ],
+      "separateRequestWindows": true
+    }
+  ],
+  "helperFile": "apps/core/src/test-support/native-context-provider.ts",
+  "helperSha256": "e942994a59d198bcfe8784e483e11eefb86cd81fbe0014db871acd0a8f6ef71a",
+  "assertions": {
+    "inputExcludesToolsSchemaMetadata": true,
+    "exactContextAndSameResponse": true,
+    "freshOutputMarkers": true,
+    "revokedAllRequestsNoContext": true,
+    "freshBaselineVisible": true
+  },
+  "model": "Local synthetic wire fixture; not real model benefit evidence"
+}

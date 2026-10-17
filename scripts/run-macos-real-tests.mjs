@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { assertMacosPlatformCandidate, authorizeMacosRealExecution, buildMacosRealPlan, runMacosAgentVersionProbe } from './macos-real-scope.mjs';
+import { runMacosNativeCommand, runMacosRealWithCleanup } from './macos-real-process.mjs';
 import { approvedRegularArtifact } from './node-toolchain-archive.mjs';
 import { NODE_HEADERS_ARTIFACT, nodeArtifactFor } from './node-toolchain-contract.mjs';
 import { inspectBlueprintRoot } from './p2-standing-blueprint-root.mjs';
@@ -185,85 +186,93 @@ if (command.command === 'plan') {
   process.stdout.write(`${JSON.stringify(plan)}\n`);
 
   let child;
+  const controller = new AbortController();
+  let currentCell;
   for (const [signal, exitCode] of [
     ['SIGINT', 130],
     ['SIGTERM', 143],
   ]) {
     process.once(signal, () => {
+      if (controller.signal.aborted) return;
+      process.exitCode = exitCode;
+      controller.abort();
       child?.kill(signal);
-      cleanup();
-      process.exit(exitCode);
     });
   }
 
-  try {
-    for (const command of plan.childProcesses) {
-      process.stdout.write(`macOS platform cell ${command.cell}: START\n`);
-      const profile = join(plan.tempRoot, 'profiles', command.cell);
-      for (const path of ['', 'config', 'cache', 'data', 'codex', 'claude', 'hermes', 'openclaw', 'opencode', 'cline']) {
-        mkdirSync(join(profile, path), { recursive: true, mode: 0o700 });
+  await runMacosRealWithCleanup(async () => {
+    try {
+      for (const command of plan.childProcesses) {
+        currentCell = command.cell;
+        process.stdout.write(`macOS platform cell ${command.cell}: START\n`);
+        if (controller.signal.aborted) throw new Error('macOS-real execution interrupted');
+        const profile = join(plan.tempRoot, 'profiles', command.cell);
+        for (const path of ['', 'config', 'cache', 'data', 'codex', 'claude', 'hermes', 'openclaw', 'opencode', 'cline']) {
+          mkdirSync(join(profile, path), { recursive: true, mode: 0o700 });
+        }
+        const nativeBin =
+          command.nativeExecutable === undefined
+            ? command.cell === 'control-center-render-a11y'
+              ? join(plan.nativeAgentRoot, 'codex', 'bin')
+              : null
+            : dirname(command.nativeExecutable);
+        const isolatedEnvironment = {
+          PATH: [dirname(command.executable), ...(nativeBin === null ? [] : [nativeBin]), '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(delimiter),
+          // Browser fixtures own short, random temp roots; nesting them here would exceed macOS Unix-socket path limits.
+          TMPDIR: command.cell === 'control-center-render-a11y' ? plan.temporaryParent : plan.tempRoot,
+          HOME: profile,
+          XDG_CONFIG_HOME: join(profile, 'config'),
+          XDG_CACHE_HOME: join(profile, 'cache'),
+          XDG_DATA_HOME: join(profile, 'data'),
+          CODEX_HOME: join(profile, 'codex'),
+          CLAUDE_CONFIG_DIR: join(profile, 'claude'),
+          HERMES_HOME: join(profile, 'hermes'),
+          OPENCLAW_STATE_DIR: join(profile, 'openclaw'),
+          OPENCLAW_CONFIG_PATH: join(profile, 'openclaw', 'openclaw.json'),
+          OPENCODE_CONFIG_DIR: join(profile, 'opencode'),
+          CLINE_HOME: join(profile, 'cline'),
+          SAPILUME_MACOS_REAL_TESTS: '1',
+          SAPILUME_MACOS_REAL_OPENCODE_DEPENDENCIES: plan.openCodeDependencies.root,
+          SAPILUME_MACOS_REAL_OPENCODE_DEPENDENCIES_LOCK_SHA256: plan.openCodeDependencies.lockSha256,
+          SAPILUME_MACOS_REAL_TEMP_ROOT: plan.tempRoot,
+          SAPILUME_MACOS_REAL_KEYCHAIN: plan.keychainPath,
+          SAPILUME_MACOS_REAL_LAUNCHD_LABEL: plan.launchdLabel,
+          PLAYWRIGHT_BROWSERS_PATH: plan.playwrightBrowsersPath,
+          ...(command.nativeExecutable === undefined
+            ? {}
+            : { SAPILUME_MACOS_REAL_AGENT: command.cell, SAPILUME_MACOS_REAL_AGENT_EXECUTABLE: command.nativeExecutable }),
+        };
+        if (command.nativeExecutable !== undefined) {
+          const version = await runMacosAgentVersionProbe(command, (argumentsList, timeout) =>
+            runMacosNativeCommand(command.nativeExecutable, argumentsList, {
+              cwd: plan.repositoryRoot,
+              timeout,
+              env: isolatedEnvironment,
+              signal: controller.signal,
+            }),
+          );
+          process.stdout.write(`macOS platform cell ${command.cell}: native ${version}\n`);
+        }
+        child = spawn(command.executable, command.arguments, {
+          cwd: plan.repositoryRoot,
+          env: isolatedEnvironment,
+          stdio: 'inherit',
+        });
+        const exitCode = await new Promise((resolveExit, rejectExit) => {
+          child.once('error', rejectExit);
+          child.once('exit', (code, signal) => resolveExit(code ?? (signal === null ? 1 : 128)));
+        });
+        child = undefined;
+        const result = exitCode === 0 ? 'PASS' : `FAIL (${exitCode})`;
+        process.stdout.write(`macOS platform cell ${command.cell}: ${result}\n`);
+        if (exitCode !== 0) {
+          process.exitCode ??= exitCode;
+          break;
+        }
       }
-      const nativeBin =
-        command.nativeExecutable === undefined
-          ? command.cell === 'control-center-render-a11y'
-            ? join(plan.nativeAgentRoot, 'codex', 'bin')
-            : null
-          : dirname(command.nativeExecutable);
-      const isolatedEnvironment = {
-        PATH: [dirname(command.executable), ...(nativeBin === null ? [] : [nativeBin]), '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(delimiter),
-        // Browser fixtures own short, random temp roots; nesting them here would exceed macOS Unix-socket path limits.
-        TMPDIR: command.cell === 'control-center-render-a11y' ? plan.temporaryParent : plan.tempRoot,
-        HOME: profile,
-        XDG_CONFIG_HOME: join(profile, 'config'),
-        XDG_CACHE_HOME: join(profile, 'cache'),
-        XDG_DATA_HOME: join(profile, 'data'),
-        CODEX_HOME: join(profile, 'codex'),
-        CLAUDE_CONFIG_DIR: join(profile, 'claude'),
-        HERMES_HOME: join(profile, 'hermes'),
-        OPENCLAW_STATE_DIR: join(profile, 'openclaw'),
-        OPENCLAW_CONFIG_PATH: join(profile, 'openclaw', 'openclaw.json'),
-        OPENCODE_CONFIG_DIR: join(profile, 'opencode'),
-        CLINE_HOME: join(profile, 'cline'),
-        SAPILUME_MACOS_REAL_TESTS: '1',
-        SAPILUME_MACOS_REAL_OPENCODE_DEPENDENCIES: plan.openCodeDependencies.root,
-        SAPILUME_MACOS_REAL_OPENCODE_DEPENDENCIES_LOCK_SHA256: plan.openCodeDependencies.lockSha256,
-        SAPILUME_MACOS_REAL_TEMP_ROOT: plan.tempRoot,
-        SAPILUME_MACOS_REAL_KEYCHAIN: plan.keychainPath,
-        SAPILUME_MACOS_REAL_LAUNCHD_LABEL: plan.launchdLabel,
-        PLAYWRIGHT_BROWSERS_PATH: plan.playwrightBrowsersPath,
-        ...(command.nativeExecutable === undefined
-          ? {}
-          : { SAPILUME_MACOS_REAL_AGENT: command.cell, SAPILUME_MACOS_REAL_AGENT_EXECUTABLE: command.nativeExecutable }),
-      };
-      if (command.nativeExecutable !== undefined) {
-        const version = runMacosAgentVersionProbe(command, (argumentsList, timeout) =>
-          spawnSync(command.nativeExecutable, argumentsList, {
-            cwd: plan.repositoryRoot,
-            encoding: 'utf8',
-            timeout,
-            env: isolatedEnvironment,
-          }),
-        );
-        process.stdout.write(`macOS platform cell ${command.cell}: native ${version}\n`);
-      }
-      child = spawn(command.executable, command.arguments, {
-        cwd: plan.repositoryRoot,
-        env: isolatedEnvironment,
-        stdio: 'inherit',
-      });
-      const exitCode = await new Promise((resolveExit, rejectExit) => {
-        child.once('error', rejectExit);
-        child.once('exit', (code, signal) => resolveExit(code ?? (signal === null ? 1 : 128)));
-      });
-      child = undefined;
-      const result = exitCode === 0 ? 'PASS' : `FAIL (${exitCode})`;
-      process.stdout.write(`macOS platform cell ${command.cell}: ${result}\n`);
-      if (exitCode !== 0) {
-        process.exitCode = exitCode;
-        break;
-      }
+    } catch (error) {
+      process.stdout.write(`macOS platform cell ${currentCell}: FAIL (1)\n`);
+      throw error;
     }
-  } finally {
-    cleanup();
-  }
+  }, cleanup);
 }
