@@ -8,6 +8,7 @@
 - 正式可复现门保留 Node 24.19.0、pnpm 10.30.3 基线；版本与归档身份由 [node-toolchain-contract.mjs](../scripts/node-toolchain-contract.mjs)、[.node-version](../.node-version)和 [package.json](../package.json)维护。
 - 使用 Git 克隆后，准备本克隆自己的工具链和依赖；不要借用其他 checkout 的 `.sapilume-toolchains`。
 - 原生依赖构建还需对应系统的 C/C++ 编译工具；Windows 构建环境见 [Windows shared preflight](../.github/workflows/p2-windows-shared-preflight.yml)。
+- better-sqlite3 13.0.3 通过 [精确依赖补丁](../patches/better-sqlite3@13.0.3.patch)以 `SQLITE_DIRECT_OVERFLOW_READ=0` 编译，沿 SQLite 既有页缓存读取溢出页。安装必须执行该包的构建脚本；本机编译产物原子替换该包原 loader 使用的本平台 prebuild，开发 Core、只读 worker 和打包使用同一产物。不要使用 `--ignore-scripts` 或手动复制其他平台二进制；打包会检查实际 SQLite 编译选项。缓存容量、事务、WAL 和业务读取算法不变。
 - 正式根测试要求 PATH 中存在 Codex CLI ≥0.142.0。浏览器测试需要 Playwright Chromium 和系统 Google Chrome。
 - 架构/行为修改还需访问独立蓝图，见[架构导航](architecture.md)。
 

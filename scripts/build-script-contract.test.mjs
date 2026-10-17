@@ -1,16 +1,38 @@
 import { API } from 'typescript/unstable/sync';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
 import * as ts from 'typescript/unstable/ast';
 
 const scripts = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).scripts;
 const coreScripts = JSON.parse(readFileSync(new URL('../apps/core/package.json', import.meta.url), 'utf8')).scripts;
 const coreVitestConfig = readFileSync(new URL('../apps/core/vitest.config.ts', import.meta.url), 'utf8');
 const webPerformanceConfig = readFileSync(new URL('../playwright.performance.config.ts', import.meta.url), 'utf8');
+
+test('installed and packaged SQLite use the locally compiled overflow-page cache path', () => {
+  const requireFromCore = createRequire(new URL('../apps/core/package.json', import.meta.url));
+  const Database = requireFromCore('better-sqlite3');
+  const packageRoot = dirname(requireFromCore.resolve('better-sqlite3/package.json'));
+  const prebuild = join(packageRoot, 'prebuilds', `${process.platform}-${process.arch}.node`);
+  const compiled = join(packageRoot, 'build', 'Release', 'better_sqlite3.node');
+  const packaged = fileURLToPath(new URL('../apps/core/dist/development-executable/native/better_sqlite3.node', import.meta.url));
+  const digest = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
+  assert.equal(digest(prebuild), digest(compiled));
+  assert.equal(digest(packaged), digest(compiled));
+  for (const options of [undefined, { nativeBinding: packaged }]) {
+    const database = new Database(':memory:', options);
+    try {
+      assert.equal(database.prepare("SELECT sqlite_compileoption_used('DIRECT_OVERFLOW_READ')").pluck().get(), 0);
+    } finally {
+      database.close();
+    }
+  }
+});
 
 test('Core production input excludes test code while the test project retains its platform and renewal coverage', () => {
   const root = fileURLToPath(new URL('../', import.meta.url)).replaceAll('\\', '/');

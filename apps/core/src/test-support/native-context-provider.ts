@@ -1,5 +1,7 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { stripVTControlCharacters } from 'node:util';
 import { expect } from 'vitest';
 
@@ -15,11 +17,125 @@ function textValues(value: unknown): string {
   return '';
 }
 
-/** Synthetic wire fixture only. Native clients still load their real Sapilume hooks/plugins. */
-export async function startNativeContextProvider() {
+export interface NativeRemoteForwardConfiguration {
+  readonly mode: 'REMOTE_FORWARD';
+  readonly fixtureId: string;
+  readonly endpoint: string;
+  readonly wire: 'chat/completions' | 'responses' | 'messages';
+  readonly model: string;
+  readonly credentialRef: string;
+  readonly resolveCredential: (reference: string) => Promise<string>;
+  readonly auth: 'BEARER' | 'ANTHROPIC_KEY';
+  readonly transportHeaders: Readonly<Record<string, string>>;
+  readonly requestTimeoutMs: number;
+  readonly budget: {
+    readonly maxRequests: number;
+    readonly maxTotalTokens: number;
+    readonly maxCostUsd: number;
+    readonly maxInputTokensPerRequest: number;
+    readonly maxOutputTokensPerRequest: number;
+    readonly inputUsdPerMillionTokens: number;
+    readonly outputUsdPerMillionTokens: number;
+  };
+}
+
+interface ForwardObservation {
+  readonly fixtureId: string;
+  readonly requestId: string;
+  readonly requestOrdinal: number;
+  readonly arrivedMs: number;
+  readonly requestDigest: string;
+  readonly input: string;
+  readonly reservedTokens: number;
+  readonly reservedCostUsd: number;
+  status: number | null;
+  firstByteMs: number | null;
+  endedMs: number | null;
+  responseDigest: string | null;
+  usage: unknown;
+  outcome: 'SENDING' | 'COMPLETE' | 'REMOTE_ERROR' | 'CANCELLED' | 'FAILED';
+}
+
+function observedUsage(bytes: Buffer, streaming: boolean): unknown {
+  try {
+    const values: unknown[] = streaming
+      ? bytes
+          .toString('utf8')
+          .split('\n')
+          .filter((line) => line.startsWith('data:') && line.slice(5).trim() !== '[DONE]')
+          .map((line) => JSON.parse(line.slice(5)))
+      : [JSON.parse(bytes.toString('utf8'))];
+    const usage = values.flatMap((value) => {
+      if (value === null || typeof value !== 'object') return [];
+      const record = value as Record<string, unknown>;
+      return [
+        record['usage'],
+        (record['response'] as Record<string, unknown> | undefined)?.['usage'],
+        (record['message'] as Record<string, unknown> | undefined)?.['usage'],
+      ].filter((value) => value !== undefined);
+    });
+    // Anthropic may split input/output usage over separate events: retain every observed part.
+    const numeric = usage.flatMap((value) => {
+      if (value === null || typeof value !== 'object') return [];
+      const row = Object.fromEntries(
+        Object.entries(value).filter(
+          ([key, n]) =>
+            [
+              'input_tokens',
+              'output_tokens',
+              'prompt_tokens',
+              'completion_tokens',
+              'total_tokens',
+              'cache_creation_input_tokens',
+              'cache_read_input_tokens',
+            ].includes(key) &&
+            typeof n === 'number' &&
+            Number.isSafeInteger(n) &&
+            n >= 0,
+        ),
+      );
+      return Object.keys(row).length === 0 ? [] : [row];
+    });
+    return numeric.length === 0 ? 'UNKNOWN' : numeric;
+  } catch {
+    return 'UNKNOWN';
+  }
+}
+
+/** Native clients still load their real Sapilume hooks/plugins. Forwarding is explicit and test-only. */
+export async function startNativeContextProvider(configuration: { readonly mode: 'SYNTHETIC' } | NativeRemoteForwardConfiguration = { mode: 'SYNTHETIC' }) {
+  const forward = configuration.mode === 'REMOTE_FORWARD' ? configuration : null;
+  let secret = '';
+  if (forward !== null) {
+    const url = new URL(forward.endpoint);
+    if (url.username || url.password || url.hash || url.search || !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === '127.0.0.1')))
+      throw new Error('Invalid exact native forwarding endpoint');
+    if (!url.pathname.endsWith(`/${forward.wire}`) || !forward.model || !forward.fixtureId || !forward.credentialRef)
+      throw new Error('Native forwarding identity is incomplete');
+    if (!Number.isSafeInteger(forward.requestTimeoutMs) || forward.requestTimeoutMs < 1) throw new Error('Native forwarding deadline is required');
+    const b = forward.budget;
+    if (
+      !Number.isInteger(b.maxRequests) ||
+      b.maxRequests < 1 ||
+      b.maxRequests > 32 ||
+      [b.maxTotalTokens, b.maxInputTokensPerRequest, b.maxOutputTokensPerRequest].some((n) => !Number.isSafeInteger(n) || n < 1) ||
+      [b.maxCostUsd, b.inputUsdPerMillionTokens, b.outputUsdPerMillionTokens].some((n) => !Number.isFinite(n) || n < 0)
+    )
+      throw new Error('Invalid native forwarding budget');
+    if (Object.keys(forward.transportHeaders).some((header) => !['anthropic-version', 'anthropic-beta'].includes(header.toLowerCase())))
+      throw new Error('Unapproved native forwarding transport header');
+    secret = await forward.resolveCredential(forward.credentialRef);
+    if (!secret || /[\r\n]/.test(secret)) throw new Error('Invalid native forwarding credential');
+  }
+  const redact = (value: string) => (secret ? value.replaceAll(secret, '[REDACTED]') : value);
+  const forwardRequests: ForwardObservation[] = [];
+  const active = new Map<AbortController, Promise<void>>();
+  let reservedTokens = 0,
+    reservedCostUsd = 0;
   const requests: Request[] = [];
   const failures: string[] = [];
   const server = createServer(async (request, response) => {
+    const arrivedMs = performance.now();
     try {
       const path = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
       if (request.method === 'GET' && path === '/api.json') {
@@ -38,10 +154,112 @@ export async function startNativeContextProvider() {
         chunks.push(Buffer.from(chunk));
       }
       if (requests.length >= 32) throw new Error('Native fixture request budget exceeded');
-      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>;
+      const rawBody = Buffer.concat(chunks);
+      const body = JSON.parse(rawBody.toString('utf8')) as Record<string, unknown>;
       // Exclude tools/schema/metadata: a tool description is not model conversation input.
       const input = textValues([body['system'], body['instructions'], body['messages'], body['input']]);
       const withContext = input.includes(contextHeading);
+      if (forward !== null) {
+        if (request.method !== 'POST' || !path.endsWith(`/${forward.wire}`) || body['model'] !== forward.model)
+          throw new Error('Native forwarding wire/model mismatch');
+        const b = forward.budget;
+        const outputLimits = [body['max_tokens'], body['max_completion_tokens'], body['max_output_tokens']].filter((value) => value !== undefined);
+        if (
+          outputLimits.length !== 1 ||
+          typeof outputLimits[0] !== 'number' ||
+          !Number.isSafeInteger(outputLimits[0]) ||
+          outputLimits[0] < 1 ||
+          outputLimits[0] > b.maxOutputTokensPerRequest
+        )
+          throw new Error('Native forwarding output bound is missing or exceeded');
+        // Text-only tasks: reserve the configured input cap, never charge unknown usage as zero.
+        if (rawBody.byteLength + 256 > b.maxInputTokensPerRequest || /"(?:image_url|input_audio|image|audio|document)"\s*:/.test(rawBody.toString('utf8')))
+          throw new Error('Native forwarding input is outside the approved text budget');
+        const tokens = b.maxInputTokensPerRequest + b.maxOutputTokensPerRequest;
+        const cost = (b.maxInputTokensPerRequest * b.inputUsdPerMillionTokens + b.maxOutputTokensPerRequest * b.outputUsdPerMillionTokens) / 1_000_000;
+        if (forwardRequests.length >= b.maxRequests || reservedTokens + tokens > b.maxTotalTokens || reservedCostUsd + cost > b.maxCostUsd)
+          throw new Error('Native forwarding budget exhausted');
+        reservedTokens += tokens;
+        reservedCostUsd += cost;
+        const record: ForwardObservation = {
+          fixtureId: forward.fixtureId,
+          requestId: randomUUID(),
+          requestOrdinal: forwardRequests.length,
+          arrivedMs,
+          requestDigest: createHash('sha256').update(rawBody).digest('hex'),
+          input: redact(input),
+          reservedTokens: tokens,
+          reservedCostUsd: cost,
+          status: null,
+          firstByteMs: null,
+          endedMs: null,
+          responseDigest: null,
+          usage: 'UNKNOWN',
+          outcome: 'SENDING',
+        };
+        forwardRequests.push(record);
+        requests.push({ input: redact(input), output: '', withContext });
+        const controller = new AbortController();
+        let settled!: () => void;
+        active.set(
+          controller,
+          new Promise<void>((resolve) => {
+            settled = resolve;
+          }),
+        );
+        const disconnected = () => {
+          if (!response.writableFinished) controller.abort(new Error('Native client disconnected'));
+        };
+        response.once('close', disconnected);
+        const timer = setTimeout(() => controller.abort(new Error('Native forwarding deadline')), forward.requestTimeoutMs);
+        const observed: Buffer[] = [];
+        let observedBytes = 0;
+        const hash = createHash('sha256');
+        try {
+          const upstream = await fetch(forward.endpoint, {
+            method: 'POST',
+            body: rawBody,
+            redirect: 'manual',
+            signal: controller.signal,
+            headers: {
+              'content-type': 'application/json',
+              ...forward.transportHeaders,
+              ...(forward.auth === 'BEARER' ? { authorization: `Bearer ${secret}` } : { 'x-api-key': secret }),
+            },
+          });
+          record.status = upstream.status;
+          response.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/octet-stream' });
+          if (upstream.body === null) response.end();
+          else
+            await pipeline(
+              Readable.fromWeb(upstream.body),
+              new Transform({
+                transform(chunk: Buffer, _encoding, done) {
+                  record.firstByteMs ??= performance.now();
+                  hash.update(chunk);
+                  observedBytes += chunk.length;
+                  if (observedBytes <= 1024 * 1024) observed.push(Buffer.from(chunk));
+                  else observed.length = 0;
+                  done(null, chunk);
+                },
+              }),
+              response,
+            );
+          record.responseDigest = hash.digest('hex');
+          record.usage = observedBytes <= 1024 * 1024 ? observedUsage(Buffer.concat(observed), body['stream'] === true) : 'UNKNOWN';
+          record.outcome = upstream.ok ? 'COMPLETE' : 'REMOTE_ERROR';
+        } catch (error) {
+          record.outcome = controller.signal.aborted ? 'CANCELLED' : 'FAILED';
+          throw error;
+        } finally {
+          record.endedMs = performance.now();
+          clearTimeout(timer);
+          response.off('close', disconnected);
+          active.delete(controller);
+          settled();
+        }
+        return;
+      }
       const output = `SAPILUME_${withContext ? 'CONTEXT' : 'BASELINE'}_VISIBLE_${randomUUID().replaceAll('-', '').slice(0, 16)}`;
       requests.push({ input, output, withContext });
       const id = `synthetic_${randomUUID()}`;
@@ -131,7 +349,7 @@ export async function startNativeContextProvider() {
         }
       }
     } catch (error) {
-      failures.push(error instanceof Error ? error.message : String(error));
+      failures.push(redact(error instanceof Error ? error.message : String(error)));
       if (!response.headersSent) response.writeHead(400);
       response.end();
     }
@@ -144,11 +362,16 @@ export async function startNativeContextProvider() {
   if (address === null || typeof address === 'string') throw new Error('Native fixture address unavailable');
   return {
     url: `http://127.0.0.1:${address.port}`,
+    mode: configuration.mode,
     requests,
+    forwardRequests,
     failures,
     async close() {
+      const pending = [...active.values()];
+      for (const controller of active.keys()) controller.abort(new Error('Native fixture closed'));
       server.closeAllConnections();
       await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+      await Promise.all(pending);
     },
   };
 }
@@ -156,6 +379,7 @@ export async function startNativeContextProvider() {
 export type NativeContextProvider = Awaited<ReturnType<typeof startNativeContextProvider>>;
 
 export function assertNativeContextOutput(provider: NativeContextProvider, fromRequest: number, output: string, expectedBlock: string | null): void {
+  expect(provider.mode, 'Synthetic markers cannot prove remote native output').toBe('SYNTHETIC');
   expect(provider.failures).toEqual([]);
   const requests = provider.requests.slice(fromRequest);
   const main = requests.filter((request) => request.input.includes(nativeDecisionPrompt));

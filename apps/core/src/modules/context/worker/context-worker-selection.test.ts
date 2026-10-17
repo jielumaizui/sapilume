@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -315,6 +316,102 @@ describe('readonly Context candidate selection', () => {
       currentHeadDigest: 'a'.repeat(64),
     };
   }
+
+  it('freezes pre-optimization complete responses for all consumers and four pair vector combinations', () => {
+    grant('agent-1');
+    addRevision({ id: 'lexical', statement: 'Deployment receipt.', type: 'UserDirective' });
+    addRevision({ id: 'semantic', statement: 'Deployment summary with unrelated details.' });
+    addRelation('lexical', 'semantic');
+    markProjectionCurrent(2);
+    const vectorQuery = installVectorQuery();
+    const body = Buffer.from('Fixed workshop source');
+    const hash = createHash('sha256').update(body).digest('hex');
+    database.run(
+      `INSERT INTO se_sources (source_id,user_id,source_kind,stable_origin_key,source_generation,lifecycle_state,created_at_ms) VALUES ('source',
+      'user-1','USER_COMMAND',?,1,'ACTIVE',1)`,
+      Buffer.from('source'),
+    );
+    database.run('INSERT INTO se_content_objects VALUES (?,?,?,?,?,NULL)', 'content', hash, body.length, body, 1);
+    database.run(
+      `INSERT INTO se_source_revisions (source_revision_id,source_id,revision_seq,revision_kind,completeness,content_id,
+      permission_generation_observed,deletion_generation_observed,committed_at_ms) VALUES ('source-revision','source',1,'USER_COMMAND_RECORDED',
+      'COMPLETE','content',1,0,1)`,
+    );
+    database.run(
+      "INSERT INTO se_evidence (evidence_id,source_revision_id,role,fragment_ordinal,created_at_ms) VALUES ('evidence','source-revision','USER',0,1)",
+    );
+    database.run(
+      `INSERT INTO se_evidence_spans (evidence_span_id,evidence_id,start_utf8_byte,end_utf8_byte,quote_sha256,line_start,line_end,created_at_ms)
+      VALUES ('span','evidence',0,?,?,1,1,1)`,
+      body.length,
+      hash,
+    );
+    database.run(
+      `INSERT INTO se_user_command_receipts (command_id,typed_kind,source_id,source_revision_id,evidence_span_id,created_at_ms) VALUES
+      ('command','PLAIN','source','source-revision','span',1)`,
+    );
+    database.run(
+      `INSERT INTO cg_problem_threads (problem_id,user_id,command_id,revision,status,created_at_ms,updated_at_ms) VALUES ('problem','user-1',
+      'command',1,'OPEN',1,1)`,
+    );
+    const cut = 'c'.repeat(64);
+    database.run(
+      `INSERT INTO ac_executions (execution_id,invocation_id,user_id,problem_id,caller_key,request_id,payload_digest,origin_kind,method_kind,
+      method_version,method_digest,graph_json,budget_json,input_cut_json,input_cut_digest,restore_epoch,due_at_ms,permission_id,
+      permission_generation,deletion_generation,revision,state,step_cursor,outcome_state,created_at_ms,updated_at_ms)
+      VALUES ('execution','invocation','user-1','problem','WORKSHOP','action-request',?,'WORKSHOP','BUILTIN_BASELINE','PROBLEM_ANALYSIS_V1',?,
+      '[]','{}',?,?,0,1,'capability-grant',1,0,1,'RUNNING',1,'UNKNOWN',1,1)`,
+      'a'.repeat(64),
+      'b'.repeat(64),
+      JSON.stringify({ refs: [{ sourceId: 'source', sourceRevisionId: 'source-revision', evidenceSpanId: 'span', sourceGeneration: 1 }] }),
+      cut,
+    );
+    database.run(
+      `INSERT INTO dl_data_use_grants (permission_id,use_kind,user_id,scope_json,state,generation,retention_policy,created_at_ms,updated_at_ms)
+      VALUES ('capability-grant','CAPABILITY_EXECUTION','user-1',?,'granted',1,'KEEP_UNTIL_USER_DELETES',1,1)`,
+      canonicalDataUseScopeJson(exactDataUseScope({ operation: 'execution', source: cut })),
+    );
+    const workshop: ContextWorkerSelectionRequest = {
+      ...searchRequest(),
+      consumer: 'WORKSHOP_ANALYSIS',
+      executionId: 'execution',
+      inputCutDigest: cut,
+      permissionId: 'capability-grant',
+      permissionGeneration: 1,
+    };
+    const consumers = [request(), searchRequest(), workshop].flatMap((query) =>
+      [false, true].map((enabled) => {
+        const result = selectContextCandidates(database, {
+          ...query,
+          vectorQuery: enabled ? vectorQuery : null,
+          vectorState: enabled ? 'USED' : 'DISABLED_INDEX',
+        });
+        expect(result.outcome).toBe('READY');
+        if (result.outcome === 'READY') expect(result.trace.vectorState).toBe(enabled ? 'USED' : 'DISABLED_INDEX');
+        return result;
+      }),
+    );
+    const pairs = [false, true].flatMap((a) =>
+      [false, true].map((b) =>
+        selectContextCandidatePair(database, {
+          ...request({
+            vectorQuery: { ...vectorQuery, queryPurpose: 'EVOLUTION_EVALUATION', queryPermissionId: 'evaluation-grant', queryPermissionGeneration: 3 },
+            vectorState: 'USED',
+          }),
+          kind: 'SELECT_PAIR',
+          arms: [
+            { weightMode: 'LEXICAL_HEAVY', vectorEnabled: a },
+            { weightMode: 'VECTOR_HEAVY', vectorEnabled: b },
+          ],
+        }),
+      ),
+    );
+    for (const pair of pairs) expect(pair.outcome).toBe('PAIR_READY');
+    const denied = selectContextCandidates(database, { ...workshop, permissionGeneration: 2 });
+    database.run("UPDATE app_cognition_fts_watermark SET readiness='UPDATING' WHERE metadata_id=1");
+    const stale = selectContextCandidates(database, request());
+    expect({ consumers, pairs, denied, stale }).toMatchSnapshot();
+  });
 
   it('rejects legacy user-wide delivery permission and accepts only the exact receiving Agent', () => {
     grant(null);

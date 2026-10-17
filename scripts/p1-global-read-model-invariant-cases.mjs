@@ -600,6 +600,19 @@ test('P1R-09 mutations fail for incomplete aggregate performance or a missing Ga
   );
   assert.match(failures(incompleteNestedPlatform).join('\n'), /aggregate runner/);
 
+  const pairedComparison = p1r09Fixture();
+  const pairedDefinition = JSON.parse(pairedComparison['package.json']);
+  pairedDefinition.scripts['test:performance:core-chain'] = 'node scripts/benchmark-core-chain.mjs';
+  pairedComparison['package.json'] = JSON.stringify(pairedDefinition);
+  assert.equal(analyzeRepository(pairedComparison).performance.p1r09Contract.aggregateRunner, true);
+  pairedDefinition.scripts['test:performance'] += ' && pnpm test:performance:core-chain';
+  pairedComparison['package.json'] = JSON.stringify(pairedDefinition);
+  assert.match(failures(pairedComparison).join('\n'), /aggregate runner/);
+  pairedDefinition.scripts['test:performance'] = JSON.parse(p1r09Fixture()['package.json']).scripts['test:performance'];
+  pairedDefinition.scripts['test:performance:core-chain'] = 'unregistered replacement';
+  pairedComparison['package.json'] = JSON.stringify(pairedDefinition);
+  assert.match(failures(pairedComparison).join('\n'), /aggregate runner/);
+
   const omittedDefinedChild = p1r09Fixture();
   const omittedDefinedChildDefinition = JSON.parse(omittedDefinedChild['package.json']);
   omittedDefinedChildDefinition.scripts['test:performance:p2-future'] = 'future';

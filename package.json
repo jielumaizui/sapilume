@@ -63,7 +63,8 @@
     "test:p6-adaptive-cognition-adverse": "node scripts/p6-adaptive-cognition-adverse.mjs",
     "test:p6-autonomy-adverse": "node scripts/p6-autonomy-adverse.mjs",
     "test:p6-learning-method-adverse": "node scripts/p6-learning-method-adverse.mjs",
-    "test:performance:p6-capability": "pnpm build && pnpm build:stable-runtime && pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p6-capability.test.ts && playwright test --config playwright.performance.config.ts tests/performance/p6-capability.spec.ts"
+    "test:performance:p6-capability": "pnpm build && pnpm build:stable-runtime && pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p6-capability.test.ts && playwright test --config playwright.performance.config.ts tests/performance/p6-capability.spec.ts",
+    "test:performance:core-chain": "node scripts/benchmark-core-chain.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.13.0",

@@ -110,3 +110,153 @@ describe('native model-input / visible-output fixture', () => {
     expect(provider.failures).toHaveLength(2);
   });
 });
+
+describe('explicit native remote forwarding with local synthetic upstream', () => {
+  const upstreams: import('node:http').Server[] = [];
+  afterEach(async () => {
+    await provider?.close();
+    provider = undefined;
+    for (const server of upstreams.splice(0)) {
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+    }
+  });
+  async function upstream(handler: import('node:http').RequestListener) {
+    const { createServer } = await import('node:http');
+    const server = createServer(handler);
+    upstreams.push(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (address === null || typeof address === 'string') throw new Error('test upstream address');
+    return `http://127.0.0.1:${address.port}`;
+  }
+  function configuration(endpoint: string, wire: 'chat/completions' | 'responses' | 'messages') {
+    return {
+      mode: 'REMOTE_FORWARD' as const,
+      fixtureId: 'synthetic-authorized-fixture',
+      endpoint,
+      wire,
+      model: 'exact-model',
+      credentialRef: 'memory-only',
+      resolveCredential: async () => 'SECRET-ONLY-IN-MEMORY',
+      auth: 'BEARER' as const,
+      transportHeaders: {},
+      requestTimeoutMs: 1000,
+      budget: {
+        maxRequests: 2,
+        maxTotalTokens: 100000,
+        maxCostUsd: 10,
+        maxInputTokensPerRequest: 20000,
+        maxOutputTokensPerRequest: 100,
+        inputUsdPerMillionTokens: 1,
+        outputUsdPerMillionTokens: 2,
+      },
+    };
+  }
+  for (const wire of ['chat/completions', 'responses', 'messages'] as const)
+    for (const stream of [false, true]) {
+      it(`preserves ${wire} bytes and correlation (stream=${stream})`, async () => {
+        let received = '';
+        let authorization: string | undefined;
+        const usage = { input_tokens: 7, output_tokens: 3, secret: 'SECRET-ONLY-IN-MEMORY' };
+        const reply = stream ? `data: ${JSON.stringify({ usage })}\n\ndata: [DONE]\n\n` : JSON.stringify({ usage, answer: '{"answer":"BETA"}' });
+        const remote = await upstream(async (req, res) => {
+          authorization = req.headers.authorization;
+          for await (const chunk of req) received += chunk;
+          res.writeHead(200, { 'content-type': stream ? 'text/event-stream' : 'application/json' });
+          res.end(reply);
+        });
+        provider = await startNativeContextProvider(configuration(`${remote}/v1/${wire}`, wire));
+        const body = JSON.stringify({
+          model: 'exact-model',
+          stream,
+          max_tokens: 100,
+          messages: [{ role: 'user', content: `${block} SECRET-ONLY-IN-MEMORY` }],
+          tools: [{ description: 'not conversation' }],
+        });
+        const response = await fetch(`${provider.url}/v1/${wire}`, { method: 'POST', body, headers: { authorization: 'local-secret-must-not-forward' } });
+        expect(await response.text()).toBe(reply);
+        expect(received).toBe(body);
+        expect(authorization).toBe('Bearer SECRET-ONLY-IN-MEMORY');
+        expect(provider.forwardRequests).toHaveLength(1);
+        const record = provider.forwardRequests[0]!;
+        expect(record).toMatchObject({
+          fixtureId: 'synthetic-authorized-fixture',
+          requestOrdinal: 0,
+          outcome: 'COMPLETE',
+          usage: [{ input_tokens: 7, output_tokens: 3 }],
+        });
+        expect(record.firstByteMs).toBeGreaterThanOrEqual(record.arrivedMs);
+        expect(record.endedMs).toBeGreaterThanOrEqual(record.firstByteMs!);
+        expect(JSON.stringify(provider.forwardRequests)).not.toContain('SECRET-ONLY-IN-MEMORY');
+        expect(JSON.stringify(provider.requests)).not.toContain('SECRET-ONLY-IN-MEMORY');
+        expect(() => assertNativeContextOutput(provider!, 0, '', block)).toThrow();
+      });
+    }
+  it('reserves unknown usage, counts remote errors, and stops before exceeding budget', async () => {
+    let sends = 0;
+    const remote = await upstream((_req, res) => {
+      sends++;
+      res.writeHead(429, { 'content-type': 'application/json' }).end('{"error":"busy"}');
+    });
+    provider = await startNativeContextProvider({
+      ...configuration(`${remote}/v1/chat/completions`, 'chat/completions'),
+      budget: { ...configuration('', 'chat/completions').budget, maxRequests: 1 },
+    });
+    const send = () =>
+      fetch(`${provider!.url}/v1/chat/completions`, {
+        method: 'POST',
+        body: JSON.stringify({ model: 'exact-model', max_tokens: 100, messages: [{ role: 'user', content: 'task' }] }),
+      });
+    expect((await send()).status).toBe(429);
+    expect((await send()).status).toBe(400);
+    expect(sends).toBe(1);
+    expect(provider.forwardRequests[0]).toMatchObject({ outcome: 'REMOTE_ERROR', usage: 'UNKNOWN', reservedTokens: 20100 });
+  });
+  it('does not redirect, change model, invent output bounds, or retry', async () => {
+    let sends = 0;
+    const remote = await upstream((_req, res) => {
+      sends++;
+      res.writeHead(307, { location: 'https://unapproved.invalid/' }).end('redirect');
+    });
+    provider = await startNativeContextProvider(configuration(`${remote}/v1/responses`, 'responses'));
+    const send = (body: unknown) => fetch(`${provider!.url}/v1/responses`, { method: 'POST', redirect: 'manual', body: JSON.stringify(body) });
+    expect((await send({ model: 'wrong', max_output_tokens: 100 })).status).toBe(400);
+    expect((await send({ model: 'exact-model' })).status).toBe(400);
+    const response = await send({ model: 'exact-model', max_output_tokens: 100, input: 'text' });
+    expect(response.status).toBe(307);
+    expect(response.headers.get('location')).toBeNull();
+    expect(sends).toBe(1);
+  });
+  it('propagates disconnect and fixture shutdown to the original upstream request', async () => {
+    let upstreamClosed!: () => void;
+    const closed = new Promise<void>((resolve) => {
+      upstreamClosed = resolve;
+    });
+    let arrived!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      arrived = resolve;
+    });
+    const remote = await upstream((req, res) => {
+      req.resume();
+      res.on('close', upstreamClosed);
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write('data: {"start":true}\n\n');
+      arrived();
+    });
+    provider = await startNativeContextProvider(configuration(`${remote}/v1/messages`, 'messages'));
+    const abort = new AbortController();
+    const response = await fetch(`${provider.url}/v1/messages`, {
+      method: 'POST',
+      signal: abort.signal,
+      body: JSON.stringify({ model: 'exact-model', stream: true, max_tokens: 100, messages: [] }),
+    });
+    await ready;
+    abort.abort();
+    await expect(response.text()).rejects.toThrow();
+    await closed;
+    await provider.close();
+    expect(provider.forwardRequests[0]?.outcome).toBe('CANCELLED');
+    provider = undefined;
+  });
+});

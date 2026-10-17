@@ -4,6 +4,11 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  better-sqlite3@13.0.3:
+    hash: e2d0c5d9d2ba80dfa99c48f5e967cbb0b4e6f999ce0e562a59844dc9a9a6bcc4
+    path: patches/better-sqlite3@13.0.3.patch
+
 importers:
 
   .:
@@ -152,7 +157,7 @@ importers:
         version: link:../../packages/contracts
       better-sqlite3:
         specifier: ^13.0.3
-        version: 13.0.3
+        version: 13.0.3(patch_hash=e2d0c5d9d2ba80dfa99c48f5e967cbb0b4e6f999ce0e562a59844dc9a9a6bcc4)
       fast-xml-parser:
         specifier: ^5.11.2
         version: 5.11.2
@@ -2534,7 +2539,7 @@ snapshots:
 
   axe-core@4.13.0: {}
 
-  better-sqlite3@13.0.3:
+  better-sqlite3@13.0.3(patch_hash=e2d0c5d9d2ba80dfa99c48f5e967cbb0b4e6f999ce0e562a59844dc9a9a6bcc4):
     dependencies:
       node-addon-api: 8.9.2
 

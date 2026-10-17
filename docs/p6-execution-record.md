@@ -1715,3 +1715,205 @@ d597原17阶段16 PASS/1 RED和前两次Mac RED均保留；本轮最终结论是
 共享前检6/6、Core124 PASS/7条件SKIP、UI129 PASS/9 Windows条件SKIP，3万/30万分页通过。Claude Code2.1.299、Codex0.162.1、OpenClaw2026.10.3、Hermes0.22.0、OpenCode1.19.0、Cline3.0.71六原生交接均实际执行：精确Context进入主模型输入、对应新回复可见、撤权新会话全部请求无Context且显示新基线回复。Hermes冷准备通过，F5闭环；合成模型不代签真实收益。
 
 最终复审无新增发现、修复源文件与已审摘要一致、0生产修改；临时根/Keychain/plist清理且launchd对象不存在，旧失败及诊断目录清理完成，主checkout暂停差异保持。此后本地提交只归档证据，不改写受测SHA。完整17/17仍独立绑定bb85b2cf/bc0eea1，新修复候选仅报告本轮受影响检查及完整Mac九格，不拼接。可以在本轮验证候选上进入受控个人Mac ARM64真实试用；Windows原生暂缓，长期/真实模型/正式发布仍待独立证据。未push、main合并、读取真实profile或执行cutover。
+
+## 2026-10-16 核心链路性能方案试做：两项未采用，生产恢复基线
+
+用户授权按桌面 v3 方案实施，限 P00 测量、P01 精确证据读取、P02 资格快照与 P04 接受；调度、模型、内容、schema、Connector 和主架构不变。隔离工作树为 `/Users/zhuwei/.codex/worktrees/core-chain-performance/sapilume`，分支 `codex/core-chain-performance`；原产品 BASE=`4e0318600f3cfcde48eccb9090d215df6a329ec0`，蓝图输入=`8bbd79f0dfb436d7bac1bfff98421ea24227a0f3`。另一线程的主 checkout 与原桌面蓝图未由本轮修改。
+
+- P00：先于生产修改形成 H=`d411aa473d539b8c3ae9e05b9846bd25918a102c`，完整 baseline 136/136 段通过。后继 H=`b6c123cf4257168e843fbdcbf1911a06a946969b` 仅修正测试支持文件分类和双版本入口与单候选根门的边界；采样/业务oracle/阈值不变。历史采样保持其原提交身份。
+- P01 实现=`038fff9f36ea7dca3828d6ada9888e64995479eb`，按 SourceEvidence 原 owner 实现范围 BLOB 读取，关联功能通过。正式对照168/168段完成：S07 Context p95 13.347750→12.461875ms，但比值95%CI上界1.027876未达0.90；S06/S14差值95%CI分别[0.565083,2.102083]ms、[0.732959,2.623666]ms，明确退步。独立大来源场景更快不能覆盖拒绝门。撤回=`a378b5e00bcb79dcc01bc71963f5c5de11ad728b`，tree与H完全一致；同夹具S06/S07/S14各30样本恢复检查，业务oracle与H相同。
+- P02 实现=`c9aee832e975182166d0b889231462c502350329`，只改现役 selector 及关联测试，删除中间资格对象数组、流式计算同一摘要、pair共享一次快照并保留两次授权。35项selector完整测试、关联链路、类型、不变量及独立旧公式digest变异检查通过；11项Windows专属retirement测试条件跳过，不写成Windows PASS。正式对照24/72段完成，第25段R03 BASE资源结算失败：worker观测峰值363413504B，超过原256MiB门；其余47段未运行。已完整完成的R01/R02各12段独立统计显示selection差值95%CI分别[0.181208,0.472959]ms、[1.994084,2.711167]ms，均明确退步，Context指标为INCONCLUSIVE。未生成完整P02接受报告。撤回=`2a792552b8ac58f31fc6451a8bd34839786006e6`。
+
+最终生产源码与原BASE一致；无新旧双读、fallback、空接口或待观察优化。测试专用SQL格式整理=`70dcff98cc76c9d585df6fb719d7a36bfaa8b11a`；隔离快照=`5be58cb73b43e2b9e35a7151b7fb2f334d1af4b1`与之tree相同。收尾build、40项原selector/合成provider测试、完整源码质量检查通过；这些结果不能代签完整P04。
+
+原始证据持久目录：`/Users/zhuwei/Documents/Codex/sapilume-core-chain-performance-20261016/`。`raw-evidence.tar.gz`保存初始H失败、正式baseline、P01拒绝与恢复、P02阻断及关联日志；SHA-256=`2f930f4a013195e41638de1b05433b8495a8ea5305736ffa1647f85e77b1fa5f`。旁列完整报告与`p02-completed-cells-only.json`，后者仅解释已完成场景，不冒充完整矩阵。桌面方案`/Users/zhuwei/Desktop/Sapilume核心链路性能与体验优化实施方案-2026-10-16.md`§20—21记录全部决定及失败轮次。
+
+本次结论为**已试做和核查，未采用生产优化**，没有可宣称的实际性能提升。P04完整17stage及最终全矩阵未运行；BASE持续负载资源门阻断保持原样，不提高上限、降低规模、人为GC或新增内存治理。未启用任何优化，因此没有为未经接受的候选改写蓝图当前产品身份。Mac正式九格、Windows x64原生、真实用户/模型、push、main合并、cutover、release均未执行；原有历史验收不改签。
+
+同一收尾快照5be58cb7的SQL格式回归smoke覆盖R01、R04、L01、W02、T02及C03-HISTORY_LIVE，共6 cell/8样本PASS（T02三次）；只证明格式整理未破坏这些夹具，不代替完整性能接受。持久记录位于上述目录的`cleanup-smoke/`。
+
+
+## 2026-10-17 v5 P02实施前计量阻断
+
+用户授权仅实施桌面v5的新P02，P01不动，原门槛保持。测试专用H′=`2635e6ef9012ad977f4497a31ee15ec71ef7a74f`（前项`98b78534`）补齐已知旧A/R03 RSS失败的严格结算：保留FAILED/非零，只有完整样本、唯一RSS异常、原BASE及成功清理才继续；B及其他错误拒绝。10项脚本测试、构建、专用类型和源码质量通过，两个精确测试支持路径登记后10项再次通过。final将通过原平台owner先直接运行原17阶段根门，核对源码/蓝图身份并绑定实际重建回执，再执行原双版本矩阵；不改变原根门DAG或阈值。
+
+生产修改前完整136段A/A基线与唯一一次同分母复测均执行完，全部业务oracle相等、段COMPLETE；报告分别INCONCLUSIVE、REJECTED，进程exit=2。第一次R02/S07 Context差值95%CI上界1.393501/1.730459ms超出原1ms等价带；复测R02 Context为[-0.836750,1.884584]ms，selection为[0.087209,0.681708]ms触发原拒绝，S07落入等价带。两标签实际为同一H′和构建，因此不能解释为尚未实施的P02回归。核对无漏样本/错序/业务差异或重复selection；具体运行时波动原因尚未证实，不以桌面应用CPU快照猜因。
+
+依已批准前置和最多一次复测规则，当前为MEASUREMENT_BASELINE_BLOCKED。P02 production selector未修改，P01仍为原BASE；已预审的迁移草稿只在外部证据prepared目录。P02 72段、完整17stage和最终矩阵NOT_RUN，无性能接受声明，不扩等价带、不再挑样本重试。主checkout三份他项改动保持；无蓝图候选绑定、push、main合并、真实用户/模型、原生平台或发布。
+
+证据：`/Users/zhuwei/Documents/Codex/sapilume-core-chain-performance-20261016/implementation-v5/`；桌面方案§24记录两轮精确区间、审核和后续停止点。恢复必须先具备可核实变化的空闲测量条件，再按原算法与门槛开始生产替换。
+
+
+## 2026-10-17 A/A校准设计定向修复候选
+
+按用户授权只诊断计量阻断，再继续v5 P02，P01保持原版。原两轮失败重放一致；单变量对照未证明RSS轮询、spy清理或oracle缓存能解决阻断，试验代码全部移出工作树。只读WAL时间线确认R02第21个正式请求的提交慢点是3072帧自动检查点，保留真实成本，不改SQLite/GC/调度。历史OS负载的具体来源不可由现有旧日志追认。
+
+先冻结设计合同，再用同一旧H=2635e6ef的原harness做一次三组独立ABBA对照：24/24段、每arm每cell180正式样本、所有oracle相等，R02 Context/selection和S07 Context的差值95%CI上界0.780000/0.600584/0.882917ms，均通过原规则。相同数据逐组仍产生5个未定/回归判断；原A/A单组重采样无法估计组间波动。只删除baseline单block特例，使校准与正式门相同为3block；baseline从136增为152段，正式P02/final、全部阈值/原始成本不变。回归覆盖完整分母和持续微小变慢仍拒绝。
+
+该候选仅测试脚本变化，生产与原BASE一致。完整新baseline待在冻结H′执行，通过前不实施P02；小规模设计对照不拼接旧预检为正式接受。桌面方案§25及外部证据calibration-diagnosis-v5记录排除实验、因果边界和顺序。无主checkout/蓝图修改、push、原生平台或真实用户/模型操作。
+
+
+### 同一校准候选完整验证仍未通过，撤回试做
+
+688f2e5c0aa4ec997e5f77784c2b8595cab3ca9e自身构建后的完整152/152段完成，全部段COMPLETE、业务oracle相等。R02 Context与selection差值95%CI分别[-2.627751,0.360875]、[-0.407124,0.175875]ms，通过原规则；S07 Context为[-0.077042,1.095125]ms，仍INCONCLUSIVE，根exit=2。小规模通过不构成修复闭环，未忽略超出量或追加复测。
+
+原位撤回两份benchmark脚本的三组试做修改及新增回归，恢复b1ea1c90的现役代码；保留688f2e5c、完整失败、单变量诊断及桌面§25.4。当前仍MEASUREMENT_BASELINE_BLOCKED，P02与P01生产均未改，72段P02/17stage/final仍NOT_RUN。已确认单组计量限制和真实检查点/GC尾部成分，剩余S07组间波动尚未得到因果修复，不能把它确定归为OS或某个应用。没有未通过验收的生产优化或临时实验残留。
+
+### 2026-10-17：S07 原生构建加载校准候选（尚未正式通过）
+
+- 范围仅为 S07 测量阻断；P01、P02 和全部生产代码仍为原始 4e031860。固定小规模对照发现 `dist` 被 Vitest 再转换加载，原生加载同一构建使测量阶段 JS 堆减少约 53 MiB。原观察器另有 660 MiB BLOB 历史保留，但单变量去保留未稳定改善尾部，未采用该实验。
+- 原规模、无诊断探针的 S07 A/A（3 warmup、30 formal、单组 ABBA）差值 95% 区间 `[-0.691083,0.871375] ms`，原 `nonRegression` 判定 `WITHIN_RESOLUTION`；这不是完整校准 PASS，也不证明产品提速。
+- 新增仅由核心链路 runner 使用的 `vitest.core-chain-performance.config.ts`，原生加载 `apps/core/dist`，保留通用性能配置与所有产品路径。加载身份回归测试在旧配置 RED、新配置 GREEN；两臂 harness 哈希包含新配置和测试。阈值、组数、样本数、同步提交、功能/资源门均不改。
+- 证据在外部 `sapilume-core-chain-performance-20261016/s07-diagnosis/`；后续必须先完整 136 段校准通过才允许 P02。所有临时探针已移出工作树。
+
+### 2026-10-17：S07 原生加载试做完整失败，定向诊断收尾
+
+- `ec465a36` 自身构建执行原136/136段完成，全部功能/oracle/清理通过；R02 Context/selection为NO_REGRESSION，S07 difference95=`[-3.445208,2.069750] ms`，整体INCONCLUSIVE、exit2。原生加载的小验证不能签收，已撤回所属配置、回归文件和runner试做，不保留旁路。
+- 追加固定小对照确认：去DB mock历史不能消除后台GC；普通Node执行原Core和原断言也有相近live heap及后台GC成本，未证明测试运行器是剩余主因。WAL逐事务证据证明，未冻结随机ID造成页增长差异，可让约5–6ms真实自动检查点跨越prepare计时边界；固定ID使前26个请求及检查点相位一致，但后段仍有少量页差。
+- 冻结ID的原规模无探针S07 A/A仍为INCONCLUSIVE：`[-1.866917,1.034375] ms`。未据此再跑完整校准，未组合未通过的实验、未改统计/阈值/样本/业务计时定义，所有临时源码均移到外部证据 `s07-diagnosis/unadopted/`。
+- 当前仍MEASUREMENT_BASELINE_BLOCKED；没有经过验证可以解除阻断的修复。P02生产未实施、72段与原17stage/final均NOT_RUN；P01、产品架构和主目录不动。全部成功/失败与启动前提错误保留，不拼接接受回执。
+
+
+### 2026-10-17：S07 GC与检查点相位机制复核，未启动完整校准
+
+- 仅检查已确认的GC争用与WAL相位。起始79cb5cee，生产仍原4e031860；旧S07失败用现役比较器可重放，未改原门槛、样本/组数或计时。
+- 固定UUID且保持同pair身份的两段33/33请求WAL状态相等。追加一个只改变nativeTurnId配对身份的反例，精确重现ordinal23起页差，最终差别限于request_identity唯一索引的两个叶页；修正此前把跨pair页差继续当作未知随机因素的判断。真实检查点仍发生在原事务，未移动或扣除成本。
+- 统一fixture/生产模块实例的堆快照减少约6.55MiB及42371节点，但固定ABBA的后台标记仍约29–33ms CPU，原比较器difference95为[-0.112125,4.671875]ms，INCONCLUSIVE。没有把内存下降当作争用修复，没有把多个不充分试做组合碰运气。
+- 7个诊断段/210正式样本业务oracle、正文、6次内容SQL及20MiB BLOB均保持；另2个快照仅作对象归因，不用于时延或RSS接受。原始数据、预定合同、启动失败和清理记录在外部s07-mechanism-v5，桌面方案§27为最新状态。全部临时源码已移出工作树。
+- 当前MEASUREMENT_BASELINE_BLOCKED；尚无经验证有效的GC修复，未跑新的完整136段，P02 72段/原17stage/final仍NOT_RUN；P01不动。本轮仅补充诊断事实，无生产或正式harness改动。
+
+
+### 2026-10-17：S07 分配与存活对象归因，GC 修复仍阻断
+
+- 起点dbd26cfc、生产仍原4e031860；锁定构建成功。仅查GC，检查点沿用既有结论，没有新WAL实验或完整校准。
+- 三个预定诊断段各3预热/30正式：分配采样、四阶段同进程存活快照、无快照的分配/GC触发追踪。五次4MiB读取的调用方分别为召回覆盖判断、prepare资格/打包、commit资格/打包；33请求共165次、660MiB。
+- 全部165个大backing存在观察器mock.settledResults强引用；解除DB观察器后精确释放660MiB，再解除Context观察器后另有约0.62MiB旧节点消失。Zod Internals四阶段均17049，热点为行解码/解析结果及测试oracle，而非已证实的逐请求schema构造。
+- 无快照段8/8增量GC起点均落在实际BLOB get内，external增量4MiB；major包含外部内存回收标志且未强制GC，后台标记31.6–34.9ms CPU。此为归因，非性能接受；不把采样/快照时延用于门禁。
+- 审核90/90正式样本完整oracle/正文相等、6次内容SQL/20MiB不变。原始证据和精确调用链见外部s07-gc-allocation-v5及桌面方案§28。临时源码已转存后移除，生产与正式harness净变化零。
+- 尚无满足原标准的有效修复，当前MEASUREMENT_BASELINE_BLOCKED；没有用跳过校验、复用prepare替代commit、恢复P01、改GC策略或组合失败变体来过门。P02未实施，完整136段/P02 72段/原17stage/final均NOT_RUN。
+
+
+### S07 单次打包证据复用隔离原型（2026-10-17，未接受）
+
+- 用户仅授权隔离小规模验证，通过后再确定正式实施和基线。在独立管理工作树s07-evidence-prototype实现同步Cognition证据返回给本次Context打包；prepare/commit独立重读，P01/P02及主架构不改。原版对照生产不变。
+- 原型静态审核、锁定构建/类型、关联功能219/219和3个定向mutation通过；原型HEAD=dbd26cfc，精确未提交补丁/构建身份见外部identity.json，不能当正式SHA接受回执。
+- 首次固定ABBA四段，120正式样本+12预热；业务oracle/正文相等，BLOB每请求20→12MiB、SQL6→4，两对major GC 8→6/8→5。Context difference95=[-2.534167,0.403667]ms，requestToCommit=[-2.987874,0.629292]ms，均WITHIN_RESOLUTION；selection=[-0.282333,1.982334]ms仍INCONCLUSIVE。
+- 按预登记停止：独立确认、原型自身两次小A/A、完整136段、P02 72段、原17stage/final均NOT_RUN。未把一次单项通过当闭环，不改标准、不增组、不重复运行。
+- 当前ISOLATED_PROTOTYPE_NOT_ACCEPTED / MEASUREMENT_BASELINE_BLOCKED。临时探针按hash转存后移除，原型归档供审查，正式生产及基线不变。主目录/蓝图未修改，无push/合并/发布。桌面方案最新§29；证据：/Users/zhuwei/Documents/Codex/sapilume-core-chain-performance-20261016/s07-gc-minimal-v5/。
+
+
+### S07 selection 剩余波动归因（2026-10-17，修复仍阻断）
+
+- 先离线复算上一轮selection CI，精确重现[-0.28233300000010786,1.9823339999998097]ms/INCONCLUSIVE。再预登记并运行一次固定四段诊断ABBA，仅补父子进程数字时标和GC；未重跑完整校准、未改检查点/阈值/计时。
+- A仍dbd26cfc原生产；B从归档恢复为f57af58c管理快照，相对dbd26cfc完整差异与旧封存B.patch逐字节相同。锁定独立构建通过。4/4段、120正式+12预热，完整业务oracle/正文相等，所有消息同机时序因果顺序成立，子进程RSS全部小于256MiB。
+- worker计算分量difference95=[-0.228626,0.118542]ms，132次selection未记录worker GC。B的7个>4ms样本均遇主进程major GC，多例worker已发送而父进程接收被GC暂停覆盖；差异定位在父进程等待，未发现对应worker计算回归。仍有约1.524ms的个别接收等待不在记录GC暂停中，不能把全部剩余等待归因GC或宣称闭环。
+- 带探针原selection CI=[-0.356333,1.526333]ms仍INCONCLUSIVE；Context/外沿通过不覆盖selection失败。没有新生产修复，未重复或组合失败观察器/加载器改法；未采用会跳过损坏检查的廉价前置guard，未复用prepare替代commit。
+- 当前ISOLATED_PROTOTYPE_NOT_ACCEPTED / MEASUREMENT_BASELINE_BLOCKED；无探针确认、小A/A、完整136段/P02 72段/原17stage/final均NOT_RUN，P01不动。10个临时诊断文件已校验移除，B保留隔离干净快照、未采用，正式生产/harness净修改零。主目录/蓝图未写入，无push/合并/发布。桌面方案最新§30；外部证据s07-selection-v5。
+
+
+### S07 约1.52ms接收等待与RSS采样隔离（2026-10-17，候选未接受）
+
+- 先离线复算旧1.523499ms未覆盖等待；两个不同用途的固定B1诊断段分别补回调/时钟和CPU栈，不是验收重跑。确认residentBytes虽返回Promise，spawn仍在被测主线程同步执行；两个GC后空白中实际启动耗时0.755459/0.634208ms。旧具体1.523499ms未精确重现，不能宣称已全部解释。CPU原始时钟不同原点，使用同段RSS调用约束求唯一偏移，保留原始预期不成立事实。
+- 实际在隔离s07-rss-sampler修复测试采样owner：25ms轮询移入一个Node线程，原Mac/Windows读取函数、主线程5ms lag、256MiB门、失败/close排空保留；两个consumer同步适配。先审核后验证，旧实现新断言RED，最终5/5关联采样测试、类型、源码质量、C01合成功能链、原统计10/10通过。
+- 首个修复性能段前切回dbd26cfc原生产并重建；A/B均同HEAD、1837 src文件/1004加载JS输出相同，B仅测试harness补丁，身份见外部rss-mechanism-identity.json。未采用旧证据复用原型，P01/P02和主架构零修改。
+- 固定一次机制ABBA 4/4段、120正式+12预热：60/60对完整oracle/正文相等，20MiB/6SQL保持，child≤92.735MiB。主线程spawn两段13/13→0/0，但Context/selection/requestToCommit difference95分别[-0.576708,1.622791]/[-0.750501,1.618375]/[-0.799125,1.650500]ms，全部INCONCLUSIVE。未继续无探针确认、小A/A、136段/P02 72段/17stage/final。
+- 同组数据反证：新采样无主线程spawn，仍有1.198834ms未被记录GC覆盖的接收等待；另一次2.448041ms reply有2.174458ms GC覆盖。RSS是确认的部分来源，未证明完整阻断已解除；不删外沿142.647792ms样本、不改计时，不叠加此前未通过试做。
+- 当前RSS_SAMPLER_PROTOTYPE_NOT_ACCEPTED / MEASUREMENT_BASELINE_BLOCKED。18个临时探针文件已按hash移除；未采用候选四文件/补丁保存在外部证据并管理归档，不进入现役生产。主目录/桌面蓝图不动，无push/合并/发布。桌面方案最新§31；证据/审核/清理：/Users/zhuwei/Documents/Codex/sapilume-core-chain-performance-20261016/s07-reply-wait-v5/。
+
+
+### S07 约1.20ms等待的回调与原生归属（2026-10-17，未形成修复）
+
+- 范围只为上轮1.198834ms残余。先核验148文件封存、精确复算三项INCONCLUSIVE/exit2。该阻断是性能非回归前置未满足，不是功能死锁：上轮功能对照通过，但三项p95点估计慢约7.0%/4.7%/6.1%，区间跨0且上界超原1ms门，不能证明加速或不退步。
+- 仅为诊断恢复未采用RSS快照20d9c8aa，独立锁定构建通过；四个harness文件及1837 src/1004加载JS与旧候选相同，生产仍原版。三个不同用途的预登记B1段各3+30、各一次：CPU/回调+真实pipe边界；V8原生GC任务；RSS线程原生启动与durable同步owner区间。90/90正式oracle/正文相等、20MiB/6SQL/原资源门保持，均不是性能接受。
+- V8段的1.178208/1.877667ms等待中，1.109000/1.836959ms在pipe进入前，读取仅0.059750/0.034875ms，之后0.009458/0.005833ms。另段1.597041ms未覆盖预热等待不与RSS启动或durable同步调用相交。仍没有同次证据指认具体剩余回调/原生操作，不能归因全部GC或任意生产模块。
+- CPU锚点误差±0.004209ms；原V8文件缺JSON闭合符且userTiming未输出，保留原文，只解析6881个完整对象；主线程8组GC与RSS线程1组分开，初始9组归属断言错误保留。禁止从trace缺失推断没有工作。
+- 无新修复候选，用户要求的根因修复尚未完成；不凭猜测改IPC/调度，不叠加旧失败变体。完整136段/P02 72段/17stage/final NOT_RUN，P01不动。13个临时文件按副本核验删除，旧RSS候选重新归档未采用；主目录/蓝图不动，无push/合并/发布。桌面最新§32，证据s07-callback-owner-v5。
+
+
+### S07 IPC读取前同次归属与participant让步隔离验证（2026-10-17，候选拒绝）
+
+- 原148/87文件封存复核一致。旧探针晚启async hook、丢短回调、分段追踪、只量同步入口；Node24 userTiming路径无期待trace输出，Vitest SIGTERM截断文件由独立自检复现。新纯数字callback/线程CPU/ELU+V8/Node原生事件+外部Mac线程状态探针，经忙回调/原生等待自检及显式时钟校验后才进入S07；原始失败和修正保留。
+- 仅一次B1/3+30诊断：ordinal13同次pipe前1.717709ms，实际onread0.034916ms；Node RunTimers约2.708ms/thread CPU2.692ms，DurableWorkRunner三个timer及Promise后续工作覆盖；内核11/11为RUNNING，无已记录GC相交。30/30完整oracle/正文相等，20MiB/6SQL保持。只能说明本次同类事件，不追认旧1.198834ms全部原因。
+- 真实owner一次空闲pass仍104SQL/1.943833ms；冷/热分解首轮13次prepare0.436833ms，但首轮还推进历史恢复游标，不能把全部差归为缓存或提前跑MODEL掩盖工作。
+- 用户单独批准唯一participant边界让步候选的隔离验证，实施/基线另定。候选从原dbd26cfc生产/harness开始，仅改runner、删除旧pass末让步，不叠加RSS线程/证据复用等未接受变体。源码审核后真实IPC+SQLite反例：旧RED在16个owner后读取/12.098209ms；候选在2个后读取/2.400083ms。
+- 关联41项34通过/7失败（真实maintenance多一次loopback、失败streak变化及5个假时钟超时）。新增末尾/零claim让步推迟lane结算，不能修改原断言或超时绕过。按批准停止条件拒绝，候选代码/测试撤回；原实现重新构建，原关联40/40一次通过。临时探针/失败候选仅保留外部证据，旧RSS快照恢复干净并管理归档，未正式采用。
+- 当前PARTICIPANT_YIELD_PROTOTYPE_REJECTED / MEASUREMENT_BASELINE_BLOCKED；C03、小ABBA、完整136段、P02 72段/17stage/final均NOT_RUN，不越过关联失败。P01、正式基线、原门及主架构不动；主checkout三份他项修改和蓝图未动。没有本地提交/push/合并/发布或真实模型/原生平台操作。桌面最新§33，证据s07-pre-read-v5。
+
+
+### S07 两个真实owner之间让步的最小修复验证（2026-10-17，功能通过/性能未接受）
+
+- 用户仅授权围绕已确认runner占用及前次7失败做新隔离验证，实施/基线另定。C恢复后撤去旧RSS四文件，tracked内容与dbd26cfc完全相同；没有叠加证据复用、去spy历史、RSS线程或P01。独立锁定构建，Mac ARM64合成测试。
+- 唯一生产修改为runLanePass在两个实际participant之间让步，前后检查abort/suspension；保留首个owner同步入口、最后/唯一owner原结算和tick原pass末让步。无第二owner、缓存、timer、轮询/顺序/并发/claimLimit或主架构修改。补丁SHA256 5eec999565feb3a0d2e3557f66c71234c2619b449e81fab2db0aada157ef441d；1837 tracked src及1004构建JS各仅runner一处不同，45 harness文件同hash。
+- 原真实IPC反例再次RED：16个owner后读取/24.717458ms；候选2个后读取/1.831959ms。源码审核后原40项（包括前次7失败）+IPC共41/41，新增三lane停止/暂停边界6/6，Core类型检查通过。新增测试withResolvers类型失败仅改普通Promise构造，保留失败与断言，不改生产/tsconfig。
+- C03-LIVE与C03-HISTORY_LIVE各A/B一次，完整业务oracle相同，模型次数1/1和2/2。固定一次S07 ABBA，各3+30，120正式完整、60配对oracle/正文相等，20MiB/6SQL/一次selection/原RSS门保留。
+- 原统计Context/selection/外沿difference95=[-0.064125,1.717667]/[-0.249709,0.367709]/[-0.936417,2.337042]ms；仅selection为WITHIN_RESOLUTION，其余INCONCLUSIVE。没有证明真实回归，也不满足非回归/加速证据。离线分量可见selection之外的尾部，本批无同次GC/原生归属，不能拼接旧根因解释新尾部。
+- 当前BETWEEN_OWNER_CANDIDATE_NOT_ACCEPTED / MEASUREMENT_BASELINE_BLOCKED。候选/两个新增测试已移出活动树，外部证据保留；两臂临时harness移除，C恢复干净20d9c8aa并管理归档，所属测试/Context进程归零。主checkout他项三文件/蓝图保持原hash。P01不动，136段校准/P02 72段/17stage/final NOT_RUN，不改门、不重跑、不正式采用或提交/push。桌面最新§34；证据s07-runner-boundary-v5。
+
+
+### S07 Context尾部同次归因与获准组合对照（2026-10-17，组合拒绝）
+
+- 原§34三项区间由现役统计器离线精确复现。原A/runner B各一次3+30诊断，再B一次原生CPU/GC诊断；90/90完整oracle/正文相同，原20MiB/6SQL/一次selection/资源门保持。慢Context实际BLOB get约4.5—5.5ms，同次主线程CPU接近墙钟且后台GC标记重叠；不是全部GC暂停或IPC调度等待。
+- 用户明确允许最多两次有根因依据的组合对照，实施/基线另定。预登记机制ABBA通过后才去探针确认；唯一组合为旧同次package证据复用+真实owner间让步，六生产TS/五构建JS，P01/SourceEvidence读取算法/commit独立重查/主架构不变。
+- 源码审核→锁定构建/Core类型→29suite266/266（0跳过）→3行为mutation KILLED→C03-LIVE/HISTORY_LIVE各A/B一次全部通过，完整oracle相等、模型1/1与2/2。变异初始启动缺npm_execpath发生于baseline执行前；修正本checkout锁定入口后通过，失败日志保留。
+- 唯一组合ABBA A1/B1/B2/A2各3+30；120正式、60对完整oracle/正文一致，BLOB20→12MiB/SQL6→4，major GC两对8→5。原Context/selection/外沿CI分别[-2.544542,0.029083]/[-1.403791,1.735584]/[-2.490750,1.561250]ms；仅Context WITHIN_RESOLUTION，其他INCONCLUSIVE。机制改善不能抵扣整体失败，拒绝组合，第二次确认NOT_RUN，无重跑/增组。
+- 同批selection尾部仍与major GC同请求；B2 ordinal8外沿133.453042ms、Context10.871333ms，仅0.223375ms记录GC，缺操作级区间不能强归因。未删除样本/改计时；不重查已解决的检查点相位。独立方向限定复核未形成可验证新候选；未跨await/commit复用、未跳过核验、未重复旧观察器/loader/RSS试做。
+- 当前COMBINED_CANDIDATE_REJECTED / MEASUREMENT_BASELINE_BLOCKED，修复目标未完成。候选/新增测试/探针移出活动树，C原干净快照归档；A仅本执行记录追加，主目录他项改动/蓝图保持。P01不动，P02未实施；小A/A/136段/P02 72段/17stage/final NOT_RUN，无正式采用/提交/push。桌面最新§35；完整证据s07-context-tail-v5。
+
+
+### S07 独立等待归属复核（2026-10-17，尚无可采用修复）
+
+- 用户停止旧方案组合；原A仍dbd26cfc、生产4e031860。1837份src/1004份构建JS与封存A同hash，P01/P02、正式harness/基线不变。旧失败离线重放一致。
+- 一次原A2完整诊断3+30，随后仅补缺失native边界的3+9前缀；39/39正式完整oracle/Context正文相等，20MiB BLOB/6次内容SQL/一次selection、25ms采样及256MiB子进程门保持。这些是诊断和功能核查，不是候选性能接受。
+- 诊断fsync helper直接Node可用，但中间shell使其未进入Vitest测试PID；修复显式fork env和目标PID加载检查，实际Vitest自测1/1通过。缺日志记MISSING不记0。最初worker临时文件名触发原RSS发现检查，在预热前失败；只改临时名字，保留失败日志和原断言。
+- 同次selection ordinal15的0.959459ms回复等待中，RunTimers重叠0.919709ms、owner回调并集0.867126ms，无GC；ordinal21回复等待0.439083ms中GC覆盖0.259541ms。另有selection内GC已在worker发送前结束，不能把整个暂停都算IPC延迟。
+- native前缀ordinal8原生COMMIT7.263459ms/主线程CPU3.943ms，嵌套fsync3.957209ms，其中主库fsync3.912750ms/CPU0.620708ms；SQLite原策略不改。未复现旧133.453042ms事件，不能移植新归因。旧Context外沿122.581709ms仍未知。
+- 复核既有分配样本未发现逐请求schema构造；事务包装器只占估算JS分配0.91%，不据此臆造解除BLOB外部内存GC的修复。没有恢复/组合失败候选、跳过检查或改门槛。
+- 本轮完成的是探针加载修复与更精确归属，独立生产修复目标仍未完成，MEASUREMENT_BASELINE_BLOCKED。完整136段/P02 72段/17stage/final均NOT_RUN。临时探针按hash转存移除，主目录/蓝图未动，无提交/push/外部平台操作。桌面最新§36，证据s07-independent-waits-v5。
+
+
+### S07 独立事务执行器修复对照（2026-10-17，局部改善/候选拒绝）
+
+- 本轮仅围绕已确认owner主线程占用与GC争用；旧133ms保持UNKNOWN，不追复现、不凭新样本倒推。无旧候选组合、P01/主架构/调度合同变动。A及隔离B从dbd26cfc开始，原A生产4e031860保持。
+- 既有采样显示每事务重复构造驱动包装函数，估算占JS分配0.91%；不将其假定为主导BLOB GC根因。固定协议先做纯Node ABBA：每段3+30批×512事务，包装工厂16,896→每实例1次，合同相同，两对p95改善、差值95%CI[-1.502542,-1.109916]ms。通过后才实施独立候选。
+- 共享SQLite adapter懒复用原驱动executor，Windows原frame/generation/异步屏障/检查点包装调用共享executor，事务正文/原生提交回滚不变。仅两生产TS，8增/3删；三个构建JS含既有worker打包消费者。1837 tracked src/1004 JS/48 harness冻结，harness两臂同hash。候选补丁SHA256 2ef934b9bfe1c1662384201e7dbb742ad35a07c5fe5b67f82bac4803f3c710f0。
+- 源码审核→锁定构建/Core类型通过→关联43文件414项中356 PASS/0 FAIL/58原Windows条件NOT_RUN。新11项Mac通过，不代签Windows；外部汇总器零pending失败及新测试最初清理错误均保存，不改旧断言。新测试在原版最终9 PASS/2预期计数RED。C03-LIVE/HISTORY_LIVE各A/B一次oracle等价、模型次数1/1及2/2。
+- 唯一真实S07 ABBA各3+30，120正式/60配对完整oracle及正文相等，20MiB/6SQL/一次selection、原RSS/资源门保持。Context/selection/请求到提交difference95分别[-1.409041,0.937042]/[-0.247667,1.700875]/[-1.243334,1.027583]ms，仅Context WITHIN_RESOLUTION，另两项INCONCLUSIVE。原统计离线重放一致，不据跨零区间称确定回归，也不将1.027583舍入为1通过。
+- 两对42个owner recover/claim回调的总墙钟下降7.56%/9.79%，CPU下降7.95%/10.31%，顺序及结果一致；每段33次owner事务不变，重复工厂33→0。每段3预热+30正式仍8次major GC，BLOB分配未减，不能称解除GC争用。最慢selection请求同请求有major GC，但缺绝对selection开始时标，不扩大归因。
+- 按预登记拒绝候选，去探针确认NOT_RUN，不重跑/增组/叠加。两生产源码、新测试、三个编译产物及全部失败证据外部保存，两臂10个临时文件按hash移除，B管理归档为未采用快照；A生产/harness保持，主目录他项三文件和蓝图未改。
+- 当前TRANSACTION_EXECUTOR_CANDIDATE_REJECTED / MEASUREMENT_BASELINE_BLOCKED；可采用修复目标仍未完成。完整136段/P02 72段/17stage/final NOT_RUN，P02未实施、P01不动。无正式基线变更、push/merge/release或真实平台/模型操作。桌面最新§37；证据s07-transaction-executor-v5。
+
+
+### S07 独立BLOB生命周期修复（2026-10-17，主要GC消失/整体门未通过）
+
+- 本轮只围绕BLOB分配/GC争用，旧133ms保持UNKNOWN，不追复现、不重复事务包装等小占比优化。既有165次4MiB复制/660MiB和8/8外部内存GC触发复核；五次get墙钟中位3.435667ms，旧原A2 ordinal20回复等待1.507666ms与GC相交1.358083ms，不将全部尾部归于GC。
+- 固定新独立候选：SourceEvidence.views完成原完整读取/哈希/UTF-8输出后，在finally中释放本次独占ArrayBuffer；不释放private view helper的借用buffer。不减少读数/范围，不复用prepare替代commit，不清观察器历史，不强制GC/调参/缓存/调度改变。P01读取算法及主架构不动。
+- 能力检查0/1/4096/4MiB真实SQLite结果独立，释放不影响另一次结果/持久数据/字符串；4MiB external与arrayBuffers当次精确下降，无强制GC。预登记纯机制ABBA两对保留165结果引用、总分配660MiB，retained backing均660MiB→0，major GC均8→0。
+- A/B从dbd26cfc开始，原A生产4e031860保持；B为新隔离树，无旧候选组合。三个生产TS/两个JS差异，1837 tracked src/1004 JS/48 harness冻结，harness同hash。B补丁SHA256 9d114515c146e99c1239658177459cb0251679dab2e4254401cd3a086a5cbec4。repository import排序为同文件Biome整理，worker bundle未变。
+- 新10项原版预期RED→候选10通过；源码审核→构建/Core类型通过→24文件343项中333 PASS/0 FAIL/10原Windows条件NOT_RUN。Mac上两platform composition不代签Windows。初始借用buffer类型推断构建错误及身份冻结输出集合误预期均保留，未改旧断言。C03-LIVE/HISTORY_LIVE各A/B一次oracle相等、模型1/1及2/2。
+- 唯一真实S07 ABBA各3+30，120正式/60配对完整oracle/正文相等，20MiB/6SQL/一次selection及原RSS/资源门保持。Context/selection/请求到提交difference95分别[-1.447749,1.663167]/[-1.304832,0.793792]/[-1.544084,1.563834]ms；仅selection WITHIN_RESOLUTION，其他INCONCLUSIVE。离线原统计逐值复现；不是确定回归，也不足接受。
+- 两对原观察器仍留165个payload结果，但backing660MiB→0，major GC均8→0；B仍每段3次minor GC，总8.807043/7.962584ms。部分慢请求有minor GC、部分无任何已记录GC相交，现有探针无native或绝对Context子区间，不能臆造剩余归因。旧133ms不变。
+- 按固定停止条件拒绝，去探针确认NOT_RUN，不重跑/补组/组合。候选源/测试/编译产物/回执保存在s07-blob-release-v5，10个临时文件按hash移除，B管理归档未采用快照。正式A仅执行记录追加；主目录他项三文件及蓝图保持。
+- BLOB_RELEASE_CANDIDATE_REJECTED / MEASUREMENT_BASELINE_BLOCKED；可采用整体修复目标仍未完成。完整136段/P02 72段/17stage/final NOT_RUN，P01读取算法/正式基线不变，P02未实施。无生产采用、push/merge/release、真实profile/模型或外部平台操作。桌面最新§38。
+
+
+### S07 独立SQLite溢出页读取对照（2026-10-17，两门改善/selection阻断）
+
+- 本轮只查BLOB/GC实际成本。先离线复核§38，再仅恢复精确释放候选一次A/B3+30同次数字时标/线程CPU诊断；五次get合计中位A3.454313ms/B3.896043ms，释放中位0.130667ms，既有GC和无GC慢请求，诊断B另有一次flags64 major。不是旧候选性能重跑或新接受。
+- Core实际cache=-65536/mmap=0，否定默认小缓存猜测。原A一个请求五次get无pread；合成同内容WAL三次无pread、主文件三次各1025pread/4197931B，pread0.606—0.718ms占get0.944—1.094ms的大项。原生探针加载/64字节自测通过；不把合成分支归属移植到旧Core或旧133ms，不改检查点策略。
+- 唯一新独立原生候选：同bundled SQLite仅SQLITE_DIRECT_OVERFLOW_READ=0，使用其现有页缓存分支；无新cache/mmap/VFS/连接/owner/主架构，无旧候选组合。P01 SQL/范围/读数/校验、commit复查及原容量/耐久/调度不变。原生读取分支变化明确记录，不称所有底层算法不变。
+- 同编译器A/B输入仅一define不同，固定微ABBA两对全BLOB get总耗时下降44.63%/47.49%，双方165独立结果/660MiB持有及全部字节一致；12 API对照相等。新s07-overflow-cache同dbd26cfc，1837src/1004JS原样，只原子替换本树Mac native，不动pnpm硬链接A。A库98e0e8acd01c632fe5615243e1296af0372826f8783b18fc31c506f73c47459c；候选334d78a8904c1d4ab42a0cea47c62aaab6efb2b529ee7f255beb7d54f5c6a56e。尚未产品依赖集成或新基线。
+- 审核→独立锁定构建→31文件402项367PASS/0FAIL/35平台NOT_RUN，未改旧断言，不代签Windows。C03-LIVE/HISTORY_LIVE各A/B一次完整oracle相同、模型1/1与2/2。
+- 唯一真实S07 ABBA各3+30，120正式/60对完整oracle/正文相等，20MiB/6SQL/一次selection、25ms/256MiB子进程门保持。Context p95 12.483583→11.264125ms、CI[-2.573959,-0.551250]；请求到提交15.644208→12.593041、CI[-3.051167,-0.149083]，两项NO_REGRESSION且明确改善。selection4.553458→4.678959、CI[-1.469667,1.152459]仍INCONCLUSIVE，不舍入、不用其他门抵扣、不称确定回归。
+- 各段仍165payload/660MiB retained/8major GC；未消除BLOB分配GC。selection慢请求既有GC相交也有无GC样本，缺绝对selection子区间，不能强归因。原统计离线逐值复现，audit仅证据一致性PASS、整体候选拒绝。
+- 归档未采用候选，原生binary另存s07-blob-cost-v5/candidate，全部临时探针按hash移除；A仅本记录追加，主目录他项三文件及蓝图不动。去探针确认/136段/P02 72段/17stage/final NOT_RUN，不重跑/组合/改门。OVERFLOW_CACHE_CANDIDATE_REJECTED / MEASUREMENT_BASELINE_BLOCKED；可采用整体修复目标未完成，P01/基线不变、P02未实施，旧133ms UNKNOWN。桌面最新§39，完整证据s07-blob-cost-v5。
+
+
+## 2026-10-17 SQLite溢出页候选按用户决定采用，selection仍待优化
+
+用户明确要求先采用桌面§39候选，记录待优化项并继续下一项P02。当前只集成同一better-sqlite3 13.0.3/SQLite3.53.4的SQLITE_DIRECT_OVERFLOW_READ=0；P01、SourceEvidence完整读取、业务/调度/缓存容量与主架构不改。精确pnpm补丁在安装生命周期沿原node-gyp编译并原子发布至原平台loader路径；原预编译运行路径被本机编译产物替换，不增运行时旁路，打包校验实际选项。没有提交native二进制。
+
+审核后独立冻结安装/完整build/源码质量通过。实际Mac ARM64 native SHA256=334d78a8904c1d4ab42a0cea47c62aaab6efb2b529ee7f255beb7d54f5c6a56e，与§39隔离候选逐字节相同；SQLite其他compile_options与原A相同。12组原生API等价；31文件402项=367PASS/0FAIL/35原平台NOT_RUN；构建契约16项=15PASS/0FAIL/1原Windows条件NOT_RUN。测试加载和打包native一致，原A native与主目录三份他项修改hash不变。
+
+§39 selection原INCONCLUSIVE以及每请求20MiB/每段8次major GC保留，仍待优化；不重跑选绿、不称完整性能PASS。旧133ms继续UNKNOWN；用户此次解除继续P02的施工顺序阻断，不改变验收阈值或历史失败。后续按桌面§23执行P02，冻结本native版本为新对照，明确与原A不同。Mac证据不代签Windows x64；无push/合并/发布/真实profile/模型/Keychain/launchd。
+
+证据：`/Users/zhuwei/Documents/Codex/sapilume-core-chain-performance-20261016/implementation-v6/`；桌面方案§40为当前执行指令，旧§39结论保留历史身份。

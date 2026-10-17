@@ -8,3 +8,6 @@ allowBuilds:
 
 # The pinned packageManager is the reproducible reference, not a runtime admission cap.
 pmOnFail: ignore
+
+patchedDependencies:
+  better-sqlite3@13.0.3: patches/better-sqlite3@13.0.3.patch

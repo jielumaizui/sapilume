@@ -6,9 +6,11 @@ function completePerformanceChain(runner, scripts, nestedChildren = []) {
   if (commands.shift() !== 'node scripts/check-root-test-prerequisites.mjs performance') return false;
   const names = commands.map((command) => /^pnpm (test:performance:[a-z0-9:-]+)$/u.exec(command)?.[1]);
   const nested = new Set(nestedChildren);
+  const comparisonOnly = 'test:performance:core-chain';
+  if (scripts[comparisonOnly] !== undefined && scripts[comparisonOnly] !== 'node scripts/benchmark-core-chain.mjs') return false;
   const required = [
     'test:performance:p1-global',
-    ...Object.keys(scripts).filter((name) => /^test:performance:(?!p1-global(?::|$))[a-z0-9:-]+$/u.test(name) && !nested.has(name)),
+    ...Object.keys(scripts).filter((name) => /^test:performance:(?!p1-global(?::|$))[a-z0-9:-]+$/u.test(name) && !nested.has(name) && name !== comparisonOnly),
   ];
   return (
     names.every((name) => name !== undefined && typeof scripts[name] === 'string') &&

@@ -23,6 +23,14 @@ if (!['darwin', 'win32'].includes(platform) || !['x64', 'arm64'].includes(arch) 
 
 const betterSqliteRoot = dirname(requireFromCore.resolve('better-sqlite3/package.json'));
 const betterSqliteAddon = join(betterSqliteRoot, 'prebuilds', `${platform}-${arch}.node`);
+const sqliteBuildProbe = new (requireFromCore('better-sqlite3'))(':memory:', { nativeBinding: betterSqliteAddon });
+try {
+  if (sqliteBuildProbe.prepare("SELECT sqlite_compileoption_used('DIRECT_OVERFLOW_READ') AS enabled").get().enabled !== 0) {
+    throw new Error('SQLITE_BUILD_OPTIONS_MISMATCH: reinstall the patched better-sqlite3 with build scripts enabled');
+  }
+} finally {
+  sqliteBuildProbe.close();
+}
 const sqliteVec = await import(pathToFileURL(requireFromCore.resolve('sqlite-vec')));
 const sqliteVecAddon = sqliteVec.getLoadablePath();
 const linkedomCanvasShim = join(dirname(requireFromCore.resolve('linkedom/package.json')), 'commonjs', 'canvas-shim.cjs');

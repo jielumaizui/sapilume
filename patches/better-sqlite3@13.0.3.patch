@@ -1,0 +1,43 @@
+diff --git a/deps/sqlite3.gyp b/deps/sqlite3.gyp
+--- a/deps/sqlite3.gyp
++++ b/deps/sqlite3.gyp
+@@ -52,6 +52,7 @@
+       'direct_dependent_settings': {
+         'include_dirs': ['<(SHARED_INTERMEDIATE_DIR)/sqlite3/'],
+       },
++      'defines': ['SQLITE_DIRECT_OVERFLOW_READ=0'],
+       'cflags': ['-std=c99', '-w'],
+       'xcode_settings': {
+         'OTHER_CFLAGS': ['-std=c99'],
+diff --git a/package.json b/package.json
+--- a/package.json
++++ b/package.json
+@@ -46,6 +46,7 @@
+     "sqlite3": "^5.1.6"
+   },
+   "scripts": {
++    "install": "node-gyp rebuild --release --force_build=1 && node deps/publish-prebuild.js",
+     "build-release": "node-gyp clean && node-gyp rebuild --release --force_build=1",
+     "build-debug": "node-gyp clean && node-gyp rebuild --debug --force_build=1",
+     "test": "mocha --exit --slow=75 --timeout=5000",
+diff --git a/deps/publish-prebuild.js b/deps/publish-prebuild.js
+new file mode 100644
+--- /dev/null
++++ b/deps/publish-prebuild.js
+@@ -0,0 +1,16 @@
++// Publish the locally compiled library through the package's existing loader.
++// Rename a new inode so pnpm hardlinks cannot mutate another checkout or store entry.
++'use strict';
++const fs = require('fs');
++const path = require('path');
++const { getPrebuildPath } = require('../lib/binding');
++const target = getPrebuildPath();
++if (target !== null) {
++  const temporary = `${target}.${process.pid}.tmp`;
++  try {
++    fs.copyFileSync(path.join(__dirname, '..', 'build', 'Release', 'better_sqlite3.node'), temporary);
++    fs.renameSync(temporary, target);
++  } finally {
++    fs.rmSync(temporary, { force: true });
++  }
++}

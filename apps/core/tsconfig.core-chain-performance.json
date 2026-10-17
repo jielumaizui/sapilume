@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "noEmit": true, "rootDir": "../..", "types": ["node"] },
+  "include": ["performance/core-chain-*.ts", "performance/p2-source-span-read.test.ts"]
+}
