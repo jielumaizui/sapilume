@@ -571,6 +571,20 @@ it(input.cell, async () => {
                 : await captureSample(fixture, phase);
         expect(calls).toHaveLength(input.cell === 'W02' ? 8 : input.cell === 'C03-HISTORY_LIVE' ? 2 : specification || input.cell.startsWith('C03') ? 1 : 0);
         await resourceObserver.close();
+        if (input.cell === 'W01' || (permission && ['CAPTURE_ONLY', 'BOTH'].includes(permission.mode))) {
+          // Capture timing and RSS are already closed; compare the eventual no-model outcome, not a scheduler phase.
+          await waitUntil(() => {
+            const operations = fixture.core.stack.db.all<{ state: string }>(
+              "SELECT state FROM cg_operations WHERE operation_id!='perf-operation' ORDER BY rowid",
+            );
+            if (operations.length === 0) return undefined;
+            expect(operations).toHaveLength(1);
+            if (operations[0]!.state === 'received') return undefined;
+            expect(operations[0]!.state).toBe('blocked_model_setup');
+            return true;
+          }, 'capture model-setup outcome');
+          expect(calls).toHaveLength(0);
+        }
         if (ordinal >= 0) {
           const sample = {
             ordinal,
