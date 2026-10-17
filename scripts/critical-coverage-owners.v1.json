@@ -415,7 +415,7 @@
     "evidence": [
       {
         "path": "apps/core/src/modules/context/worker/context-worker-selection.test.ts",
-        "testSourceSha256": "f676b00238b6e382c3e355a1ec4242f379e46c15319ab4e63e52a9bea6a86ec2",
+        "testSourceSha256": "07069122a23ac6622dce5138a316a195fe6797b46aee1be86f580bef218ae7bb",
         "testNamePatterns": [
           "runs the compiled production entry against the same WAL database in readonly mode$"
         ]

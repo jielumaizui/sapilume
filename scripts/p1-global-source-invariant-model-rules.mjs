@@ -251,12 +251,18 @@ export function analyzeRetrievalRules(sources) {
       filterFirstSelector:
         /consumer: z\.literal\('CONTEXT'\)/.test(retrievalProtocol) &&
         /consumer: z\.literal\('GLOBAL_SEARCH'\)/.test(retrievalProtocol) &&
-        /return db\.transaction\(\(\) => selectFromSnapshot/.test(retrievalWorker) &&
-        /captureEligibilitySnapshot\(db, request\)/.test(retrievalWorker) &&
+        /return db\.transaction\(\(\) => \{[\s\S]{0,200}if \(!selectionAuthorized\(db, request\)\)/.test(retrievalWorker) &&
+        /captureEligibilitySnapshot\(db, request, request\.vectorState === 'USED' && request\.vectorQuery !== null\)/.test(retrievalWorker) &&
         /function eligibilityEvaluation\(/.test(retrievalWorker) &&
+        /WITH page AS MATERIALIZED/.test(retrievalWorker) &&
+        /WHERE revision_id > \?/.test(retrievalWorker) &&
+        /ORDER BY revision_id LIMIT 1024/.test(retrievalWorker) &&
+        /if \(page\.row_count < 1024\) break/.test(retrievalWorker) &&
+        /afterRevision = page\.last_revision_id!/.test(retrievalWorker) &&
+        /hash\.update\(page\.members\.slice\(1, -1\)\)/.test(retrievalWorker) &&
         (retrievalWorker.match(/LEFT JOIN cg_delivery_exceptions/g)?.length ?? 0) === 1 &&
         /WITH eligible AS \(\$\{eligibleRelation\.sql\}\)/.test(retrievalWorker) &&
-        /eligibleRevisionIds: snapshot\.eligible\.map/.test(retrievalWorker) &&
+        /eligibleRevisionIds: snapshot\.eligibleRevisionIds/.test(retrievalWorker) &&
         /relation\.lifecycle_state = 'ACTIVE'/.test(retrievalWorker) &&
         /JOIN eligible ON eligible\.revision_id = neighbours\.revision_id/.test(retrievalWorker) &&
         /retrievalEligibilityDecision\(deliveryScoped\)/.test(retrievalWorker) &&

@@ -1917,3 +1917,23 @@ d597原17阶段16 PASS/1 RED和前两次Mac RED均保留；本轮最终结论是
 §39 selection原INCONCLUSIVE以及每请求20MiB/每段8次major GC保留，仍待优化；不重跑选绿、不称完整性能PASS。旧133ms继续UNKNOWN；用户此次解除继续P02的施工顺序阻断，不改变验收阈值或历史失败。后续按桌面§23执行P02，冻结本native版本为新对照，明确与原A不同。Mac证据不代签Windows x64；无push/合并/发布/真实profile/模型/Keychain/launchd。
 
 证据：`/Users/zhuwei/Documents/Codex/sapilume-core-chain-performance-20261016/implementation-v6/`；桌面方案§40为当前执行指令，旧§39结论保留历史身份。
+
+
+## 2026-10-17 P02主键分页实现，正式性能接受待验
+
+按桌面v5 §23执行固定算法，继承用户采用的native基线50144eae及测试身份5ef3204f；仅生产selector改变。每页最多1024个原资格评估行，在同一只读transaction按主键严格前进；分页聚合拒绝计数与完整旧格式摘要；只有向量arm保留完整ID集合。pair共享一次捕获，原授权/排名顺序和每arm证明保留。精确ID分支改UNION ALL后沿原GROUP/MIN/order/limit去重，continuous显式ACTIVE使用原索引。删除全量rows/eligible对象/tuple/大JSON旧路径，无fallback、缓存、递归、worker重启或GC策略。P01、SourceEvidence、runner、schema、协议、预算和主架构未改。
+
+审核后正式build、全workspace typecheck、源码质量、28项静态不变量及全库静态扫描通过。关联15文件187项=176PASS/0FAIL/11原平台NOT_RUN；selector40项包括旧golden、跨页/整页拒绝、完整向量IDs、pair顺序、权限/删除/head重查、页失败回滚。新增类型声明修复原型未覆盖的TS7022，SQL夹具仅换行适配原160字门，未用any或放宽门。critical worker入口的原完整断言未变，按复审后的测试源码重绑定摘要。
+
+4项关联突变均证明会被行为断言拒绝：摘要成员、关系最终资格、关系ACTIVE直接KILLED；influence原运行因新增正确失败测试名未登记而INCONCLUSIVE，核对同一批全部AssertionError后只补4个精确目标名，原始报告重放分类KILLED，另加无关失败仍INCONCLUSIVE。保留原失败，不改断言或重新采性能样本。构建/统计脚本18项、突变分类器11项通过；分类器首次直接Node调用缺少pnpm运行环境而失败，沿锁定入口提供正确环境后通过，未改测试。证据implementation-v6保存完整原始失败、审核与分类回放；正式根门仍将按现役入口重验。
+
+当前只标LOCAL_IMPLEMENTED / FORMAL_PERFORMANCE_PENDING。候选将按原72段P02矩阵验收，之后才按原17stage/final；原A/R03已知RSS缺陷继续显示FAILED，新B必须满足256MiB。§39 selection/GC仍待优化，旧133ms仍UNKNOWN，旧A/A未被改签通过。没有Windows原生或真实用户/模型验证、push、merge或release。
+
+
+### 核心链路性能：P02首轮正式通过与最终候选准备（2026-10-17）
+
+P02正式72段已在A=5ef3204f87be19c498b1b4c9c67d6589eecdcf17、B=bd39d4a0bda697c82ed9adde781f8a1736c916b0完成；原每场景3组ABBA、每段3预热+30正式、全部业务oracle/序号/进程清理保持。六场景全部性能非回归，R03 selection p95 276.358791→169.256459ms、ratio95[0.60398439,0.61871005]；Context 281.428708→173.420334ms、ratio95[0.60819810,0.62229034]。B R03子进程最高175.92MiB。报告performanceStatus=PASS，status=BASE_RESOURCE_FAILED：六个旧A/R03段仍因原256MiB门FAILED，不能写双臂资源通过。candidateRepairAccepted仍false，完整17stage/final待执行；证据implementation-v6/p02-72。
+
+新增三项关联突变实际执行完成：vector generation/ambiguity直接KILLED；reranker current eligibility的旧登记漏掉新增HEAD变化测试，该测试和两项旧测试均正确AssertionError拒绝。只补精确HEAD测试名，对同一原始报告重放分类KILLED，额外无关失败仍INCONCLUSIVE。没有改业务断言、变异、阈值或采样，原失败保留。
+
+最终standing要求修复为正式4e031860之后的直接非merge提交，实验分支含历史拒绝/撤回/merge，因此保留其全部历史，另建交付链：native A沿用5ef3204f完整tree，P02 B沿用本次相同生产源码及上述精确测试登记修正。不改standing门，不把旧SHA结果改签新SHA。最终候选重新构建，隔离蓝图绑定其精确parent/tree/记录摘要，再沿原17stage与完整final矩阵验证。P01不动，§39 selection/GC仍待优化，旧133ms仍UNKNOWN；主目录和正式蓝图不受这次隔离绑定修改。

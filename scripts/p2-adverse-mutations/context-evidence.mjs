@@ -176,15 +176,19 @@ export const mutations = [
       'keeps standing directives while filtering DENY, influence and TemporalValidity|applies hard eligibility before' +
       ' the candidate limit|^(?:readonly Context candidate selection resolves an exact revision ref through the same ' +
       'eligibility relation without a text match|readonly Context candidate selection uses the same eligibility owner' +
-      ' for local global Search without inventing a delivery grant)$',
+      ' for local global Search without inventing a delivery grant)$|' +
+      'matches the old JSON tuple digest for REJECTED without changing SQLite order$|' +
+      'matches complete old responses across (?:1025|4098) rows including empty eligible batches$|' +
+      'deduplicates both exact IDs before limit and preserves the corrupt-head eligibility boundary$',
   },
   {
     name: 'retrieval snapshot digest membership',
     target: 'apps/core/src/modules/context/worker/context-worker-selection.ts',
-    search: '    .update(eligibleRelationJson)\n',
-    replacement: "    .update('')\n",
+    search: '      hash.update(page.members.slice(1, -1));\n',
+    replacement: "      hash.update('');\n",
     suite: 'src/modules/context/worker/context-worker-selection.test.ts',
-    expectedFailureTestPattern: 'freezes one eligibility digest and expands only through accepted eligible relations',
+    testNamePattern: 'matches the old JSON tuple digest for SPECIAL_IDS|matches complete old responses across',
+    expectedFailureTestPattern: 'matches the old JSON tuple digest for SPECIAL_IDS|matches complete old responses across',
   },
   {
     name: 'retrieval relation final eligible identity',
@@ -287,7 +291,8 @@ export const mutations = [
     suite: 'src/modules/context/worker/context-worker-selection.test.ts',
     expectedFailureTestPattern:
       'rejects the frozen candidate cut when delivery eligibility drifts before remote egress|keeps an exac' +
-      't evaluation cut across unrelated owner writes but rejects a changed selected ref',
+      't evaluation cut across unrelated owner writes but rejects a changed selected ref|' +
+      'rejects the selected cut after HEAD changes$',
   },
   {
     name: 'vector exact grant generation fence',

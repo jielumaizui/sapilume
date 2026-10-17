@@ -18,6 +18,17 @@ interface OwnerState {
   context_watermark: number;
 }
 
+interface EligibilityPage {
+  row_count: number;
+  last_revision_id: string | null;
+  members: string;
+  eligible_count: number;
+  DELIVERY_DENIED: number;
+  INFLUENCE_NOT_RETRIEVAL: number;
+  NOT_YET_EFFECTIVE: number;
+  TEMPORALLY_EXPIRED: number;
+}
+
 interface RankedCandidate {
   revisionId: string;
   cognitionId: string;
@@ -27,10 +38,8 @@ interface RankedCandidate {
 interface RetrievalEligibilitySnapshot {
   readonly owner: OwnerState;
   readonly deletionGeneration: number;
-  readonly eligible: readonly {
-    readonly revisionId: string;
-    readonly cognitionId: string;
-  }[];
+  readonly eligibleCount: number;
+  readonly eligibleRevisionIds: readonly string[];
   readonly relation: {
     readonly sql: string;
     readonly parameters: readonly SqliteValue[];
@@ -46,25 +55,40 @@ const LANE_OVERSAMPLE = 4;
  * vector adapter receives the complete exact relation and never post-filters
  * ANN output. */
 export function selectContextCandidates(db: SqliteDatabase, request: ContextWorkerSelectionRequest): ContextWorkerResponse {
-  return db.transaction(() => selectFromSnapshot(db, request));
+  return db.transaction(() => {
+    const base = { kind: 'RESULT' as const, requestId: request.requestId, generation: request.generation };
+    if (!selectionAuthorized(db, request)) return { ...base, outcome: 'REJECTED' };
+    const snapshot = captureEligibilitySnapshot(db, request, request.vectorState === 'USED' && request.vectorQuery !== null);
+    return snapshot === null ? { ...base, outcome: 'INDEX_STALE' } : rankFromSnapshot(db, request, snapshot);
+  });
 }
 
 /** Both arms use the published selector under one readonly SQLite snapshot. */
 export function selectContextCandidatePair(db: SqliteDatabase, request: ContextWorkerPairSelectionRequest): ContextWorkerResponse {
   return db.transaction(() => {
     const { arms, ...shared } = request;
-    const selectArm = (arm: (typeof arms)[number]) =>
-      selectFromSnapshot(db, {
-        ...shared,
-        kind: 'SELECT',
-        evaluationPair: true,
-        weightMode: arm.weightMode,
-        vectorState: arm.vectorEnabled ? request.vectorState : 'DISABLED_POLICY',
-        vectorQuery: arm.vectorEnabled ? request.vectorQuery : null,
-      });
-    const baseline = selectArm(arms[0]);
+    const armRequest = (arm: (typeof arms)[number]): ContextWorkerSelectionRequest & { readonly evaluationPair: true } => ({
+      ...shared,
+      kind: 'SELECT',
+      evaluationPair: true,
+      weightMode: arm.weightMode,
+      vectorState: arm.vectorEnabled ? request.vectorState : 'DISABLED_POLICY',
+      vectorQuery: arm.vectorEnabled ? request.vectorQuery : null,
+    });
+    const base = { kind: 'RESULT' as const, requestId: request.requestId, generation: request.generation };
+    const baselineRequest = armRequest(arms[0]);
+    if (!selectionAuthorized(db, baselineRequest)) return { ...base, outcome: 'REJECTED' };
+    const snapshot = captureEligibilitySnapshot(
+      db,
+      request,
+      request.vectorState === 'USED' && request.vectorQuery !== null && arms.some((arm) => arm.vectorEnabled),
+    );
+    if (snapshot === null) return { ...base, outcome: 'INDEX_STALE' };
+    const baseline = rankFromSnapshot(db, baselineRequest, snapshot);
     if (baseline.outcome !== 'READY') return baseline;
-    const candidate = selectArm(arms[1]);
+    const candidateRequest = armRequest(arms[1]);
+    if (!selectionAuthorized(db, candidateRequest)) return { ...base, outcome: 'REJECTED' };
+    const candidate = rankFromSnapshot(db, candidateRequest, snapshot);
     if (candidate.outcome !== 'READY') return candidate;
     if (baseline.trace.eligibilityDigest !== candidate.trace.eligibilityDigest) {
       return { kind: 'RESULT', requestId: request.requestId, generation: request.generation, outcome: 'INDEX_STALE' };
@@ -121,20 +145,18 @@ export function recheckContextCandidateSelection(db: SqliteDatabase, request: Co
   });
 }
 
-function selectFromSnapshot(db: SqliteDatabase, request: ContextWorkerSelectionRequest & { readonly evaluationPair?: true }): ContextWorkerResponse {
-  const base = {
-    kind: 'RESULT' as const,
-    requestId: request.requestId,
-    generation: request.generation,
-  };
-  if (request.consumer === 'CONTEXT' && !hasContextDelivery(db, request)) {
-    return { ...base, outcome: 'REJECTED' };
-  }
-  if (request.consumer === 'WORKSHOP_ANALYSIS' && !hasCapabilityExecution(db, request)) {
-    return { ...base, outcome: 'REJECTED' };
-  }
-  const snapshot = captureEligibilitySnapshot(db, request);
-  if (snapshot === null) return { ...base, outcome: 'INDEX_STALE' };
+function selectionAuthorized(db: SqliteDatabase, request: ContextWorkerSelectionRequest): boolean {
+  if (request.consumer === 'CONTEXT') return hasContextDelivery(db, request);
+  if (request.consumer === 'WORKSHOP_ANALYSIS') return hasCapabilityExecution(db, request);
+  return true;
+}
+
+function rankFromSnapshot(
+  db: SqliteDatabase,
+  request: ContextWorkerSelectionRequest & { readonly evaluationPair?: true },
+  snapshot: RetrievalEligibilitySnapshot,
+): ContextWorkerResponse {
+  const base = { kind: 'RESULT' as const, requestId: request.requestId, generation: request.generation };
   const laneLimit = Math.min(400, request.limit * LANE_OVERSAMPLE);
   const lexicalState: RetrievalLexicalState = request.terms.length === 0 ? 'NOT_USED_EMPTY_QUERY' : 'USED';
   const lexical = lexicalCandidates(db, request, snapshot.relation, laneLimit);
@@ -149,7 +171,7 @@ function selectFromSnapshot(db: SqliteDatabase, request: ContextWorkerSelectionR
         vector = new SqliteCognitionVectorStore(db)
           .query({
             generationId: request.vectorQuery.generationId,
-            eligibleRevisionIds: snapshot.eligible.map((candidate) => candidate.revisionId),
+            eligibleRevisionIds: snapshot.eligibleRevisionIds,
             queryVector: validated,
             limit: laneLimit,
           })
@@ -198,7 +220,7 @@ function selectFromSnapshot(db: SqliteDatabase, request: ContextWorkerSelectionR
       contextWatermark: snapshot.owner.context_watermark,
       eligibilityDigest: snapshot.digest,
       deletionGeneration: snapshot.deletionGeneration,
-      eligibleCount: snapshot.eligible.length,
+      eligibleCount: snapshot.eligibleCount,
       rejectionCounts: snapshot.rejectionCounts,
       lexicalCandidateCount: lexical.length,
       lexicalState,
@@ -268,38 +290,27 @@ function currentIndexOwner(db: SqliteDatabase): OwnerState | null {
     : null;
 }
 
-function captureEligibilitySnapshot(db: SqliteDatabase, request: EligibilityRequest): RetrievalEligibilitySnapshot | null {
+function captureEligibilitySnapshot(db: SqliteDatabase, request: EligibilityRequest, retainRevisionIds: boolean): RetrievalEligibilitySnapshot | null {
   const owner = currentIndexOwner(db);
   const deletionGeneration = db.get<{ deletion_generation: number }>(
     `SELECT deletion_generation FROM dl_owner_generation_watermarks WHERE metadata_id = 1`,
   )?.deletion_generation;
   if (owner === null || deletionGeneration === undefined) return null;
   const evaluation = eligibilityEvaluation(request);
-  const rows = db.all<{
-    revision_id: string;
-    cognition_id: string;
-    decision: keyof RetrievalEligibilityRejectionCounts | 'ELIGIBLE';
-  }>(`${evaluation.sql} ORDER BY revision_id`, ...evaluation.parameters);
   const rejectionCounts: Record<keyof RetrievalEligibilityRejectionCounts, number> = {
     DELIVERY_DENIED: 0,
     INFLUENCE_NOT_RETRIEVAL: 0,
     NOT_YET_EFFECTIVE: 0,
     TEMPORALLY_EXPIRED: 0,
   };
-  const eligible = rows.flatMap((row) => {
-    if (row.decision !== 'ELIGIBLE') {
-      rejectionCounts[row.decision] += 1;
-      return [];
-    }
-    return [{ revisionId: row.revision_id, cognitionId: row.cognition_id }];
-  });
-  const eligibleRelationJson = JSON.stringify(eligible.map((candidate) => [candidate.revisionId, candidate.cognitionId]));
+  let eligibleCount = 0;
+  const eligibleRevisionIds: string[] = [];
   const relation = {
     sql: `SELECT revision_id, cognition_id FROM (${evaluation.sql})
           WHERE decision = 'ELIGIBLE'`,
     parameters: evaluation.parameters,
   };
-  const digest = createHash('sha256')
+  const hash = createHash('sha256')
     .update('sapilume-retrieval-eligibility-v1\0')
     .update(String(owner.watermark))
     .update('\0')
@@ -309,12 +320,43 @@ function captureEligibilitySnapshot(db: SqliteDatabase, request: EligibilityRequ
     .update('\0')
     .update(String(request.evaluatedAtMs))
     .update('\0')
-    .update(eligibleRelationJson)
-    .digest('hex');
+    .update('[');
+  // Bound SQL aggregation and JSON materialization together; rejected rows also advance the cursor.
+  let afterRevision: string | null = null;
+  for (;;) {
+    const page: EligibilityPage = db.get<EligibilityPage>(
+      `WITH page AS MATERIALIZED (
+      SELECT * FROM (${evaluation.sql}) ${afterRevision === null ? '' : 'WHERE revision_id > ?'}
+      ORDER BY revision_id LIMIT 1024
+    ) SELECT count(*) AS row_count, max(revision_id) AS last_revision_id,
+    json_group_array(json_array(revision_id,cognition_id) ORDER BY revision_id) FILTER (WHERE decision='ELIGIBLE') AS members,
+    count(*) FILTER (WHERE decision='ELIGIBLE') AS eligible_count,
+    count(*) FILTER (WHERE decision='DELIVERY_DENIED') AS DELIVERY_DENIED,
+    count(*) FILTER (WHERE decision='INFLUENCE_NOT_RETRIEVAL') AS INFLUENCE_NOT_RETRIEVAL,
+    count(*) FILTER (WHERE decision='NOT_YET_EFFECTIVE') AS NOT_YET_EFFECTIVE,
+    count(*) FILTER (WHERE decision='TEMPORALLY_EXPIRED') AS TEMPORALLY_EXPIRED FROM page`,
+      ...evaluation.parameters,
+      ...(afterRevision === null ? [] : [afterRevision]),
+    )!;
+    rejectionCounts.DELIVERY_DENIED += page.DELIVERY_DENIED;
+    rejectionCounts.INFLUENCE_NOT_RETRIEVAL += page.INFLUENCE_NOT_RETRIEVAL;
+    rejectionCounts.NOT_YET_EFFECTIVE += page.NOT_YET_EFFECTIVE;
+    rejectionCounts.TEMPORALLY_EXPIRED += page.TEMPORALLY_EXPIRED;
+    if (page.eligible_count > 0) {
+      if (eligibleCount > 0) hash.update(',');
+      hash.update(page.members.slice(1, -1));
+      eligibleCount += page.eligible_count;
+      if (retainRevisionIds) for (const tuple of JSON.parse(page.members) as [string, string][]) eligibleRevisionIds.push(tuple[0]);
+    }
+    if (page.row_count < 1024) break;
+    afterRevision = page.last_revision_id!;
+  }
+  const digest = hash.update(']').digest('hex');
   return {
     owner,
     deletionGeneration,
-    eligible,
+    eligibleCount,
+    eligibleRevisionIds,
     relation,
     digest,
     rejectionCounts,
@@ -426,7 +468,9 @@ function lexicalCandidates(
      UNION ALL
      SELECT eligible.revision_id, eligible.cognition_id, -1000000 AS score
      FROM eligible WHERE eligible.revision_id IN (SELECT value FROM query_refs)
-       OR eligible.cognition_id IN (SELECT value FROM query_refs))
+     UNION ALL
+     SELECT eligible.revision_id, eligible.cognition_id, -1000000 AS score
+     FROM eligible WHERE eligible.cognition_id IN (SELECT value FROM query_refs))
      SELECT revision_id, cognition_id FROM matches
      GROUP BY revision_id, cognition_id ORDER BY MIN(score), revision_id LIMIT ?`,
       ...eligibleRelation.parameters,
@@ -449,7 +493,7 @@ function continuousCandidates(db: SqliteDatabase, eligibleRelation: RetrievalEli
      SELECT eligible.revision_id, eligible.cognition_id, revision.cognition_type
      FROM eligible
      JOIN cg_revisions AS revision ON revision.cognitive_revision_id = eligible.revision_id
-     WHERE revision.cognition_type IN ('UserDirective', 'UserDecision', 'UserPreference')
+     WHERE revision.lifecycle_state = 'ACTIVE' AND revision.cognition_type IN ('UserDirective', 'UserDecision', 'UserPreference')
      ORDER BY CASE revision.cognition_type
                 WHEN 'UserDirective' THEN 0 WHEN 'UserDecision' THEN 1 ELSE 2 END,
               revision.created_at_ms DESC, eligible.revision_id LIMIT ?`,

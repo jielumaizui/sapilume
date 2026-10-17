@@ -1,0 +1,992 @@
+[
+  {
+    "count": 1024,
+    "request": {
+      "kind": "SELECT",
+      "consumer": "CONTEXT",
+      "requestId": "request-1",
+      "generation": 1,
+      "userId": "user-1",
+      "agentRegistrationId": "agent-1",
+      "contextPermissionGeneration": 1,
+      "terms": [
+        "deployment"
+      ],
+      "evaluatedAtMs": 100,
+      "limit": 20,
+      "vectorQuery": null,
+      "vectorState": "DISABLED_INDEX"
+    },
+    "result": {
+      "kind": "RESULT",
+      "requestId": "request-1",
+      "generation": 1,
+      "outcome": "READY",
+      "candidateRefs": [
+        {
+          "revisionId": "batch-00000",
+          "cognitionId": "cognition-batch-00000"
+        },
+        {
+          "revisionId": "batch-00001",
+          "cognitionId": "cognition-batch-00001"
+        },
+        {
+          "revisionId": "batch-00002",
+          "cognitionId": "cognition-batch-00002"
+        },
+        {
+          "revisionId": "batch-00003",
+          "cognitionId": "cognition-batch-00003"
+        },
+        {
+          "revisionId": "batch-00004",
+          "cognitionId": "cognition-batch-00004"
+        },
+        {
+          "revisionId": "batch-00005",
+          "cognitionId": "cognition-batch-00005"
+        },
+        {
+          "revisionId": "batch-00006",
+          "cognitionId": "cognition-batch-00006"
+        },
+        {
+          "revisionId": "batch-00007",
+          "cognitionId": "cognition-batch-00007"
+        },
+        {
+          "revisionId": "batch-00008",
+          "cognitionId": "cognition-batch-00008"
+        },
+        {
+          "revisionId": "batch-00009",
+          "cognitionId": "cognition-batch-00009"
+        },
+        {
+          "revisionId": "batch-00010",
+          "cognitionId": "cognition-batch-00010"
+        },
+        {
+          "revisionId": "batch-00011",
+          "cognitionId": "cognition-batch-00011"
+        },
+        {
+          "revisionId": "batch-00012",
+          "cognitionId": "cognition-batch-00012"
+        },
+        {
+          "revisionId": "batch-00013",
+          "cognitionId": "cognition-batch-00013"
+        },
+        {
+          "revisionId": "batch-00014",
+          "cognitionId": "cognition-batch-00014"
+        },
+        {
+          "revisionId": "batch-00015",
+          "cognitionId": "cognition-batch-00015"
+        },
+        {
+          "revisionId": "batch-00016",
+          "cognitionId": "cognition-batch-00016"
+        },
+        {
+          "revisionId": "batch-00017",
+          "cognitionId": "cognition-batch-00017"
+        },
+        {
+          "revisionId": "batch-00018",
+          "cognitionId": "cognition-batch-00018"
+        },
+        {
+          "revisionId": "batch-00019",
+          "cognitionId": "cognition-batch-00019"
+        }
+      ],
+      "protectedCount": 0,
+      "candidateRanks": [
+        {
+          "revisionId": "batch-00000",
+          "lexical": 1,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00001",
+          "lexical": 2,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00002",
+          "lexical": 3,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00003",
+          "lexical": 4,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00004",
+          "lexical": 5,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00005",
+          "lexical": 6,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00006",
+          "lexical": 7,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00007",
+          "lexical": 8,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00008",
+          "lexical": 9,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00009",
+          "lexical": 10,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00010",
+          "lexical": 11,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00011",
+          "lexical": 12,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00012",
+          "lexical": 13,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00013",
+          "lexical": 14,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00014",
+          "lexical": 15,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00015",
+          "lexical": 16,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00016",
+          "lexical": 17,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00017",
+          "lexical": 18,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00018",
+          "lexical": 19,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00019",
+          "lexical": 20,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        }
+      ],
+      "trace": {
+        "evaluatedAtMs": 100,
+        "cognitionWatermark": 1024,
+        "contextWatermark": 1024,
+        "eligibilityDigest": "a007bc20afd6469aca28f9938821357c7ad4e1c214d5c245e2762bac03cea4be",
+        "deletionGeneration": 0,
+        "eligibleCount": 1024,
+        "rejectionCounts": {
+          "DELIVERY_DENIED": 0,
+          "INFLUENCE_NOT_RETRIEVAL": 0,
+          "NOT_YET_EFFECTIVE": 0,
+          "TEMPORALLY_EXPIRED": 0
+        },
+        "lexicalCandidateCount": 80,
+        "lexicalState": "USED",
+        "vectorCandidateCount": 0,
+        "vectorState": "DISABLED_INDEX",
+        "vectorReceipt": null,
+        "relationCandidateCount": 0,
+        "relationState": "NOT_USED_NO_MATCHES"
+      }
+    }
+  },
+  {
+    "count": 1025,
+    "request": {
+      "kind": "SELECT",
+      "consumer": "CONTEXT",
+      "requestId": "request-1",
+      "generation": 1,
+      "userId": "user-1",
+      "agentRegistrationId": "agent-1",
+      "contextPermissionGeneration": 1,
+      "terms": [
+        "deployment"
+      ],
+      "evaluatedAtMs": 100,
+      "limit": 20,
+      "vectorQuery": null,
+      "vectorState": "DISABLED_INDEX"
+    },
+    "result": {
+      "kind": "RESULT",
+      "requestId": "request-1",
+      "generation": 1,
+      "outcome": "READY",
+      "candidateRefs": [
+        {
+          "revisionId": "batch-00000",
+          "cognitionId": "cognition-batch-00000"
+        },
+        {
+          "revisionId": "batch-00001",
+          "cognitionId": "cognition-batch-00001"
+        },
+        {
+          "revisionId": "batch-00002",
+          "cognitionId": "cognition-batch-00002"
+        },
+        {
+          "revisionId": "batch-00003",
+          "cognitionId": "cognition-batch-00003"
+        },
+        {
+          "revisionId": "batch-00004",
+          "cognitionId": "cognition-batch-00004"
+        },
+        {
+          "revisionId": "batch-00005",
+          "cognitionId": "cognition-batch-00005"
+        },
+        {
+          "revisionId": "batch-00006",
+          "cognitionId": "cognition-batch-00006"
+        },
+        {
+          "revisionId": "batch-00007",
+          "cognitionId": "cognition-batch-00007"
+        },
+        {
+          "revisionId": "batch-00008",
+          "cognitionId": "cognition-batch-00008"
+        },
+        {
+          "revisionId": "batch-00009",
+          "cognitionId": "cognition-batch-00009"
+        },
+        {
+          "revisionId": "batch-00010",
+          "cognitionId": "cognition-batch-00010"
+        },
+        {
+          "revisionId": "batch-00011",
+          "cognitionId": "cognition-batch-00011"
+        },
+        {
+          "revisionId": "batch-00012",
+          "cognitionId": "cognition-batch-00012"
+        },
+        {
+          "revisionId": "batch-00013",
+          "cognitionId": "cognition-batch-00013"
+        },
+        {
+          "revisionId": "batch-00014",
+          "cognitionId": "cognition-batch-00014"
+        },
+        {
+          "revisionId": "batch-00015",
+          "cognitionId": "cognition-batch-00015"
+        },
+        {
+          "revisionId": "batch-00016",
+          "cognitionId": "cognition-batch-00016"
+        },
+        {
+          "revisionId": "batch-00017",
+          "cognitionId": "cognition-batch-00017"
+        },
+        {
+          "revisionId": "batch-00018",
+          "cognitionId": "cognition-batch-00018"
+        },
+        {
+          "revisionId": "batch-00019",
+          "cognitionId": "cognition-batch-00019"
+        }
+      ],
+      "protectedCount": 0,
+      "candidateRanks": [
+        {
+          "revisionId": "batch-00000",
+          "lexical": 1,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00001",
+          "lexical": 2,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00002",
+          "lexical": 3,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00003",
+          "lexical": 4,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00004",
+          "lexical": 5,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00005",
+          "lexical": 6,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00006",
+          "lexical": 7,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00007",
+          "lexical": 8,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00008",
+          "lexical": 9,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00009",
+          "lexical": 10,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00010",
+          "lexical": 11,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00011",
+          "lexical": 12,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00012",
+          "lexical": 13,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00013",
+          "lexical": 14,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00014",
+          "lexical": 15,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00015",
+          "lexical": 16,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00016",
+          "lexical": 17,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00017",
+          "lexical": 18,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00018",
+          "lexical": 19,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00019",
+          "lexical": 20,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        }
+      ],
+      "trace": {
+        "evaluatedAtMs": 100,
+        "cognitionWatermark": 1025,
+        "contextWatermark": 1025,
+        "eligibilityDigest": "fb45cda932ee08aec6bacc4ff26ecbba9c4accecea0315d3d6d0aaff295199af",
+        "deletionGeneration": 0,
+        "eligibleCount": 1024,
+        "rejectionCounts": {
+          "DELIVERY_DENIED": 0,
+          "INFLUENCE_NOT_RETRIEVAL": 1,
+          "NOT_YET_EFFECTIVE": 0,
+          "TEMPORALLY_EXPIRED": 0
+        },
+        "lexicalCandidateCount": 80,
+        "lexicalState": "USED",
+        "vectorCandidateCount": 0,
+        "vectorState": "DISABLED_INDEX",
+        "vectorReceipt": null,
+        "relationCandidateCount": 0,
+        "relationState": "NOT_USED_NO_MATCHES"
+      }
+    }
+  },
+  {
+    "count": 4098,
+    "request": {
+      "kind": "SELECT",
+      "consumer": "CONTEXT",
+      "requestId": "request-1",
+      "generation": 1,
+      "userId": "user-1",
+      "agentRegistrationId": "agent-1",
+      "contextPermissionGeneration": 1,
+      "terms": [
+        "deployment"
+      ],
+      "evaluatedAtMs": 100,
+      "limit": 20,
+      "vectorQuery": null,
+      "vectorState": "DISABLED_INDEX"
+    },
+    "result": {
+      "kind": "RESULT",
+      "requestId": "request-1",
+      "generation": 1,
+      "outcome": "READY",
+      "candidateRefs": [
+        {
+          "revisionId": "batch-00000",
+          "cognitionId": "cognition-batch-00000"
+        },
+        {
+          "revisionId": "batch-00001",
+          "cognitionId": "cognition-batch-00001"
+        },
+        {
+          "revisionId": "batch-00002",
+          "cognitionId": "cognition-batch-00002"
+        },
+        {
+          "revisionId": "batch-00003",
+          "cognitionId": "cognition-batch-00003"
+        },
+        {
+          "revisionId": "batch-00004",
+          "cognitionId": "cognition-batch-00004"
+        },
+        {
+          "revisionId": "batch-00005",
+          "cognitionId": "cognition-batch-00005"
+        },
+        {
+          "revisionId": "batch-00006",
+          "cognitionId": "cognition-batch-00006"
+        },
+        {
+          "revisionId": "batch-00007",
+          "cognitionId": "cognition-batch-00007"
+        },
+        {
+          "revisionId": "batch-00008",
+          "cognitionId": "cognition-batch-00008"
+        },
+        {
+          "revisionId": "batch-00009",
+          "cognitionId": "cognition-batch-00009"
+        },
+        {
+          "revisionId": "batch-00010",
+          "cognitionId": "cognition-batch-00010"
+        },
+        {
+          "revisionId": "batch-00011",
+          "cognitionId": "cognition-batch-00011"
+        },
+        {
+          "revisionId": "batch-00012",
+          "cognitionId": "cognition-batch-00012"
+        },
+        {
+          "revisionId": "batch-00013",
+          "cognitionId": "cognition-batch-00013"
+        },
+        {
+          "revisionId": "batch-00014",
+          "cognitionId": "cognition-batch-00014"
+        },
+        {
+          "revisionId": "batch-00015",
+          "cognitionId": "cognition-batch-00015"
+        },
+        {
+          "revisionId": "batch-00016",
+          "cognitionId": "cognition-batch-00016"
+        },
+        {
+          "revisionId": "batch-00017",
+          "cognitionId": "cognition-batch-00017"
+        },
+        {
+          "revisionId": "batch-00018",
+          "cognitionId": "cognition-batch-00018"
+        },
+        {
+          "revisionId": "batch-00019",
+          "cognitionId": "cognition-batch-00019"
+        }
+      ],
+      "protectedCount": 0,
+      "candidateRanks": [
+        {
+          "revisionId": "batch-00000",
+          "lexical": 1,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00001",
+          "lexical": 2,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00002",
+          "lexical": 3,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00003",
+          "lexical": 4,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00004",
+          "lexical": 5,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00005",
+          "lexical": 6,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00006",
+          "lexical": 7,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00007",
+          "lexical": 8,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00008",
+          "lexical": 9,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00009",
+          "lexical": 10,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00010",
+          "lexical": 11,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00011",
+          "lexical": 12,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00012",
+          "lexical": 13,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00013",
+          "lexical": 14,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00014",
+          "lexical": 15,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00015",
+          "lexical": 16,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00016",
+          "lexical": 17,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00017",
+          "lexical": 18,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00018",
+          "lexical": 19,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "batch-00019",
+          "lexical": 20,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        }
+      ],
+      "trace": {
+        "evaluatedAtMs": 100,
+        "cognitionWatermark": 4098,
+        "contextWatermark": 4098,
+        "eligibilityDigest": "18992df6b8f519df3a69416c8ad07c5987b0000349d54efb0b59764c660b7e9d",
+        "deletionGeneration": 0,
+        "eligibleCount": 2050,
+        "rejectionCounts": {
+          "DELIVERY_DENIED": 0,
+          "INFLUENCE_NOT_RETRIEVAL": 2048,
+          "NOT_YET_EFFECTIVE": 0,
+          "TEMPORALLY_EXPIRED": 0
+        },
+        "lexicalCandidateCount": 80,
+        "lexicalState": "USED",
+        "vectorCandidateCount": 0,
+        "vectorState": "DISABLED_INDEX",
+        "vectorReceipt": null,
+        "relationCandidateCount": 0,
+        "relationState": "NOT_USED_NO_MATCHES"
+      }
+    }
+  },
+  {
+    "count": 3,
+    "request": {
+      "kind": "SELECT",
+      "consumer": "CONTEXT",
+      "requestId": "request-1",
+      "generation": 1,
+      "userId": "user-1",
+      "agentRegistrationId": "agent-1",
+      "contextPermissionGeneration": 1,
+      "terms": [
+        "exact-a",
+        "cognition-exact-a",
+        "exact-b",
+        "cognition-exact-b"
+      ],
+      "evaluatedAtMs": 100,
+      "limit": 2,
+      "vectorQuery": null,
+      "vectorState": "DISABLED_INDEX"
+    },
+    "result": {
+      "kind": "RESULT",
+      "requestId": "request-1",
+      "generation": 1,
+      "outcome": "READY",
+      "candidateRefs": [
+        {
+          "revisionId": "exact-a",
+          "cognitionId": "cognition-exact-a"
+        },
+        {
+          "revisionId": "exact-b",
+          "cognitionId": "cognition-exact-b"
+        }
+      ],
+      "protectedCount": 0,
+      "candidateRanks": [
+        {
+          "revisionId": "exact-a",
+          "lexical": 1,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        },
+        {
+          "revisionId": "exact-b",
+          "lexical": 2,
+          "vector": null,
+          "relation": null,
+          "continuous": null
+        }
+      ],
+      "trace": {
+        "evaluatedAtMs": 100,
+        "cognitionWatermark": 3,
+        "contextWatermark": 3,
+        "eligibilityDigest": "a533c788bfc69ea5382893e6cec716bc0ce601e2301a50ccf5cc80125507c20b",
+        "deletionGeneration": 0,
+        "eligibleCount": 2,
+        "rejectionCounts": {
+          "DELIVERY_DENIED": 0,
+          "INFLUENCE_NOT_RETRIEVAL": 1,
+          "NOT_YET_EFFECTIVE": 0,
+          "TEMPORALLY_EXPIRED": 0
+        },
+        "lexicalCandidateCount": 2,
+        "lexicalState": "USED",
+        "vectorCandidateCount": 0,
+        "vectorState": "DISABLED_INDEX",
+        "vectorReceipt": null,
+        "relationCandidateCount": 0,
+        "relationState": "NOT_USED_NO_MATCHES"
+      }
+    }
+  },
+  {
+    "count": 3,
+    "request": {
+      "kind": "SELECT",
+      "consumer": "CONTEXT",
+      "requestId": "request-1",
+      "generation": 1,
+      "userId": "user-1",
+      "agentRegistrationId": "agent-1",
+      "contextPermissionGeneration": 1,
+      "terms": [
+        "denied",
+        "cognition-denied"
+      ],
+      "evaluatedAtMs": 100,
+      "limit": 2,
+      "vectorQuery": null,
+      "vectorState": "DISABLED_INDEX"
+    },
+    "result": {
+      "kind": "RESULT",
+      "requestId": "request-1",
+      "generation": 1,
+      "outcome": "READY",
+      "candidateRefs": [],
+      "protectedCount": 0,
+      "candidateRanks": [],
+      "trace": {
+        "evaluatedAtMs": 100,
+        "cognitionWatermark": 3,
+        "contextWatermark": 3,
+        "eligibilityDigest": "a533c788bfc69ea5382893e6cec716bc0ce601e2301a50ccf5cc80125507c20b",
+        "deletionGeneration": 0,
+        "eligibleCount": 2,
+        "rejectionCounts": {
+          "DELIVERY_DENIED": 0,
+          "INFLUENCE_NOT_RETRIEVAL": 1,
+          "NOT_YET_EFFECTIVE": 0,
+          "TEMPORALLY_EXPIRED": 0
+        },
+        "lexicalCandidateCount": 0,
+        "lexicalState": "USED",
+        "vectorCandidateCount": 0,
+        "vectorState": "DISABLED_INDEX",
+        "vectorReceipt": null,
+        "relationCandidateCount": 0,
+        "relationState": "NOT_USED_NO_SEEDS"
+      }
+    }
+  },
+  {
+    "count": 3,
+    "request": {
+      "kind": "SELECT",
+      "consumer": "CONTEXT",
+      "requestId": "request-1",
+      "generation": 1,
+      "userId": "user-1",
+      "agentRegistrationId": "agent-1",
+      "contextPermissionGeneration": 1,
+      "terms": [
+        "corrupt",
+        "exact-a",
+        "cognition-exact-a"
+      ],
+      "evaluatedAtMs": 100,
+      "limit": 20,
+      "vectorQuery": null,
+      "vectorState": "DISABLED_INDEX"
+    },
+    "result": {
+      "kind": "RESULT",
+      "requestId": "request-1",
+      "generation": 1,
+      "outcome": "READY",
+      "candidateRefs": [],
+      "protectedCount": 0,
+      "candidateRanks": [],
+      "trace": {
+        "evaluatedAtMs": 100,
+        "cognitionWatermark": 3,
+        "contextWatermark": 3,
+        "eligibilityDigest": "ee64f01e830fc7514dd159b2f6dd66b60a6ddeb06f322c482e55dca55fb3d335",
+        "deletionGeneration": 0,
+        "eligibleCount": 1,
+        "rejectionCounts": {
+          "DELIVERY_DENIED": 0,
+          "INFLUENCE_NOT_RETRIEVAL": 1,
+          "NOT_YET_EFFECTIVE": 0,
+          "TEMPORALLY_EXPIRED": 0
+        },
+        "lexicalCandidateCount": 0,
+        "lexicalState": "USED",
+        "vectorCandidateCount": 0,
+        "vectorState": "DISABLED_INDEX",
+        "vectorReceipt": null,
+        "relationCandidateCount": 0,
+        "relationState": "NOT_USED_NO_SEEDS"
+      }
+    }
+  }
+]

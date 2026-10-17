@@ -565,12 +565,15 @@ test('P2-02D hybrid mutations fail for eligibility, Query fence, trace and scale
     ].join('\n'),
     'apps/core/src/modules/context/worker/context-worker-protocol.ts': "consumer: z.literal('CONTEXT'); consumer: z.literal('GLOBAL_SEARCH');",
     'apps/core/src/modules/context/worker/context-worker-selection.ts': [
-      'return db.transaction(() => selectFromSnapshot(db, request));',
-      'captureEligibilitySnapshot(db, request);',
+      'return db.transaction(() => { if (!selectionAuthorized(db, request)) return rejected;',
+      "captureEligibilitySnapshot(db, request, request.vectorState === 'USED' && request.vectorQuery !== null);",
+      'WITH page AS MATERIALIZED ( WHERE revision_id > ? ORDER BY revision_id LIMIT 1024 )',
+      'if (page.row_count < 1024) break; afterRevision = page.last_revision_id!;',
+      'hash.update(page.members.slice(1, -1));',
       'function eligibilityEvaluation() {}',
       'LEFT JOIN cg_delivery_exceptions',
       'WITH eligible AS (${eligibleRelation.sql})',
-      'eligibleRevisionIds: snapshot.eligible.map',
+      'eligibleRevisionIds: snapshot.eligibleRevisionIds',
       "relation.lifecycle_state = 'ACTIVE'",
       'JOIN eligible ON eligible.revision_id = neighbours.revision_id',
       'retrievalEligibilityDecision(deliveryScoped);',
@@ -617,6 +620,21 @@ test('P2-02D hybrid mutations fail for eligibility, Query fence, trace and scale
   const noEligibility = fixture();
   noEligibility['apps/core/src/modules/context/retrieval-eligibility-sql.ts'] = 'SELECT 1';
   assert.equal(hybrid(noEligibility).filterFirstSelector, false);
+
+  for (const anchor of [
+    'selectionAuthorized(db, request)',
+    'WHERE revision_id > ?',
+    'LIMIT 1024',
+    'page.row_count < 1024',
+    'afterRevision = page.last_revision_id!',
+    'hash.update(page.members.slice(1, -1))',
+    'eligibleRevisionIds: snapshot.eligibleRevisionIds',
+  ]) {
+    const missing = fixture();
+    const file = 'apps/core/src/modules/context/worker/context-worker-selection.ts';
+    missing[file] = missing[file].replace(anchor, 'removed');
+    assert.equal(hybrid(missing).filterFirstSelector, false, anchor);
+  }
 
   const noSnapshot = fixture();
   noSnapshot['db/global-migrations/0023_retrieval_eligibility_snapshot.sql'] = '';
