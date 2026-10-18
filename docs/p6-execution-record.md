@@ -1965,3 +1965,14 @@ S08/S10/S12原样本每请求143次内容SQL、568MiB BLOB，~98% Context均值�
 固定L03/L06各一组ABBA、每段1预热+6正式，共48正式；两臂与各自旧记录完整oracle相等、全部实际相位条件成立。L03端到端CI[-5.985750,0.034708]ms为WITHIN_RESOLUTION；L06端到端[-4.173626,-2.293624]、Context[-2.460126,-0.860250]为NO_REGRESSION；L03 Context[-5.091250,1.618125]仍INCONCLUSIVE。报告保留TARGETED_NOT_ACCEPTED，不加组数、不复跑碰运气。修正相位机制得到验证，不等于15项或全部性能已接受。
 
 此候选保存在隔离分支codex/core-chain-arrival-v7；原交付分支codex/core-chain-delivery-p02仍为58ab7fc3。临时A侧同hash测试修复已完整撤回并恢复自身build，基线fe305984未改签；未来正式比较仍须重新冻结同hash两臂。当前生产42c177eb、P01、W01、旧133ms、原15项历史判定及17stage/final证据不变。完整验收NOT_RUN，剩余Context阻断未解除；无push/merge/release或外部平台/真实profile操作。证据remaining-15-v7；桌面§41为最新接手状态。
+
+
+### 核心链路性能：按用户决定采用无返回历史观察器（2026-10-18）
+
+用户要求从此前方案中选择最优项执行后进入下一项。本次选用桌面§46的观察器修复：删除内容 get/all 的 Vitest 返回历史持有，完整读取、返回对象、异常、计数、reset 与方法恢复保持。将这一现有 owner 移到 performance/core-chain-content-reads.ts 以直接测试，原内联实现删除；原计时/业务断言无变化，新文件纳入 harness hash。不是生产链路提速或新架构。P01、W01、相位、P02/SQLite均不改。
+
+源码逐字核对与此前候选算法一致，原计时及oracle代码逐字未改；锁定build、性能类型检查、源码质量通过（质量用例12通过、1平台条件未运行）。真实SQLite值/异常/恢复/描述符与独立子进程WeakRef回收5项、相位7项、资源2项共14通过；原统计脚本11通过。无探针S08单臂3预热+30正式，全部原断言、历史正文/oracle、143次SQL/568MiB返回和资源/进程清理通过。没有新增性能比较，未强制GC到计时进程。
+
+本次是用户授权采用，不是§46 selection INCONCLUSIVE转PASS；原15项正式状态和旧133ms UNKNOWN保留。新harness必须同时应用到今后两臂并独立冻结身份，不能同旧spy数据拼接。完整校准和17stage/566段尚未运行；Windows x64未实测。下一项固定L03 Context，先审查§44现有worker校验候选与新测量口径，不能自动把其历史小规模PASS转签新组合或正式验收。
+
+证据：/Users/zhuwei/Documents/Codex/sapilume-core-chain-performance-20261016/observer-adoption-v13/；桌面方案§48。无主目录合并、push、release或真实profile操作。

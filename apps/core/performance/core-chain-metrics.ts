@@ -3,6 +3,7 @@ import { appendFileSync, readFileSync, realpathSync, writeFileSync } from 'node:
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { expect, vi } from 'vitest';
+import { observeContentReads } from './core-chain-content-reads.js';
 import type { PreparedContextPack } from '../src/modules/context/context-contract.js';
 import type { ContextWorkerPool } from '../src/modules/context/context-worker-pool.js';
 import { childProcessesByCommandFragment, residentBytes } from './process-memory.js';
@@ -160,52 +161,6 @@ function deliveryCounts(fixture: PerformanceCore) {
   return { runs: count('ar_run_coordination_records'), exposures: count('ar_context_delivery_results'), packs: count('ct_context_packs') };
 }
 
-/** Count only BLOBs crossing the actual Core SQLite boundary, not estimated disk I/O. */
-function observeContentReads(fixture: PerformanceCore) {
-  const db = fixture.core.stack.db;
-  let calls = 0,
-    bytes = 0;
-  const count = (value: unknown): number =>
-    Buffer.isBuffer(value)
-      ? value.byteLength
-      : Array.isArray(value)
-        ? value.reduce((sum, item) => sum + count(item), 0)
-        : value !== null && typeof value === 'object'
-          ? Object.values(value).reduce<number>((sum, item) => sum + count(item), 0)
-          : 0;
-  const get = db.get.bind(db),
-    all = db.all.bind(db);
-  const observe = (sql: string, value: unknown) => {
-    if (/\bse_content_objects\b/.test(sql)) {
-      calls++;
-      bytes += count(value);
-    }
-  };
-  const getSpy = vi.spyOn(db, 'get').mockImplementation((sql, ...parameters) => {
-    const value = get(sql, ...parameters);
-    observe(sql, value);
-    return value;
-  });
-  const allSpy = vi.spyOn(db, 'all').mockImplementation((sql, ...parameters) => {
-    const value = all(sql, ...parameters);
-    observe(sql, value);
-    return value;
-  });
-  return {
-    reset() {
-      calls = 0;
-      bytes = 0;
-    },
-    read() {
-      return { contentSqlCalls: calls, returnedBlobBytes: bytes };
-    },
-    close() {
-      getSpy.mockRestore();
-      allSpy.mockRestore();
-    },
-  };
-}
-
 export async function measureRetrievalSegment(fixture: PerformanceCore, size: number) {
   const input = segmentInput();
   await settlePerformanceMaintenance(fixture);
@@ -214,7 +169,7 @@ export async function measureRetrievalSegment(fixture: PerformanceCore, size: nu
   if (childPids.length === 0) throw new Error('Core Context worker did not start');
   writeFileSync(input.output + '.samples.jsonl', '', { flag: 'wx' });
   const observer = observeContext(fixture);
-  const contentObserver = observeContentReads(fixture);
+  const contentObserver = observeContentReads(fixture.core.stack.db);
   const receiver = fixture.agents.find((agent) => agent.agentType === 'codex')!;
   const samples: unknown[] = [];
   const resources = observeResources(childPids);
