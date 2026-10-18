@@ -1976,3 +1976,10 @@ S08/S10/S12原样本每请求143次内容SQL、568MiB BLOB，~98% Context均值�
 本次是用户授权采用，不是§46 selection INCONCLUSIVE转PASS；原15项正式状态和旧133ms UNKNOWN保留。新harness必须同时应用到今后两臂并独立冻结身份，不能同旧spy数据拼接。完整校准和17stage/566段尚未运行；Windows x64未实测。下一项固定L03 Context，先审查§44现有worker校验候选与新测量口径，不能自动把其历史小规模PASS转签新组合或正式验收。
 
 证据：/Users/zhuwei/Documents/Codex/sapilume-core-chain-performance-20261016/observer-adoption-v13/；桌面方案§48。无主目录合并、push、release或真实profile操作。
+
+
+### 核心链路性能：下一项L03定向执行，S08仍不确定（2026-10-18）
+
+在fda46f6d采用的同一观察器口径下，独立worktree实际实施§44精确worker解释校验候选；A仍为原worker，B仅两文件差异。先审核/锁定构建，再真实子进程错误恢复/撤权/close和Core配置隔离；关联94通过、11平台条件跳过，类型及源码质量通过。无诊断探针的一次固定L03→S08 ABBA共144正式样本，全部原业务oracle、正文、读取和资源断言保持。L03四项原门通过；S08 Context/selection/请求到提交仍INCONCLUSIVE，原差值CI分别[-4.453666,8.861750]/[-0.369625,1.609959]/[-4.425918,9.699458]ms。按事前规则S07和完整校准/正式验收NOT_RUN，不补组重跑、不采用worker候选。原统计器逐值重放7项一致。
+
+唯一新采用项仍为fda46f6d观察器；原15项、P01排除、W01/相位/P02/SQLite及133ms UNKNOWN不改。未采用候选源码/关键编译输出/回执另存context-validation-v14，工作区收尾归档。桌面§49记录全部结果；没有主目录合并、push、release或外部平台验证。
