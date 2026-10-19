@@ -1,23 +1,24 @@
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AGENT_BINDING_CREDENTIAL_SERVICE, agentConnectorCapabilityFingerprint } from '@sapilume/contracts/agent-connector-contract';
 import { expect } from 'vitest';
 import type { ModelTransport } from '../src/adapters/cognition-model/cognition-json-adapter.js';
-import { openDatabase } from '../src/composition/database-platform-policy.js';
+import { SqliteCognitionRepository } from '../src/adapters/sqlite/cognition-repository.js';
 import { runMigrations } from '../src/adapters/sqlite/migrations.js';
+import { openDatabase } from '../src/composition/database-platform-policy.js';
 import { defaultMigrationsDir } from '../src/composition/paths.js';
+import type { startCore } from '../src/composition/root.js';
 import { canonicalDataUseScopeJson, exactDataUseScope } from '../src/modules/data-lifecycle/data-lifecycle-contract.js';
 import { AgentTypeIdSchema, freezeModelDestination } from '../src/modules/user-control/user-control-contract.js';
 import { FakePlatformAdapter, InMemorySecureCredentialStore } from '../src/platform/platform-adapter.js';
-import { freePort } from '../src/test-support/core-start-fixture.js';
-import { ISOLATED_AGENT_PROBES } from '../src/test-support/isolated-agent-probes.mjs';
-import type { startCore } from '../src/composition/root.js';
-import { SqliteCognitionRepository } from '../src/adapters/sqlite/cognition-repository.js';
 import { SqliteCognitionLexicalStore } from '../src/support/lexical-index/cognition-lexical-store.js';
 import { modelDestinationFingerprint } from '../src/support/model-destination-fingerprint.js';
 import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
+import { freePort } from '../src/test-support/core-start-fixture.js';
+import { ISOLATED_AGENT_PROBES } from '../src/test-support/isolated-agent-probes.mjs';
+
 const productionStart = (await import('../dist/composition/root.js')).startCore as unknown as typeof startCore;
 const installationId = '511c8d01-46c4-4a85-91e4-b74bc8e196ef';
 export const agentTypes = ['claude-code', 'codex', 'openclaw', 'hermes', 'opencode', 'cline'] as const;
@@ -100,6 +101,14 @@ export async function createPerformanceCore(
     if (restoreFrom !== undefined) copyFileSync(restoreFrom, join(dataDir, 'sapilume.db'));
     const seed = openDatabase(join(dataDir, 'sapilume.db'), 1000);
     try {
+      const pageSize = Number(process.env['SAPILUME_S08_PAGE_SIZE']);
+      expect([4096, 16384]).toContain(pageSize);
+      if (restoreFrom === undefined) {
+        expect(seed.pragmaValue<number>('page_count')).toBe(0);
+        seed.exec(`PRAGMA page_size=${pageSize}`);
+        seed.exec('PRAGMA cache_size=-65536');
+      }
+      expect(seed.pragmaValue<number>('page_size')).toBe(pageSize);
       runMigrations(seed, defaultMigrationsDir);
       if (restoreFrom === undefined) {
         seed.run("INSERT INTO uc_users VALUES ('performance-user', 'en', 'done', 1, 1)");
@@ -164,6 +173,25 @@ export async function createPerformanceCore(
     const core = await productionStart(options);
     const startupMs = performance.now() - startupStart;
     started = core;
+    const geometry = {
+      dataDir,
+      restoreFrom: restoreFrom ?? null,
+      pageSize: core.stack.db.pragmaValue<number>('page_size'),
+      cacheSize: core.stack.db.pragmaValue<number>('cache_size'),
+      journal: core.stack.db.pragmaValue<string>('journal_mode'),
+      synchronous: core.stack.db.pragmaValue<number>('synchronous'),
+      mmap: core.stack.db.pragmaValue<number>('mmap_size'),
+      autoCheckpoint: core.stack.db.pragmaValue<number>('wal_autocheckpoint'),
+    };
+    expect(geometry).toMatchObject({
+      pageSize: Number(process.env['SAPILUME_S08_PAGE_SIZE']),
+      cacheSize: -65536,
+      journal: 'wal',
+      synchronous: 2,
+      mmap: 0,
+      autoCheckpoint: (12 * 1024 * 1024) / Number(process.env['SAPILUME_S08_PAGE_SIZE']),
+    });
+    appendFileSync(process.env['SAPILUME_PERF_OUTPUT'] + '.geometry.jsonl', JSON.stringify(geometry) + '\n');
 
     await core.stack.durableWorkRunner.stop();
     const agents = [];

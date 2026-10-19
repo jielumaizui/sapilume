@@ -1,13 +1,13 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { expect, vi } from 'vitest';
-import { observeContentReads } from './core-chain-content-reads.js';
 import type { PreparedContextPack } from '../src/modules/context/context-contract.js';
 import type { ContextWorkerPool } from '../src/modules/context/context-worker-pool.js';
+import { observeContentReads } from './core-chain-content-reads.js';
+import { type PerformanceCore, settlePerformanceMaintenance } from './core-chain-performance-fixture.js';
 import { childProcessesByCommandFragment, residentBytes } from './process-memory.js';
-import { settlePerformanceMaintenance, type PerformanceCore } from './core-chain-performance-fixture.js';
 
 class ChildRssLimitError extends Error {
   constructor(bytes: number) {
@@ -58,7 +58,19 @@ export function corpusCut(fixture: PerformanceCore) {
 }
 
 /** Observe the real compiled pool; expected eligibility comes from the frozen corpus, not the new selector. */
-export function observeContext(fixture: PerformanceCore) {
+export function observeContext(fixture: PerformanceCore, size?: number) {
+  // This expected corpus is independent of the observed selector. Build its
+  // immutable encoding before requests; the time-bound digest is still checked
+  // independently for every result below.
+  const expectedTuples =
+    size === undefined
+      ? undefined
+      : JSON.stringify(
+          Array.from({ length: size - 4 }, (_, index) => {
+            const suffix = String(index + 4).padStart(6, '0');
+            return [`perf-revision-${suffix}`, `perf-cognition-${suffix}`];
+          }),
+        );
   let prepared: PreparedContextPack | undefined;
   let selectionMs = 0;
   let selectionCalls = 0;
@@ -91,6 +103,11 @@ export function observeContext(fixture: PerformanceCore) {
   });
   return {
     reset() {
+      // Samples already own their oracle. Do not retain settled requests a
+      // second time through Vitest's argument, promise and result histories.
+      poolSpy.mockClear();
+      prepareSpy.mockClear();
+      commitSpy.mockClear();
       prepared = undefined;
       selectionMs = 0;
       selectionCalls = 0;
@@ -102,13 +119,10 @@ export function observeContext(fixture: PerformanceCore) {
       expect(committedAt).toBeGreaterThan(prepareStarted);
       return { contextMs: committedAt - prepareStarted, selectionMs, selectionCalls, selectionDurationsMs: [...selectionDurationsMs] };
     },
-    read(size: number) {
+    read() {
       if (!prepared) throw new Error('Real Context prepare did not finish');
+      if (size === undefined || expectedTuples === undefined) throw new Error('Retrieval corpus size is required');
       const trace = prepared.retrievalTrace;
-      const tuples = Array.from({ length: size - 4 }, (_, index) => {
-        const suffix = String(index + 4).padStart(6, '0');
-        return [`perf-revision-${suffix}`, `perf-cognition-${suffix}`];
-      });
       const digest = createHash('sha256')
         .update('sapilume-retrieval-eligibility-v1\0')
         .update(String(trace.cognitionWatermark))
@@ -119,7 +133,7 @@ export function observeContext(fixture: PerformanceCore) {
         .update('\0')
         .update(String(trace.evaluatedAtMs))
         .update('\0')
-        .update(JSON.stringify(tuples))
+        .update(expectedTuples)
         .digest('hex');
       expect(trace.eligibilityDigest).toBe(digest);
       expect(trace.eligibleCount).toBe(size - 4);
@@ -168,10 +182,9 @@ export async function measureRetrievalSegment(fixture: PerformanceCore, size: nu
   const childPids = childProcessesByCommandFragment(process.pid, 'context-worker-entry.js').map((child) => child.pid);
   if (childPids.length === 0) throw new Error('Core Context worker did not start');
   writeFileSync(input.output + '.samples.jsonl', '', { flag: 'wx' });
-  const observer = observeContext(fixture);
+  const observer = observeContext(fixture, size);
   const contentObserver = observeContentReads(fixture.core.stack.db);
   const receiver = fixture.agents.find((agent) => agent.agentType === 'codex')!;
-  const samples: unknown[] = [];
   const resources = observeResources(childPids);
   let failure: unknown;
   fixture.core.stack.durableWorkRunner.start(250, { initialPass: false });
@@ -194,7 +207,7 @@ export async function measureRetrievalSegment(fixture: PerformanceCore, size: nu
       expect(delivery.outcome, JSON.stringify(delivery)).toBe('PREPARED');
       expect(delivery.contextText).toContain('Orchard irrigation policy');
       expect(delivery.contextText!.length).toBeLessThanOrEqual(2200);
-      const observation = observer.read(size);
+      const observation = observer.read();
       const reads = contentObserver.read();
       const remoteCalls = fixture.transportCalls.slice(callsBefore).map((call) => {
         const body = JSON.parse(call.body);
@@ -228,7 +241,6 @@ export async function measureRetrievalSegment(fixture: PerformanceCore, size: nu
           maxEventLoopLagMs: resources.read().maxEventLoopLagMs,
           contextText: delivery.contextText,
         };
-        samples.push(sample);
         appendFileSync(input.output + '.samples.jsonl', JSON.stringify(sample) + '\n');
       }
     }
@@ -252,7 +264,12 @@ export async function measureRetrievalSegment(fixture: PerformanceCore, size: nu
           platform: process.platform,
           arch: process.arch,
           node: process.version,
-          samples,
+          // The completed sample log already owns every full oracle. Rehydrate
+          // it after timing instead of retaining a second history during runs.
+          samples: readFileSync(input.output + '.samples.jsonl', 'utf8')
+            .split('\n')
+            .filter((line) => line.length > 0)
+            .map((line) => JSON.parse(line) as unknown),
           resources: resources.read(),
           requestedSamples: input.samples,
           status: failure === undefined ? 'COMPLETE' : 'FAILED',
