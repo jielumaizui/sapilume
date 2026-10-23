@@ -1,4 +1,13 @@
 import assert from 'node:assert/strict';
+import {
+  NATIVE_BINDING_HARNESS_PATHS,
+  assertHarnessCoverage,
+  inspectSqliteFiles,
+  validateNativeShape,
+  validateNativeReceipt,
+  validateAfterGateIdentity,
+  hashFileSha256,
+} from './core-chain-native-identity.mjs';
 
 export const AGENTS = ['claude-code', 'codex', 'openclaw', 'hermes', 'opencode', 'cline'];
 const cells = (prefix, count) => Array.from({ length: count }, (_, i) => `${prefix}${String(i + 1).padStart(2, '0')}`);
@@ -21,6 +30,23 @@ const RELATED_TEST_SUPPORT = new Set([
   'scripts/critical-coverage-owners.v1.json',
   'apps/core/src/modules/context/worker/__snapshots__/context-worker-selection-boundaries.json',
 ]);
+// Only this change's four common measurement paths extend the prior rule.
+export function unchangedProductionPath(file) {
+  return (
+    [
+      'apps/core/performance/core-chain-metrics.ts',
+      'scripts/benchmark-core-chain.mjs',
+      'scripts/benchmark-core-chain.test.mjs',
+      'apps/core/performance/core-chain-performance-fixture.ts',
+      'scripts/core-chain-native-identity.mjs',
+      'scripts/core-chain-native-identity.d.mts',
+      'scripts/core-chain-native-identity.test.mjs',
+    ].includes(file) ||
+    file.endsWith('.test.ts') ||
+    file.startsWith('docs/') ||
+    RELATED_TEST_SUPPORT.has(file)
+  );
+}
 export function productionChanges(changed) {
   return changed.filter((file) => !file.endsWith('.test.ts') && !file.startsWith('docs/') && !RELATED_TEST_SUPPORT.has(file));
 }
@@ -207,8 +233,65 @@ export function compareSegments(records, metric) {
   return pairedBootstrap(blocks);
 }
 
+// User's later stable-faster rule, implemented by the executed v55 qualification.
+// Statistics and nonRegression remain the original functions; no new resampling.
+export function stableGainFromComparisons(rounds, pooled) {
+  assert.equal(rounds.length, 3, 'exactly three original rounds required');
+  assert.deepEqual(rounds.map((row) => row.block).sort(), [0, 1, 2]);
+  return (
+    rounds.every(
+      (row) => ['NO_REGRESSION', 'WITHIN_RESOLUTION'].includes(nonRegression(row)) && row.candidate.p50 < row.base.p50 && row.candidate.p95 < row.base.p95,
+    ) &&
+    ['NO_REGRESSION', 'WITHIN_RESOLUTION'].includes(nonRegression(pooled)) &&
+    pooled.difference95[1] < 0
+  );
+}
+
+// Exact reviewed diff, not a broad exemption for native/adapter changes.
+export function validateFinalIdentityManifest(manifest, actual) {
+  assert.equal(manifest.schema, 'sapilume.core-chain-final-identity.v1');
+  assert.equal(manifest.status, 'REVIEWED_READY');
+  assert.deepEqual(manifest.platform, actual.platform);
+  assert.equal(manifest.gainRule, 'THREE_ROUND_P50_P95_FASTER_AND_POOLED_NEGATIVE_DIFFERENCE_CI');
+  assert.equal(manifest.commonHarnessSha256, actual.A.harnessHash);
+  assert.equal(actual.A.harnessHash, actual.B.harnessHash);
+  assert.equal(actual.A.nodeHash, actual.B.nodeHash);
+  for (const arm of ['A', 'B']) {
+    assert.equal(manifest.arms[arm].root, actual[arm].root);
+    assert.equal(manifest.arms[arm].node, actual[arm].node);
+    validateNativeShape(manifest.arms[arm].native);
+    assert.deepEqual(manifest.arms[arm].native, actual[arm].native, arm + ' exact native files');
+    assert.equal(manifest.arms[arm].artifactHash, actual[arm].artifactHash);
+    for (const field of ['commit', 'tree', 'lockHash', 'nodeHash', 'artifactHash']) {
+      assert.match(manifest.arms[arm][field], /^[a-f0-9]{40}$|^[a-f0-9]{64}$/);
+      assert.equal(actual[arm][field], manifest.arms[arm][field], arm + ' ' + field);
+    }
+    assert.deepEqual(actual.changedFiles[arm], manifest.changedFiles[arm], arm + ' exact changed bytes');
+  }
+  assert.deepEqual([...actual.changed].sort(), Object.keys(manifest.changedFiles.A).sort());
+  assert.deepEqual(Object.keys(manifest.changedFiles.A).sort(), Object.keys(manifest.changedFiles.B).sort());
+  assert.equal(
+    actual.lockWithoutSqlitePatchHash.A,
+    actual.lockWithoutSqlitePatchHash.B,
+    'Only the three exact better-sqlite3 patch hash occurrences may differ',
+  );
+  assert.deepEqual(manifest.productionChanged, actual.productionChanged);
+  assert.deepEqual(manifest.retained, actual.retained);
+}
+
 export function parseArguments(args) {
-  const names = ['base-root', 'candidate-root', 'output-root', 'scope', 'node-archive', 'node-headers-archive', 'node-import-library', 'blueprint-root'];
+  const names = [
+    'base-root',
+    'candidate-root',
+    'output-root',
+    'scope',
+    'node-archive',
+    'node-headers-archive',
+    'node-import-library',
+    'blueprint-root',
+    'identity-manifest',
+    'identity-manifest-sha256',
+  ];
   const options = {};
   for (let i = 0; i < args.length; i += 2) {
     const key = args[i]?.slice(2),
@@ -219,10 +302,17 @@ export function parseArguments(args) {
   }
   for (const name of names.slice(0, 6)) if (!options[name]) throw new Error(`Missing --${name}`);
   segmentPlan(options.scope);
+  if (options.scope === 'final') {
+    assert(options['identity-manifest'], 'final requires an external reviewed identity manifest');
+    assert.match(options['identity-manifest-sha256'] ?? '', /^[a-f0-9]{64}$/);
+  } else {
+    assert(!options['identity-manifest'] && !options['identity-manifest-sha256']);
+  }
   return options;
 }
 
-const HARNESS_PATHS = [
+export const HARNESS_PATHS = [
+  ...NATIVE_BINDING_HARNESS_PATHS,
   'apps/core/performance/core-chain-arrival-phase.ts',
   'apps/core/performance/core-chain-content-reads.ts',
   'apps/core/performance/core-chain-latency.test.ts',
@@ -277,7 +367,7 @@ export async function runBenchmark(options) {
     return result.stdout.trim();
   };
   const digest = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
-  const hashFiles = (root, files) => digest(files.map((file) => `${file}\0${digest(fs.readFileSync(path.join(root, file)))}\0`).join(''));
+  const hashFiles = (root, files) => digest(files.map((file) => `${file}\0${hashFileSha256(path.join(root, file))}\0`).join(''));
   const plan = segmentPlan(options.scope);
   const completed = [];
   let metadata;
@@ -292,17 +382,20 @@ export async function runBenchmark(options) {
       const version = spawnSync(node, ['--version'], { encoding: 'utf8' });
       if (version.status !== 0 || version.stdout.trim() !== 'v24.19.0') throw new Error('Own locked Node 24.19.0 required');
       const unchangedProductionSince = (reference) =>
-        git(root, 'diff', '--name-only', reference, 'HEAD')
-          .split('\n')
-          .filter(Boolean)
-          .every(
-            (file) =>
-              ['apps/core/performance/core-chain-metrics.ts', 'scripts/benchmark-core-chain.mjs', 'scripts/benchmark-core-chain.test.mjs'].includes(file) ||
-              file.endsWith('.test.ts') ||
-              file.startsWith('docs/') ||
-              RELATED_TEST_SUPPORT.has(file),
-          );
+        git(root, 'diff', '--name-only', reference, 'HEAD').split('\n').filter(Boolean).every(unchangedProductionPath);
+      assertHarnessCoverage(HARNESS_PATHS);
+      const native = inspectSqliteFiles(root);
+      const packagedNative = receipt.outputs
+        .flatMap((output) => output.files)
+        .filter((file) => file.path === 'apps/core/dist/development-executable/native/better_sqlite3.node');
+      assert(packagedNative.length > 0, 'build receipt must bind packaged SQLite');
+      assert(
+        packagedNative.every((file) => file.sha256 === native.sha256),
+        'package/native build artifact mismatch',
+      );
       return {
+        native,
+        artifactHash: digest(JSON.stringify(receipt.outputs)),
         originalProductionBase: unchangedProductionSince(ORIGINAL_HARNESS) ? ORIGINAL_BASE : null,
         acceptedSqliteBase: unchangedProductionSince(ACCEPTED_SQLITE_BASE) ? ACCEPTED_SQLITE_BASE : null,
         root,
@@ -311,15 +404,16 @@ export async function runBenchmark(options) {
         tree: git(root, 'rev-parse', 'HEAD^{tree}'),
         parent: git(root, 'rev-parse', 'HEAD^'),
         harnessHash: hashFiles(root, HARNESS_PATHS),
-        lockHash: digest(fs.readFileSync(path.join(root, 'pnpm-lock.yaml'))),
+        lockHash: hashFileSha256(path.join(root, 'pnpm-lock.yaml')),
         buildReceiptHash: digest(JSON.stringify(receipt)),
-        nodeHash: digest(fs.readFileSync(node)),
+        nodeHash: hashFileSha256(node),
       };
     };
     assert.equal(process.version, 'v24.19.0', 'Orchestrator must use locked Node');
     const A = identify(rootA),
       B = rootA === rootB ? A : identify(rootB);
-    for (const field of ['harnessHash', 'lockHash', 'nodeHash']) assert.equal(A[field], B[field], `Two-arm ${field} mismatch`);
+    for (const field of ['harnessHash', 'nodeHash']) assert.equal(A[field], B[field], `Two-arm ${field} mismatch`);
+    if (options.scope !== 'final') assert.equal(A.lockHash, B.lockHash, 'Two-arm lockHash mismatch');
     assert.equal(
       digest(fs.readFileSync(new URL(import.meta.url))),
       digest(fs.readFileSync(path.join(rootA, 'scripts/benchmark-core-chain.mjs'))),
@@ -335,11 +429,51 @@ export async function runBenchmark(options) {
       'apps/core/src/modules/context/worker/context-worker-selection.ts',
     ]);
     const production = productionChanges(changed);
-    if (production.some((file) => !productionAllowed.has(file)))
+    if (options.scope !== 'final' && production.some((file) => !productionAllowed.has(file)))
       throw new Error(`Out-of-scope production diff: ${production.filter((file) => !productionAllowed.has(file)).join(', ')}`);
     if (options.scope === 'p01' && production.some((file) => file.includes('/context/'))) throw new Error('P01 cannot include P02');
     if (options.scope === 'p02' && production.some((file) => !file.includes('/context/'))) throw new Error('P02 must compare against its accepted P01 base');
     const retained = { p01: production.some((file) => file.includes('source-evidence')), p02: production.some((file) => file.includes('/context/')) };
+    if (options.scope === 'final') {
+      const identityPath = exact(options['identity-manifest']);
+      assert(
+        ![rootA, rootB].some((root) => identityPath === root || identityPath.startsWith(root + path.sep)),
+        'External manifest avoids commit/self-hash cycles',
+      );
+      const bytes = fs.readFileSync(identityPath);
+      assert.equal(digest(bytes), options['identity-manifest-sha256']);
+      const identityManifest = JSON.parse(bytes);
+      const changedFiles = {},
+        lockWithoutSqlitePatchHash = {};
+      for (const [label, arm] of [
+        ['A', A],
+        ['B', B],
+      ]) {
+        changedFiles[label] = Object.fromEntries(
+          [...changed].sort().map((file) => {
+            const full = path.join(arm.root, file);
+            return [file, fs.existsSync(full) ? digest(fs.readFileSync(full)) : null];
+          }),
+        );
+        const patch = fs.readFileSync(path.join(arm.root, 'patches/better-sqlite3@13.0.3.patch'));
+        const patchHash = digest(patch),
+          lock = fs.readFileSync(path.join(arm.root, 'pnpm-lock.yaml'), 'utf8');
+        assert.equal(lock.split(patchHash).length - 1, 3, label + ' exact SQLite patch occurrences');
+        assert(lock.includes('better-sqlite3@13.0.3:') && lock.includes('path: patches/better-sqlite3@13.0.3.patch'));
+        lockWithoutSqlitePatchHash[label] = digest(lock.split(patchHash).join('<FROZEN_SQLITE_PATCH>'));
+      }
+      validateFinalIdentityManifest(identityManifest, {
+        A,
+        B,
+        changed,
+        changedFiles,
+        lockWithoutSqlitePatchHash,
+        productionChanged: [...production].sort(),
+        retained,
+        platform: { os: process.platform, arch: process.arch },
+      });
+      save('reviewed-identity-manifest.json', identityManifest);
+    }
     metadata = {
       schema: 'SAPILUME_CORE_CHAIN_BENCHMARK_V1',
       scope: options.scope,
@@ -456,10 +590,12 @@ export async function runBenchmark(options) {
       // The aggregate may rebuild native binaries. Publish this checkout's own fresh
       // receipt before freezing matrix identity; source/toolchain identity must stay exact.
       await launch(B.root, B.node, ['scripts/run-locked-pnpm.mjs', ...lockedArgs, '--', 'run', 'build'], process.env, 'post-gate-build');
-      const { buildReceiptHash: previousBuildReceiptHash, ...beforeBuild } = B;
-      const { buildReceiptHash, ...afterBuild } = identify(rootB);
-      assert.deepEqual(afterBuild, beforeBuild, 'Candidate changed during complete root gate');
+      const afterGate = identify(rootB);
+      const { previousBuildReceiptHash, buildReceiptHash } = validateAfterGateIdentity(B, afterGate);
+      // Source, native files and complete build outputs must match. A rebuilt
+      // native is never silently accepted by changing the reviewed expectation.
       B.buildReceiptHash = buildReceiptHash;
+      assert.deepEqual(identify(rootA), A, 'Baseline changed during complete root gate');
       assert.equal(git(blueprintRoot, 'status', '--porcelain'), '');
       assert.equal(git(blueprintRoot, 'rev-parse', 'HEAD'), blueprintCommit);
       const gateLog = fs.readFileSync(gateLogPath);
@@ -501,6 +637,7 @@ export async function runBenchmark(options) {
         SAPILUME_PERF_SAMPLES: String(part.samples),
         SAPILUME_PERF_OUTPUT: output,
         SAPILUME_PERF_IDENTITY: JSON.stringify(arm),
+        SAPILUME_PERF_REQUIRE_NATIVE_IDENTITY: '1',
       };
       process.stdout.write(`${i + 1}/${plan.length} ${stem}\n`);
       const processReceipt = await launch(
@@ -531,6 +668,8 @@ export async function runBenchmark(options) {
       );
       const record = JSON.parse(fs.readFileSync(output, 'utf8'));
       const testReceipt = JSON.parse(fs.readFileSync(path.join(outputRoot, `${stem}.vitest.json`), 'utf8'));
+      const nativeReceipt = JSON.parse(fs.readFileSync(output + '.native.json', 'utf8'));
+      validateNativeReceipt(nativeReceipt, arm, part);
       validateSegment(record, part, arm, processReceipt, testReceipt, fs.readFileSync(path.join(outputRoot, `${stem}.log`), 'utf8'));
       record.arm = part.arm;
       const partner = completed.find(
@@ -572,7 +711,20 @@ export async function runBenchmark(options) {
         for (let i = 0; i < rows[0].samples.length; i++) assert.deepEqual(rows[0].samples[i].oracle, rows[1].samples[i].oracle, `${cell} business equivalence`);
       }
     }
-    const improvement = (cell, metric) => comparisons.find((row) => row.cell === cell && row.metric === metric)?.ratio95[1] <= 0.9;
+    const improvement = (cell, metric) => {
+      const pooled = comparisons.find((row) => row.cell === cell && row.metric === metric);
+      if (!pooled) return false;
+      if (options.scope !== 'final') return pooled.ratio95[1] <= 0.9;
+      const records = completed.filter((row) => row.cell === cell && /^[AB][12]$/.test(row.segment));
+      const rounds = [0, 1, 2].map((block) => ({
+        block,
+        ...compareSegments(
+          records.filter((row) => row.block === block),
+          metric,
+        ),
+      }));
+      return stableGainFromComparisons(rounds, pooled);
+    };
     const needsP01 = options.scope === 'p01' || (options.scope === 'final' && retained.p01),
       needsP02 = options.scope === 'p02' || (options.scope === 'final' && retained.p02);
     const gates = {

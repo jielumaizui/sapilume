@@ -493,10 +493,10 @@ it(input.cell, async () => {
   const root = mkdtempSync(join(tmpdir(), 'sapilume-chain-canonical-'));
   const canonical = join(root, 'canonical.db');
   const samples: unknown[] = [];
-  if (input.cell !== 'T02') writeFileSync(input.output + '.samples.jsonl', '', { flag: 'wx' });
   let failure: unknown;
   const diagnostics: unknown[] = [];
   try {
+    if (input.cell !== 'T02') writeFileSync(input.output + '.samples.jsonl', '', { flag: 'wx' });
     if (input.cell === 'T02') {
       let attempts = 0,
         aborts = 0;
@@ -524,6 +524,7 @@ it(input.cell, async () => {
     }
     const seed = await createPerformanceCore();
     let seedReady = false;
+    let seedErrors: unknown[] | undefined;
     try {
       await seedPerformanceCorpus(seed, input.cell === 'W02' ? 'W02' : 'L01');
       if (input.cell === 'W02') {
@@ -547,8 +548,16 @@ it(input.cell, async () => {
         if (['CAPTURE_ONLY', 'NEITHER'].includes(permission.mode)) seed.core.stack.dataLifecycle.revokeGrant(`perf-context-${permission.agent}`);
       } else if (input.cell !== 'W02') allowPerformanceCapture(seed, 'claude-code');
       seedReady = true;
+    } catch (error) {
+      seedErrors = [error];
     } finally {
-      await seed.close(seedReady ? canonical : undefined);
+      try {
+        await seed.close(seedReady ? canonical : undefined);
+      } catch (error) {
+        (seedErrors ??= []).push(error);
+      }
+      if (seedErrors?.length === 1) throw seedErrors[0];
+      if (seedErrors && seedErrors.length > 1) throw new AggregateError(seedErrors, 'performance seed and cleanup failed');
     }
     for (let ordinal = -input.warmups; ordinal < input.samples; ordinal++) {
       const calls: { sentMs: number; receivedMs: number; body: string; response: unknown }[] = [];
@@ -562,6 +571,7 @@ it(input.cell, async () => {
       const reader = new SyntheticHistoryReader();
       const fixture = await createPerformanceCore(transport, canonical, [reader]);
       let resourceObserver: ReturnType<typeof observeResources> | undefined;
+      let requestErrors: unknown[] | undefined;
       try {
         await settlePerformanceMaintenance(fixture);
         resourceObserver = observeResources();
@@ -605,39 +615,86 @@ it(input.cell, async () => {
           appendFileSync(input.output + '.samples.jsonl', JSON.stringify(sample) + '\n');
         }
       } catch (error) {
-        diagnostics.push({
-          operations: fixture.core.stack.db.all('SELECT state,last_error_code,failure_code FROM cg_operations'),
-          inbox: fixture.core.stack.db.all('SELECT bridge_request_id,status,last_error_code FROM se_connector_inbox'),
-          history: fixture.core.stack.db.all('SELECT state,last_error_code FROM se_history_import_operations'),
-          calls,
-        });
-        throw error;
+        requestErrors = [error];
+        const requestDiagnostic: Record<string, unknown> = {};
+        try {
+          requestDiagnostic.operations = fixture.core.stack.db.all('SELECT state,last_error_code,failure_code FROM cg_operations');
+        } catch (diagnosticError) {
+          requestErrors.push(diagnosticError);
+        }
+        try {
+          requestDiagnostic.inbox = fixture.core.stack.db.all('SELECT bridge_request_id,status,last_error_code FROM se_connector_inbox');
+        } catch (diagnosticError) {
+          requestErrors.push(diagnosticError);
+        }
+        try {
+          requestDiagnostic.history = fixture.core.stack.db.all('SELECT state,last_error_code FROM se_history_import_operations');
+        } catch (diagnosticError) {
+          requestErrors.push(diagnosticError);
+        }
+        requestDiagnostic.calls = calls;
+        try {
+          diagnostics.push(requestDiagnostic);
+        } catch (diagnosticError) {
+          requestErrors.push(diagnosticError);
+        }
       } finally {
-        await resourceObserver?.close(false);
-        await fixture.close();
+        try {
+          await resourceObserver?.close(false);
+        } catch (error) {
+          (requestErrors ??= []).push(error);
+        }
+        try {
+          await fixture.close();
+        } catch (error) {
+          (requestErrors ??= []).push(error);
+        }
+        // Each iteration owns a complete Core lifetime inside this single test.
+        // Individual mockRestore leaves strong entries in Vitest's restore registry.
+        try {
+          vi.restoreAllMocks();
+        } catch (error) {
+          (requestErrors ??= []).push(error);
+        }
+        if (requestErrors?.length === 1) throw requestErrors[0];
+        if (requestErrors && requestErrors.length > 1) throw new AggregateError(requestErrors, 'performance request and cleanup failed');
       }
     }
   } catch (error) {
     failure = error;
     throw error;
   } finally {
-    rmSync(root, { recursive: true, force: true });
-    if (input.cell !== 'T02')
-      writeFileSync(
-        input.output,
-        JSON.stringify({
-          schemaVersion: 1,
-          ...input,
-          platform: process.platform,
-          arch: process.arch,
-          node: process.version,
-          requestedSamples: input.samples,
-          diagnostics,
-          samples,
-          status: failure === undefined ? 'COMPLETE' : 'FAILED',
-          failure: failure instanceof Error ? failure.message : failure,
-        }) + '\n',
-        { flag: 'wx' },
-      );
+    const finalErrors: unknown[] = failure === undefined ? [] : [failure];
+    try {
+      rmSync(root, { recursive: true, force: true });
+    } catch (error) {
+      finalErrors.push(error);
+      failure ??= error;
+      diagnostics.push({ fixtureRemovalError: error instanceof Error ? error.message : String(error) });
+    }
+    try {
+      if (input.cell !== 'T02')
+        writeFileSync(
+          input.output,
+          JSON.stringify({
+            schemaVersion: 1,
+            ...input,
+            platform: process.platform,
+            arch: process.arch,
+            node: process.version,
+            requestedSamples: input.samples,
+            diagnostics,
+            samples,
+            status: failure === undefined ? 'COMPLETE' : 'FAILED',
+            failure: failure instanceof Error ? failure.message : failure,
+          }) + '\n',
+          { flag: 'wx' },
+        );
+    } catch (error) {
+      finalErrors.push(error);
+      failure ??= error;
+    }
+    if (finalErrors.length === 1) throw finalErrors[0];
+    if (finalErrors.length > 1) throw new AggregateError(finalErrors, 'performance workload and final cleanup failed');
   }
 }, 900_000);

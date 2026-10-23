@@ -464,7 +464,14 @@ export function observeResources(childPids = childProcessesByCommandFragment(pro
     while (sampling) {
       try {
         peakMainRss = Math.max(peakMainRss, process.memoryUsage.rss());
-        const values = await Promise.all(childPids.map((pid) => residentBytes(pid)));
+        const pending = childPids.map((pid) => residentBytes(pid));
+        let values: number[];
+        try {
+          values = await Promise.all(pending);
+        } catch (error) {
+          await Promise.allSettled(pending);
+          throw error;
+        }
         peakRss = Math.max(
           peakRss,
           values.reduce((sum, value) => sum + value, 0),

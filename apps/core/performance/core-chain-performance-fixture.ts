@@ -1,3 +1,4 @@
+import { verifyPerformanceNativeBeforeSeed } from '../../../scripts/core-chain-native-identity.mjs';
 import { createHash } from 'node:crypto';
 import { appendFileSync, copyFileSync, existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -100,7 +101,9 @@ export async function createPerformanceCore(
   try {
     if (restoreFrom !== undefined) copyFileSync(restoreFrom, join(dataDir, 'sapilume.db'));
     const seed = openDatabase(join(dataDir, 'sapilume.db'), 1000);
+    let seedError: { value: unknown } | undefined;
     try {
+      verifyPerformanceNativeBeforeSeed();
       const pageSize = Number(process.env['SAPILUME_S08_PAGE_SIZE']);
       expect([4096, 16384]).toContain(pageSize);
       if (restoreFrom === undefined) {
@@ -117,8 +120,16 @@ export async function createPerformanceCore(
           seed.run("INSERT INTO uc_agent_connection_preferences VALUES (?, 'enabled', 1)", `perf-${agentType}`);
         }
       }
+    } catch (error) {
+      seedError = { value: error };
+      throw error;
     } finally {
-      seed.close();
+      try {
+        seed.close();
+      } catch (cleanupError) {
+        if (seedError) throw new AggregateError([seedError.value, cleanupError], 'Performance seed setup and close failed');
+        throw cleanupError;
+      }
     }
     const credentials = new InMemorySecureCredentialStore();
     const transportCalls: { url: string; body: string }[] = [];
@@ -244,12 +255,18 @@ export async function createPerformanceCore(
       },
     };
   } catch (error) {
+    const errors: unknown[] = [error];
     try {
       if (started) await started.close();
+    } catch (cleanupError) {
+      errors.push(cleanupError);
+    }
+    try {
       rmSync(dataDir, { recursive: true, force: true });
     } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], 'Performance fixture setup and cleanup failed');
+      errors.push(cleanupError);
     }
+    if (errors.length > 1) throw new AggregateError(errors, 'Performance fixture setup and cleanup failed');
     throw error;
   }
 }

@@ -153,10 +153,21 @@ export async function residentBytes(pid: number, signal?: AbortSignal): Promise<
     }
     child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk));
     child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
-    child.once('error', reject);
-    child.once('exit', (code) =>
-      code === 0 ? resolve(Buffer.concat(stdout).toString('utf8')) : reject(new Error(Buffer.concat(stderr).toString('utf8') || `RSS query exited ${code}`)),
-    );
+    let failure: Error | undefined;
+    const failed = (error: Error): void => {
+      failure ??= error;
+    };
+    child.once('error', failed);
+    child.stdout.once('error', failed);
+    child.stderr.once('error', failed);
+    child.once('close', (code) => {
+      child.off('error', failed);
+      child.stdout.off('error', failed);
+      child.stderr.off('error', failed);
+      if (failure !== undefined) reject(failure);
+      else if (code === 0) resolve(Buffer.concat(stdout).toString('utf8'));
+      else reject(new Error(Buffer.concat(stderr).toString('utf8') || `RSS query exited ${code}`));
+    });
   });
   if (process.platform === 'win32' && !/^\d+$/u.test(output.trim())) throw new Error(`invalid Core RSS sample: ${output}`);
   const units = Number(output.trim());
