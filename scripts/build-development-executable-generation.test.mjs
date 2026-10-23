@@ -69,6 +69,9 @@ async function unusedLoopbackPort() {
 }
 
 const childSource = `
+  const assert = (await import('node:assert/strict')).default;
+  const { fork } = await import('node:child_process');
+  const { join } = await import('node:path');
   const { request } = await import('node:http');
   const stage = (value) => process.stderr.write('SAPILUME_DEVELOPMENT_SMOKE_STAGE:' + value + '\\n');
   const root = process.env.SAPILUME_SMOKE_ROOT;
@@ -92,8 +95,71 @@ const childSource = `
   };
   stage('core-start');
   const core = await module.executeServeCommand({ dataDir, port, noOpen: true }, platform);
-  stage('core-ready');
+  const smokeErrors = [];
   try {
+    stage('core-ready');
+    const worker = fork(join(root, 'core', 'worker', 'context-worker-entry.js'), [join(dataDir, 'sapilume.db')], {
+      execArgv: ['--permission', '--allow-fs-read=' + root, '--allow-fs-read=' + dataDir, '--allow-addons'],
+      env: process.env, serialization: 'json', stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+    });
+    let workerClosed = false;
+    let workerStderr = '';
+    let workerMessages = 0;
+    worker.stderr.on('data', chunk => { workerStderr += chunk.toString(); });
+    worker.on('message', () => { workerMessages++; });
+    const closed = new Promise(resolve => worker.once('close', (code, signal) => {
+      workerClosed = true; resolve({ code, signal });
+    }));
+    let workerTimer;
+    const deadline = new Promise((_, reject) => {
+      workerTimer = setTimeout(() => reject(new Error('packaged Context worker did not retire: ' + workerStderr)), 10000);
+    });
+    const workerErrors = [];
+    const retainWorkerError = error => { if (!workerErrors.includes(error)) workerErrors.push(error); };
+    let rejectFirst;
+    worker.on('error', error => { retainWorkerError(error); rejectFirst?.(error); });
+    try {
+      const request = { kind: 'RECHECK', consumer: 'GLOBAL_SEARCH', requestId: 'packaged-request', generation: 1,
+        userId: 'synthetic-user', recheckedAtMs: 0, cognitionWatermark: 0, contextWatermark: 0,
+        deletionGeneration: 0, candidateRefs: [], exactCutOnly: true };
+      const first = new Promise((resolve, reject) => {
+        rejectFirst = reject;
+        worker.once('message', resolve);
+        worker.once('exit', (code, signal) => reject(new Error('packaged Context worker exited before response: ' + code + '/' + signal + ': ' + workerStderr)));
+        try { worker.send(request); } catch (error) { reject(error); }
+      });
+      assert.deepEqual(await Promise.race([first, deadline]), {
+        kind: 'RESULT', requestId: 'packaged-request', generation: 1, outcome: 'CURRENT',
+      });
+      const invalid = JSON.parse(JSON.stringify(request).slice(0, -1) + ',"__proto__":{}}');
+      assert.equal(Object.hasOwn(invalid, '__proto__'), true);
+      worker.send(invalid);
+      assert.deepEqual(await Promise.race([closed, deadline]), { code: 65, signal: null });
+      assert.equal(workerMessages, 1);
+      stage('packaged-context-worker-legal-and-invalid-complete');
+    } catch (error) { retainWorkerError(error); }
+    finally {
+      clearTimeout(workerTimer);
+      let cleanupTimer;
+      try {
+        if (!workerClosed) worker.kill('SIGTERM');
+        await Promise.race([closed, new Promise((_, reject) => {
+          cleanupTimer = setTimeout(() => reject(new Error('packaged Context worker retirement timeout')), 5000);
+        })]);
+      } catch (error) {
+        retainWorkerError(error);
+        try {
+          if (!workerClosed) {
+            worker.kill('SIGKILL');
+            await closed;
+          }
+        } catch (forcedError) { retainWorkerError(forcedError); }
+      } finally {
+        clearTimeout(cleanupTimer);
+      }
+    }
+    if (workerErrors.length === 1) throw workerErrors[0];
+    if (workerErrors.length > 1) throw new AggregateError(workerErrors, 'packaged worker and retirement failed', { cause: workerErrors[0] });
     const canonical = new URL(core.url);
     const get = (path) => new Promise((resolve, reject) => {
       const outgoing = request({
@@ -127,11 +193,17 @@ const childSource = `
       );
     }
     process.stdout.write(JSON.stringify({ schema: 'DEVELOPMENT_EXECUTABLE_SMOKE_V1', health: health.status, ui: ui.status }));
-  } finally {
-    stage('core-close-start');
-    await core.close();
-    stage('core-close-complete');
+  } catch (error) { smokeErrors.push(error); }
+  finally {
+    try { stage('core-close-start'); }
+    catch (error) { if (!smokeErrors.includes(error)) smokeErrors.push(error); }
+    try {
+      await core.close();
+      stage('core-close-complete');
+    } catch (error) { if (!smokeErrors.includes(error)) smokeErrors.push(error); }
   }
+  if (smokeErrors.length === 1) throw smokeErrors[0];
+  if (smokeErrors.length > 1) throw new AggregateError(smokeErrors, 'development smoke and Core cleanup failed', { cause: smokeErrors[0] });
 `;
 
 test('relocated generation starts health and UI with repo reads denied', { timeout: smokeTestTimeoutMs }, async () => {
@@ -240,6 +312,7 @@ test('relocated generation starts health and UI with repo reads denied', { timeo
     assert.equal(result.signal, null, diagnostic);
     assert.equal(result.status, 0, diagnostic);
     assert.match(result.stderr, /SAPILUME_DEVELOPMENT_SMOKE_STAGE:core-close-complete/u);
+    assert.match(result.stderr, /SAPILUME_DEVELOPMENT_SMOKE_STAGE:packaged-context-worker-legal-and-invalid-complete/u);
     assert.deepEqual(JSON.parse(result.stdout), { schema: 'DEVELOPMENT_EXECUTABLE_SMOKE_V1', health: 200, ui: 200 });
   } finally {
     rmSync(sandbox, { recursive: true, force: true });

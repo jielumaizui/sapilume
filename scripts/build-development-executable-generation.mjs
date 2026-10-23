@@ -1,6 +1,6 @@
-import { builtinModules, createRequire } from 'node:module';
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { builtinModules, createRequire } from 'node:module';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { replaceGeneratedDirectory } from './publish-generated-directory.mjs';
@@ -35,6 +35,10 @@ const sqliteVec = await import(pathToFileURL(requireFromCore.resolve('sqlite-vec
 const sqliteVecAddon = sqliteVec.getLoadablePath();
 const linkedomCanvasShim = join(dirname(requireFromCore.resolve('linkedom/package.json')), 'commonjs', 'canvas-shim.cjs');
 const secureFilesAddon = join(repoRoot, 'packages', 'agent-connector-bridge', 'build', 'Release', 'secure_files.node');
+const secureFilesModules = new Set([
+  join(repoRoot, 'packages', 'agent-connector-bridge', 'src', 'secure-native-files.ts'),
+  join(repoRoot, 'packages', 'agent-connector-bridge', 'dist', 'secure-native-files.js'),
+]);
 const builtin = new Set([...builtinModules, ...builtinModules.map((name) => `node:${name}`)]);
 
 function assertRegular(path, label) {
@@ -180,7 +184,30 @@ function validateMetafile(result, label) {
   }
 }
 
-async function bundle(entryPoint, outfile, assetRelative, plugins = [], executable = false) {
+function secureFilesPlugin(outfile, assetRoot) {
+  const bindingRelative = relative(dirname(outfile), join(assetRoot, 'build', 'Release', 'secure_files.node'))
+    .split(sep)
+    .join('/');
+  return {
+    name: 'sapilume-secure-files-native-owner',
+    setup(buildApi) {
+      buildApi.onLoad({ filter: /[/\\]secure-native-files\.(?:ts|js)$/ }, (args) => {
+        if (!secureFilesModules.has(resolve(args.path))) return undefined;
+        const source = readFileSync(args.path, 'utf8');
+        const binding = "new URL('../build/Release/secure_files.node', import.meta.url)";
+        const parts = source.split(binding);
+        if (parts.length !== 2) throw new Error('DEVELOPMENT_EXECUTABLE_SECURE_FILES_BINDING_CHANGED');
+        return {
+          loader: args.path.endsWith('.ts') ? 'ts' : 'js',
+          resolveDir: dirname(args.path),
+          contents: parts.join(`new URL(${JSON.stringify(bindingRelative)}, import.meta.url)`),
+        };
+      });
+    },
+  };
+}
+
+async function bundle(entryPoint, outfile, assetRelative, plugins = [], executable = false, secureFilesRoot = stagingRoot) {
   mkdirSync(dirname(outfile), { recursive: true, mode: 0o700 });
   const result = await build({
     entryPoints: [entryPoint],
@@ -198,7 +225,7 @@ async function bundle(entryPoint, outfile, assetRelative, plugins = [], executab
     charset: 'utf8',
     metafile: true,
     logLevel: 'silent',
-    plugins: [...sqlitePlugins(assetRelative), ...plugins],
+    plugins: [...sqlitePlugins(assetRelative), secureFilesPlugin(outfile, secureFilesRoot), ...plugins],
   });
   validateMetafile(result, entryPoint);
   chmodSync(outfile, executable ? 0o700 : 0o600);
@@ -315,7 +342,14 @@ try {
     ['openclaw-connector', 'plugin.ts', 'plugin.js'],
   ];
   for (const [application, source, output] of connectorEntries) {
-    await bundle(join(repoRoot, 'apps', application, 'src', source), join(stagingRoot, 'agent-assets', application, output), '../../native');
+    await bundle(
+      join(repoRoot, 'apps', application, 'src', source),
+      join(stagingRoot, 'agent-assets', application, output),
+      '../../native',
+      [],
+      false,
+      join(stagingRoot, 'agent-assets'),
+    );
   }
   copyRegular(secureFilesAddon, join(stagingRoot, 'build', 'Release', 'secure_files.node'));
   if (platform === 'win32') {
