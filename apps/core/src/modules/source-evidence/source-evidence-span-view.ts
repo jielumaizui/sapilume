@@ -7,9 +7,18 @@ export function evidenceSpanView(
   barrier: ReturnType<DeletionBarrierPort['deletionBarrierFor']>,
 ): EvidenceSpanView {
   const readable = join.lifecycleState === 'ACTIVE' && content !== null && barrier === null;
+  return evidenceSpanViewFromQuote(join, readable ? content.payload.subarray(join.startUtf8Byte, join.endUtf8Byte) : null, barrier);
+}
+
+/** Byte extraction belongs to the repository; integrity and eligibility stay here. */
+export function evidenceSpanViewFromQuote(
+  join: EvidenceSpanJoin,
+  bytes: Buffer | null,
+  barrier: ReturnType<DeletionBarrierPort['deletionBarrierFor']>,
+): EvidenceSpanView {
+  const readable = join.lifecycleState === 'ACTIVE' && bytes !== null && barrier === null;
   let quote = '';
   if (readable) {
-    const bytes = content.payload.subarray(join.startUtf8Byte, join.endUtf8Byte);
     if (sourceDigest(bytes) !== join.quoteSha256) throw new SourceEvidenceStateCorrupt();
     quote = bytes.toString('utf8');
   }

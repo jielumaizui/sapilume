@@ -89,7 +89,7 @@ describe('verified SAPKG01 candidate', () => {
         arch: process.arch,
         buildIdentity: contract.buildIdentity,
         uiRootRelative: 'control-center',
-        databaseSchema: { family: 'sapilume-global-v1', inputMin: 62, inputMax: 62, output: 62 },
+        databaseSchema: { family: 'sapilume-global-v1', inputMin: 63, inputMax: 63, output: 63 },
         migrationPlan,
       },
     });
@@ -179,7 +179,7 @@ describe('verified SAPKG01 candidate', () => {
       challenge: randomBytes(32).toString('base64url'),
     });
 
-    expect(migrated).toMatchObject({ phase: 'MIGRATE', migration: { fromSchema: 62, toSchema: 62 }, uiSmoke: null });
+    expect(migrated).toMatchObject({ phase: 'MIGRATE', migration: { fromSchema: 63, toSchema: 63 }, uiSmoke: null });
     expect(migrated.restoreEpoch).toBe(5);
     expect(attested).toMatchObject({ phase: 'ATTEST', restoreEpoch: 5, migration: null, uiSmoke: { health: 'PASSED', ui: 'PASSED' } });
     await expect(

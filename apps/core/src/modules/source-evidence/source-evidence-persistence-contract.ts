@@ -451,6 +451,13 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
   insertContentObject(sha256: string, payload: Buffer): string;
   readContentObjectMetadata(contentIds: readonly string[]): SourceContentObjectMetadata[];
   readContentObject(contentId: string): { sha256: string; payload: Buffer } | null;
+  readContentQuotes(
+    contentId: string,
+    ranges: readonly number[],
+  ): {
+    sha256: string;
+    payload: { readBytes: number; quotes: Buffer[] };
+  } | null;
   readContentObjectIdentity(contentId: string): { sha256: string; byteLength: number } | null;
   removeSourceContent(sourceId: string, removedAtMs: number): void;
 

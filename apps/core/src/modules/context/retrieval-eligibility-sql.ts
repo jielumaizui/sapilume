@@ -1,7 +1,9 @@
 /** The canonical eligibility decision shared by snapshot capture and final
  * recheck. Callers bind evaluated-at twice, in effective-from then expiry
- * order. `exception` is joined only for an Agent-delivery consumer. */
-export function retrievalEligibilityDecision(deliveryScoped: boolean): string {
+ * order. `exception` is joined only for an Agent-delivery consumer. The optional
+ * eligible result is an internal, parameter-free SQL expression evaluated only
+ * after every rejection branch; ordinary relations and rechecks use the default. */
+export function retrievalEligibilityDecision(deliveryScoped: boolean, eligibleResultSql = "'ELIGIBLE'"): string {
   return `CASE
     ${deliveryScoped ? "WHEN COALESCE(exception.decision, 'INHERIT') = 'DENY' THEN 'DELIVERY_DENIED'" : ''}
     WHEN NOT EXISTS (
@@ -11,7 +13,7 @@ export function retrievalEligibilityDecision(deliveryScoped: boolean): string {
       AND revision.effective_from_ms > ? THEN 'NOT_YET_EFFECTIVE'
     WHEN revision.temporal_validity IN ('EXPIRES_AT', 'EFFECTIVE_DURING')
       AND revision.expires_at_ms <= ? THEN 'TEMPORALLY_EXPIRED'
-    ELSE 'ELIGIBLE'
+    ELSE ${eligibleResultSql}
   END`;
 }
 

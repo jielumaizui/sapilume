@@ -1,4 +1,3 @@
-import { capabilityOutputInputRefs, capabilityOutputAvailable, capabilityOutputsDependingOn } from './source-capability-lineage.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import type {
   EvidenceRecord,
@@ -9,8 +8,8 @@ import type {
   SourceRevisionRecord,
 } from '../../modules/source-evidence/source-evidence-contract.js';
 import type {
-  SourceContentObjectMetadata,
   ExternalSearchResultForWebCommit,
+  SourceContentObjectMetadata,
   SourceEvidenceRepository,
   SourceRepresentationRecord,
   SourceSpanCursor,
@@ -20,6 +19,7 @@ import type {
 import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
 import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import type { SqliteDatabase, SqliteValue } from './database.js';
+import { capabilityOutputAvailable, capabilityOutputInputRefs, capabilityOutputsDependingOn } from './source-capability-lineage.js';
 import { SqliteSourceConnectorRepository } from './source-connector-repository.js';
 import { SqliteSourceDocumentStore } from './source-evidence-document-store.js';
 import {
@@ -74,15 +74,7 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
     if (!Number.isSafeInteger(afterAcceptedSeq) || afterAcceptedSeq < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
       throw new Error('EVOLUTION_FACT_PAGE_INVALID');
     }
-    return this.db.all<{
-      acceptedSeq: number;
-      commandId: string;
-      typedKind: UserCommandTypedKind;
-      sourceId: string;
-      sourceRevisionId: string;
-      evidenceSpanId: string;
-      createdAtMs: number;
-    }>(
+    return this.db.all<ReturnType<SourceEvidenceRepository['readEvolutionFeedbackHeaders']>[number]>(
       `SELECT receipt.accepted_seq AS acceptedSeq, receipt.command_id AS commandId,
               receipt.typed_kind AS typedKind, receipt.source_id AS sourceId,
               receipt.source_revision_id AS sourceRevisionId,
@@ -95,11 +87,7 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
     );
   }
 
-  readEvolutionFeedbackHeader(commandId: string): {
-    readonly sourceId: string;
-    readonly sourceRevisionId: string;
-    readonly evidenceSpanId: string;
-  } | null {
+  readEvolutionFeedbackHeader(commandId: string): ReturnType<SourceEvidenceRepository['readEvolutionFeedbackHeader']> {
     return (
       this.db.get<{ sourceId: string; sourceRevisionId: string; evidenceSpanId: string }>(
         `SELECT receipt.source_id AS sourceId, receipt.source_revision_id AS sourceRevisionId,
@@ -434,8 +422,28 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
 
   readContentObject(contentId: string): { sha256: string; payload: Buffer } | null {
     return (
-      this.db.get<{ sha256: string; payload: Buffer }>(
-        `SELECT sha256, payload FROM se_content_objects WHERE content_id = ? AND payload IS NOT NULL`,
+      this.db.getFullBlob<{ sha256: string; payload: Buffer }>(
+        `SELECT sha256, rowid AS payload,
+                CASE WHEN typeof(payload) = 'blob' THEN NULL ELSE payload END AS scalar
+         FROM se_content_objects WHERE content_id = ? AND payload IS NOT NULL`,
+        contentId,
+      ) ?? null
+    );
+  }
+
+  readContentQuotes(
+    contentId: string,
+    ranges: readonly number[],
+  ): {
+    sha256: string;
+    payload: { readBytes: number; quotes: Buffer[] };
+  } | null {
+    return (
+      this.db.getFullBlobRanges<{ sha256: string; payload: { readBytes: number; quotes: Buffer[] } }>(
+        `SELECT sha256, rowid AS payload,
+         CASE WHEN typeof(payload)='blob' THEN NULL ELSE payload END AS scalar
+       FROM se_content_objects WHERE content_id = ? AND payload IS NOT NULL`,
+        ranges,
         contentId,
       ) ?? null
     );

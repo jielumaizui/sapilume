@@ -7,8 +7,8 @@ import {
   join,
   readFileSync,
   runMigrations,
-  writeFileSync,
   type SqliteDatabase,
+  writeFileSync,
 } from '../../test-support/global-schema-test-support.js';
 
 const harness = createGlobalSchemaTestHarness();
@@ -139,7 +139,7 @@ describe('portable restore schema migration', () => {
     }
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
 
-    expect(runMigrations(database, defaultMigrationsDir)).toHaveLength(62);
+    expect(runMigrations(database, defaultMigrationsDir)).toHaveLength(63);
     expect(runMigrations(database, migrations)).toEqual([]);
     expect(database.pragmaValue<number>('foreign_keys')).toBe(1);
     expect(database.all(`PRAGMA foreign_key_check`)).toEqual([]);

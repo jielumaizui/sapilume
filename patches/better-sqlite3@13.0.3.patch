@@ -41,3 +41,485 @@ new file mode 100644
 +    fs.rmSync(temporary, { force: true });
 +  }
 +}
+diff --git a/src/objects/statement.cpp b/src/objects/statement.cpp
+--- a/src/objects/statement.cpp
++++ b/src/objects/statement.cpp
+@@ -1,3 +1,7 @@
++#include <memory>
++#include <cstdlib>
++#include <cmath>
++
+ const napi_type_tag Statement::TYPE_TAG = RandomTypeTag();
+ 
+ Statement::Statement(const Napi::CallbackInfo& info) :
+@@ -62,6 +66,9 @@
+ 	return DefineClass(env, "Statement", {
+ 		PrototypeMethod<Statement, &Statement::JS_run>("run", addon),
+ 		PrototypeMethod<Statement, &Statement::JS_get>("get", addon),
++		PrototypeMethod<Statement, &Statement::JS_getFullBlob>("getFullBlob", addon),
++		PrototypeMethod<Statement, &Statement::JS_getFullBlobRanges>("getFullBlobRanges", addon),
++		PrototypeMethod<Statement, &Statement::JS_getGroupedTuplePage>("getGroupedTuplePage", addon),
+ 		PrototypeMethod<Statement, &Statement::JS_all>("all", addon),
+ 		PrototypeMethod<Statement, &Statement::JS_iterate>("iterate", addon),
+ 		PrototypeMethod<Statement, &Statement::JS_bind>("bind", addon),
+@@ -378,3 +385,390 @@
+ 	UNWRAP_OR_RETURN(Statement, stmt, info.This());
+ 	return Napi::Boolean::New(info.Env(), stmt->alive && stmt->locked);
+ }
++
++// Experimental public-API direct fill. The last two projection columns are
++// rowid AS <blob-column>, CASE WHEN typeof(blob)='blob' THEN NULL ELSE blob END.
++// Earlier columns are ordinary result fields. The SQL row remains active for
++// the complete read, pinning its snapshot. No blob handle survives this call.
++NODE_METHOD(Statement::JS_getFullBlob) { return FullBlob(info, false); }
++NODE_METHOD(Statement::JS_getFullBlobRanges) { return FullBlob(info, true); }
++
++// Reduce one bounded, ordered SQL page without exporting per-row JS objects.
++// SQL supplies tuple encoding and one TEXT group or INTEGER bucket in [0, 3].
++// Integer classifications normalize to the caller's selected group.
++// Each prefix contains original tuple bytes only, so it cannot exceed members.
++NODE_METHOD(Statement::JS_getGroupedTuplePage) {
++    UseIsolate;
++    const int argc = static_cast<int>(info.Length()) - 2;
++    if (argc < 0 || !info[argc].IsString())
++        return ThrowTypeError(env, "Grouped tuple page requires a selected group");
++    if (!info[argc + 1].IsTypedArray() ||
++        info[argc + 1].As<Napi::TypedArray>().TypedArrayType() != napi_float64_array)
++        return ThrowTypeError(env, "Grouped tuple page requires four Float64Array prefix capacities");
++    const auto inputCaps = info[argc + 1].As<Napi::Float64Array>();
++    if (inputCaps.ElementLength() != 4 || !inputCaps.Data())
++        return ThrowTypeError(env, "Grouped tuple page requires four Float64Array prefix capacities");
++    int caps[4];
++    for (int i = 0; i < 4; ++i) {
++        const double value = inputCaps.Data()[i];
++        if (!std::isfinite(value) || std::floor(value) != value || value < 0 || value > 80)
++            return ThrowTypeError(env, "Grouped tuple page prefix capacities must be integers from 0 to 80");
++        caps[i] = static_cast<int>(value);
++    }
++    const std::string selected = info[argc].As<Napi::String>().Utf8Value();
++    UNWRAP_OR_RETURN(Statement, stmt, info.This());
++    REQUIRE_STATEMENT_RETURNS_DATA();
++    sqlite3_stmt* handle = stmt->handle;
++    Database* db = stmt->db;
++    REQUIRE_DATABASE_OPEN(db->GetState());
++    REQUIRE_DATABASE_NOT_BUSY(db->GetState());
++    DOES_NOT_MUTATE();
++    if (sqlite3_column_count(handle) != 3 || stmt->mode != Data::FLAT || !sqlite3_stmt_readonly(handle))
++        return ThrowTypeError(env, "Grouped tuple page requires three readonly flat columns");
++    const bool bound = stmt->bound;
++    if (!bound) {
++        Binder binder(handle);
++        if (!binder.Bind(info, argc, stmt)) {
++            sqlite3_clear_bindings(handle);
++            return env.Undefined();
++        }
++    } else if (argc > 0) {
++        return ThrowTypeError(env, "This statement already has bound parameters");
++    }
++    db->GetState()->busy = true;
++    if (db->Log(env, handle)) { STATEMENT_THROW(); }
++    auto finishBuilder = [](sqlite3_str* p) { sqlite3_free(sqlite3_str_finish(p)); };
++    using Builder = std::unique_ptr<sqlite3_str, decltype(finishBuilder)>;
++    Builder builder(sqlite3_str_new(sqlite3_db_handle(handle)), finishBuilder);
++    Builder prefixBuilders[4] = {
++        Builder(sqlite3_str_new(sqlite3_db_handle(handle)), finishBuilder),
++        Builder(sqlite3_str_new(sqlite3_db_handle(handle)), finishBuilder),
++        Builder(sqlite3_str_new(sqlite3_db_handle(handle)), finishBuilder),
++        Builder(sqlite3_str_new(sqlite3_db_handle(handle)), finishBuilder)
++    };
++    sqlite3_str_appendchar(builder.get(), 1, '[');
++    for (auto& prefix : prefixBuilders) sqlite3_str_appendchar(prefix.get(), 1, '[');
++    std::unordered_map<std::string, int> counts;
++    std::string lastKey;
++    int prefixCounts[4] = {0, 0, 0, 0};
++    int rows = 0, selectedCount = 0, status;
++    const char* invalid = nullptr;
++    while ((status = sqlite3_step(handle)) == SQLITE_ROW) {
++        if (++rows > 1024) {
++            invalid = "Grouped tuple page exceeds 1024 rows";
++            break;
++        }
++        if (sqlite3_column_type(handle, 0) != SQLITE_TEXT ||
++            sqlite3_column_type(handle, 2) != SQLITE_TEXT) {
++            invalid = "Grouped tuple page requires text key and JSON tuple";
++            break;
++        }
++        // Validate every classification, even after its prefix quota is full.
++        // A numeric classification denotes the selected group, not a new group.
++        int bucket = -1;
++        const int classificationType = sqlite3_column_type(handle, 1);
++        if (classificationType == SQLITE_INTEGER) {
++            const sqlite3_int64 value = sqlite3_column_int64(handle, 1);
++            if (value < 0 || value > 3) {
++                invalid = "Grouped tuple page requires a text group or integer bucket from 0 to 3";
++                break;
++            }
++            bucket = static_cast<int>(value);
++        } else if (classificationType != SQLITE_TEXT) {
++            invalid = "Grouped tuple page requires a text group or integer bucket from 0 to 3";
++            break;
++        }
++        const auto* key = sqlite3_column_text(handle, 0);
++        const auto* group = classificationType == SQLITE_TEXT ? sqlite3_column_text(handle, 1) : nullptr;
++        const auto* tuple = sqlite3_column_text(handle, 2);
++        if (!key || !tuple || (classificationType == SQLITE_TEXT && !group)) { status = SQLITE_NOMEM; break; }
++        lastKey.assign(reinterpret_cast<const char*>(key), sqlite3_column_bytes(handle, 0));
++        const std::string groupKey = bucket >= 0 ? selected
++            : std::string(reinterpret_cast<const char*>(group), sqlite3_column_bytes(handle, 1));
++        ++counts[groupKey];
++        if (groupKey == selected) {
++            if (selectedCount++) sqlite3_str_appendchar(builder.get(), 1, ',');
++            sqlite3_str_append(builder.get(), reinterpret_cast<const char*>(tuple), sqlite3_column_bytes(handle, 2));
++            if (sqlite3_str_errcode(builder.get()) != SQLITE_OK) break;
++            if (bucket >= 0 && prefixCounts[bucket] < caps[bucket]) {
++                if (prefixCounts[bucket]++) sqlite3_str_appendchar(prefixBuilders[bucket].get(), 1, ',');
++                sqlite3_str_append(prefixBuilders[bucket].get(), reinterpret_cast<const char*>(tuple), sqlite3_column_bytes(handle, 2));
++                if (sqlite3_str_errcode(prefixBuilders[bucket].get()) != SQLITE_OK) break;
++            }
++        }
++    }
++    sqlite3_str_appendchar(builder.get(), 1, ']');
++    int buildStatus = sqlite3_str_errcode(builder.get());
++    for (auto& prefix : prefixBuilders) {
++        sqlite3_str_appendchar(prefix.get(), 1, ']');
++        if (buildStatus == SQLITE_OK) buildStatus = sqlite3_str_errcode(prefix.get());
++    }
++    const int resetStatus = sqlite3_reset(handle);
++    if (invalid || buildStatus != SQLITE_OK || status == SQLITE_NOMEM) {
++        db->GetState()->busy = false;
++        if (!bound) sqlite3_clear_bindings(handle);
++        if (invalid) return ThrowTypeError(env, invalid);
++        const int code = buildStatus == SQLITE_OK ? SQLITE_NOMEM : buildStatus;
++        Database::ThrowSqliteError(env, db->GetAddon(), sqlite3_errstr(code), code);
++        return env.Undefined();
++    }
++    if (status != SQLITE_DONE || resetStatus != SQLITE_OK) { STATEMENT_THROW(); }
++    const int memberBytes = sqlite3_str_length(builder.get());
++    int prefixBytes[4];
++    bool tooLong = memberBytes > sqlite3_limit(db->GetHandle(), SQLITE_LIMIT_LENGTH, -1);
++    for (int i = 0; i < 4; ++i) {
++        prefixBytes[i] = sqlite3_str_length(prefixBuilders[i].get());
++        tooLong = tooLong || prefixBytes[i] > sqlite3_limit(db->GetHandle(), SQLITE_LIMIT_LENGTH, -1);
++    }
++    // sqlite3_str spare capacity must not bypass the original final length gate.
++    if (tooLong) {
++        Database::ThrowSqliteError(env, db->GetAddon(), sqlite3_errstr(SQLITE_TOOBIG), SQLITE_TOOBIG);
++        STATEMENT_RETURN(env.Undefined());
++    }
++    using Text = std::unique_ptr<char, decltype(&sqlite3_free)>;
++    Text members(sqlite3_str_finish(builder.release()), sqlite3_free);
++    Text prefixes[4] = {
++        Text(sqlite3_str_finish(prefixBuilders[0].release()), sqlite3_free),
++        Text(sqlite3_str_finish(prefixBuilders[1].release()), sqlite3_free),
++        Text(sqlite3_str_finish(prefixBuilders[2].release()), sqlite3_free),
++        Text(sqlite3_str_finish(prefixBuilders[3].release()), sqlite3_free)
++    };
++    if (!members || !prefixes[0] || !prefixes[1] || !prefixes[2] || !prefixes[3]) {
++        db->GetState()->busy = false;
++        if (!bound) sqlite3_clear_bindings(handle);
++        Database::ThrowSqliteError(env, db->GetAddon(), sqlite3_errstr(SQLITE_NOMEM), SQLITE_NOMEM);
++        return env.Undefined();
++    }
++    // Release the statement before allocating any result objects.
++    db->GetState()->busy = false;
++    if (!bound) sqlite3_clear_bindings(handle);
++    Napi::Object grouped = Napi::Object::New(env);
++    for (const auto& entry : counts) {
++        grouped.DefineProperty(Napi::PropertyDescriptor::Value(
++            Napi::String::New(env, entry.first.data(), entry.first.size()), Napi::Number::New(env, entry.second), napi_enumerable));
++    }
++    Napi::Array prefixValues = Napi::Array::New(env, 4);
++    Napi::Array prefixCountValues = Napi::Array::New(env, 4);
++    for (int i = 0; i < 4; ++i) {
++        const auto key = Napi::String::New(env, std::to_string(i));
++        prefixValues.DefineProperty(Napi::PropertyDescriptor::Value(
++            key, Napi::String::New(env, prefixes[i].get(), prefixBytes[i]), napi_enumerable));
++        prefixCountValues.DefineProperty(Napi::PropertyDescriptor::Value(
++            key, Napi::Number::New(env, prefixCounts[i]), napi_enumerable));
++    }
++    Napi::Object result = Napi::Object::New(env);
++    result.DefineProperties({
++        Napi::PropertyDescriptor::Value("rowCount", Napi::Number::New(env, rows), napi_enumerable),
++        Napi::PropertyDescriptor::Value("lastKey", rows ? Napi::Value(Napi::String::New(env, lastKey.data(), lastKey.size())) : env.Null(), napi_enumerable),
++        Napi::PropertyDescriptor::Value("selectedCount", Napi::Number::New(env, selectedCount), napi_enumerable),
++        Napi::PropertyDescriptor::Value("members", Napi::String::New(env, members.get(), memberBytes), napi_enumerable),
++        Napi::PropertyDescriptor::Value("counts", grouped, napi_enumerable),
++        Napi::PropertyDescriptor::Value("prefixes", prefixValues, napi_enumerable),
++        Napi::PropertyDescriptor::Value("prefixCounts", prefixCountValues, napi_enumerable)
++    });
++    return result;
++}
++
++Napi::Value Statement::FullBlob(const Napi::CallbackInfo& info, bool projected) {
++    UseIsolate;
++    std::vector<double> ranges;
++    const int argc = static_cast<int>(info.Length()) - (projected ? 1 : 0);
++    if (projected) {
++        if (argc < 0 || !info[argc].IsTypedArray() || info[argc].As<Napi::TypedArray>().TypedArrayType() != napi_float64_array)
++            return ThrowTypeError(env, "Full BLOB ranges require a Float64Array of byte pairs");
++        auto input = info[argc].As<Napi::Float64Array>();
++        if (input.ElementLength() % 2 != 0 || (input.ElementLength() && !input.Data()))
++            return ThrowTypeError(env, "Full BLOB ranges require byte pairs");
++        for (size_t i = 0; i < input.ElementLength(); ++i) {
++            const double offset = input[i];
++            if (!std::isfinite(offset) || std::trunc(offset) != offset || std::abs(offset) > 9007199254740991.0)
++                return ThrowTypeError(env, "Full BLOB ranges require safe integer offsets");
++            ranges.push_back(offset);
++        }
++    }
++    UNWRAP_OR_RETURN(Statement, stmt, info.This());
++    REQUIRE_STATEMENT_RETURNS_DATA();
++    sqlite3_stmt* handle = stmt->handle;
++    Database* db = stmt->db;
++    REQUIRE_DATABASE_OPEN(db->GetState());
++    REQUIRE_DATABASE_NOT_BUSY(db->GetState());
++    DOES_NOT_MUTATE();
++    const bool bound = stmt->bound;
++    if (!bound) {
++        Binder binder(handle);
++        if (!binder.Bind(info, argc, stmt)) {
++            sqlite3_clear_bindings(handle);
++            return env.Undefined();
++        }
++    } else if (argc > 0) {
++        return ThrowTypeError(env, "This statement already has bound parameters");
++    }
++    db->GetState()->busy = true;
++    if (db->Log(env, handle)) { STATEMENT_THROW(); }
++
++    const int count = sqlite3_column_count(handle);
++    if (count < 2 || stmt->mode != Data::FLAT || !sqlite3_stmt_readonly(handle)) {
++        db->GetState()->busy = false;
++        if (!bound) sqlite3_clear_bindings(handle);
++        return ThrowTypeError(env, "getFullBlob requires a readonly flat metadata projection");
++    }
++    int status = sqlite3_step(handle);
++    if (status == SQLITE_DONE) {
++        sqlite3_reset(handle);
++        STATEMENT_RETURN(env.Undefined());
++    }
++    if (status != SQLITE_ROW) {
++        sqlite3_reset(handle);
++        STATEMENT_THROW();
++    }
++    const int key = count - 2;
++    Napi::Value value;
++    const char* column = sqlite3_column_name(handle, key);
++    if (sqlite3_column_type(handle, count - 1) != SQLITE_NULL) {
++        value = Data::GetValueJS(env, handle, count - 1, stmt->safe_ints);
++    } else {
++        const char* database = sqlite3_column_database_name(handle, key);
++        const char* table = sqlite3_column_table_name(handle, key);
++        if (!database || !table || sqlite3_column_type(handle, key) != SQLITE_INTEGER) {
++            sqlite3_reset(handle);
++            db->GetState()->busy = false;
++            if (!bound) sqlite3_clear_bindings(handle);
++            return ThrowTypeError(env, "getFullBlob requires a table rowid");
++        }
++        sqlite3_blob* blob = NULL;
++        status = sqlite3_blob_open(db->GetHandle(), database, table, column,
++                                  sqlite3_column_int64(handle, key), 0, &blob);
++        if (status != SQLITE_OK) {
++            db->ThrowDatabaseError(env);
++            sqlite3_blob_close(blob);
++            sqlite3_reset(handle);
++            STATEMENT_RETURN(env.Undefined());
++        }
++        const int bytes = sqlite3_blob_bytes(blob);
++        if (bytes > sqlite3_limit(db->GetHandle(), SQLITE_LIMIT_LENGTH, -1)) {
++            sqlite3_blob_close(blob);
++            sqlite3_reset(handle);
++            Database::ThrowSqliteError(env, db->GetAddon(), sqlite3_errstr(SQLITE_TOOBIG), SQLITE_TOOBIG);
++            STATEMENT_RETURN(env.Undefined());
++        }
++        // Full reads remain mandatory. Small bodies fit the bounded scratch;
++        // large bodies read covered spans directly into their native output,
++        // and scan every uncovered byte through invocation-local scratch.
++        constexpr int scratchLimit = 65536;
++        const bool segmented = projected && bytes > scratchLimit;
++        const auto clamp = [bytes](double offset) {
++            return static_cast<int>(offset < 0 ? std::max(0.0, bytes + offset) : std::min(static_cast<double>(bytes), offset));
++        };
++        struct Span { int start; int end; size_t target; };
++        std::vector<Span> spans;
++        std::vector<int> boundaries;
++        size_t outputBytes = 0;
++        if (segmented) {
++            boundaries = {0, bytes};
++            for (size_t i = 0; i < ranges.size(); i += 2) {
++                const int start = clamp(ranges[i]);
++                const int end = std::max(start, clamp(ranges[i + 1]));
++                if (static_cast<size_t>(end - start) > SIZE_MAX - outputBytes) {
++                    sqlite3_blob_close(blob); sqlite3_reset(handle);
++                    Database::ThrowSqliteError(env, db->GetAddon(), sqlite3_errstr(SQLITE_TOOBIG), SQLITE_TOOBIG);
++                    STATEMENT_RETURN(env.Undefined());
++                }
++                spans.push_back({start, end, outputBytes});
++                outputBytes += end - start;
++                boundaries.push_back(start); boundaries.push_back(end);
++            }
++            std::sort(boundaries.begin(), boundaries.end());
++            boundaries.erase(std::unique(boundaries.begin(), boundaries.end()), boundaries.end());
++        }
++        std::unique_ptr<char, decltype(&std::free)> scratch(nullptr, &std::free);
++        std::unique_ptr<char, decltype(&std::free)> selected(nullptr, &std::free);
++        Napi::Buffer<char> buffer;
++        char* destination = nullptr;
++        if (projected) {
++            if (segmented) {
++                selected.reset(static_cast<char*>(std::malloc(std::max<size_t>(1, outputBytes))));
++                destination = selected.get();
++            } else {
++                scratch.reset(static_cast<char*>(std::malloc(std::max(1, bytes))));
++                destination = scratch.get();
++            }
++            if (!destination) {
++                sqlite3_blob_close(blob); sqlite3_reset(handle);
++                Database::ThrowSqliteError(env, db->GetAddon(), sqlite3_errstr(SQLITE_NOMEM), SQLITE_NOMEM);
++                STATEMENT_RETURN(env.Undefined());
++            }
++        } else {
++            buffer = Napi::Buffer<char>::New(env, bytes);
++            if (env.IsExceptionPending()) {
++                sqlite3_blob_close(blob); sqlite3_reset(handle);
++                STATEMENT_RETURN(env.Undefined());
++            }
++            destination = buffer.Data();
++        }
++        if (segmented) {
++            status = SQLITE_OK;
++            for (size_t part = 1; part < boundaries.size() && status == SQLITE_OK; ++part) {
++                const int from = boundaries[part - 1], to = boundaries[part];
++                const Span* owner = nullptr;
++                for (const auto& span : spans) {
++                    if (span.start <= from && span.end >= to) { owner = &span; break; }
++                }
++                if (owner) {
++                    char* target = selected.get() + owner->target + from - owner->start;
++                    status = sqlite3_blob_read(blob, target, to - from, from);
++                    if (status != SQLITE_OK) break;
++                    for (const auto& span : spans) {
++                        if (&span != owner && span.start <= from && span.end >= to)
++                            std::memcpy(selected.get() + span.target + from - span.start, target, to - from);
++                    }
++                } else {
++                    if (!scratch) scratch.reset(static_cast<char*>(std::malloc(scratchLimit)));
++                    if (!scratch) { status = SQLITE_NOMEM; break; }
++                    for (int offset = from; offset < to && status == SQLITE_OK; ) {
++                        const int length = std::min(scratchLimit, to - offset);
++                        status = sqlite3_blob_read(blob, scratch.get(), length, offset);
++                        offset += length;
++                    }
++                }
++            }
++        } else {
++            status = sqlite3_blob_read(blob, destination, bytes, 0);
++        }
++        if (status != SQLITE_OK) {
++            if (status == SQLITE_NOMEM) Database::ThrowSqliteError(env, db->GetAddon(), sqlite3_errstr(status), status);
++            else db->ThrowDatabaseError(env);
++            sqlite3_blob_close(blob); sqlite3_reset(handle);
++            STATEMENT_RETURN(env.Undefined());
++        }
++        status = sqlite3_blob_close(blob);
++        if (status != SQLITE_OK) {
++            db->ThrowDatabaseError(env); sqlite3_reset(handle);
++            STATEMENT_RETURN(env.Undefined());
++        }
++        if (projected) {
++            Napi::Array quotes = Napi::Array::New(env, ranges.size() / 2);
++            for (size_t i = 0; i < ranges.size(); i += 2) {
++                const int start = clamp(ranges[i]);
++                const int end = std::max(start, clamp(ranges[i + 1]));
++                const char* source = segmented ? selected.get() + spans[i / 2].target : destination + start;
++                Napi::Buffer<char> quote = Napi::Buffer<char>::Copy(env, source, end - start);
++                if (env.IsExceptionPending()) {
++                    sqlite3_reset(handle);
++                    STATEMENT_RETURN(env.Undefined());
++                }
++                quotes.DefineProperty(Napi::PropertyDescriptor::Value(std::to_string(i / 2), quote, napi_default_jsproperty));
++            }
++            Napi::Object projection = Napi::Object::New(env);
++            projection.DefineProperties({
++                Napi::PropertyDescriptor::Value("readBytes", Napi::Number::New(env, bytes), napi_default_jsproperty),
++                Napi::PropertyDescriptor::Value("quotes", quotes, napi_default_jsproperty)
++            });
++            value = projection;
++        } else {
++            value = buffer;
++        }
++    }
++    Napi::Value result = stmt->GetRowBuilder().GetFullBlobRowJS(env, handle, stmt->safe_ints, value);
++    sqlite3_reset(handle);
++    STATEMENT_RETURN(result);
++}
+diff --git a/src/objects/statement.hpp b/src/objects/statement.hpp
+--- a/src/objects/statement.hpp
++++ b/src/objects/statement.hpp
+@@ -41,6 +41,10 @@
+ 	NODE_METHOD(JS_new);
+ 	static NODE_METHOD(JS_run);
+ 	static NODE_METHOD(JS_get);
++	static NODE_METHOD(JS_getFullBlob);
++	static NODE_METHOD(JS_getFullBlobRanges);
++	static NODE_METHOD(JS_getGroupedTuplePage);
++	static Napi::Value FullBlob(const Napi::CallbackInfo& info, bool projected);
+ 	static NODE_METHOD(JS_all);
+ 	static NODE_METHOD(JS_iterate);
+ 	static NODE_METHOD(JS_bind);
+diff --git a/src/util/row-builder.cpp b/src/util/row-builder.cpp
+--- a/src/util/row-builder.cpp
++++ b/src/util/row-builder.cpp
+@@ -9,9 +9,18 @@
+ 	reprepare_count(-1) {}
+ 
+ Napi::Value RowBuilder::GetRowJS(Napi::Env env, sqlite3_stmt* handle, bool safe_ints) {
++	return BuildRowJS(env, handle, safe_ints, nullptr);
++}
++
++Napi::Value RowBuilder::GetFullBlobRowJS(Napi::Env env, sqlite3_stmt* handle, bool safe_ints, const Napi::Value& value) {
++	return BuildRowJS(env, handle, safe_ints, &value);
++}
++
++Napi::Value RowBuilder::BuildRowJS(Napi::Env env, sqlite3_stmt* handle, bool safe_ints, const Napi::Value* last_value) {
++	const int projected_count = sqlite3_column_count(handle) - (last_value == nullptr ? 0 : 1);
+ 	int current_reprepare_count = sqlite3_stmt_status(handle, SQLITE_STMTSTATUS_REPREPARE, false);
+-	if (current_reprepare_count != reprepare_count) {
+-		column_count = sqlite3_column_count(handle);
++	if (current_reprepare_count != reprepare_count || column_count != projected_count) {
++		column_count = projected_count;
+ 		std::vector<napi_value> keys(column_count);
+ 		for (int i = 0; i < column_count; ++i) {
+ 			keys[i] = InternalizedFromUtf8(env, sqlite3_column_name(handle, i), -1);
+@@ -31,14 +40,14 @@
+ 		values = extra_values.data();
+ 	}
+ 	for (int i = 0; i < column_count; ++i) {
+-		values[i] = Data::GetValueJS(env, handle, i, safe_ints);
++		values[i] = last_value != nullptr && i == column_count - 1 ? *last_value : Data::GetValueJS(env, handle, i, safe_ints);
+ 	}
+ 
+ 	return SafeCall(env, create_row.Value(), env.Undefined(), column_count, values);
+ }
+ 
+ Napi::Value RowBuilder::GetRawRowJS(Napi::Env env, sqlite3_stmt* handle, bool safe_ints) {
+-	column_count = sqlite3_column_count(handle);
++	const int column_count = sqlite3_column_count(handle);
+ 	napi_value arg_storage[16];
+ 	std::vector<napi_value> extra_args;
+ 	napi_value* args = arg_storage;
+diff --git a/src/util/row-builder.hpp b/src/util/row-builder.hpp
+--- a/src/util/row-builder.hpp
++++ b/src/util/row-builder.hpp
+@@ -11,9 +11,11 @@
+ 	);
+ 
+ 	Napi::Value GetRowJS(Napi::Env env, sqlite3_stmt* handle, bool safe_ints);
++	Napi::Value GetFullBlobRowJS(Napi::Env env, sqlite3_stmt* handle, bool safe_ints, const Napi::Value& value);
+ 	Napi::Value GetRawRowJS(Napi::Env env, sqlite3_stmt* handle, bool safe_ints);
+ 
+ private:
++	Napi::Value BuildRowJS(Napi::Env env, sqlite3_stmt* handle, bool safe_ints, const Napi::Value* last_value);
+ 	Napi::FunctionReference row_factory;
+ 	Napi::FunctionReference create_row;
+ 	Napi::FunctionReference array_factory;

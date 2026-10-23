@@ -5,6 +5,16 @@ import * as sqliteVec from 'sqlite-vec';
 
 export type SqliteValue = string | number | bigint | Buffer | null;
 
+export interface GroupedTuplePage {
+  readonly rowCount: number;
+  readonly lastKey: string | null;
+  readonly selectedCount: number;
+  readonly members: string;
+  readonly counts: Readonly<Record<string, number>>;
+  readonly prefixes: readonly [string, string, string, string];
+  readonly prefixCounts: readonly [number, number, number, number];
+}
+
 const BACKUP_COPY_BATCH_BYTES = 8 * 1024 * 1024;
 const WRITER_PAGE_CACHE_KIB = 64 * 1024;
 const WAL_AUTOCHECKPOINT_PAGES = 3_072;
@@ -138,6 +148,37 @@ export class SqliteDatabase {
 
   get<T>(sql: string, ...parameters: SqliteValue[]): T | undefined {
     return this.statement(sql).get(...parameters) as T | undefined;
+  }
+
+  /** Reduces at most 1024 ordered key/classification/JSON-tuple rows.
+   * TEXT preserves the group; INTEGER 0..3 selects that prefix and normalizes to selectedGroup.
+   * Each prefix is an unchanged tuple subsequence, bounded by that bucket's remaining capacity. */
+  groupedTuplePage(sql: string, selectedGroup: string, prefixCaps: readonly [number, number, number, number], ...parameters: SqliteValue[]): GroupedTuplePage {
+    const statement = this.statement(sql) as Database.Statement<SqliteValue[], unknown> & {
+      getGroupedTuplePage(...parameters: (SqliteValue | Float64Array)[]): GroupedTuplePage;
+    };
+    return statement.getGroupedTuplePage(...parameters, selectedGroup, new Float64Array(prefixCaps));
+  }
+
+  /**
+   * Full BLOB read into an independent Node Buffer. The final SQL columns are
+   * rowid AS <blob column> and CASE WHEN typeof(blob)='blob' THEN NULL ELSE blob END.
+   * The native driver keeps this metadata row's snapshot until the full read ends;
+   * the scalar projection preserves SQLite types for malformed stored values.
+   */
+  getFullBlob<T>(sql: string, ...parameters: SqliteValue[]): T | undefined {
+    const statement = this.statement(sql) as Database.Statement<SqliteValue[], unknown> & {
+      getFullBlob(...values: SqliteValue[]): unknown;
+    };
+    return statement.getFullBlob(...parameters) as T | undefined;
+  }
+
+  /** Read the complete BLOB; expose only the requested byte spans to JS. */
+  getFullBlobRanges<T>(sql: string, ranges: readonly number[], ...parameters: SqliteValue[]): T | undefined {
+    const statement = this.statement(sql) as unknown as {
+      getFullBlobRanges(...values: (SqliteValue | Float64Array)[]): unknown;
+    };
+    return statement.getFullBlobRanges(...parameters, new Float64Array(ranges)) as T | undefined;
   }
 
   all<T>(sql: string, ...parameters: SqliteValue[]): T[] {

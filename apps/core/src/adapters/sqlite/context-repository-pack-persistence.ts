@@ -1,8 +1,8 @@
-import { canonicalRetrievalRerankReceiptJson } from '../../modules/context/retrieval-rerank-receipt.js';
 import { randomUUID } from 'node:crypto';
-import type { SqliteDatabase } from './database.js';
 import type { PreparedContextPack } from '../../modules/context/context-contract.js';
+import { canonicalRetrievalRerankReceiptJson } from '../../modules/context/retrieval-rerank-receipt.js';
 import { canonicalRetrievalVectorReceiptJson } from '../../modules/context/retrieval-vector-receipt.js';
+import type { SqliteDatabase } from './database.js';
 
 export function persistContextPackDetails(
   db: SqliteDatabase,
@@ -119,7 +119,9 @@ export function persistContextPackDetails(
            decision_id, pack_id, cognition_id, cognitive_revision_id, outcome,
            reason_codes_json, created_at_ms
          ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      randomUUID(),
+      // Decisions are pack-local opaque identities. Cluster their primary-index
+      // writes while retaining the random suffix and its within-pack sort order.
+      `${details.packId}:${randomUUID()}`,
       details.packId,
       decision.cognitionId,
       decision.revisionId,

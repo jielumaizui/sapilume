@@ -1,9 +1,9 @@
 import { copyFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { nativeRunKey } from '../../modules/agent-runtime/agent-runtime-identity.js';
 import { AgentRuntime, AgentRuntimeCommitRejected } from '../../modules/agent-runtime/agent-runtime.js';
 import { RunFactLinkRecordSchema } from '../../modules/agent-runtime/agent-runtime-contract.js';
+import { nativeRunKey } from '../../modules/agent-runtime/agent-runtime-identity.js';
 import type { ContextPort } from '../../modules/context/context-contract.js';
 import { createGlobalSchemaTestHarness, defaultMigrationsDir, runMigrations } from '../../test-support/global-schema-test-support.js';
 import { AgentRunFactViewSchema } from '../loopback-http/contracts/agent-runtime.js';
@@ -76,9 +76,9 @@ describe('P3 Run history migration', () => {
     );
 
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
-      34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62,
+      34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63,
     ]);
-    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 62 });
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 63 });
     expect(
       database.get<{ run_key: string; observability: string }>(`SELECT run_key, observability FROM ar_run_coordination_records WHERE run_id = 'run-unique'`),
     ).toEqual({
@@ -217,9 +217,9 @@ describe('P3 Run history migration', () => {
 
     database.exec(`DROP TRIGGER reject_schema_34`);
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
-      34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62,
+      34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63,
     ]);
-    expect(database.get(`SELECT schema_version FROM sl_schema_metadata`)).toEqual({ schema_version: 62 });
+    expect(database.get(`SELECT schema_version FROM sl_schema_metadata`)).toEqual({ schema_version: 63 });
   });
 
   it('enforces the exact source and Context fact-link branches in SQLite and shared read contracts', () => {
@@ -241,7 +241,7 @@ describe('P3 Run history migration', () => {
        ) VALUES ('exposure-1', 'run-1', 'UNAVAILABLE', NULL, 1, 1)`,
     );
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
-      34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62,
+      34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63,
     ]);
 
     const insert = (values: readonly (string | number | null)[]) =>

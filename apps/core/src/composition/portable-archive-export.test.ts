@@ -6,9 +6,9 @@ import { SqlitePortableArchiveOperationRepository } from '../adapters/sqlite/por
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { ApplicationAdmissionGate } from '../support/request-quiescence.js';
 import { defaultMigrationsDir, join, runMigrations } from '../test-support/global-schema-test-support.js';
+import { usePortableArchiveExportTestSupport } from '../test-support/portable-archive-export-test-support.js';
 import { createManagedDestination, portableTargetBinding } from './fs-target-discipline.js';
 import { PortableArchiveFileInventoryJournal } from './portable-archive-files.js';
-import { usePortableArchiveExportTestSupport } from '../test-support/portable-archive-export-test-support.js';
 import { windowsPortableArchivePlatformPolicy } from './portable-archive-platform-policy.js';
 import '../test-support/portable-archive-export-windows-cases.js';
 
@@ -190,7 +190,7 @@ describe('portable archive export coordinator', () => {
         pinCount: 0,
         totalItems: 2,
         restoreEpoch: 0,
-        databaseSchemaVersion: 62,
+        databaseSchemaVersion: 63,
       });
       expect(preview.snapshotSha256).toMatch(/^[a-f0-9]{64}$/u);
       expect(operationStore.find(preview.operationId)).toMatchObject({

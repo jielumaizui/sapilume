@@ -18,17 +18,6 @@ interface OwnerState {
   context_watermark: number;
 }
 
-interface EligibilityPage {
-  row_count: number;
-  last_revision_id: string | null;
-  members: string;
-  eligible_count: number;
-  DELIVERY_DENIED: number;
-  INFLUENCE_NOT_RETRIEVAL: number;
-  NOT_YET_EFFECTIVE: number;
-  TEMPORALLY_EXPIRED: number;
-}
-
 interface RankedCandidate {
   revisionId: string;
   cognitionId: string;
@@ -44,6 +33,7 @@ interface RetrievalEligibilitySnapshot {
     readonly sql: string;
     readonly parameters: readonly SqliteValue[];
   };
+  readonly protectedSummary: readonly { readonly priority: number; readonly members: string }[];
   readonly digest: string;
   readonly rejectionCounts: RetrievalEligibilityRejectionCounts;
 }
@@ -192,7 +182,8 @@ function rankFromSnapshot(
   const relation = relationCandidates(db, snapshot.relation, relationSeeds, laneLimit);
   const relationState: RetrievalRelationState = relationSeeds.length === 0 ? 'NOT_USED_NO_SEEDS' : relation.length === 0 ? 'NOT_USED_NO_MATCHES' : 'USED';
   const continuous = request.consumer !== 'GLOBAL_SEARCH' ? continuousCandidates(db, snapshot.relation, request.limit) : [];
-  const protectedRefs = request.consumer !== 'GLOBAL_SEARCH' ? protectedCandidates(db, snapshot.relation, lexical, Math.min(request.limit, 80)) : [];
+  const protectedRefs =
+    request.consumer !== 'GLOBAL_SEARCH' ? protectedCandidates(db, snapshot.relation, snapshot.protectedSummary, lexical, Math.min(request.limit, 80)) : [];
   const protectedIds = new Set(protectedRefs.map(({ revisionId }) => revisionId));
   const ordinary = rankCandidates(db, request, lexical, vector, relation, continuous, request.limit + protectedRefs.length, lexicalWeight, vectorWeight)
     .filter(({ revisionId }) => !protectedIds.has(revisionId))
@@ -290,13 +281,22 @@ function currentIndexOwner(db: SqliteDatabase): OwnerState | null {
     : null;
 }
 
-function captureEligibilitySnapshot(db: SqliteDatabase, request: EligibilityRequest, retainRevisionIds: boolean): RetrievalEligibilitySnapshot | null {
+function captureEligibilitySnapshot(
+  db: SqliteDatabase,
+  request: EligibilityRequest & { readonly limit: number },
+  retainRevisionIds: boolean,
+): RetrievalEligibilitySnapshot | null {
   const owner = currentIndexOwner(db);
   const deletionGeneration = db.get<{ deletion_generation: number }>(
     `SELECT deletion_generation FROM dl_owner_generation_watermarks WHERE metadata_id = 1`,
   )?.deletion_generation;
   if (owner === null || deletionGeneration === undefined) return null;
   const evaluation = eligibilityEvaluation(request);
+  const includeProtected = request.consumer !== 'GLOBAL_SEARCH';
+  const pageEvaluation = includeProtected ? eligibilityEvaluation(request, true) : evaluation;
+  const protectedLimit = includeProtected ? Math.min(request.limit, 80) : 0;
+  const remaining: [number, number, number, number] = [protectedLimit, protectedLimit, protectedLimit, protectedLimit];
+  const protectedSummary: { priority: number; members: string }[] = [];
   const rejectionCounts: Record<keyof RetrievalEligibilityRejectionCounts, number> = {
     DELIVERY_DENIED: 0,
     INFLUENCE_NOT_RETRIEVAL: 0,
@@ -321,35 +321,38 @@ function captureEligibilitySnapshot(db: SqliteDatabase, request: EligibilityRequ
     .update(String(request.evaluatedAtMs))
     .update('\0')
     .update('[');
-  // Bound SQL aggregation and JSON materialization together; rejected rows also advance the cursor.
+  // Reduce bounded ordered pages without temporary SQL aggregation; rejected rows still advance the cursor.
   let afterRevision: string | null = null;
   for (;;) {
-    const page: EligibilityPage = db.get<EligibilityPage>(
-      `WITH page AS MATERIALIZED (
-      SELECT * FROM (${evaluation.sql}) ${afterRevision === null ? '' : 'WHERE revision_id > ?'}
-      ORDER BY revision_id LIMIT 1024
-    ) SELECT count(*) AS row_count, max(revision_id) AS last_revision_id,
-    json_group_array(json_array(revision_id,cognition_id) ORDER BY revision_id) FILTER (WHERE decision='ELIGIBLE') AS members,
-    count(*) FILTER (WHERE decision='ELIGIBLE') AS eligible_count,
-    count(*) FILTER (WHERE decision='DELIVERY_DENIED') AS DELIVERY_DENIED,
-    count(*) FILTER (WHERE decision='INFLUENCE_NOT_RETRIEVAL') AS INFLUENCE_NOT_RETRIEVAL,
-    count(*) FILTER (WHERE decision='NOT_YET_EFFECTIVE') AS NOT_YET_EFFECTIVE,
-    count(*) FILTER (WHERE decision='TEMPORALLY_EXPIRED') AS TEMPORALLY_EXPIRED FROM page`,
-      ...evaluation.parameters,
+    const page = db.groupedTuplePage(
+      `SELECT revision_id, decision, json_array(revision_id,cognition_id)
+      FROM (${pageEvaluation.sql}) ${afterRevision === null ? '' : 'WHERE revision_id > ?'}
+      ORDER BY revision_id LIMIT 1024`,
+      'ELIGIBLE',
+      remaining,
+      ...pageEvaluation.parameters,
       ...(afterRevision === null ? [] : [afterRevision]),
-    )!;
-    rejectionCounts.DELIVERY_DENIED += page.DELIVERY_DENIED;
-    rejectionCounts.INFLUENCE_NOT_RETRIEVAL += page.INFLUENCE_NOT_RETRIEVAL;
-    rejectionCounts.NOT_YET_EFFECTIVE += page.NOT_YET_EFFECTIVE;
-    rejectionCounts.TEMPORALLY_EXPIRED += page.TEMPORALLY_EXPIRED;
-    if (page.eligible_count > 0) {
+    );
+    // Each native prefix is a subsequence of this page's original members.
+    // Keep separate chunks rather than joining pages into a larger SQL value.
+    for (let priority = 0; priority < 4; priority++) {
+      const count = page.prefixCounts[priority]!;
+      if (count > 0) {
+        protectedSummary.push({ priority, members: page.prefixes[priority]! });
+        remaining[priority] = remaining[priority]! - count;
+      }
+    }
+    for (const reason of Object.keys(rejectionCounts) as (keyof RetrievalEligibilityRejectionCounts)[]) {
+      if (Object.hasOwn(page.counts, reason)) rejectionCounts[reason] += page.counts[reason]!;
+    }
+    if (page.selectedCount > 0) {
       if (eligibleCount > 0) hash.update(',');
       hash.update(page.members.slice(1, -1));
-      eligibleCount += page.eligible_count;
+      eligibleCount += page.selectedCount;
       if (retainRevisionIds) for (const tuple of JSON.parse(page.members) as [string, string][]) eligibleRevisionIds.push(tuple[0]);
     }
-    if (page.row_count < 1024) break;
-    afterRevision = page.last_revision_id!;
+    if (page.rowCount < 1024) break;
+    afterRevision = page.lastKey!;
   }
   const digest = hash.update(']').digest('hex');
   return {
@@ -358,6 +361,7 @@ function captureEligibilitySnapshot(db: SqliteDatabase, request: EligibilityRequ
     eligibleCount,
     eligibleRevisionIds,
     relation,
+    protectedSummary,
     digest,
     rejectionCounts,
   };
@@ -382,7 +386,10 @@ type EligibilityRequest =
       readonly evaluatedAtMs: number;
     };
 
-function eligibilityEvaluation(request: EligibilityRequest): {
+function eligibilityEvaluation(
+  request: EligibilityRequest,
+  includeProtected = false,
+): {
   readonly sql: string;
   readonly parameters: readonly SqliteValue[];
 } {
@@ -412,18 +419,24 @@ function eligibilityEvaluation(request: EligibilityRequest): {
       : '';
   return {
     sql: `SELECT revision.cognitive_revision_id AS revision_id, cognition.cognition_id,
-                 ${retrievalEligibilityDecision(deliveryScoped)} AS decision
+                 ${retrievalEligibilityDecision(
+                   deliveryScoped,
+                   includeProtected
+                     ? `CASE WHEN (${protectedPredicate('revision.cognitive_revision_id')})
+                       THEN ${PROTECTED_PRIORITY_SQL} ELSE 'ELIGIBLE' END`
+                     : undefined,
+                 )} AS decision
       FROM cg_cognitions AS cognition
       JOIN cg_revisions AS revision
         ON revision.cognitive_revision_id = cognition.current_revision_id
        AND revision.cognition_id = cognition.cognition_id
       ${exceptionJoin}
       WHERE cognition.lifecycle_state = 'ACTIVE' AND revision.lifecycle_state = 'ACTIVE' ${workshopRestriction}`,
-    parameters: deliveryScoped
-      ? [request.evaluatedAtMs, request.evaluatedAtMs, request.agentRegistrationId]
-      : request.consumer === 'WORKSHOP_ANALYSIS'
-        ? [request.evaluatedAtMs, request.evaluatedAtMs, request.executionId, request.executionId]
-        : [request.evaluatedAtMs, request.evaluatedAtMs],
+    parameters: [
+      request.evaluatedAtMs,
+      request.evaluatedAtMs,
+      ...(deliveryScoped ? [request.agentRegistrationId] : request.consumer === 'WORKSHOP_ANALYSIS' ? [request.executionId, request.executionId] : []),
+    ],
   };
 }
 
@@ -507,40 +520,59 @@ function continuousCandidates(db: SqliteDatabase, eligibleRelation: RetrievalEli
     }));
 }
 
+const PROTECTED_PRIORITY_SQL = `CASE revision.cognition_type
+  WHEN 'UserDirective' THEN 0 WHEN 'UserDecision' THEN 1
+  WHEN 'UserPreference' THEN 2 ELSE 3 END`;
+
+function protectedPredicate(revisionId: string): string {
+  return `revision.cognition_type IN ('UserDirective', 'UserDecision', 'UserPreference')
+    OR EXISTS (
+      SELECT 1 FROM cg_relations AS relation
+      WHERE relation.lifecycle_state = 'ACTIVE' AND relation.relation_type = 'CONTRADICTS'
+        AND relation.from_revision_id = ${revisionId}
+    ) OR EXISTS (
+      SELECT 1 FROM cg_relations AS relation
+      WHERE relation.lifecycle_state = 'ACTIVE' AND relation.relation_type = 'CONTRADICTS'
+        AND relation.to_revision_id = ${revisionId}
+    )`;
+}
+
 function protectedCandidates(
   db: SqliteDatabase,
   eligibleRelation: RetrievalEligibilitySnapshot['relation'],
+  summary: RetrievalEligibilitySnapshot['protectedSummary'],
   lexical: readonly RankedCandidate[],
   limit: number,
 ): readonly { revisionId: string; cognitionId: string }[] {
+  // Per priority, a nonlexical row beyond its first K BINARY IDs cannot enter
+  // the global first K. All lexical protected rows are checked independently.
+  // Each chunk stays within the original page's SQLite string-length bound.
+  const summaryChunks = summary.length === 0 ? 'SELECT NULL, NULL WHERE 0' : `VALUES ${summary.map(({ priority }) => `(${priority}, ?)`).join(',')}`;
   return db
     .all<{ revision_id: string; cognition_id: string }>(
       `WITH eligible AS (${eligibleRelation.sql}), lexical_rank AS MATERIALIZED (
          SELECT json_extract(value, '$.revisionId') AS revision_id,
                 CAST(key AS INTEGER) AS ordinal FROM json_each(?)
+       ), summary_chunks(priority, members) AS (${summaryChunks}), summary AS (
+         SELECT json_extract(value, '$[0]') AS revision_id,
+                json_extract(value, '$[1]') AS cognition_id, summary_chunks.priority
+         FROM summary_chunks JOIN json_each(summary_chunks.members)
+       ), lexical_protected AS (
+         SELECT eligible.revision_id, eligible.cognition_id, ${PROTECTED_PRIORITY_SQL} AS priority
+         FROM eligible JOIN cg_revisions AS revision ON revision.cognitive_revision_id = eligible.revision_id
+         WHERE eligible.revision_id IN (SELECT revision_id FROM lexical_rank)
+           AND (${protectedPredicate('eligible.revision_id')})
+       ), candidates AS (
+         SELECT revision_id, cognition_id, priority FROM summary UNION
+         SELECT revision_id, cognition_id, priority FROM lexical_protected
        )
-       SELECT eligible.revision_id, eligible.cognition_id
-       FROM eligible
-       JOIN cg_revisions AS revision ON revision.cognitive_revision_id = eligible.revision_id
-       LEFT JOIN lexical_rank ON lexical_rank.revision_id = eligible.revision_id
-       WHERE revision.cognition_type IN ('UserDirective', 'UserDecision', 'UserPreference')
-          OR EXISTS (
-            SELECT 1 FROM cg_relations AS relation
-            WHERE relation.lifecycle_state = 'ACTIVE' AND relation.relation_type = 'CONTRADICTS'
-              AND relation.from_revision_id = eligible.revision_id
-          )
-          OR EXISTS (
-            SELECT 1 FROM cg_relations AS relation
-            WHERE relation.lifecycle_state = 'ACTIVE' AND relation.relation_type = 'CONTRADICTS'
-              AND relation.to_revision_id = eligible.revision_id
-          )
-       ORDER BY CASE revision.cognition_type
-                  WHEN 'UserDirective' THEN 0 WHEN 'UserDecision' THEN 1
-                  WHEN 'UserPreference' THEN 2 ELSE 3 END,
-                lexical_rank.ordinal IS NULL, lexical_rank.ordinal, eligible.revision_id
+       SELECT candidates.revision_id, candidates.cognition_id FROM candidates
+       LEFT JOIN lexical_rank ON lexical_rank.revision_id = candidates.revision_id
+       ORDER BY candidates.priority, lexical_rank.ordinal IS NULL, lexical_rank.ordinal, candidates.revision_id
        LIMIT ?`,
       ...eligibleRelation.parameters,
       JSON.stringify(lexical),
+      ...summary.map(({ members }) => members),
       limit,
     )
     .map((row) => ({ revisionId: row.revision_id, cognitionId: row.cognition_id }));

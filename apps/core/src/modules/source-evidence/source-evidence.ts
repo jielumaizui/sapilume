@@ -44,10 +44,9 @@ import type {
   SourceEvidenceRepository,
   SourceRepresentationRecord,
   SourceSpanCursor,
-  UserCommandTypedKind,
 } from './source-evidence-persistence-contract.js';
 import { deriveEvidenceProvenance } from './source-evidence-provenance.js';
-import { evidenceSpanView } from './source-evidence-span-view.js';
+import { evidenceSpanView, evidenceSpanViewFromQuote } from './source-evidence-span-view.js';
 import {
   assertSourceFolderAncestry,
   ConfigurationStoreMissing,
@@ -672,7 +671,7 @@ export class SourceEvidence {
 
   findLatestRoleSpan(role: 'AGENT_GENERATED'): EvidenceSpanView | null {
     const join = this.repository.findLatestSpanJoinByRole(role);
-    return join === null ? null : this.view(join);
+    return join === null ? null : this.views([join])[0]!;
   }
 
   findSourceDeletionTarget(sourceId: string): SourceDeletionIdentity | null {
@@ -692,26 +691,11 @@ export class SourceEvidence {
   }
 
   /** Content-free accepted-order headers; the scanner checks DL before reading a body. */
-  readEvolutionFeedbackHeaders(
-    afterAcceptedSeq: number,
-    limit = 100,
-  ): readonly {
-    readonly acceptedSeq: number;
-    readonly commandId: string;
-    readonly typedKind: UserCommandTypedKind;
-    readonly sourceId: string;
-    readonly sourceRevisionId: string;
-    readonly evidenceSpanId: string;
-    readonly createdAtMs: number;
-  }[] {
+  readEvolutionFeedbackHeaders(afterAcceptedSeq: number, limit = 100): ReturnType<SourceEvidenceRepository['readEvolutionFeedbackHeaders']> {
     return this.repository.readEvolutionFeedbackHeaders(afterAcceptedSeq, limit);
   }
 
-  readEvolutionFeedbackHeader(commandId: string): {
-    readonly sourceId: string;
-    readonly sourceRevisionId: string;
-    readonly evidenceSpanId: string;
-  } | null {
+  readEvolutionFeedbackHeader(commandId: string): ReturnType<SourceEvidenceRepository['readEvolutionFeedbackHeader']> {
     return this.repository.readEvolutionFeedbackHeader(commandId);
   }
 
@@ -754,17 +738,42 @@ export class SourceEvidence {
   }
 
   private views(joins: readonly EvidenceSpanJoin[]): EvidenceSpanView[] {
-    const contents = new Map<string, { sha256: string; payload: Buffer } | null>();
+    const ranges = new Map<string, number[]>();
+    for (const join of joins) {
+      let offsets = ranges.get(join.contentId);
+      if (offsets === undefined) {
+        offsets = [];
+        ranges.set(join.contentId, offsets);
+      }
+      offsets.push(join.startUtf8Byte, join.endUtf8Byte);
+    }
+    const contents = new Map<string, { content: ReturnType<SourceEvidenceRepository['readContentQuotes']>; next: number }>();
     const barriers = new Map<string, ReturnType<DeletionBarrierPort['deletionBarrierFor']>>();
     return joins.map((join) => {
-      if (!contents.has(join.contentId)) {
-        contents.set(join.contentId, this.repository.readContentObject(join.contentId));
+      let entry = contents.get(join.contentId);
+      if (entry === undefined) {
+        entry = { content: this.repository.readContentQuotes(join.contentId, ranges.get(join.contentId)!), next: 0 };
+        contents.set(join.contentId, entry);
       }
+      const index = entry.next++;
       if (!barriers.has(join.sourceId)) {
         barriers.set(join.sourceId, this.deletionBarriers.deletionBarrierFor('source', join.sourceId));
       }
-      return this.view(join, contents.get(join.contentId) ?? null, barriers.get(join.sourceId) ?? null);
+      const barrier = barriers.get(join.sourceId) ?? null;
+      const available = this.contentAvailable(join);
+      let quote: Buffer | null = null;
+      if (available && join.lifecycleState === 'ACTIVE' && entry.content !== null && barrier === null) {
+        // Corrupt scalar payloads retain the original readable-content error.
+        if (!Array.isArray(entry.content.payload.quotes)) throw new TypeError('content.payload.subarray is not a function');
+        quote = entry.content.payload.quotes[index]!;
+      }
+      return evidenceSpanViewFromQuote(join, quote, barrier);
     });
+  }
+
+  private contentAvailable(join: EvidenceSpanJoin): boolean {
+    const available = join.sourceKind !== 'CAPABILITY_OUTPUT' || this.repository.capabilityOutputAvailable(join.sourceId);
+    return available && !(join.sourceKind === 'WEB' && this.repository.webSourceExpired(join.sourceId, Date.now()));
   }
 
   private view(
@@ -772,12 +781,7 @@ export class SourceEvidence {
     content = this.repository.readContentObject(join.contentId),
     barrier = this.deletionBarriers.deletionBarrierFor('source', join.sourceId),
   ): EvidenceSpanView {
-    const available = join.sourceKind !== 'CAPABILITY_OUTPUT' || this.repository.capabilityOutputAvailable(join.sourceId);
-    return evidenceSpanView(
-      join,
-      !available || (join.sourceKind === 'WEB' && this.repository.webSourceExpired(join.sourceId, Date.now())) ? null : content,
-      barrier,
-    );
+    return evidenceSpanView(join, this.contentAvailable(join) ? content : null, barrier);
   }
 
   private folderName(value: string): string {

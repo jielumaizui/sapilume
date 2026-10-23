@@ -372,7 +372,7 @@
     "evidence": [
       {
         "path": "apps/core/src/composition/package-candidate-attestation.test.ts",
-        "testSourceSha256": "2c0429242cbded6b7ec7be6db96aa1d052c41774491b39d0d871f2e9173d14b1",
+        "testSourceSha256": "7f5cc62a8b4ad0bb8c5d49c2b84afb15acf6dec298977fca11b193e1bc1fc917",
         "testNamePatterns": [
           "runs the package new-build process exactly once for MIGRATE and once for read-only ATTEST$"
         ]
@@ -415,7 +415,7 @@
     "evidence": [
       {
         "path": "apps/core/src/modules/context/worker/context-worker-selection.test.ts",
-        "testSourceSha256": "07069122a23ac6622dce5138a316a195fe6797b46aee1be86f580bef218ae7bb",
+        "testSourceSha256": "06255f95e933694970459c2a763c4cbc7009c39344abb7d0d7453842bb31ad4a",
         "testNamePatterns": [
           "runs the compiled production entry against the same WAL database in readonly mode$"
         ]
