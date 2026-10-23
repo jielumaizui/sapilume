@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createBenchmarkProcessOwner, persistBenchmarkFailure, reportBenchmarkError } from './core-chain-process-lifecycle.mjs';
 import {
   NATIVE_BINDING_HARNESS_PATHS,
   assertHarnessCoverage,
@@ -41,6 +42,8 @@ export function unchangedProductionPath(file) {
       'scripts/core-chain-native-identity.mjs',
       'scripts/core-chain-native-identity.d.mts',
       'scripts/core-chain-native-identity.test.mjs',
+      'scripts/core-chain-process-lifecycle.mjs',
+      'scripts/core-chain-process-lifecycle.test.mjs',
     ].includes(file) ||
     file.endsWith('.test.ts') ||
     file.startsWith('docs/') ||
@@ -329,6 +332,8 @@ export const HARNESS_PATHS = [
   'scripts/benchmark-core-chain.mjs',
   'scripts/benchmark-core-chain.test.mjs',
   'scripts/macos-real-process.mjs',
+  'scripts/core-chain-process-lifecycle.mjs',
+  'scripts/core-chain-process-lifecycle.test.mjs',
   'scripts/p2-windows-gate-process-owner.ps1',
   'scripts/p2-windows-job-process-owner.cs',
   'scripts/run-locked-pnpm.mjs',
@@ -370,8 +375,9 @@ export async function runBenchmark(options) {
   const hashFiles = (root, files) => digest(files.map((file) => `${file}\0${hashFileSha256(path.join(root, file))}\0`).join(''));
   const plan = segmentPlan(options.scope);
   const completed = [];
-  let metadata;
+  let metadata, owner;
   try {
+    if (process.platform !== 'win32') owner = createBenchmarkProcessOwner(runMacosNativeCommand);
     const identify = (root) => {
       if (git(root, 'status', '--porcelain') !== '') throw new Error(`Benchmark requires a clean frozen tree: ${root}`);
       const node = exact(
@@ -490,18 +496,7 @@ export async function runBenchmark(options) {
     let localGate = null;
     const launch = async (root, executable, args, env, stem, timeout = 900000, segment = false) => {
       if (process.platform !== 'win32') {
-        const result = await runMacosNativeCommand(executable, args, { cwd: root, env, timeout });
-        fs.writeFileSync(path.join(outputRoot, `${stem}.log`), result.stdout + '\n' + result.stderr, { flag: 'wx' });
-        const receipt = {
-          exitCode: result.status,
-          error: result.error?.message ?? null,
-          timedOut: result.error?.code === 'ETIMEDOUT',
-          cleanupStatus: 'PASS',
-          activeAfterCleanup: 0,
-        };
-        save(`${stem}.process.json`, receipt);
-        if (result.error || result.signal || (!segment && result.status !== 0)) throw new Error(`Segment ${stem} failed`, { cause: result.error });
-        return receipt;
+        return owner.run(executable, args, { cwd: root, env, timeout, output: path.join(outputRoot, stem), segment });
       } else {
         const receiptPath = path.join(outputRoot, `${stem}.process.json`);
         const result = spawnSync(
@@ -622,8 +617,10 @@ export async function runBenchmark(options) {
       };
       save('local-gate-receipt.json', localGate);
     }
+    owner?.assertRunning();
     save('manifest.json', metadata);
     for (let i = 0; i < plan.length; i++) {
+      owner?.assertRunning();
       const part = plan[i],
         arm = part.arm === 'A' ? A : B;
       const stem = `${String(i).padStart(4, '0')}-${part.arm}-${part.cell}-${part.block}-${part.segment}`;
@@ -685,6 +682,7 @@ export async function runBenchmark(options) {
           assert.deepEqual(sample.oracle, partner.samples[ordinal].oracle, 'Business equivalence failed');
         });
       }
+      owner?.assertRunning();
       completed.push(record);
     }
     const comparisons = [];
@@ -767,19 +765,26 @@ export async function runBenchmark(options) {
       localGate,
       status: failedBaselineSegments.length ? 'BASE_RESOURCE_FAILED' : performanceStatus,
     };
+    owner?.assertRunning();
     save('report.json', report);
+    owner?.assertRunning();
     return report.status === 'PASS' || report.candidateRepairAccepted ? 0 : 2;
   } catch (error) {
-    save('failure.json', {
-      scope: options.scope,
-      metadata,
-      completedSegments: completed.length,
-      plannedSegments: plan.length,
-      next: plan[completed.length],
-      failure: error instanceof Error ? error.message : String(error),
-      status: 'FAILED',
-    });
+    persistBenchmarkFailure(
+      save,
+      {
+        scope: options.scope,
+        metadata,
+        completedSegments: completed.length,
+        plannedSegments: plan.length,
+        next: plan[completed.length],
+        owner: owner?.export() ?? { status: 'NOT_STARTED_OR_EXISTING_WINDOWS_OWNER' },
+      },
+      error,
+    );
     return 1;
+  } finally {
+    owner?.close();
   }
 }
 
@@ -788,7 +793,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     process.exitCode = await runBenchmark(parseArguments(process.argv.slice(2)));
   } catch (error) {
-    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
     process.exitCode = 1;
+    reportBenchmarkError(error);
   }
 }

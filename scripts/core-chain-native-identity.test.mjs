@@ -286,7 +286,10 @@ test('23 canonical identity hook is after real open and before seed without movi
   assert(fixture.includes('const startupMs = performance.now() - startupStart;'));
   assert.match(
     helper,
-    /if\s*\(required\s*===\s*undefined\s*&&\s*encoded\s*===\s*undefined\)\s*\{\s*assert\.equal\(saved,\s*null,\s*'runner identity disappeared'\);\s*return null;\s*\}/,
+    new RegExp(
+      /if\s*\(required\s*===\s*undefined\s*&&\s*encoded\s*===\s*undefined\)\s*\{/.source +
+        /\s*assert\.equal\(saved,\s*null,\s*'runner identity disappeared'\);\s*return null;\s*\}/.source,
+    ),
   );
   assert.match(helper, /assert\.equal\(required,\s*'1',\s*'benchmark native identity must be explicitly required'\);/);
 });

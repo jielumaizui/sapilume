@@ -79,13 +79,15 @@ function runTotalGateCommand(runtime, command) {
 
 try {
   const receiptRoot = mkdtempSync(join(tmpdir(), 'sapilume-p2-06-build-'));
-  const runtime = createP2GateRuntime({
-    repositoryRoot: ROOT,
-    requireNativeHeaders: true,
-    errorCode: 'P2_06_LOCAL_GATE_FAILED',
-    env: { SAPILUME_BUILD_RECEIPT_PATH: join(receiptRoot, 'receipt.json') },
-  });
+  let gateFailed = false;
+  let gateFailure;
   try {
+    const runtime = createP2GateRuntime({
+      repositoryRoot: ROOT,
+      requireNativeHeaders: true,
+      errorCode: 'P2_06_LOCAL_GATE_FAILED',
+      env: { SAPILUME_BUILD_RECEIPT_PATH: join(receiptRoot, 'receipt.json') },
+    });
     const plan = Object.freeze([
       Object.freeze({
         label: 'stage-00:toolchain-preflight',
@@ -102,8 +104,21 @@ try {
     const line = `P2_LOCAL_GATE_PLAN_RECEIPT ${JSON.stringify(receipt)}\n`;
     (receipt.status === 'PASS' ? process.stdout : process.stderr).write(line);
     if (receipt.status !== 'PASS') process.exitCode = 1;
+  } catch (error) {
+    gateFailed = true;
+    gateFailure = error;
+    throw error;
   } finally {
-    rmSync(receiptRoot, { recursive: true });
+    try {
+      rmSync(receiptRoot, { recursive: true });
+    } catch (cleanupError) {
+      if (gateFailed) {
+        const primaryMessage = gateFailure instanceof Error ? gateFailure.message : String(gateFailure);
+        const cleanupMessage = cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
+        throw new AggregateError([gateFailure, cleanupError], `${primaryMessage}; build receipt cleanup failed: ${cleanupMessage}`);
+      }
+      throw cleanupError;
+    }
   }
 } catch (error) {
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
