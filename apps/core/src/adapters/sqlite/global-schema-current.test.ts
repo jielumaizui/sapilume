@@ -406,7 +406,7 @@ describe('sapilume-global-v1 current schema', () => {
       {
         index: 'se_connector_inbox_claim_order',
         sql: DUE_CONNECTOR_INBOX_SQL,
-        parameters: [100, 50],
+        parameters: [100, 100, 50],
       },
     ];
     const plans = new Map<string, string>();

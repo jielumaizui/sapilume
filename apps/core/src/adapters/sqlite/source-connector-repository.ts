@@ -186,7 +186,7 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
   claimDueConnectorInbox(nowMs: number, limit: number, leaseMs: number): SourceConnectorInboxClaim[] {
     return this.db.transaction(() =>
       this.claimConnectorInboxIds(
-        this.db.all<{ inbox_id: string }>(DUE_CONNECTOR_INBOX_SQL, nowMs, limit).map((row) => row.inbox_id),
+        this.db.all<{ inbox_id: string }>(DUE_CONNECTOR_INBOX_SQL, nowMs, nowMs, limit).map((row) => row.inbox_id),
         leaseMs,
       ),
     );

@@ -106,12 +106,21 @@ export const CONNECTOR_HAS_EARLIER_SUFFIX = `
     AND earlier_inbox.status IN ('accepted', 'running', 'retry_wait')
   LIMIT 1`;
 
-export const DUE_CONNECTOR_INBOX_SQL = `SELECT inbox.inbox_id
-  FROM se_connector_inbox AS inbox INDEXED BY se_connector_inbox_claim_order
+// Initial acceptance is ready even after a wall-clock rollback. Keep retries
+// due-gated and split the ranges so future retries are not scanned for readiness.
+export const DUE_CONNECTOR_INBOX_SQL = `WITH candidates AS (
+    SELECT inbox_id, connector_turn_id, due_at_ms
+    FROM se_connector_inbox INDEXED BY se_connector_inbox_claim_order
+    WHERE status IN ('accepted', 'retry_wait') AND due_at_ms <= ? AND claim_token IS NULL
+    UNION ALL
+    SELECT inbox_id, connector_turn_id, due_at_ms
+    FROM se_connector_inbox INDEXED BY se_connector_inbox_due
+    WHERE status = 'accepted' AND due_at_ms > ? AND claim_token IS NULL
+  )
+  SELECT inbox.inbox_id, inbox.due_at_ms
+  FROM candidates AS inbox
   JOIN se_connector_turns AS turn USING (connector_turn_id)
-  WHERE inbox.status IN ('accepted', 'retry_wait') AND inbox.due_at_ms <= ?
-    AND inbox.claim_token IS NULL
-    AND NOT EXISTS (
+  WHERE NOT EXISTS (
       SELECT 1
       FROM se_connector_inbox AS earlier_inbox
       JOIN se_connector_turns AS earlier_turn USING (connector_turn_id)
