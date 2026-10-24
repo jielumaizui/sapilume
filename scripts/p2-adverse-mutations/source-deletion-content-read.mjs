@@ -1,17 +1,33 @@
 export const mutations = [
   {
     name: 'deleted Source quote slicing ignores lifecycle and deletion barrier',
-    target: 'apps/core/src/modules/source-evidence/source-evidence-span-view.ts',
-    search: "  const readable = join.lifecycleState === 'ACTIVE' && content !== null && barrier === null;",
-    replacement: '  const readable = content !== null;',
+    target: 'apps/core/src/modules/source-evidence/source-evidence.ts',
+    // Exact reads and Source detail share the excerpt path. Bypass its admission
+    // and the final view's repeated guard to preserve this behavioral fault.
+    search: `      if (available && join.lifecycleState === 'ACTIVE' && entry.content !== null && barrier === null) {
+        // Corrupt scalar payloads retain the original readable-content error.
+        if (!Array.isArray(entry.content.payload.quotes)) throw new TypeError('content.payload.subarray is not a function');
+        quote = entry.content.payload.quotes[index]!;
+      }
+      return evidenceSpanViewFromQuote(join, quote, barrier);`,
+    replacement: `      if (available && entry.content !== null) {
+        // Corrupt scalar payloads retain the original readable-content error.
+        if (!Array.isArray(entry.content.payload.quotes)) throw new TypeError('content.payload.subarray is not a function');
+        quote = entry.content.payload.quotes[index]!;
+      }
+      return evidenceSpanViewFromQuote({ ...join, lifecycleState: 'ACTIVE' }, quote, (void barrier, null));`,
     suite: 'src/adapters/sqlite/global-data-lifecycle.test.ts',
     testNamePattern: 'resumes durable physical Source cleanup after an owner restart',
   },
   {
     name: 'deleted Source quote slicing bypasses its readable decision',
-    target: 'apps/core/src/modules/source-evidence/source-evidence-span-view.ts',
-    search: '  if (readable) {\n    const bytes = content.payload.subarray(join.startUtf8Byte, join.endUtf8Byte);',
-    replacement: '  if (content !== null) {\n    const bytes = content.payload.subarray(join.startUtf8Byte, join.endUtf8Byte);',
+    target: 'apps/core/src/modules/source-evidence/source-evidence.ts',
+    // Keep the real eligibility result, but leak the retained excerpt as quote.
+    search: '      return evidenceSpanViewFromQuote(join, quote, barrier);',
+    replacement: `      return {
+        ...evidenceSpanViewFromQuote(join, quote, barrier),
+        quote: entry.content === null ? '' : entry.content.payload.quotes[index]!.toString('utf8'),
+      };`,
     suite: 'src/adapters/sqlite/global-data-lifecycle.test.ts',
     testNamePattern: 'resumes durable physical Source cleanup after an owner restart',
   },

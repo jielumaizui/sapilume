@@ -567,8 +567,8 @@ test('P2-02D hybrid mutations fail for eligibility, Query fence, trace and scale
     'apps/core/src/modules/context/worker/context-worker-selection.ts': [
       'return db.transaction(() => { if (!selectionAuthorized(db, request)) return rejected;',
       "captureEligibilitySnapshot(db, request, request.vectorState === 'USED' && request.vectorQuery !== null);",
-      'WITH page AS MATERIALIZED ( WHERE revision_id > ? ORDER BY revision_id LIMIT 1024 )',
-      'if (page.row_count < 1024) break; afterRevision = page.last_revision_id!;',
+      'const page = db.groupedTuplePage( WHERE revision_id > ? ORDER BY revision_id LIMIT 1024 )',
+      'if (page.rowCount < 1024) break; afterRevision = page.lastKey!;',
       'hash.update(page.members.slice(1, -1));',
       'function eligibilityEvaluation() {}',
       'LEFT JOIN cg_delivery_exceptions',
@@ -576,10 +576,31 @@ test('P2-02D hybrid mutations fail for eligibility, Query fence, trace and scale
       'eligibleRevisionIds: snapshot.eligibleRevisionIds',
       "relation.lifecycle_state = 'ACTIVE'",
       'JOIN eligible ON eligible.revision_id = neighbours.revision_id',
-      'retrievalEligibilityDecision(deliveryScoped);',
+      "const deliveryScoped = request.consumer === 'CONTEXT';",
+      'retrievalEligibilityDecision(',
+      '  deliveryScoped,',
+      '  includeProtected',
+      "    ? `CASE WHEN (${protectedPredicate('revision.cognitive_revision_id')})",
+      "      THEN ${PROTECTED_PRIORITY_SQL} ELSE 'ELIGIBLE' END`",
+      '    : undefined,',
+      ');',
     ].join('\n'),
-    'apps/core/src/modules/context/retrieval-eligibility-sql.ts':
-      "WHEN NOT EXISTS (SELECT 1 FROM json_each(revision.allowed_influence_json) WHERE value = 'RETRIEVAL')",
+    'apps/core/src/modules/context/retrieval-eligibility-sql.ts': [
+      'export function retrievalEligibilityDecision(deliveryScoped: boolean, eligibleResultSql = "\'ELIGIBLE\'"): string {',
+      '  return `CASE',
+      "    ${deliveryScoped ? \"WHEN COALESCE(exception.decision, 'INHERIT') = 'DENY' THEN 'DELIVERY_DENIED'\" : ''}",
+      '    WHEN NOT EXISTS (',
+      "      SELECT 1 FROM json_each(revision.allowed_influence_json) WHERE value = 'RETRIEVAL'",
+      "    ) THEN 'INFLUENCE_NOT_RETRIEVAL'",
+      "    WHEN revision.temporal_validity IN ('EFFECTIVE_FROM', 'EFFECTIVE_DURING')",
+      "      AND revision.effective_from_ms > ? THEN 'NOT_YET_EFFECTIVE'",
+      "    WHEN revision.temporal_validity IN ('EXPIRES_AT', 'EFFECTIVE_DURING')",
+      "      AND revision.expires_at_ms <= ? THEN 'TEMPORALLY_EXPIRED'",
+      '    ELSE ${eligibleResultSql}',
+      '  END`;',
+      '}',
+      "(${retrievalEligibilityDecision(deliveryScoped)}) = 'ELIGIBLE'",
+    ].join('\n'),
     'apps/core/src/adapters/sqlite/context-repository.ts': [
       'retrievalEligibilityPredicate(true);',
       'prepared.retrievalTrace.deletionGeneration;',
@@ -625,8 +646,9 @@ test('P2-02D hybrid mutations fail for eligibility, Query fence, trace and scale
     'selectionAuthorized(db, request)',
     'WHERE revision_id > ?',
     'LIMIT 1024',
-    'page.row_count < 1024',
-    'afterRevision = page.last_revision_id!',
+    'const page = db.groupedTuplePage(',
+    'page.rowCount < 1024',
+    'afterRevision = page.lastKey!',
     'hash.update(page.members.slice(1, -1))',
     'eligibleRevisionIds: snapshot.eligibleRevisionIds',
   ]) {
@@ -634,6 +656,42 @@ test('P2-02D hybrid mutations fail for eligibility, Query fence, trace and scale
     const file = 'apps/core/src/modules/context/worker/context-worker-selection.ts';
     missing[file] = missing[file].replace(anchor, 'removed');
     assert.equal(hybrid(missing).filterFirstSelector, false, anchor);
+  }
+
+  const workerPath = 'apps/core/src/modules/context/worker/context-worker-selection.ts';
+  for (const [original, replacement] of [
+    ['  deliveryScoped,', '  false,'],
+    ['  includeProtected', '  true'],
+    [': undefined,', ": 'ELIGIBLE',"],
+    ["ELSE 'ELIGIBLE' END", 'ELSE 0 END'],
+    ["protectedPredicate('revision.cognitive_revision_id')", 'true'],
+  ]) {
+    const mutant = fixture();
+    assert.ok(mutant[workerPath].includes(original));
+    mutant[workerPath] = mutant[workerPath].replace(original, replacement);
+    assert.equal(hybrid(mutant).filterFirstSelector, false, original);
+  }
+  const decisionPath = 'apps/core/src/modules/context/retrieval-eligibility-sql.ts';
+  for (const [original, replacement] of [
+    ['eligibleResultSql = "\'ELIGIBLE\'"', 'eligibleResultSql = \"0\"'],
+    ["THEN 'DELIVERY_DENIED'", "THEN 'INFLUENCE_NOT_RETRIEVAL'"],
+    ["THEN 'NOT_YET_EFFECTIVE'", "THEN 'TEMPORALLY_EXPIRED'"],
+    ["THEN 'DELIVERY_DENIED'", "ELSE ${eligibleResultSql} THEN 'DELIVERY_DENIED'"],
+    ['return `CASE', "return `CASE WHEN 1 THEN 'ELIGIBLE'"],
+    ["(${retrievalEligibilityDecision(deliveryScoped)}) = 'ELIGIBLE'", "(${retrievalEligibilityDecision(false)}) = 'ELIGIBLE'"],
+  ]) {
+    const mutant = fixture();
+    assert.ok(mutant[decisionPath].includes(original));
+    mutant[decisionPath] = mutant[decisionPath].replace(original, replacement);
+    assert.equal(hybrid(mutant).filterFirstSelector, false, original);
+  }
+  for (const [path, anchor] of [
+    ['apps/core/src/adapters/sqlite/context-repository.ts', 'retrievalEligibilityPredicate(true)'],
+    ['apps/core/src/support/read-models/global-discovery-read-model.ts', 'retrievalEligibilityPredicate(false)'],
+  ]) {
+    const mutant = fixture();
+    mutant[path] = mutant[path].replace(anchor, 'removed');
+    assert.equal(hybrid(mutant).filterFirstSelector, false, anchor);
   }
 
   const noSnapshot = fixture();

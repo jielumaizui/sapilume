@@ -125,7 +125,9 @@ const childSource = `
       const first = new Promise((resolve, reject) => {
         rejectFirst = reject;
         worker.once('message', resolve);
-        worker.once('exit', (code, signal) => reject(new Error('packaged Context worker exited before response: ' + code + '/' + signal + ': ' + workerStderr)));
+        worker.once('exit', (code, signal) => {
+          reject(new Error('packaged Context worker exited before response: ' + code + '/' + signal + ': ' + workerStderr));
+        });
         try { worker.send(request); } catch (error) { reject(error); }
       });
       assert.deepEqual(await Promise.race([first, deadline]), {

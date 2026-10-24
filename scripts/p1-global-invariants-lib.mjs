@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { extname, posix } from 'node:path';
 import * as ts from 'typescript/unstable/ast';
 import { analyzeContextContract } from './p1-global-context-invariants.mjs';
+import { performanceRuntimeConfig } from './p1-global-performance-runtime.mjs';
 import {
   BASELINE_COGNITION_INHERITANCE,
   BASELINE_FOCUSED_RUNTIME_DEPENDENCIES,
@@ -401,7 +402,7 @@ function focusedRuntimeDependencies(files) {
       results.push(`${config}>vitest.workspace-source-aliases.ts`);
     }
   }
-  for (const config of ['apps/core/vitest.macos-real.config.ts', 'apps/core/vitest.performance.config.ts']) {
+  for (const config of ['apps/core/vitest.macos-real.config.ts']) {
     if (files[config] !== undefined && !callsWorkspaceSourceAliases(files[config], config)) {
       results.push(`${config}>vitest.workspace-source-aliases.ts`);
     }
@@ -470,6 +471,7 @@ export function analyzeRepository(files) {
     cognitionInheritance: cognitionInheritance(files, productionPaths),
     largeFiles: largeFiles(files, productionPaths),
     focusedRuntimeDependencies: focusedRuntimeDependencies(files),
+    performanceRuntimeConfig: performanceRuntimeConfig(files),
     performance,
   };
 }
@@ -561,6 +563,7 @@ export function validateAnalysis(analysis) {
       failures.push('tests: new focused-test workspace dist dependency');
     }
   }
+  if (!analysis.performanceRuntimeConfig) failures.push('tests: performance config must retain its isolated built/native runtime contract');
   if (analysis.performance.forbiddenFocus) failures.push('performance: only/skip is forbidden');
   if (analysis.performance.limitations.seedsFinalTables) {
     failures.push('performance: final read-model tables must be populated through their production owners');

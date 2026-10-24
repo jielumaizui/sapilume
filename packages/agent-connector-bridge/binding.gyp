@@ -36,6 +36,9 @@
       },
       "conditions": [
         ["OS=='mac'", {
+          "xcode_settings": {
+            "OTHER_LDFLAGS": ["-Wl,-reproducible"]
+          },
           "link_settings": {
             "libraries": ["-framework Security"]
           }

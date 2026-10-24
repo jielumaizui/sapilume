@@ -209,6 +209,64 @@ test('detects focused-test runtime dependency on workspace dist', () => {
   assert.deepEqual(failures(typeOnly), []);
 });
 
+test('separates built performance runtime from focused source aliases', () => {
+  const files = fixture();
+  const analysis = analyzeRepository(files);
+  assert.deepEqual(analysis.focusedRuntimeDependencies, []);
+  assert.equal(analysis.performanceRuntimeConfig, true);
+  assert.deepEqual(validateAnalysis(analysis), []);
+  const path = 'apps/core/vitest.performance.config.ts';
+  files[path] = files[path].replace('export default', '// formatting and comments carry no authority\nexport default');
+  assert.deepEqual(failures(files), []);
+  for (const config of ['apps/core/vitest.config.ts', 'apps/core/vitest.macos-real.config.ts']) {
+    const invalid = fixture();
+    invalid[config] = "export default { test: { environment: 'node' } };";
+    assert.match(failures(invalid).join('\n'), /focused-test/);
+  }
+});
+
+test('rejects missing or widened performance configuration', () => {
+  const path = 'apps/core/vitest.performance.config.ts';
+  const missing = fixture();
+  delete missing[path];
+  assert.match(failures(missing).join('\n'), /built\/native runtime contract/);
+  for (const include of ["['src/**/*.test.ts']", "['**/*.test.ts']", "['performance/**/*.test.ts', 'src/**/*.test.ts']"]) {
+    const files = fixture();
+    files[path] = files[path].replace("['performance/**/*.test.ts']", include);
+    assert.match(failures(files).join('\n'), /built\/native runtime contract/, include);
+  }
+});
+
+test('rejects missing, wrong or overridden native performance externalization', () => {
+  const path = 'apps/core/vitest.performance.config.ts';
+  const pattern = /[/\\](?:apps|packages)[/\\][^/\\]+[/\\]dist[/\\]/.toString();
+  for (const replacement of ['[]', '[/src/]', String.raw`[/\/apps\/[^/]+\/dist\//]`, `[${pattern}, /.*/]`]) {
+    const files = fixture();
+    files[path] = files[path].replace(`[${pattern}]`, replacement);
+    assert.match(failures(files).join('\n'), /built\/native runtime contract/, replacement);
+  }
+  for (const extra of ['server: { deps: { external: [] } },', '...overrides,', 'projects: [],']) {
+    const files = fixture();
+    files[path] = files[path].replace('    maxWorkers: 1,', `    maxWorkers: 1,\n    ${extra}`);
+    assert.match(failures(files).join('\n'), /built\/native runtime contract/, extra);
+  }
+});
+
+test('rejects restored performance source aliases and dead configuration decoys', () => {
+  const path = 'apps/core/vitest.performance.config.ts';
+  const imported = fixture();
+  imported[path] = "import { workspaceSourceAliases } from '../../vitest.workspace-source-aliases.js';\n" + imported[path];
+  assert.match(failures(imported).join('\n'), /built\/native runtime contract/);
+  for (const alias of ['workspaceSourceAliases(new URL("../../", import.meta.url))', '{ "@sapilume/core/contract": "../src/contract.ts" }']) {
+    const files = fixture();
+    files[path] = files[path].replace('  test: {', `  resolve: { alias: ${alias} },\n  test: {`);
+    assert.match(failures(files).join('\n'), /built\/native runtime contract/, alias);
+  }
+  const decoy = fixture();
+  decoy[path] = decoy[path].replace('export default defineConfig', 'const unused = defineConfig') + '\nexport default {};';
+  assert.match(failures(decoy).join('\n'), /built\/native runtime contract/);
+});
+
 test('performance metadata mutations fail for skip, missing corpus and zero denominator', () => {
   const skipped = fixture();
   skipped['tests/performance/f1-control-center-benchmark.spec.ts'] = "test.skip('browser', () => {});\n";

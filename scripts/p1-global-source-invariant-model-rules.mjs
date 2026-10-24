@@ -203,6 +203,38 @@ export function analyzeModelOwnerRules(sources) {
   };
 }
 
+// Protected priorities may classify only rows that survived the canonical rejection order.
+function currentEligibilityDecision(worker, eligibility) {
+  const compact = (source) => source.replace(/\s+/g, '');
+  const protectedCall = [
+    'retrievalEligibilityDecision(deliveryScoped,includeProtected?',
+    "`CASE WHEN (${protectedPredicate('revision.cognitive_revision_id')})",
+    "THEN ${PROTECTED_PRIORITY_SQL} ELSE 'ELIGIBLE' END`:undefined,)",
+  ].join('');
+  const canonicalDecision = [
+    'export function retrievalEligibilityDecision(deliveryScoped: boolean, eligibleResultSql = "\'ELIGIBLE\'"): string {',
+    '  return `CASE',
+    "    ${deliveryScoped ? \"WHEN COALESCE(exception.decision, 'INHERIT') = 'DENY' THEN 'DELIVERY_DENIED'\" : ''}",
+    '    WHEN NOT EXISTS (',
+    "      SELECT 1 FROM json_each(revision.allowed_influence_json) WHERE value = 'RETRIEVAL'",
+    "    ) THEN 'INFLUENCE_NOT_RETRIEVAL'",
+    "    WHEN revision.temporal_validity IN ('EFFECTIVE_FROM', 'EFFECTIVE_DURING')",
+    "      AND revision.effective_from_ms > ? THEN 'NOT_YET_EFFECTIVE'",
+    "    WHEN revision.temporal_validity IN ('EXPIRES_AT', 'EFFECTIVE_DURING')",
+    "      AND revision.expires_at_ms <= ? THEN 'TEMPORALLY_EXPIRED'",
+    '    ELSE ${eligibleResultSql}',
+    '  END`;',
+    '}',
+  ].join('\n');
+  const decisionFunction = eligibility.match(/^export function retrievalEligibilityDecision\([\s\S]*?^\}/m)?.[0] ?? '';
+  return (
+    /const deliveryScoped = request\.consumer === 'CONTEXT';/.test(worker) &&
+    compact(worker).includes(compact(protectedCall)) &&
+    compact(decisionFunction) === compact(canonicalDecision) &&
+    eligibility.includes("(${retrievalEligibilityDecision(deliveryScoped)}) = 'ELIGIBLE'")
+  );
+}
+
 export function analyzeRetrievalRules(sources) {
   const {
     files,
@@ -254,18 +286,18 @@ export function analyzeRetrievalRules(sources) {
         /return db\.transaction\(\(\) => \{[\s\S]{0,200}if \(!selectionAuthorized\(db, request\)\)/.test(retrievalWorker) &&
         /captureEligibilitySnapshot\(db, request, request\.vectorState === 'USED' && request\.vectorQuery !== null\)/.test(retrievalWorker) &&
         /function eligibilityEvaluation\(/.test(retrievalWorker) &&
-        /WITH page AS MATERIALIZED/.test(retrievalWorker) &&
+        /const page = db\.groupedTuplePage\(/.test(retrievalWorker) &&
         /WHERE revision_id > \?/.test(retrievalWorker) &&
         /ORDER BY revision_id LIMIT 1024/.test(retrievalWorker) &&
-        /if \(page\.row_count < 1024\) break/.test(retrievalWorker) &&
-        /afterRevision = page\.last_revision_id!/.test(retrievalWorker) &&
+        /if \(page\.rowCount < 1024\) break/.test(retrievalWorker) &&
+        /afterRevision = page\.lastKey!/.test(retrievalWorker) &&
         /hash\.update\(page\.members\.slice\(1, -1\)\)/.test(retrievalWorker) &&
         (retrievalWorker.match(/LEFT JOIN cg_delivery_exceptions/g)?.length ?? 0) === 1 &&
         /WITH eligible AS \(\$\{eligibleRelation\.sql\}\)/.test(retrievalWorker) &&
         /eligibleRevisionIds: snapshot\.eligibleRevisionIds/.test(retrievalWorker) &&
         /relation\.lifecycle_state = 'ACTIVE'/.test(retrievalWorker) &&
         /JOIN eligible ON eligible\.revision_id = neighbours\.revision_id/.test(retrievalWorker) &&
-        /retrievalEligibilityDecision\(deliveryScoped\)/.test(retrievalWorker) &&
+        currentEligibilityDecision(retrievalWorker, retrievalEligibility) &&
         /retrievalEligibilityPredicate\(true\)/.test(contextRepository) &&
         /retrievalEligibilityPredicate\(false\)/.test(globalDiscovery) &&
         /WHEN NOT EXISTS \([\s\S]{0,120}allowed_influence_json[\s\S]{0,80}RETRIEVAL/.test(retrievalEligibility) &&
