@@ -28,7 +28,13 @@ import { createSourceEvidencePersistenceComposition } from './source-evidence-pe
 
 const harness = createGlobalSchemaTestHarness();
 const { databaseAt, temporaryDirectory } = harness;
-afterEach(harness.cleanup);
+afterEach(() => {
+  try {
+    harness.cleanup();
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 async function restoreSuccessfully(input: Parameters<typeof restorePortableArchiveToStaging>[0]) {
   const restoring = restorePortableArchiveToStaging(input);
@@ -125,6 +131,8 @@ describe('portable staging restore', () => {
     runMigrations(sourceDatabase, defaultMigrationsDir);
     sourceDatabase.run("INSERT INTO uc_users VALUES ('archive-user', 'en', 'done', 1, 1)");
     const nowMs = Date.UTC(2026, 8, 23, 4, 0, 0);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(nowMs);
     const digest = 'a'.repeat(64);
     sourceDatabase.run(
       `INSERT INTO se_external_search_operations (
@@ -206,6 +214,7 @@ describe('portable staging restore', () => {
     });
     const archivePath = join(temporaryDirectory(), 'web.sappa');
     await exportCoordinator.export({ operationId: preview.operationId, passphrase: 'web portable passphrase', destinationPath: archivePath, nowMs: nowMs + 2 });
+    vi.setSystemTime(nowMs + 3);
     sourceDatabase.run('UPDATE se_web_source_receipts SET expires_at_ms = ? WHERE source_id = ?', Date.now() - 1, web.sourceId);
     expect(() => [...new SqliteSourceEvidencePortableExportRepository(sourceDatabase).originFacts()]).toThrow(
       'Expired Web content must be removed before portable export',
@@ -290,6 +299,7 @@ describe('portable staging restore', () => {
       destinationPath: join(temporaryDirectory(), 'web-reexport.sappa'),
       nowMs: nowMs + 5,
     });
+    vi.setSystemTime(nowMs + 6);
     restored.run('UPDATE se_portable_web_sources SET expires_at_ms = ? WHERE source_id = ?', Date.now() - 1, web.sourceId);
     expect(() => [...new SqliteSourceEvidencePortableExportRepository(restored).originFacts()]).toThrow(
       'Expired Web content must be removed before portable export',

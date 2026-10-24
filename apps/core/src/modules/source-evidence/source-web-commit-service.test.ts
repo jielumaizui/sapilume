@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SqliteCognitionExternalEvidencePlanStore } from '../../adapters/sqlite/cognition-external-evidence-plan-store.js';
 import { WEB_SOURCE_EXPIRY_SQL } from '../../adapters/sqlite/source-evidence-document-store.js';
 import { createSourceEvidencePersistenceComposition } from '../../composition/source-evidence-persistence-composition.js';
@@ -9,7 +9,13 @@ import { SourceEvidence } from './source-evidence.js';
 import { SourceWebCommitService } from './source-web-commit-service.js';
 
 const harness = createGlobalSchemaTestHarness();
-afterEach(harness.cleanup);
+afterEach(() => {
+  try {
+    harness.cleanup();
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 const digest = (character: string) => character.repeat(64);
 const nowMs = Date.UTC(2026, 8, 23, 4, 0, 0);
@@ -93,6 +99,11 @@ function input() {
 }
 
 describe('SourceWebCommitService', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(nowMs);
+  });
+
   it('keeps provider metadata out of Evidence and commits only readable parsed content with exact spans', () => {
     const { database, service, sourceEvidence } = fixture();
     expect(database.get('SELECT count(*) AS count FROM se_sources')).toEqual({ count: 0 });
@@ -150,7 +161,6 @@ describe('SourceWebCommitService', () => {
     );
     expect(currentCut.map((ref) => ref.evidenceSpanId).sort()).toEqual([...first.evidenceSpanIds, ...second.evidenceSpanIds].sort());
     expect(database.get('SELECT count(*) AS count FROM se_source_revisions WHERE revision_seq = 1')).toEqual({ count: 2 });
-    vi.useFakeTimers();
     try {
       vi.setSystemTime(nowMs + 31 * 86_400_000);
       expect(sourceEvidence.web.expiredTargets(Date.now(), 10)).toEqual([{ sourceId: first.sourceId, sourceGeneration: 1 }]);
@@ -168,7 +178,7 @@ describe('SourceWebCommitService', () => {
           .sort(),
       ).toEqual([...second.evidenceSpanIds].sort());
     } finally {
-      vi.useRealTimers();
+      vi.setSystemTime(nowMs);
     }
   });
 
