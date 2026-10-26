@@ -1,0 +1,59 @@
+{
+  "platform": "macOS ARM64",
+  "nodeVersion": "24.19.0",
+  "packageManagerVersion": "10.30.3",
+  "arms": {
+    "A": {
+      "root": "/Users/zhuwei/.codex/worktrees/acceptance-base-v111/sapilume",
+      "node": "/Users/zhuwei/.codex/worktrees/acceptance-base-v111/sapilume/.sapilume-toolchains/node-v24.19.0-pnpm-10.30.3-darwin-arm64/runtime/bin/node",
+      "commit": "af8ef5d89d37f15d8ed6e13c33988cf2d1fcbad0",
+      "tree": "9ef8a8996643f1e4605bad6b7ea3046880c12961",
+      "parent": "d7d31a9489f0f66c433eeb1524b93c5bb1e37e3e",
+      "native": {
+        "packageRoot": "/Users/zhuwei/.codex/worktrees/acceptance-base-v111/sapilume/node_modules/.pnpm/better-sqlite3@13.0.3_patch_hash=e2d0c5d9d2ba80dfa99c48f5e967cbb0b4e6f999ce0e562a59844dc9a9a6bcc4/node_modules/better-sqlite3",
+        "packageJsonHash": "374b4c53c1645d9fd62565cce335a70192a9b6fc6752fab1d39d462890b000be",
+        "bindingHash": "4fe0f892facc02af7db0a1770150565d2e944e7da3c6493116d8e2a01a0f9b19",
+        "path": "/Users/zhuwei/.codex/worktrees/acceptance-base-v111/sapilume/node_modules/.pnpm/better-sqlite3@13.0.3_patch_hash=e2d0c5d9d2ba80dfa99c48f5e967cbb0b4e6f999ce0e562a59844dc9a9a6bcc4/node_modules/better-sqlite3/prebuilds/darwin-arm64.node",
+        "sha256": "334d78a8904c1d4ab42a0cea47c62aaab6efb2b529ee7f255beb7d54f5c6a56e"
+      },
+      "nodeHash": "27db838bb204ef7c21df2931f5656e4c8fb32e6e947f363a402b49714d32b5b1",
+      "harnessHash": "f7c9ee9ae8c9e996a946f555c9c5319979fda22bbae2042961980376cc0b4947",
+      "lockHash": "c8939f3b00c22c1c63ea77de5387518e68b3995b4d651d632e44e12dc27f25b8",
+      "buildReceiptHash": "aae6809693cfb19c90909de13be6f785085a6f292b4db6fd99979a2398ddc6e3",
+      "artifactHash": "90e074d2689c5b73f619612444596d855b32d283b277bd75ba20a18dbf477bda",
+      "inputDigest": "7c16ac9e589c5a6a604dd06257f9209c5af672b23a732fb9a6f33045c3363330",
+      "buildOwnerHash": "e7800e85e166d16ec46bbeef62ba39036ca859664eea7fc4ca4f6f55ad78e01c",
+      "originalProductionBase": null,
+      "acceptedSqliteBase": null
+    },
+    "B": {
+      "root": "/Users/zhuwei/.codex/worktrees/startup-runtime-bundle-v144/sapilume",
+      "node": "/Users/zhuwei/.codex/worktrees/startup-runtime-bundle-v144/sapilume/.sapilume-toolchains/node-v24.19.0-pnpm-10.30.3-darwin-arm64/runtime/bin/node",
+      "commit": "0e494a4975a4c0fac93a63fbf5af85e6cc4b1736",
+      "tree": "ef14ea96b26d89260c0ec3816f0183d1c99fac04",
+      "parent": "9e83b6d96894ca9ba58dedaae14ec6550a426f80",
+      "native": {
+        "packageRoot": "/Users/zhuwei/.codex/worktrees/startup-runtime-bundle-v144/sapilume/node_modules/.pnpm/better-sqlite3@13.0.3_patch_hash=38b4a8818b14cc5bef55a0ecc4ebb6b03443a73f09ef121bb4d69b21a889f445/node_modules/better-sqlite3",
+        "packageJsonHash": "374b4c53c1645d9fd62565cce335a70192a9b6fc6752fab1d39d462890b000be",
+        "bindingHash": "4fe0f892facc02af7db0a1770150565d2e944e7da3c6493116d8e2a01a0f9b19",
+        "path": "/Users/zhuwei/.codex/worktrees/startup-runtime-bundle-v144/sapilume/node_modules/.pnpm/better-sqlite3@13.0.3_patch_hash=38b4a8818b14cc5bef55a0ecc4ebb6b03443a73f09ef121bb4d69b21a889f445/node_modules/better-sqlite3/prebuilds/darwin-arm64.node",
+        "sha256": "3b040d05615b9920a0fd027b2edc422594d33af96190de6557c9349a3d5f81d9"
+      },
+      "nodeHash": "27db838bb204ef7c21df2931f5656e4c8fb32e6e947f363a402b49714d32b5b1",
+      "harnessHash": "f7c9ee9ae8c9e996a946f555c9c5319979fda22bbae2042961980376cc0b4947",
+      "lockHash": "929f74310ae60e7b1da89d73e4ac18d9c01dea7f183fcf3555867316a20cb142",
+      "buildReceiptHash": "a27e71039e56ad92dfb88bf2f81251f6b416b0175375d7b667cb96079da443fa",
+      "artifactHash": "2ab2cd9c0021bedcac6e15b480ddebf4a2a9a58863026c85cc843f9cb1336c34",
+      "inputDigest": "2428aed1a69435a958fc3a589720171188a342184fe86f1b84a3a3d6d5cf9210",
+      "buildOwnerHash": "831c4f7b2ba5d4cd7f379bcfd5d7d7af52a9280df9679a8b0f3d7d87d6dab7c8",
+      "originalProductionBase": null,
+      "acceptedSqliteBase": null
+    }
+  },
+  "frozenSha256": "d39409c96177b0333f8527dec72ad386cdb90422d7eec95f54dbc8e73998bea6",
+  "runnerSha256": "17080c92d1c7a11832ec02ca0e8a30173324ade89fc9885aaad92f1d9fd5c12b",
+  "protocolSha256": "0f946b3319d98ae5bfe98fe0c3ed480560de2ae1d16941f81f81b787726cd55e",
+  "rawDirectory": "/Users/zhuwei/Documents/Codex/sapilume-core-chain-performance-20261016/overall-closeout-v148/run",
+  "auditSourceSha256": "5807166b30811445a22e6bd127b851d214a9567ff3cf7e27bd8e67f80a390558",
+  "sourceManifest": "/Users/zhuwei/Documents/Codex/sapilume-core-chain-performance-20261016/overall-closeout-v148/production-scope.json"
+}

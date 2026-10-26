@@ -1,0 +1,39 @@
+{
+  "status": "PASS_INDEPENDENT_AUDIT",
+  "reportStatus": "PASS_OVERALL",
+  "segments": 566,
+  "samples": 8070,
+  "warmups": 828,
+  "geometries": 1538,
+  "oraclePairs": 4035,
+  "retiredNativeProcesses": 566,
+  "allFixturesRemoved": true,
+  "independentlyRecomputed": [
+    {
+      "block": 0,
+      "totalRatio": 0.7831893874236171,
+      "equalScenarioMeanRatio": 0.8063349301607569,
+      "equalScenarioP95Ratio": 0.8238491058380965
+    },
+    {
+      "block": 1,
+      "totalRatio": 0.7887938380011187,
+      "equalScenarioMeanRatio": 0.8135982757765282,
+      "equalScenarioP95Ratio": 0.8432447151854896
+    },
+    {
+      "block": 2,
+      "totalRatio": 0.7895573962420462,
+      "equalScenarioMeanRatio": 0.8148165731242192,
+      "equalScenarioP95Ratio": 0.8301221703419674
+    },
+    {
+      "block": null,
+      "totalRatio": 0.7871815313762438,
+      "equalScenarioMeanRatio": 0.8111855154860731,
+      "equalScenarioP95Ratio": 0.8306404934634585
+    }
+  ],
+  "rawArtifactsCount": 3962,
+  "completeAuditSha256": "8eb84c048d4e5daf7e07e0b0a237fbc75b41b61350eb54b68f762263a006af97"
+}

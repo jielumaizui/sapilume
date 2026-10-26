@@ -14,6 +14,8 @@ Sapilume 是个人认知系统：在用户授权下，把对话和文件保存�
 
 目前处于开发与验证阶段。P6 本地实现已完成，外部模型收益、持续真实使用、平台与发布证据分别结算；不能把本地测试通过理解为已经正式发布。
 
+核心链路优化已按固定三轮整体收益完成本地采用；候选、完整结果和保留限制见[性能优化收尾](docs/audits/20261026-core-chain-closeout/README.md)。
+
 > 当前执行投影：`P6_LOCAL_IMPLEMENTED / P6_EXTERNAL_EVIDENCE_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0063 / CONNECTOR_V16`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
