@@ -6,9 +6,30 @@ import { tmpdir } from 'node:os';
 import { join, posix, resolve, win32 } from 'node:path';
 import test from 'node:test';
 import { analyzePhysicalSourceText, analyzeSourceText, checkSourceQuality, normalizeRepoRelativePath } from './check-source-quality.mjs';
-import { formatterOwner } from './format-native-sources.mjs';
+import { formatterOwner, nativeSourcePaths } from './format-native-sources.mjs';
 
 const repositoryRoot = resolve(import.meta.dirname, '..');
+
+test('native formatter includes measurement sources while excluding generated native build trees', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sapilume-native-sources-'));
+  try {
+    const bridge = join(root, 'packages/agent-connector-bridge/native');
+    const performance = join(root, 'apps/core/performance/native');
+    for (const directory of [bridge, performance]) {
+      mkdirSync(join(directory, 'build/Release'), { recursive: true });
+      writeFileSync(join(directory, 'reader.cc'), 'int reader() { return 1; }\n');
+      writeFileSync(join(directory, 'reader.h'), 'int reader();\n');
+      writeFileSync(join(directory, 'build/Release/generated.cc'), 'generated source\n');
+      writeFileSync(join(directory, 'binding.gyp'), '{}\n');
+    }
+    assert.deepEqual(
+      nativeSourcePaths(root),
+      [join(bridge, 'reader.cc'), join(bridge, 'reader.h'), join(performance, 'reader.cc'), join(performance, 'reader.h')].sort(),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('native formatter honors the selected Windows installation without changing Darwin ownership', () => {
   const installation = join(tmpdir(), 'selected-vs');

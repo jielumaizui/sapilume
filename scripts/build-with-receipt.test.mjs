@@ -8,7 +8,12 @@ import { buildEnvironment, canReuseReceipt, outputReceipts, runtimeProducts } fr
 
 function writeRuntimeProducts(root) {
   for (const product of runtimeProducts) {
-    const paths = product.kind === 'GRAPH' ? product.entries : ['package.json', 'candidate/main.mjs', 'core/main.mjs'].map((leaf) => `${product.root}/${leaf}`);
+    const paths =
+      product.kind === 'GRAPH'
+        ? product.entries
+        : (product.product === 'performance-source-runtime' ? ['source-runtime.mjs'] : ['package.json', 'candidate/main.mjs', 'core/main.mjs']).map(
+            (leaf) => `${product.root}/${leaf}`,
+          );
     for (const relativePath of paths) {
       const path = join(root, relativePath);
       mkdirSync(dirname(path), { recursive: true });
@@ -16,6 +21,65 @@ function writeRuntimeProducts(root) {
     }
   }
 }
+
+test('private performance runtime and its shared generation assets must all match the build receipt', () => {
+  assert.deepEqual(
+    runtimeProducts.find((product) => product.product === 'performance-source-runtime'),
+    {
+      product: 'performance-source-runtime',
+      kind: 'TREE',
+      root: 'apps/core/performance/build',
+    },
+  );
+  const root = mkdtempSync(join(tmpdir(), 'sapilume-performance-runtime-receipt-'));
+  const library = 'apps/core/performance/build/source-runtime.mjs';
+  const assets = [
+    'apps/core/dist/development-executable/native/better_sqlite3.node',
+    'apps/core/dist/development-executable/core/worker/context-worker-entry.js',
+  ];
+  try {
+    writeRuntimeProducts(root);
+    for (const asset of assets) {
+      mkdirSync(dirname(join(root, asset)), { recursive: true });
+      writeFileSync(join(root, asset), 'same-candidate-asset\n');
+    }
+    const receipt = { schema: 'SAPILUME_BUILD_RECEIPT_V3', environment: buildEnvironment(), inputDigest: 'inputs', outputs: outputReceipts(root) };
+    assert.equal(canReuseReceipt(receipt, 'inputs', root), true);
+    for (const path of [library, ...assets]) {
+      const original = path === library ? `built:${library}\n` : 'same-candidate-asset\n';
+      rmSync(join(root, path));
+      assert.equal(canReuseReceipt(receipt, 'inputs', root), false);
+      writeFileSync(join(root, path), 'tampered\n');
+      assert.equal(canReuseReceipt(receipt, 'inputs', root), false);
+      writeFileSync(join(root, path), original);
+      assert.equal(canReuseReceipt(receipt, 'inputs', root), true);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Darwin build receipt binds the performance-only resident reader without adding a non-Darwin product', () => {
+  const product = runtimeProducts.find((entry) => entry.product === 'performance-native');
+  if (process.platform !== 'darwin') {
+    assert.equal(product, undefined);
+    return;
+  }
+  const relativePath = 'apps/core/performance/native/build/Release/resident_reader.node';
+  assert.deepEqual(product, { product: 'performance-native', kind: 'GRAPH', entries: [relativePath] });
+  const root = mkdtempSync(join(tmpdir(), 'sapilume-performance-native-receipt-'));
+  try {
+    writeRuntimeProducts(root);
+    const receipt = { schema: 'SAPILUME_BUILD_RECEIPT_V3', environment: buildEnvironment(), inputDigest: 'inputs', outputs: outputReceipts(root) };
+    assert.equal(canReuseReceipt(receipt, 'inputs', root), true);
+    rmSync(join(root, relativePath));
+    assert.equal(canReuseReceipt(receipt, 'inputs', root), false);
+    writeFileSync(join(root, relativePath), 'changed native bytes\n');
+    assert.equal(canReuseReceipt(receipt, 'inputs', root), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('build receipt refuses reuse when a required platform output is missing or changed', () => {
   const root = mkdtempSync(join(tmpdir(), 'sapilume-build-receipt-'));

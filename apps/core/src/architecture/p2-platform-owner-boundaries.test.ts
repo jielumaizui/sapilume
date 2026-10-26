@@ -100,10 +100,16 @@ describe('P2-06 platform-service ownership boundary', () => {
   it('keeps performance startup on the canonical composition root instead of the public CLI entrypoint', () => {
     const main = readFileSync(join(repositoryRoot, 'apps/core/src/main.ts'), 'utf8');
     const performanceCore = readFileSync(join(repositoryRoot, 'apps/core/performance/source-core-process.mjs'), 'utf8');
+    const performanceEntry = readFileSync(join(repositoryRoot, 'apps/core/performance/source-runtime-entry.ts'), 'utf8');
     const hiveFixture = readFileSync(join(repositoryRoot, 'apps/core/performance/hive-performance-fixture.ts'), 'utf8');
 
     expect(main).not.toMatch(/export\s+(?:\*|\{[^}]*\bstartCore\b[^}]*\})\s+from\s+['"]\.\/composition\/root\.js['"]/u);
-    expect(performanceCore).toContain("import { startCore } from '../dist/composition/root.js'");
+    expect(performanceCore).toContain("from './build/source-runtime.mjs'");
+    expect(performanceCore).not.toMatch(/from ['"]\.\.\/dist\/(?:composition|platform)\//u);
+    expect(performanceEntry).toContain("export { startCore } from '../src/composition/root.js'");
+    expect(performanceEntry).toContain("export { openControlCenter } from '../src/composition/control-center-launcher.js'");
+    expect(performanceEntry).toContain("export { coreRuntimePlatformPolicyFor } from '../src/composition/core-runtime-platform-policy.js'");
+    expect(performanceEntry).toContain("export { FakePlatformAdapter } from '../src/platform/platform-adapter.js'");
     expect(performanceCore).toContain("coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform)");
     expect(performanceCore).toContain('startCore({ dataDir, port, platform, runtimePlatformPolicy, autoOpen: false');
     expect(performanceCore).not.toContain('dist/development-executable/core/main.mjs');

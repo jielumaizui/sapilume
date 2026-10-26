@@ -195,6 +195,9 @@ importers:
       esbuild:
         specifier: ^0.28.2
         version: 0.28.2
+      node-gyp:
+        specifier: ^13.1.0
+        version: 13.1.0
       typescript:
         specifier: ^7.0.2
         version: 7.0.2

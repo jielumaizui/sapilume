@@ -4,6 +4,7 @@ import { request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createConnection, createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
+import { bindResidentReader } from './native/resident-reader.js';
 import { residentBytes } from './process-memory.js';
 
 export { residentBytes } from './process-memory.js';
@@ -368,6 +369,8 @@ async function finishIsolatedCoreStartup(
   // macOS. The harness connects to the already-known loopback listener while
   // preserving the production Host and Origin checks byte-for-byte.
   const session = await bootstrapSession(port, canonicalHost, origin, ticket);
+  const residentReader = process.platform === 'darwin' ? bindResidentReader(child) : undefined;
+  let closing: Promise<void> | undefined;
   return {
     child,
     dataDir,
@@ -385,22 +388,45 @@ async function finishIsolatedCoreStartup(
         );
         return value;
       }),
-    readResidentBytes: () =>
-      childRequest(child, { kind: 'read-rss' }, 'rss-result', (message) => {
+    readResidentBytes: () => {
+      if (residentReader !== undefined) return residentReader.read();
+      if (process.platform !== 'win32') {
+        const pid = child.pid;
+        if (pid === undefined) throw new Error('isolated Core has no process id');
+        return residentBytes(pid);
+      }
+      return childRequest(child, { kind: 'read-rss' }, 'rss-result', (message) => {
         const value = message['rssBytes'];
         if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('isolated Core returned invalid RSS');
         return value;
-      }),
-    close: () => (closeWindowsChild === undefined ? closeIsolatedChild(child, stderr) : closeWindowsChild(false)),
+      });
+    },
+    close: () => {
+      if (closing !== undefined) return closing;
+      closing = (async () => {
+        const failures: unknown[] = [];
+        try {
+          residentReader?.dispose();
+        } catch (error) {
+          failures.push(error);
+        }
+        try {
+          if (closeWindowsChild === undefined) await closeIsolatedChild(child, stderr);
+          else await closeWindowsChild(false);
+        } catch (error) {
+          failures.push(error);
+        }
+        if (failures.length === 1) throw failures[0];
+        if (failures.length > 1) throw new AggregateError(failures, 'isolated Core reader and child cleanup both failed');
+      })();
+      return closing;
+    },
   };
 }
 
-/** Avoids repeatedly launching PowerShell while measuring a live Windows Core. */
+/** Uses the reader owned by this isolated Core's startup and close lifecycle. */
 export function isolatedCoreResidentBytes(core: IsolatedCore): Promise<number> {
-  if (process.platform === 'win32') return core.readResidentBytes();
-  const pid = core.child.pid;
-  if (pid === undefined) throw new Error('isolated Core has no process id');
-  return residentBytes(pid);
+  return core.readResidentBytes();
 }
 
 export async function startIsolatedCore(dataDir: string): Promise<IsolatedCore> {
@@ -429,13 +455,11 @@ export async function startIsolatedCore(dataDir: string): Promise<IsolatedCore> 
   } catch (error) {
     startupAbort.abort();
     await bindMs.catch(() => undefined);
-    if (closeWindowsChild === undefined) await terminateFailedStartup(child);
-    else {
-      try {
-        await closeWindowsChild(true);
-      } catch (cleanupError) {
-        throw new AggregateError([error, cleanupError], 'isolated Core startup and child cleanup both failed');
-      }
+    try {
+      if (closeWindowsChild === undefined) await terminateFailedStartup(child);
+      else await closeWindowsChild(true);
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'isolated Core startup and child cleanup both failed');
     }
     throw error;
   }

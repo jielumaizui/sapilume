@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 const repositoryRoot = resolve(import.meta.dirname, '..');
-const nativeRoot = join(repositoryRoot, 'packages', 'agent-connector-bridge', 'native');
+const nativeRoots = ['packages/agent-connector-bridge/native', 'apps/core/performance/native'];
 const expectedVersions = Object.freeze({
   darwin: 'Apple clang-format version 17.0.0 (clang-1700.0.13.5)',
   win32: 'clang-format version 19.1.5',
@@ -13,9 +13,14 @@ const expectedVersions = Object.freeze({
 function nativeSources(directory) {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name);
+    if (entry.name === 'build') return [];
     if (entry.isDirectory()) return nativeSources(path);
     return /\.(?:cc|h)$/.test(entry.name) ? [path] : [];
   });
+}
+
+export function nativeSourcePaths(root = repositoryRoot) {
+  return nativeRoots.flatMap((path) => nativeSources(join(root, path))).sort();
 }
 
 export function formatterOwner(platform = process.platform, environment = process.env, locate = spawnSync) {
@@ -54,7 +59,7 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(p
     throw new Error(`clang-format receipt mismatch: expected ${JSON.stringify(expectedVersion)}, got ${JSON.stringify(actualVersion)}`);
   }
 
-  const files = nativeSources(nativeRoot).sort();
+  const files = nativeSourcePaths();
   const argumentsForMode = mode === '--write' ? ['-i'] : ['--dry-run', '--Werror'];
   const result = spawnSync(formatter.command, [...formatter.prefix, ...argumentsForMode, ...files], {
     cwd: repositoryRoot,

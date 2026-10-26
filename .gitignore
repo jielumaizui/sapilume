@@ -7,6 +7,8 @@ coverage/
 playwright-report/
 test-results/
 packages/agent-connector-bridge/build/
+apps/core/performance/native/build/
+apps/core/performance/build/
 *.log
 .env
 .env.*

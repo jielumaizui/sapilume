@@ -1,8 +1,5 @@
 import { monitorEventLoopDelay, PerformanceObserver, performance } from 'node:perf_hooks';
-import { openControlCenter } from '../dist/composition/control-center-launcher.js';
-import { coreRuntimePlatformPolicyFor } from '../dist/composition/core-runtime-platform-policy.js';
-import { startCore } from '../dist/composition/root.js';
-import { FakePlatformAdapter } from '../dist/platform/platform-adapter.js';
+import { openControlCenter, coreRuntimePlatformPolicyFor, startCore, FakePlatformAdapter } from './build/source-runtime.mjs';
 import { ISOLATED_AGENT_PROBES } from '../src/test-support/isolated-agent-probes.mjs';
 
 const dataDir = process.env.SAPILUME_PERFORMANCE_DATA_DIR;

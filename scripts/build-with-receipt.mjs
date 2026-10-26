@@ -29,6 +29,7 @@ export const runtimeProducts = [
     ],
   },
   { product: 'development-executable-generation', kind: 'TREE', root: 'apps/core/dist/development-executable' },
+  { product: 'performance-source-runtime', kind: 'TREE', root: 'apps/core/performance/build' },
   { product: 'hermes-connector', kind: 'GRAPH', entries: ['apps/hermes-connector/dist/main.js'] },
   { product: 'openclaw-connector', kind: 'GRAPH', entries: ['apps/openclaw-connector/dist/plugin.js'] },
   { product: 'opencode-connector', kind: 'GRAPH', entries: ['apps/opencode-connector/dist/plugin.js'] },
@@ -42,6 +43,9 @@ export const runtimeProducts = [
   },
   { product: 'agent-connector-bridge', kind: 'GRAPH', entries: ['packages/agent-connector-bridge/dist/core-client.js'] },
   { product: 'contracts', kind: 'GRAPH', entries: ['packages/contracts/dist/agent-connector-contract.js'] },
+  ...(process.platform === 'darwin'
+    ? [{ product: 'performance-native', kind: 'GRAPH', entries: ['apps/core/performance/native/build/Release/resident_reader.node'] }]
+    : []),
 ];
 
 function digestBytes(parts) {
@@ -123,6 +127,7 @@ function run() {
   for (const [executable, argumentsList] of [
     packageManagerCommand(['-r', 'build'], pnpmEntrypoint),
     [process.execPath, [join(repositoryRoot, 'scripts', 'build-development-executable-generation.mjs')]],
+    [process.execPath, [join(repositoryRoot, 'scripts', 'build-performance-runtime.mjs')]],
   ]) {
     const result = spawnSync(executable, argumentsList, { cwd: repositoryRoot, env: process.env, stdio: 'inherit' });
     if (result.error !== undefined) throw result.error;
