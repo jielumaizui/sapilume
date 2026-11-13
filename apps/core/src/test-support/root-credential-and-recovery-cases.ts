@@ -3,16 +3,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { AgentListEntry } from '../gateway/local-agent-gateway/agent-connection-contract.js';
-import { FakePlatformAdapter, InMemorySecureCredentialStore, type SecureCredentialStore } from '../platform/platform-adapter.js';
-import { freePort, urlHttp as http, NOT_DETECTED_PROBE, PLUGIN_NOT_INSTALLED_PROBE, requireAgentProvider } from './core-start-fixture.js';
-import { ISOLATED_AGENT_PROBES } from './isolated-agent-probes.mjs';
 import { BACKUP_KEY_SERVICE } from '../composition/backup-archive.js';
 import { CONNECTOR_BOOTSTRAP_SERVICE, CONTROL_CENTER_BOOTSTRAP_SERVICE } from '../composition/control-center-credential.js';
 import { openControlCenter } from '../composition/control-center-launcher.js';
 import { ControlCenterPortInvalid } from '../composition/control-center-port-selection.js';
 import { ControlCenterRuntimeFiles } from '../composition/control-center-runtime.js';
 import { type RunningCore, type StartCoreOptions, startCore as startProductionCore } from '../composition/root.js';
+import type { AgentListEntry } from '../gateway/local-agent-gateway/agent-connection-contract.js';
+import { SUPPORTED_AGENT_CATALOG } from '../modules/user-control/agent-catalog.js';
+import { FakePlatformAdapter, InMemorySecureCredentialStore, type SecureCredentialStore } from '../platform/platform-adapter.js';
+import { freePort, urlHttp as http, NOT_DETECTED_PROBE, PLUGIN_NOT_INSTALLED_PROBE, requireAgentProvider } from './core-start-fixture.js';
+import { ISOLATED_AGENT_PROBES } from './isolated-agent-probes.mjs';
 
 function startCore(options: StartCoreOptions = {}): Promise<RunningCore> {
   return startProductionCore({
@@ -538,11 +539,16 @@ describe('core lifecycle credential and recovery', () => {
     trackCore(core);
 
     const agents = await fetchAgents(dataDir, platform, port);
-    expect(agents).toHaveLength(6);
+    expect(agents.map((agent) => agent.agentType).sort()).toEqual(
+      SUPPORTED_AGENT_CATALOG.list()
+        .map((agent) => agent.agentType)
+        .sort(),
+    );
     expect(requireAgentProvider(agents, 'codex')).toMatchObject({
       preference: 'enabled',
       observed: { state: 'CONNECTING', reason: { code: 'CODEX_PLUGIN_NOT_INSTALLED' } },
     });
+    expect(requireAgentProvider(agents, 'workbuddy')).toMatchObject({ preference: 'disabled' });
   });
 
   it('keeps a later-detected Codex disabled across restarts until the user opts in', async () => {

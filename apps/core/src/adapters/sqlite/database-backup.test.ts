@@ -56,9 +56,9 @@ function largeBackupDriver(sourcePath: string): { readonly driver: Database.Data
 
 describe('SqliteDatabase backup', () => {
   it.each([
-    [512, 2_048],
-    [4_096, 256],
-    [65_536, 16],
+    [512, 8_192],
+    [4_096, 1_024],
+    [65_536, 64],
   ])('returns a positive bounded page batch for %i-byte pages after reporting progress', async (pageSize, expectedPages) => {
     const onProgress = vi.fn();
     let requestedPages: number | undefined;
@@ -521,6 +521,9 @@ describe('SqliteDatabase backup', () => {
       source.run('INSERT INTO sample (value) VALUES (?)', payload);
       const pageSize = source.pragmaValue<number>('page_size');
       const totalPages = source.pragmaValue<number>('page_count');
+      // The baseline owner uses the adopted 4 MiB batch; Windows retains its
+      // independently bounded 1 MiB snapshot path.
+      const maxStepBytes = (process.platform === 'win32' ? 1 : 4) * 1024 * 1024;
       const progress: Array<{ totalPages: number; remainingPages: number }> = [];
       const snapshotPath = join(directory, 'snapshot.db');
 
@@ -534,10 +537,10 @@ describe('SqliteDatabase backup', () => {
       for (const update of progress) {
         expect(update.totalPages).toBe(totalPages);
         expect(update.remainingPages).toBeLessThanOrEqual(previousRemaining);
-        expect((previousRemaining - update.remainingPages) * pageSize).toBeLessThanOrEqual(1024 * 1024);
+        expect((previousRemaining - update.remainingPages) * pageSize).toBeLessThanOrEqual(maxStepBytes);
         previousRemaining = update.remainingPages;
       }
-      expect(previousRemaining * pageSize).toBeLessThanOrEqual(1024 * 1024);
+      expect(previousRemaining * pageSize).toBeLessThanOrEqual(maxStepBytes);
     } finally {
       cleanupDatabaseFixture('bounded snapshot fixture cleanup failed', directory, [restored, source]);
     }

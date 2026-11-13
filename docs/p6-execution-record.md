@@ -2337,3 +2337,7 @@ WorkBuddy 增加原生多 assistant 消息身份、子任务委派输入/回复�
 覆盖率分母复核发现全局检查仍遗漏新增 WorkBuddy workspace；现有 coverage inventory 改从 apps/packages 的实际构建声明发现包，要求每个包的生产代码、覆盖率摘要和精确执行结果进入原检查。新增回归先红后绿，缺报告的新 Connector 不能被静默漏过；没有降低阈值或删除替代证据检查。
 
 WorkBuddy package 覆盖率初跑 13 项功能通过但覆盖率失败（lines 52%、functions 29.62%），未放宽阈值。补充真实入口组合和内存 MCP 协议传输的合成测试，覆盖原生 metadata、模型身份伪造、非空工具返回、无绑定、坏输入/超长输入、缺失凭据与 stdout 失败。最终定向 32 PASS；statements 89.53%、branches 80%、functions 96.29%、lines 90.66%，package 类型检查通过。测试只替换外部 Core/凭据边界，不读取真实 profile、Keychain 或远程数据；真实桌面仍单独验收。
+
+完整非性能根门在隔离提交 `ecdc5431308cf18f509486aaccda4133a1956aa7` 暴露此前未覆盖的旧测试期望：迁移精确列表止于 70/71、首次 Agent 同步仍按六项计数，以及备份步长断言未随已采用的 baseline 4 MiB 更新。发现失败后停止该候选后续根门，保留失败日志；另按共同根因找出 P6 capability migration 的同类旧期望。仅将当前迁移断言补齐至 72、Agent 列表对齐权威 catalog 并断言 WorkBuddy 默认关闭、备份测试区分 baseline 4 MiB 与 Windows 1 MiB；原数据/allocator/回滚、快照完整性/单调进度/有界步长断言均保留，生产备份代码未变。
+
+主线程只读核实 4 MiB 已随 v789 保留，B609/B615 有原规模证据；本次不重新采样性能或改变采用裁决。修复后同五文件 55 PASS / 16 SKIP，构建与 Core 类型检查通过；整套根门将绑定后续真实候选重新结算，不能将此定向结果视为完整通过。测试期间主树冻结，Windows 实机仍延后。
