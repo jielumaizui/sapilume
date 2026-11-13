@@ -2347,3 +2347,5 @@ WorkBuddy package 覆盖率初跑 13 项功能通过但覆盖率失败（lines 5
 保留历史 Connector 15/16 签名字节摘要及拒绝断言，采用原独立生成器扩展明确的 17 输入；生成器不导入产品代码，两个历史摘要均复核一致，schema 32 保持固定。超时夹具仅在 Mac 提供绑定绝对 Node、通过 exec 保持同 PID/IPC 的可执行合成入口；Windows 保留原 Node invocation。原生阻塞、SQLite 写锁、SIGKILL、close fence、锁释放/回滚/完整性断言均保留，生产 reader 与 supervisor 没有改动。关联四文件 23 PASS / 1 Windows 条件 SKIP，构建与 Core types 通过；其中现役 native checkpoint 孤儿进程边界测试也通过。全量根门仍须后续真实候选重新验收，不代签 Windows 实机或正式 Mac 桌面接入。
 
 接入表面补查发现离线帮助与 CLI 完成文案仍限定“六个 Agent”，且安装/修复/卸载事前报告漏报 WorkBuddy profile。`85a882cc` 的根检查在前段主动中止以补齐输入，未把中止视为通过。原报告测试新增 WorkBuddy 路径断言先红；修复后现有报告按 Mac/Windows 路径格式显示安装器实际使用的 `.workbuddy` 目录，完成文案与帮助改为当前支持目录的开放表述，安装器/接入状态逻辑不变。AgentsPage 合成目录加入 WorkBuddy DESKTOP，fixture 的 surface kind 直接使用共享合同类型，避免另维护封闭子集。CLI 17 PASS、Agent/帮助界面 5 PASS，构建和根 types 通过；正式最终根门及 Mac 原生桌面仍须后续冻结候选验收。
+
+隔离候选 `b36f72cb` 的完整根测试通过：Core 573 文件通过 / 26 跳过，4976 用例通过 / 355 跳过；Control Center 106 文件、823 用例通过。随后完整 E2E 为 235 PASS / 10 SKIP / 1 FAIL，唯一失败是 F1 双 bridge 重启闭环仍断言 Connector 16，而现役 bridge 返回 17。修正该测试的现役版本断言及标题，保留 binding、原文、认知、Context、重启和去重断言，生产代码不变。定向该文件 7 PASS，构建与根类型检查通过；首次定向调用遗漏 stable-runtime 构建导致的启动失败单独保留。后续完整 coverage/根门与最终 Mac 桌面尚未运行，不将不同候选局部结果拼接为通过。
