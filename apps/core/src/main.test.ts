@@ -1,9 +1,11 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DatabaseIntegrityChildUnreapedError } from './adapters/sqlite/database-integrity.js';
+import { resolveInstallLayout } from './composition/install-layout.js';
+import * as offlineRestore from './composition/offline-restore.js';
 import {
   createCoreShutdownHandler,
   executeInstallCommand,
@@ -14,12 +16,10 @@ import {
   requireInstallLifecyclePlatform,
   toStartCoreOptions,
 } from './main.js';
-import { resolveInstallLayout } from './composition/install-layout.js';
 import { createDefaultPlatformAdapter, PlatformCapabilityUnavailable } from './platform/default-platform.js';
 import { MacosPlatformAdapter } from './platform/macos-platform.js';
-import { WindowsPlatformAdapter } from './platform/windows-platform.js';
 import { FakePlatformAdapter, InMemorySecureCredentialStore } from './platform/platform-adapter.js';
-import * as offlineRestore from './composition/offline-restore.js';
+import { WindowsPlatformAdapter } from './platform/windows-platform.js';
 
 describe('cli arguments', () => {
   it('rejects --data-dir without a value', () => {
@@ -127,7 +127,7 @@ describe('install lifecycle target report', () => {
     );
   });
 
-  it('names every lifecycle root and six-Agent profile boundary before mutation', () => {
+  it('names every lifecycle root and Agent profile boundary before mutation', () => {
     const layout = resolveInstallLayout({ HOME: '/tmp/sapilume-report-home', CODEX_HOME: '/tmp/sapilume-report-codex' }, '/tmp/sapilume-report-data');
     const report = formatInstallLifecycleTargets('uninstall', layout, new MacosPlatformAdapter());
 
@@ -143,6 +143,7 @@ describe('install lifecycle target report', () => {
     expect(report).toContain(layout.hermesHome);
     expect(report).toContain(layout.clineHome);
     expect(report).toContain(layout.openClawStateDir);
+    expect(report).toContain(join(layout.homeDir, '.workbuddy'));
     expect(report).toContain('com.sapilume.core ->');
     expect(report).toContain('Keychain: exactly the lifecycle store credentialRefs');
   });
@@ -160,6 +161,7 @@ describe('install lifecycle target report', () => {
     expect(report).toContain('does not redirect stdout/stderr to files');
     expect(report).not.toContain('Core service logs:');
     expect(report).toContain('Credential Manager: exactly the lifecycle store credentialRefs');
+    expect(report).toContain(`WorkBuddy profile: ${win32.join(layout.homeDir, '.workbuddy')}`);
     expect(report).not.toContain('Keychain');
   });
 });

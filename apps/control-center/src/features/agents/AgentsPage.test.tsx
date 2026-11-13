@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 
+import type { AgentsCommandResponse, ControlCenterSession } from '@sapilume/core/control-center/system-contract';
+import { dataUseScopeAllAny, exactDataUseScope } from '@sapilume/core/data-lifecycle-contract';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { dataUseScopeAllAny, exactDataUseScope } from '@sapilume/core/data-lifecycle-contract';
-import type { AgentsCommandResponse, ControlCenterSession } from '@sapilume/core/control-center/system-contract';
 import { catalogAgentFixture, providerAgentFixture } from '../../test-support/agent-fixture';
 import { sessionFixture } from '../../test-support/session-fixture';
 import AgentsPage from './AgentsPage';
@@ -41,6 +41,7 @@ const names = [
   ['hermes', 'Hermes', 'TUI'],
   ['opencode', 'OpenCode', 'TUI'],
   ['cline', 'Cline', 'TUI'],
+  ['workbuddy', 'WorkBuddy', 'DESKTOP'],
 ] as const;
 
 function commandResponse(session: ControlCenterSession): AgentsCommandResponse {
@@ -150,7 +151,7 @@ describe('AgentsPage single Agent directory', () => {
     });
   };
 
-  it('renders the exact current product directory and exposes controls only for a real provider', async () => {
+  it('renders the exact supplied Agent directory and exposes controls only for a real provider', async () => {
     await renderPage();
 
     for (const [, displayName] of names) {
@@ -161,13 +162,14 @@ describe('AgentsPage single Agent directory', () => {
     }
     expect([...container.querySelectorAll('button')].filter((candidate) => candidate.textContent === 'Disable')).toHaveLength(1);
     expect(container.textContent).toContain('Native surfacesTUI · tui');
+    expect(container.textContent).toContain('Native surfacesDESKTOP · desktop');
     expect(container.textContent).toContain('Platform scopeMACOS ARM64');
-    expect(container.textContent?.match(/Capability evidenceImplementation or verification pending/g)).toHaveLength(6);
+    expect(container.textContent?.match(/Capability evidenceImplementation or verification pending/g)).toHaveLength(names.length);
     expect(container.textContent).not.toContain('IMPLEMENTED_VERIFICATION_PENDING');
     expect(container.textContent).toContain('New conversation capture Granted');
     expect(container.textContent).toContain('Context delivery Granted');
     expect(container.textContent).toContain('1 open gaps');
-    expect(container.textContent?.match(/Not connected in this build/g)).toHaveLength(5);
+    expect(container.textContent?.match(/Not connected in this build/g)).toHaveLength(names.length - 1);
   });
 
   it('renders adverse provider truth and routes every command through the real provider identity', async () => {

@@ -2345,3 +2345,5 @@ WorkBuddy package 覆盖率初跑 13 项功能通过但覆盖率失败（lines 5
 隔离提交 `5cc3a6fbeeb937b7c42a09d208939d16e006b1d8` 的完整 Core 测试收集为 4973 PASS / 355 SKIP / 2 FAIL（599 文件：571 PASS / 26 SKIP / 2 FAIL）。两处均为旧测试输入未随现役合同同步：SAPKG01 默认输入已是 Connector 17，但固定摘要仍属 16；Darwin CHECKPOINT 已直接执行原生 entrypoint，超时夹具却仍写非可执行 CJS，启动即 EACCES。后续 E2E/coverage/根门未执行，不拼接成通过。
 
 保留历史 Connector 15/16 签名字节摘要及拒绝断言，采用原独立生成器扩展明确的 17 输入；生成器不导入产品代码，两个历史摘要均复核一致，schema 32 保持固定。超时夹具仅在 Mac 提供绑定绝对 Node、通过 exec 保持同 PID/IPC 的可执行合成入口；Windows 保留原 Node invocation。原生阻塞、SQLite 写锁、SIGKILL、close fence、锁释放/回滚/完整性断言均保留，生产 reader 与 supervisor 没有改动。关联四文件 23 PASS / 1 Windows 条件 SKIP，构建与 Core types 通过；其中现役 native checkpoint 孤儿进程边界测试也通过。全量根门仍须后续真实候选重新验收，不代签 Windows 实机或正式 Mac 桌面接入。
+
+接入表面补查发现离线帮助与 CLI 完成文案仍限定“六个 Agent”，且安装/修复/卸载事前报告漏报 WorkBuddy profile。`85a882cc` 的根检查在前段主动中止以补齐输入，未把中止视为通过。原报告测试新增 WorkBuddy 路径断言先红；修复后现有报告按 Mac/Windows 路径格式显示安装器实际使用的 `.workbuddy` 目录，完成文案与帮助改为当前支持目录的开放表述，安装器/接入状态逻辑不变。AgentsPage 合成目录加入 WorkBuddy DESKTOP，fixture 的 surface kind 直接使用共享合同类型，避免另维护封闭子集。CLI 17 PASS、Agent/帮助界面 5 PASS，构建和根 types 通过；正式最终根门及 Mac 原生桌面仍须后续冻结候选验收。

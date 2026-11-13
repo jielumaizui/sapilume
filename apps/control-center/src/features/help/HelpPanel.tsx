@@ -5,16 +5,16 @@ type HelpTopic = { title: Record<Locale, string>; body: Record<Locale, string> }
 
 const TOPICS: readonly HelpTopic[] = [
   {
-    title: { zh: '安装、打开与六个 Agent', en: 'Install, open, and six Agents' },
+    title: { zh: '安装、打开与 Agent 接入', en: 'Install, open, and connect Agents' },
     body: {
       zh: [
         '安装后首次打开会显示总控。以后用 sapilume open 打开稳定本机地址，也可收藏地址。',
-        'Agents 页分别显示 Claude Code、Codex、OpenClaw、Hermes、OpenCode、Cline 的检测、接入意愿和实际连接状态；',
+        'Agents 页显示当前支持的 Agent，并分别列出检测结果、接入意愿和实际连接状态；',
         '接入不等于授予数据用途。',
       ].join(''),
       en: [
         'The first installation opens Control Center. Later, sapilume open uses its stable local address, which you can bookmark.',
-        'Agents shows detection, connection preference, and actual connection separately for Claude Code, Codex, OpenClaw, Hermes, OpenCode, and Cline.',
+        'The Agents page shows each supported Agent’s detection, connection preference, and actual connection state separately.',
         'Connecting an Agent does not grant data use.',
       ].join(' '),
     },

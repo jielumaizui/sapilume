@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-import { artifactMaterializationRetirements } from './composition/artifact-materialization-retirement.js';
 import { realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pendingDatabaseChildren } from './adapters/sqlite/database-integrity.js';
+import { artifactMaterializationRetirements } from './composition/artifact-materialization-retirement.js';
 import { type OpenedControlCenter, openControlCenter } from './composition/control-center-launcher.js';
 import { coreRuntimePlatformPolicyFor } from './composition/core-runtime-platform-policy.js';
 import { formatDoctorReport, runDoctor } from './composition/doctor.js';
@@ -570,21 +570,19 @@ async function commandInstallLifecycle(command: 'install' | 'repair' | 'uninstal
   if (command === 'install') {
     await executeInstallCommand(flags, platform);
     console.log(
-      'Sapilume installation lifecycle completed: six native Agent adapters are configured and the stable Core service is loaded. ' +
+      'Sapilume installation lifecycle completed: native Agent adapters are configured and the stable Core service is loaded. ' +
         'The Control Center opens once automatically on the first core start; binding trust completes in each Agent itself.',
     );
   } else if (command === 'repair') {
     await executeRepairCommand(flags, platform);
-    console.log(
-      'Sapilume lifecycle repair complete: the active pair, six Agent effects, credentials, assets, and native Core service were verified or restored.',
-    );
+    console.log('Sapilume lifecycle repair complete: the active pair, Agent effects, credentials, assets, and native Core service were verified or restored.');
   } else {
     if (flags.deleteData === true) {
       executeDeleteDataCommand(flags, platform);
       console.log('Sapilume retained data was deleted under the exact authorized plan; lifecycle control remains for a fresh reinstall.');
     } else {
       await executeUninstallCommand(flags, platform);
-      console.log('Sapilume uninstalled with data retained: the native Core service, lifecycle credentials, assets, and six Agent effects were removed.');
+      console.log('Sapilume uninstalled with data retained: the native Core service, lifecycle credentials, assets, and Agent effects were removed.');
     }
   }
 }
@@ -612,6 +610,7 @@ export function formatInstallLifecycleTargets(
     `- Hermes profile: ${layout.hermesHome}`,
     `- Cline profile: ${layout.clineHome}`,
     `- OpenClaw state/config: ${layout.openClawStateDir} · ${layout.openClawConfigPath}`,
+    `- WorkBuddy profile: ${(platform.kind === 'windows' ? win32.join : join)(layout.homeDir, '.workbuddy')}`,
     `- Native Core service: ${layout.coreServiceId} -> ${layout.coreServiceDefinitionPath}`,
     `- ${platform.credentialStoreLabel}: exactly the lifecycle store credentialRefs; uninstall deletes them before retaining data`,
   ].join('\n');
