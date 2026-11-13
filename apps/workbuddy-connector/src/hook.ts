@@ -1,8 +1,7 @@
-import { readPublishedRange } from './published-range.js';
+import { readPublishedRange, type WorkBuddyTranscriptReadPort } from './published-range.js';
 import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { AgentConnectorCoreClient, contextHandoffReportId, runBoundaryEventId } from '@sapilume/agent-connector-bridge/core-client';
-import { readWorkBuddyTranscript } from '@sapilume/agent-connector-bridge/workbuddy-transcript-files';
 import { type WorkBuddyHook, WorkBuddyProtocolError } from '@sapilume/agent-connector-bridge/workbuddy-native';
 import {
   agentConnectorAcceptanceIsSuccessful,
@@ -16,14 +15,12 @@ export const WORKBUDDY_IDENTITY = {
   capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'workbuddy', surfaceId: 'desktop' }),
 } as const;
 
-export interface WorkBuddyHookPort {
+export interface WorkBuddyHookPort extends WorkBuddyTranscriptReadPort {
   readonly client: Pick<AgentConnectorCoreClient, 'bootstrap' | 'preflight' | 'deliverContext' | 'event' | 'observeRunBoundary' | 'reportContextHandoff'>;
   readonly installationId: string;
-  readonly profileRoot: string;
   readonly bindingSecret: (account: string) => Promise<string>;
   readonly writeResponse: (response: unknown) => Promise<void>;
   readonly gap: (code: string) => void;
-  readonly readTranscript?: typeof readWorkBuddyTranscript;
 }
 
 /** Submit never waits for transcript publication; capture starts at a post-publication hook. */

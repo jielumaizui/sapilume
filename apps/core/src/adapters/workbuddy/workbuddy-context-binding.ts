@@ -23,13 +23,13 @@ export function workBuddyContextBindingVerifier(profileRoot: string): NativeCont
         )
       )
         return false;
-      const projects = join(profileRoot, 'projects');
+      const transcriptRoot = join(profileRoot, 'projects');
       assertNonSymlinkDirectory(profileRoot);
-      assertNonSymlinkDirectory(projects);
-      for await (const project of await opendir(projects)) {
+      assertNonSymlinkDirectory(transcriptRoot);
+      for await (const entry of await opendir(transcriptRoot)) {
         live();
-        if (!project.isDirectory() || project.isSymbolicLink()) continue;
-        const directory = join(projects, project.name);
+        if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+        const directory = join(transcriptRoot, entry.name);
         assertNonSymlinkDirectory(directory);
         const parentDirectory = join(directory, parent.nativeSessionId);
         const children = join(parentDirectory, 'subagents');

@@ -145,10 +145,10 @@ export const mutations = [
       ]
     : []),
   {
-    name: 'Cross-Agent source deletion rejects a late terminal result',
+    name: 'Cross-Agent source deletion rejects an accepted original-read replay',
     target: 'apps/core/src/adapters/agent-connector/agent-connector-ingress.ts',
-    search: 'if (userEvent === null || !facts.available || facts.deletionGeneration > userEvent.deletionGenerationObserved) {',
-    replacement: 'if (userEvent === null || false) {',
+    search: "    if (!facts.available) return { ...base, deletionGeneration: facts.deletionGeneration, outcome: 'STALE_AGENT_SESSION' };",
+    replacement: '    void facts.available;',
     suite: 'src/composition/root-agent-adapter-composition.test.ts',
     expectedFailureTestPattern: 'keeps two provider ports scoped through Context revocation and Source deletion',
   },

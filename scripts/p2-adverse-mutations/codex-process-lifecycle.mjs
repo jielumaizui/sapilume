@@ -272,11 +272,8 @@ export const mutations = [
   {
     name: 'Codex profile probe preserves invalid UTF-8 rejection from its file owner',
     target: 'apps/core/src/adapters/codex/platform/codex-probe-support.ts',
-    search:
-      process.platform === 'win32'
-        ? "    if (nativeCode === 'CONNECTOR_PATH_INVALID_UTF8') throw new CodexProfileLeafInvalid('INVALID_UTF8', error);"
-        : "  if (Buffer.byteLength(result.content, 'utf8') !== result.identity.size) throw new CodexProfileLeafInvalid('INVALID_UTF8');",
-    replacement: process.platform === 'win32' ? "    if (nativeCode === 'CONNECTOR_PATH_INVALID_UTF8') return '';" : '  void result.identity;',
+    search: "    if (nativeCode === 'CONNECTOR_PATH_INVALID_UTF8') throw new CodexProfileLeafInvalid('INVALID_UTF8', error);",
+    replacement: "    if (nativeCode === 'CONNECTOR_PATH_INVALID_UTF8') return '';",
     suite: 'src/adapters/codex/platform/windows-codex-probe.test.ts',
     testNamePattern: 'rejects non-regular, linked, or invalid UTF-8 leaves',
   },

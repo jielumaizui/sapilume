@@ -502,4 +502,60 @@ export const FILESYSTEM_PLATFORM_MUTATIONS = Object.freeze([
       '        void cleanup;',
     ],
   },
+  {
+    order: 227,
+    mutation: [
+      'Windows native read omits strict UTF-8 validation',
+      'packages/agent-connector-bridge/native/secure_files_windows_basic.cc',
+      'if (!valid_utf8_bytes(content)) {',
+      'if (false) {',
+    ],
+  },
+  {
+    order: 228,
+    mutation: [
+      'POSIX native read omits strict UTF-8 validation',
+      'packages/agent-connector-bridge/native/secure_files_posix_base.cc',
+      'if (!valid_utf8_bytes(content)) {',
+      'if (false) {',
+    ],
+  },
+  {
+    order: 229,
+    mutation: [
+      'shared native UTF-8 owner permits overlong or non-scalar encodings',
+      'packages/agent-connector-bridge/native/secure_files_common.h',
+      'point < minimum || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)',
+      'false',
+    ],
+  },
+  {
+    order: 230,
+    mutation: [
+      'Windows native read validates UTF-8 after lossy conversion',
+      'packages/agent-connector-bridge/native/secure_files_windows_basic.cc',
+      [
+        '  if (!valid_utf8_bytes(content)) {',
+        '    throw_error(env, "CONNECTOR_PATH_INVALID_UTF8", "file is not valid UTF-8");',
+        '    return nullptr;',
+        '  }',
+        '  napi_value result;',
+        '  napi_create_object(env, &result);',
+        '  napi_value value;',
+        '  napi_create_string_utf8(env, content.data(), content.size(), &value);',
+        '',
+      ].join('\n'),
+      [
+        '  napi_value result;',
+        '  napi_create_object(env, &result);',
+        '  napi_value value;',
+        '  napi_create_string_utf8(env, content.data(), content.size(), &value);',
+        '  if (!valid_utf8_bytes(content)) {',
+        '    throw_error(env, "CONNECTOR_PATH_INVALID_UTF8", "file is not valid UTF-8");',
+        '    return nullptr;',
+        '  }',
+        '',
+      ].join('\n'),
+    ],
+  },
 ]);

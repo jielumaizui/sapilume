@@ -4,9 +4,9 @@ import { parseWorkBuddyTranscript, WORKBUDDY_TRANSCRIPT_MAX_BYTES, WorkBuddyProt
 
 /** Caller must hold the exact capture/history permission before invoking this IO boundary. */
 export function readWorkBuddyTranscript(profileRoot: string, transcriptPath: string, sessionId: string) {
-  const projects = resolve(profileRoot, 'projects');
+  const transcriptRoot = resolve(profileRoot, 'projects');
   const path = resolve(transcriptPath);
-  const within = relative(projects, path);
+  const within = relative(transcriptRoot, path);
   if (
     !isAbsolute(transcriptPath) ||
     within.startsWith(`..${sep}`) ||
@@ -17,17 +17,17 @@ export function readWorkBuddyTranscript(profileRoot: string, transcriptPath: str
     throw new WorkBuddyProtocolError('WORKBUDDY_TRANSCRIPT_SCOPE_INVALID');
   }
   assertNonSymlinkDirectory(profileRoot);
-  assertNonSymlinkDirectory(projects);
+  assertNonSymlinkDirectory(transcriptRoot);
   assertNonSymlinkDirectory(dirname(path));
-  const snapshot = readUtf8RegularFileNoFollow(join(projects, within), WORKBUDDY_TRANSCRIPT_MAX_BYTES);
+  const snapshot = readUtf8RegularFileNoFollow(join(transcriptRoot, within), WORKBUDDY_TRANSCRIPT_MAX_BYTES);
   return { identity: snapshot.identity, ranges: parseWorkBuddyTranscript(Buffer.from(snapshot.content, 'utf8'), sessionId) };
 }
 
 /** Child location comes from the native Hook; parent identity is checked before any read. */
 export function readWorkBuddyChildTranscript(profileRoot: string, transcriptPath: string, parentSessionId: string, agentId: string) {
-  const projects = resolve(profileRoot, 'projects');
+  const transcriptRoot = resolve(profileRoot, 'projects');
   const path = resolve(transcriptPath);
-  const parts = relative(projects, path).split(sep);
+  const parts = relative(transcriptRoot, path).split(sep);
   if (
     !isAbsolute(transcriptPath) ||
     parts.length !== 4 ||
@@ -40,8 +40,8 @@ export function readWorkBuddyChildTranscript(profileRoot: string, transcriptPath
     throw new WorkBuddyProtocolError('WORKBUDDY_CHILD_SCOPE_INVALID');
   }
   assertNonSymlinkDirectory(profileRoot);
-  assertNonSymlinkDirectory(projects);
-  for (let index = 1; index < parts.length; index++) assertNonSymlinkDirectory(join(projects, ...parts.slice(0, index)));
+  assertNonSymlinkDirectory(transcriptRoot);
+  for (let index = 1; index < parts.length; index++) assertNonSymlinkDirectory(join(transcriptRoot, ...parts.slice(0, index)));
   const snapshot = readUtf8RegularFileNoFollow(path, WORKBUDDY_TRANSCRIPT_MAX_BYTES);
   const first = snapshot.content.split('\n').find((line) => line.length > 0);
   if (first === undefined) throw new WorkBuddyProtocolError('WORKBUDDY_TURN_NOT_PUBLISHED');

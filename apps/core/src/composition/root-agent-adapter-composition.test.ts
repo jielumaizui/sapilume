@@ -354,6 +354,13 @@ describe('root Agent adapter composition', () => {
       core.stack.dataLifecycle.beginSourceDeletion(sourceId, pending.sourceGeneration);
     });
 
+    // An accepted USER replay still authorizes an original read. Delete must
+    // retire that scope before replay eligibility can reuse its old grant.
+    await expect(claude.connector.exchangePreflight(preflight(claude, capturedTurn), claude.bindingSecret)).resolves.toMatchObject({
+      outcome: 'STALE_AGENT_SESSION',
+      captureEligible: false,
+      contextEligible: false,
+    });
     await expect(claude.connector.exchangePreflight(preflight(claude, capturedTurn, 'ASSISTANT_STOP_OBSERVED'), claude.bindingSecret)).resolves.toMatchObject({
       outcome: 'STALE_AGENT_SESSION',
     });

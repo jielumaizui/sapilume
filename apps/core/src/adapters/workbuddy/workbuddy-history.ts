@@ -44,15 +44,15 @@ export class WorkBuddyNativeHistorySource implements WorkBuddyHistorySource {
       live(input);
       if (++entries > 20_000) throw new WorkBuddyProtocolError('WORKBUDDY_DISCOVERY_LIMIT');
       if (!directory.isDirectory() || directory.isSymbolicLink()) continue;
-      const project = join(root, directory.name);
-      assertNonSymlinkDirectory(project);
-      for await (const file of await opendir(project)) {
+      const directoryPath = join(root, directory.name);
+      assertNonSymlinkDirectory(directoryPath);
+      for await (const file of await opendir(directoryPath)) {
         live(input);
         if (++entries > 20_000) throw new WorkBuddyProtocolError('WORKBUDDY_DISCOVERY_LIMIT');
         if (!file.isFile() || file.isSymbolicLink() || !file.name.endsWith('.jsonl')) continue;
         const sessionId = file.name.slice(0, -6);
         if (found.has(sessionId)) throw new WorkBuddyProtocolError('WORKBUDDY_DUPLICATE_SESSION');
-        const path = join(project, file.name);
+        const path = join(directoryPath, file.name);
         // Discovery is names only. Original text is opened only for the exact requested session.
         found.set(sessionId, path);
         result.push({ nativeSessionId: sessionId, updatedAtMs: null });

@@ -2357,3 +2357,9 @@ WorkBuddy transcript 文件读取与 Hook 探针增加实际临时文件回归�
 逐文件覆盖门的既有替代证据登记经实际入口和回执复核后更新：Windows-only backup selector 及其现役测试摘要、包含 Mac native checkpoint 的 package attestor、使用独立只读数据库 owner 的 Context worker。保留原 executable test identity、平台限制与当次执行要求；Windows 专属证据仍未在 Mac 代签，最终候选必须重新取得精确执行结果。adverse 行为门补入遗漏的 WorkBuddy adapter/connector 测试，catalog 三处现役数量断言同步 Mac/Windows，关联 32 PASS。该批生产实现未改；后续完整根门及 Mac 桌面仍待冻结候选结算。
 
 隔离候选 `f1bbdd73` 的 00–04、09–14 共 11 项根门通过，含真实提交 standing；15 全局门的 adverse behavior 为 166 executable files PASS，随后变异定位因旧六 Agent 数组失效而停止，未执行后续门。修正注册变异为实际 Cline 注册项，并新增移除 WorkBuddy 注册的行为变异；两个变异均由真实组合测试准确 KILLED。补齐 catalog、root composition、lifecycle 三组测试中残留的 Windows WorkBuddy 期望，生产实现不变。关联三文件 21 PASS / 1 Windows SKIP，构建、根类型与源码质量通过；局部 harness 首次缺失 pnpm 入口环境的调用错误单独保留，修正后使用原 runner 通过。新候选完整根门仍待结算，旧候选 11 项通过不转签；Windows 实机与性能继续延后。
+
+隔离候选 `43dec993` 的完整 P2 变异分母 604 项收齐：599 个行为变异 KILLED、3 个覆盖率策略 COVERAGE_REJECTED、2 个 SURVIVED，故根门 FAIL，后续阶段未转签。两个旧变异均落在已被前置 owner 拦截的后段检查：删除 Source 的原文读取准入已先拒绝，Mac 原生文件 owner 已先拒绝非法 UTF-8。前者补充已接受 USER 删除后重放的拒绝断言，保留迟到 assistant 与跨 Agent 隔离断言，并将变异移至当前准入检查；后者统一变异到原生错误映射。两项基线通过、变异准确 KILLED，生产删除与读取逻辑未改。
+
+继续收齐此前未执行的独立根检查：七组 P6 source 变异全部通过；最终静态不变量发现 WorkBuddy 本地目录变量与退役 Project 词汇混淆、Hook/原文读取类型依赖环，以及三个新增 bridge 模块漏配测试源码别名。局部变量改为 transcriptRoot/entry/directoryPath，原生 `projects` 目录字节不变；读取模块定义其实际消费的窄 port，Hook 依赖该 port；测试别名补齐 deferred-json/workbuddy-native/workbuddy-transcript-files，生产 dist 解析保持原 owner。旧循环导入与缺失别名归零，原静态门通过；不新增豁免。架构工具单测 33 PASS、Core WorkBuddy 28 PASS、bridge WorkBuddy 20 PASS、Connector 32 PASS，构建、根 types、源码质量通过。
+
+平台静态门还停留在旧 Windows UTF-8 API 和生成器本地 executable Set，现改为核验实际共享严格字节校验、校验先于字符串构造、原分配上限，以及共享 executable 声明和完整入口清单。新增 7 个现役平台结构变异，无阈值放宽；原生 UTF-8 定向 11 PASS / 22 未选中 SKIP、executable contract 3 PASS。完整平台门 87 PASS / 17 Windows 条件 SKIP，324 个静态变异与 5 个行为变异通过。上述为修复诊断，最终 16 项非性能根门和 Mac 原生桌面须绑定后续真实候选重新验收；Windows 实机、性能采样仍延后。

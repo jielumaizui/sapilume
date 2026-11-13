@@ -160,20 +160,39 @@ export function checkPlatformFilesystemContract(context) {
   }
   requireText(nativeWindowsOwner, 'kNtFileLinkInformation', 'hard-link publication bypasses the NT relative-name owner');
   requireText(nativeWindowsBasic, 'kNtFileRenameInformation', 'atomic replace bypasses the NT relative-name owner');
+  const utf8Owner = sourceSection(nativeHeaders, 'inline bool valid_utf8_bytes(', 'inline void throw_error(', fail);
+  for (const rule of [
+    'lead >= 0xc2 && lead <= 0xdf',
+    'lead >= 0xe0 && lead <= 0xef',
+    'lead >= 0xf0 && lead <= 0xf4',
+    'input.size() - offset < count',
+    '(next & 0xc0) != 0x80',
+    'point < minimum || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)',
+  ])
+    requireText(utf8Owner, rule, `native UTF-8 owner omits a strict byte boundary: ${rule}`);
   const windowsUtf8Read = sourceSection(nativeWindowsBasic, 'napi_value windows_read_file(', 'napi_value windows_open_regular_file_no_follow(', fail);
-  requireText(
-    windowsUtf8Read,
-    'MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, content.data(),',
-    'Windows file reading permits UTF-8 replacement before validation',
-  );
+  const posixUtf8Read = sourceSection(nativePosixBase, 'napi_value read_file(', 'napi_value open_regular_file_no_follow(', fail);
+  const utf8Rejection = [
+    '  if (!valid_utf8_bytes(content)) {',
+    '    throw_error(env, "CONNECTOR_PATH_INVALID_UTF8", "file is not valid UTF-8");',
+    '    return nullptr;',
+    '  }',
+  ].join('\n');
+  for (const [platform, reader] of [
+    ['Windows', windowsUtf8Read],
+    ['POSIX', posixUtf8Read],
+  ]) {
+    requireText(reader, utf8Rejection, `${platform} file reading permits UTF-8 replacement before validation`);
+    requireText(reader, 'napi_create_string_utf8(', `${platform} file reader omits its string result`);
+    if (reader.indexOf('valid_utf8_bytes(') > reader.indexOf('napi_create_string_utf8(')) {
+      fail(`${platform} UTF-8 validation runs after lossy string creation`);
+    }
+  }
   requireText(
     windowsUtf8Read,
     'read_windows_file(env, file.get(), path, std::min<uint32_t>(limit, INT_MAX), &content, &snapshot)',
     'Windows UTF-8 reading does not cap allocation at the decoder limit',
   );
-  if (windowsUtf8Read.indexOf('MultiByteToWideChar(') > windowsUtf8Read.indexOf('napi_create_string_utf8(')) {
-    fail('Windows UTF-8 validation runs after lossy string creation');
-  }
   const windowsFileRemoval = sourceSection(nativeWindowsBasic, 'napi_value windows_remove_file_if_exact(', '} // namespace sapilume::secure_files', fail);
   requireText(windowsFileRemoval, 'if (count != 2 && count != 4)', 'Windows exact removal accepts an incomplete parent identity');
   requireText(
