@@ -198,7 +198,7 @@ describe('root Agent adapter composition', () => {
     },
   );
 
-  it('composes the registered providers and the Mac WorkBuddy candidate', async () => {
+  it('composes the registered providers on supported platforms', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-current-agent-catalog-root-'));
     dataDirs.push(dataDir);
     const core = await startCore({
@@ -221,7 +221,7 @@ describe('root Agent adapter composition', () => {
     running.push(core);
 
     expect(core.stack.agentGateway.listAgents().map(({ agentType, provider }) => [agentType, provider !== null])).toEqual([
-      ...(process.platform === 'darwin' ? [['workbuddy', true]] : []),
+      ...(process.platform === 'darwin' || process.platform === 'win32' ? [['workbuddy', true]] : []),
       ['claude-code', true],
       ['codex', true],
       ['openclaw', true],

@@ -5,7 +5,7 @@ import { createSupportedAgentCatalog, SUPPORTED_AGENT_CATALOG } from './agent-ca
 import { AgentTypeIdSchema, agentTypeId } from './user-control-contract.js';
 
 const CURRENT_SUPPORTED_AGENT_TYPES = [
-  ...(process.platform === 'darwin' ? ['workbuddy'] : []),
+  ...(process.platform === 'darwin' || process.platform === 'win32' ? ['workbuddy'] : []),
   'claude-code',
   'codex',
   'openclaw',
@@ -82,7 +82,7 @@ describe('open AgentTypeId and build-time catalog', () => {
         ]),
       ]),
     ).toEqual([
-      ...(process.platform === 'darwin' ? [['workbuddy', 'WorkBuddy', [['desktop', 'DESKTOP', ['5.9.3']]]]] : []),
+      ...(process.platform === 'darwin' || process.platform === 'win32' ? [['workbuddy', 'WorkBuddy', [['desktop', 'DESKTOP', ['5.9.3']]]]] : []),
       ['claude-code', 'Claude Code', [['tui', 'TUI', ['2.1.231']]]],
       ['codex', 'Codex', [['tui', 'TUI', ['0.147.0', '0.146.0']]]],
       ['openclaw', 'OpenClaw', [['im-gateway', 'IM_GATEWAY', ['2026.9.9']]]],

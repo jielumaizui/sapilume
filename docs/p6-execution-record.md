@@ -2355,3 +2355,5 @@ WorkBuddy package 覆盖率初跑 13 项功能通过但覆盖率失败（lines 5
 WorkBuddy transcript 文件读取与 Hook 探针增加实际临时文件回归，覆盖原文、子任务归属、范围拒绝、链接拒绝、缺失/损坏文件和配置漂移；Claude Code 增加原生 Hook 入口及 stdout 交付/失败回执测试，原真实编译 CLI 测试保留。shared bridge 293 PASS / 37 SKIP，statements 86.44%、branches 81.66%；Claude Code 55 PASS，statements 90.37%、branches 80.34%；Hook probe 3 PASS，构建、根 types、源码质量通过。
 
 逐文件覆盖门的既有替代证据登记经实际入口和回执复核后更新：Windows-only backup selector 及其现役测试摘要、包含 Mac native checkpoint 的 package attestor、使用独立只读数据库 owner 的 Context worker。保留原 executable test identity、平台限制与当次执行要求；Windows 专属证据仍未在 Mac 代签，最终候选必须重新取得精确执行结果。adverse 行为门补入遗漏的 WorkBuddy adapter/connector 测试，catalog 三处现役数量断言同步 Mac/Windows，关联 32 PASS。该批生产实现未改；后续完整根门及 Mac 桌面仍待冻结候选结算。
+
+隔离候选 `f1bbdd73` 的 00–04、09–14 共 11 项根门通过，含真实提交 standing；15 全局门的 adverse behavior 为 166 executable files PASS，随后变异定位因旧六 Agent 数组失效而停止，未执行后续门。修正注册变异为实际 Cline 注册项，并新增移除 WorkBuddy 注册的行为变异；两个变异均由真实组合测试准确 KILLED。补齐 catalog、root composition、lifecycle 三组测试中残留的 Windows WorkBuddy 期望，生产实现不变。关联三文件 21 PASS / 1 Windows SKIP，构建、根类型与源码质量通过；局部 harness 首次缺失 pnpm 入口环境的调用错误单独保留，修正后使用原 runner 通过。新候选完整根门仍待结算，旧候选 11 项通过不转签；Windows 实机与性能继续延后。

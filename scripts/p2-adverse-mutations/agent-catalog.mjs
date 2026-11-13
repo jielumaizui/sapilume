@@ -121,17 +121,29 @@ export const mutations = [
   {
     name: 'Root composition retains every evidenced Agent adapter',
     target: 'apps/core/src/composition/core-agent-gateway-composition.ts',
-    search: '[codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter, openClawAdapter]',
-    replacement: '[codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, openClawAdapter]',
+    search: '        clineAdapter,\n',
+    replacement: '',
     suite: 'src/composition/root-agent-adapter-composition.test.ts',
     expectedFailureTestPattern:
-      'composes exactly the six providers with evidenced adapter contracts|registers Cline|^(?:root Agent adapter com' +
+      'composes the registered providers on supported platforms|registers Cline|^(?:root Agent adapter com' +
       'position uses the managed layout through the default Codex, Claude, OpenCode and Cline adapter stack|root Agen' +
       't adapter composition uses native Agent version policies for Windows catalog defaults: supported|root Agent ad' +
       'apter composition uses native Agent version policies for Windows catalog defaults: unsupported|root Agent adap' +
       'ter composition uses native Agent version policies for Windows catalog defaults: missing)$|' +
       '^root Agent adapter composition uses Cline minimum version for catalog defaults on supported platforms: (?:supported|unsupported|missing)$',
   },
+  ...(process.platform === 'darwin' || process.platform === 'win32'
+    ? [
+        {
+          name: 'Root composition registers WorkBuddy on each supported desktop platform',
+          target: 'apps/core/src/composition/core-agent-gateway-composition.ts',
+          search: "        ...(process.platform === 'darwin' || process.platform === 'win32' ? [workBuddyAdapter] : []),\n",
+          replacement: '',
+          suite: 'src/composition/root-agent-adapter-composition.test.ts',
+          testNamePattern: 'composes the registered providers on supported platforms',
+        },
+      ]
+    : []),
   {
     name: 'Cross-Agent source deletion rejects a late terminal result',
     target: 'apps/core/src/adapters/agent-connector/agent-connector-ingress.ts',

@@ -499,7 +499,7 @@ describe('production lifecycle external effects', () => {
     expect(first.map(({ kind }) => kind)).toEqual(
       LIFECYCLE_EXTERNAL_EFFECT_KINDS.filter((kind) => process.platform === 'darwin' || process.platform === 'win32' || !kind.startsWith('workbuddy-')),
     );
-    expect(first).toHaveLength(process.platform === 'darwin' ? 17 : 14);
+    expect(first).toHaveLength(process.platform === 'darwin' || process.platform === 'win32' ? 17 : 14);
     expect(first.every(({ definitionDigest }) => /^sha256:[0-9a-f]{64}$/u.test(definitionDigest))).toBe(true);
     expect(first.find(({ kind }) => kind === 'codex-marketplace')?.objectRef).toBe(join(layout.controlRoot, 'codex-marketplace'));
     expect(first.find(({ kind }) => kind === 'openclaw-plugin-root')?.objectRef.startsWith(layout.controlRoot)).toBe(true);
