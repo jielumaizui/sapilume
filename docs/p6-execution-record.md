@@ -2333,3 +2333,7 @@ WorkBuddy 增加原生多 assistant 消息身份、子任务委派输入/回复�
 从 B783 精确工作候选 `ec23faf2066cb3aa71f515905b98a1fa0d6f098c8e4bdb878dec9d9be97889d9` 在隔离树继续；主树保持冻结。当前修改只扩展原 P6 repair receipt 的单调 `connector_version`，使维护候选可在真实 Git 身份校验下采用 V17，历史切片矩阵和回执不改写。原回归可复现固定 V16 失败；修复后 standing 工具单测 49 PASS / 1 Windows 条件 SKIP。恢复分类补齐 0064 `se_conversation_heads` 的既有 BLOCK_IF_NONEMPTY 设计说明，当前分类版本为 72。
 
 真实维护提交与分类摘要尚待候选冻结后登记；不以这条施工记录声称 standing 或根门通过。完整覆盖率、非性能根门和最终主候选 Mac 桌面复验分别执行；整套性能验收按协调继续暂停，Windows x64 实机延后。仅合成数据，不访问真实聊天或现有运行状态。
+
+覆盖率分母复核发现全局检查仍遗漏新增 WorkBuddy workspace；现有 coverage inventory 改从 apps/packages 的实际构建声明发现包，要求每个包的生产代码、覆盖率摘要和精确执行结果进入原检查。新增回归先红后绿，缺报告的新 Connector 不能被静默漏过；没有降低阈值或删除替代证据检查。
+
+WorkBuddy package 覆盖率初跑 13 项功能通过但覆盖率失败（lines 52%、functions 29.62%），未放宽阈值。补充真实入口组合和内存 MCP 协议传输的合成测试，覆盖原生 metadata、模型身份伪造、非空工具返回、无绑定、坏输入/超长输入、缺失凭据与 stdout 失败。最终定向 32 PASS；statements 89.53%、branches 80%、functions 96.29%、lines 90.66%，package 类型检查通过。测试只替换外部 Core/凭据边界，不读取真实 profile、Keychain 或远程数据；真实桌面仍单独验收。

@@ -75,7 +75,7 @@ $LockedNode = Join-Path $PWD '.sapilume-toolchains/node-v24.19.0-pnpm-10.30.3-wi
 
 | 命令 | 用途与前提 |
 | --- | --- |
-| `pnpm build` | 通过现役构建 owner 构建十个 workspace package；生成 contracts 等运行时 `dist` |
+| `pnpm build` | 通过现役构建 owner 构建各 workspace package；生成 contracts 等运行时 `dist` |
 | `pnpm typecheck` | workspace strict 类型检查及 E2E 类型检查 |
 | `pnpm check:source-quality` | 格式、lint 与源码质量检查；不要用整仓 format 修无关文件 |
 | `pnpm test` | 根前置检查、构建、构建契约与各包测试；不等于全部浏览器/性能/平台门 |
