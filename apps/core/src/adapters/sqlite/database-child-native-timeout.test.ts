@@ -11,7 +11,7 @@ import { spawnDatabaseChild } from './database-child-process-supervisor.js';
 it.runIf(process.platform === 'darwin' || process.platform === 'win32')(
   'settles a native-blocked database child before releasing its write lock to the caller',
   async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'sapilume-native-checkpoint-timeout-'));
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume native checkpoint timeout-'));
     const resources = new TestProcessResourceOwner();
     const sourcePath = join(directory, 'source.db');
     const database = new Database(sourcePath);
@@ -23,9 +23,13 @@ it.runIf(process.platform === 'darwin' || process.platform === 'win32')(
       database.exec('CREATE TABLE proof (value INTEGER NOT NULL)');
       const entrypoint = join(directory, 'blocked-checkpoint.cjs');
       const databaseModule = createRequire(import.meta.url).resolve('better-sqlite3');
+      // Mac invokes its checkpoint entrypoint directly; this executable fixture
+      // replaces itself with Node while retaining the same PID and IPC channel.
+      const nodeShellLiteral = `'${process.execPath.replaceAll("'", "'\\''")}'`;
+      const launcher = process.platform === 'darwin' ? `#!/bin/sh\n':' //; exec ${nodeShellLiteral} "$0" "$@"\n` : '';
       writeFileSync(
         entrypoint,
-        `const Database = require(${JSON.stringify(databaseModule)});
+        `${launcher}const Database = require(${JSON.stringify(databaseModule)});
 process.once('message', (message) => {
   if (JSON.stringify(message) !== JSON.stringify({ schema: 'SQLITE_CHILD_CONTROL_V1', owner: 'CHECKPOINT', type: 'START' })) process.exit(2);
   const database = new Database(process.argv[2]);
@@ -38,6 +42,7 @@ process.once('message', (message) => {
 });
 process.send({ schema: 'SQLITE_CHILD_CONTROL_V1', owner: 'CHECKPOINT', type: 'READY' });
 `,
+        { mode: 0o700 },
       );
       const spawnProcess = ((...args: Parameters<typeof spawn>) => {
         child = resources.trackChild(spawn(...args));

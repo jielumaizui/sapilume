@@ -2341,3 +2341,7 @@ WorkBuddy package 覆盖率初跑 13 项功能通过但覆盖率失败（lines 5
 完整非性能根门在隔离提交 `ecdc5431308cf18f509486aaccda4133a1956aa7` 暴露此前未覆盖的旧测试期望：迁移精确列表止于 70/71、首次 Agent 同步仍按六项计数，以及备份步长断言未随已采用的 baseline 4 MiB 更新。发现失败后停止该候选后续根门，保留失败日志；另按共同根因找出 P6 capability migration 的同类旧期望。仅将当前迁移断言补齐至 72、Agent 列表对齐权威 catalog 并断言 WorkBuddy 默认关闭、备份测试区分 baseline 4 MiB 与 Windows 1 MiB；原数据/allocator/回滚、快照完整性/单调进度/有界步长断言均保留，生产备份代码未变。
 
 主线程只读核实 4 MiB 已随 v789 保留，B609/B615 有原规模证据；本次不重新采样性能或改变采用裁决。修复后同五文件 55 PASS / 16 SKIP，构建与 Core 类型检查通过；整套根门将绑定后续真实候选重新结算，不能将此定向结果视为完整通过。测试期间主树冻结，Windows 实机仍延后。
+
+隔离提交 `5cc3a6fbeeb937b7c42a09d208939d16e006b1d8` 的完整 Core 测试收集为 4973 PASS / 355 SKIP / 2 FAIL（599 文件：571 PASS / 26 SKIP / 2 FAIL）。两处均为旧测试输入未随现役合同同步：SAPKG01 默认输入已是 Connector 17，但固定摘要仍属 16；Darwin CHECKPOINT 已直接执行原生 entrypoint，超时夹具却仍写非可执行 CJS，启动即 EACCES。后续 E2E/coverage/根门未执行，不拼接成通过。
+
+保留历史 Connector 15/16 签名字节摘要及拒绝断言，采用原独立生成器扩展明确的 17 输入；生成器不导入产品代码，两个历史摘要均复核一致，schema 32 保持固定。超时夹具仅在 Mac 提供绑定绝对 Node、通过 exec 保持同 PID/IPC 的可执行合成入口；Windows 保留原 Node invocation。原生阻塞、SQLite 写锁、SIGKILL、close fence、锁释放/回滚/完整性断言均保留，生产 reader 与 supervisor 没有改动。关联四文件 23 PASS / 1 Windows 条件 SKIP，构建与 Core types 通过；其中现役 native checkpoint 孤儿进程边界测试也通过。全量根门仍须后续真实候选重新验收，不代签 Windows 实机或正式 Mac 桌面接入。

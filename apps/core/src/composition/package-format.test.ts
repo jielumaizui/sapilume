@@ -1,12 +1,12 @@
-import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
-import { appendFileSync, mkdtempSync, openSync, closeSync, readFileSync, rmSync, truncateSync, writeFileSync, writeSync } from 'node:fs';
 import { createHash, generateKeyPairSync } from 'node:crypto';
-import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-version';
+import { appendFileSync, closeSync, mkdtempSync, openSync, readFileSync, rmSync, truncateSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-version';
 import { afterEach, describe, expect, it } from 'vitest';
-import { writeSapkgTestPackage } from '../test-support/sapkg-test-package.js';
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { sapkgPublicReferencePrivateKey } from '../test-support/sapkg-reference-vector.js';
+import { writeSapkgTestPackage } from '../test-support/sapkg-test-package.js';
 import { readVerifiedSapkg01 } from './package-format.js';
 
 const roots: string[] = [];
@@ -47,22 +47,25 @@ describe('SAPKG01 authenticated package reader', () => {
     expect(readFileSync(built.packagePath).equals(exactBytes)).toBe(true);
   });
 
-  it('matches the independent public deterministic SAPKG01 byte vector', () => {
+  it('matches the independent public deterministic Connector 17 SAPKG01 byte vector', () => {
     const root = mkdtempSync(join(tmpdir(), 'sapilume-package-vector-'));
     roots.push(root);
-    const built = writeSapkgTestPackage({ root, privateKey: sapkgPublicReferencePrivateKey() });
+    const built = writeSapkgTestPackage({ root, privateKey: sapkgPublicReferencePrivateKey(), manifest: { connectorVersion: 17 } });
     const verified = readVerifiedSapkg01({ packagePath: built.packagePath, signerPublicKey: built.publicKey });
-    expect(verified.packageDigest).toBe('1869fe2bc3ee049303d63d0064de087145c171dc79d83f55b2d7d6728d284818');
-    expect(verified.manifestSha256).toBe('ec920bb70ded54e076460b493dfbd299c46298764ba1b3d4d24eda2eeec0d780');
-    expect(verified.contentRoot).toBe('276cadcf45f0b8619a16369c3963eb28350da462f6c11b3ce815fd4709661d02');
+    expect(verified.packageDigest).toBe('5d12530317067a1792051a5f6a7e2c5beaa17ea5442082080565a1e7b0347aba');
+    expect(verified.manifestSha256).toBe('6a30dd70fbae64435e777e92ad3979dafe25848c287e02d09837b0bcdb0223a6');
+    expect(verified.contentRoot).toBe('2eb24efa893ebe75cbe31e9df5c35b3d18fc31b5282af34b71317d94f5512fd4');
   });
 
-  it('preserves the historical signed Connector 15 vector and rejects it without rewriting', () => {
+  it.each([
+    { connectorVersion: 15, packageDigest: '748378ae537ded8daad44660f0a2743e3655985effbc5059c81b6f4e221ce40f' },
+    { connectorVersion: 16, packageDigest: '1869fe2bc3ee049303d63d0064de087145c171dc79d83f55b2d7d6728d284818' },
+  ])('preserves the historical signed Connector $connectorVersion vector and rejects it without rewriting', ({ connectorVersion, packageDigest }) => {
     const root = mkdtempSync(join(tmpdir(), 'sapilume-package-old-vector-'));
     roots.push(root);
-    const built = writeSapkgTestPackage({ root, privateKey: sapkgPublicReferencePrivateKey(), manifest: { connectorVersion: 15 } });
+    const built = writeSapkgTestPackage({ root, privateKey: sapkgPublicReferencePrivateKey(), manifest: { connectorVersion } });
     const bytes = readFileSync(built.packagePath);
-    expect(createHash('sha256').update(bytes).digest('hex')).toBe('748378ae537ded8daad44660f0a2743e3655985effbc5059c81b6f4e221ce40f');
+    expect(createHash('sha256').update(bytes).digest('hex')).toBe(packageDigest);
     expect(() => readVerifiedSapkg01({ packagePath: built.packagePath, signerPublicKey: built.publicKey })).toThrow('manifest contract failed');
     expect(readFileSync(built.packagePath).equals(bytes)).toBe(true);
   });
