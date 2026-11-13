@@ -84,6 +84,7 @@ async function fixture() {
     const payloadSha256 = `sha256:${createHash('sha256').update(payload).digest('hex')}`;
     const accepted = sourceEvidence.connectorCapture.accept(
       {
+        userId: userId,
         ...identity,
         origin,
         bridgeRequestId: `history-${sequence}`,

@@ -1,11 +1,20 @@
+import { type ChildProcess, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { describe, expect, it, vi } from 'vitest';
+import { runBoundedChildProcess } from '../../composition/bounded-child-process.js';
 import { runAllCleanups } from '../../support/resource-cleanup.js';
+import { TestProcessResourceOwner } from '../../test-support/test-process-resource-owner.js';
 import { openDatabase, openTransientScratchDatabase, SqliteDatabase } from './database.js';
-import { DATABASE_INTEGRITY_CHECK_DEADLINE_MS, databaseFileIntegrityOk, databaseIntegrityCheckDeadlineMs } from './database-integrity.js';
+import {
+  DATABASE_INTEGRITY_CHECK_DEADLINE_MS,
+  DatabaseIntegrityChildUnreapedError,
+  databaseFileIntegrityOk,
+  databaseIntegrityCheckDeadlineMs,
+  pendingDatabaseChildren,
+} from './database-integrity.js';
 import { openWindowsDatabase, openWindowsTransientScratchDatabase } from './windows-sqlite-database.js';
 
 function closeOpenDatabase(database: SqliteDatabase | undefined): void {
@@ -14,6 +23,81 @@ function closeOpenDatabase(database: SqliteDatabase | undefined): void {
 
 describe('databaseFileIntegrityOk', () => {
   const options = () => ({ deadlineMs: DATABASE_INTEGRITY_CHECK_DEADLINE_MS, signal: new AbortController().signal });
+
+  it('retains a real integrity process after unconfirmed termination until its actual close', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-integrity-late-close-'));
+    const path = join(directory, 'valid.db');
+    const preload = join(directory, 'hold-reader.mjs');
+    const db = openDatabase(path, 1_000);
+    const resources = new TestProcessResourceOwner();
+    let child: ChildProcess | undefined;
+    let kill: ChildProcess['kill'] | undefined;
+    let ready = false;
+    try {
+      db.exec('CREATE TABLE sample (id INTEGER PRIMARY KEY)');
+      db.close();
+      writeFileSync(
+        preload,
+        "import { openSync } from 'node:fs'; globalThis.heldFile = openSync(process.argv[2], 'r'); " +
+          "process.stdout.write('READER_READY'); setInterval(() => {}, 1000);",
+        { mode: 0o600 },
+      );
+      const failure = await databaseFileIntegrityOk(path, {
+        ...options(),
+        runChildProcess: (input) =>
+          runBoundedChildProcess(
+            { ...input, deadlineMs: 300, terminationConfirmationMs: 30 },
+            {
+              spawn: (command, args, spawnOptions) => {
+                child = resources.trackChild(spawn(command, ['--import', preload, ...args], spawnOptions));
+                kill = child.kill.bind(child);
+                child.kill = () => true;
+                child.stdout!.on('data', (chunk: Buffer) => {
+                  if (chunk.toString().includes('READER_READY')) ready = true;
+                });
+                return child;
+              },
+            },
+          ),
+      }).catch((error: unknown) => error);
+      expect(ready).toBe(true);
+      expect(failure).toBeInstanceOf(DatabaseIntegrityChildUnreapedError);
+      if (!(failure instanceof DatabaseIntegrityChildUnreapedError) || child === undefined || kill === undefined)
+        throw new Error('expected real retained child');
+      expect(failure.pid).toBe(child.pid);
+      expect(failure.terminationConfirmed).toBe(false);
+      expect(statSync(path).size).toBeGreaterThan(0);
+      child.kill = kill;
+      kill('SIGKILL');
+      await failure.settlement;
+      expect(failure.terminationConfirmed).toBe(true);
+    } finally {
+      if (child !== undefined && kill !== undefined) child.kill = kill;
+      await resources.close();
+      if (db.isOpen) db.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('preserves an unconfirmed reader through cyclic causal errors until its exact close', async () => {
+    let close!: () => void;
+    const settlement = new Promise<void>((resolve) => {
+      close = resolve;
+    });
+    const runChildProcess = vi.fn(async () => ({ status: 'TERMINATION_UNCONFIRMED', reason: 'TIMEOUT', pid: 4261, settlement }) as const);
+    const error = await databaseFileIntegrityOk('owned-staging.db', { ...options(), runChildProcess }).catch((failure: unknown) => failure);
+    expect(error).toBeInstanceOf(DatabaseIntegrityChildUnreapedError);
+    if (!(error instanceof DatabaseIntegrityChildUnreapedError)) throw new Error('expected exact reader');
+    expect(error).toMatchObject({ databasePath: 'owned-staging.db', pid: 4261, databaseFileRollbackSafe: false, terminationConfirmed: false });
+    expect(runChildProcess).toHaveBeenCalledWith(expect.objectContaining({ retainOnUnconfirmedTermination: true }));
+    const aggregate = new AggregateError([error, error], 'outer failure');
+    aggregate.cause = aggregate;
+    expect(pendingDatabaseChildren(aggregate)).toEqual([error]);
+    close();
+    await error.settlement;
+    expect(error.terminationConfirmed).toBe(true);
+    expect(pendingDatabaseChildren(aggregate)).toEqual([]);
+  });
 
   it('validates a SQLite file outside the Core event loop', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'sapilume-integrity-'));
@@ -88,13 +172,16 @@ describe('databaseFileIntegrityOk', () => {
 
 describe('SQLite writer policy', () => {
   it('keeps direct pragma reads and transient scratch durability at the baseline policy', () => {
-    const pragma = vi.fn(() => 7);
-    const prepare = vi.fn(() => ({ get: () => ({ user_version: 7 }) }));
-    const direct = new SqliteDatabase({ pragma, prepare } as unknown as Database.Database);
     const directory = mkdtempSync(join(tmpdir(), 'sapilume-darwin-scratch-policy-'));
     const path = join(directory, 'scratch.db');
+    let driver: Database.Database | undefined;
     let scratch: SqliteDatabase | undefined;
     try {
+      driver = new Database(':memory:');
+      const direct = new SqliteDatabase(driver);
+      driver.pragma('user_version = 7');
+      const pragma = vi.spyOn(driver, 'pragma');
+      const prepare = vi.spyOn(driver, 'prepare');
       writeFileSync(path, '');
       expect(direct.pragmaValue<number>('user_version')).toBe(7);
       expect(pragma).toHaveBeenCalledWith('user_version', { simple: true });
@@ -102,7 +189,11 @@ describe('SQLite writer policy', () => {
       scratch = openTransientScratchDatabase({ filePath: path, busyTimeoutMs: 1_000, maximumBytes: 1024 * 1024 });
       expect(scratch.pragmaValue<number>('synchronous')).toBe(2);
     } finally {
-      runAllCleanups('transient scratch fixture cleanup failed', [() => closeOpenDatabase(scratch), () => rmSync(directory, { recursive: true, force: true })]);
+      runAllCleanups('transient scratch fixture cleanup failed', [
+        () => driver?.close(),
+        () => closeOpenDatabase(scratch),
+        () => rmSync(directory, { recursive: true, force: true }),
+      ]);
     }
   });
 

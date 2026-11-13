@@ -3,50 +3,26 @@ import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 import type { OwnerWorkClaim, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
 import type { ActionMethodPort } from '../action/action-method-port.js';
 import type { FrozenActionExecution } from '../action/action-persistence-port.js';
-import type { ProblemSourceRef, ProblemThread } from '../cognition/problem-thread.js';
-import type { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
 import { dataUseGrantCovers, exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
-import type { SourceEvidence } from '../source-evidence/source-evidence.js';
 import { autonomyModelSelected, autonomySourceSelected } from '../user-control/autonomy-envelope.js';
-import type { AutonomyPolicy } from '../user-control/autonomy-policy.js';
+import type { CapabilityBuildSnapshot } from './capability-build-model.js';
 import { CapabilityCandidateProducer } from './capability-candidate-producer.js';
-import { LearningMethodExecution } from './learning-method-execution.js';
-import type { CapabilityEvaluation } from './capability-evaluation.js';
 import type { CapabilityGap } from './capability-gap.js';
-import type { CapabilityBuildAccess, CapabilityBuildSnapshot } from './capability-build-model.js';
 import {
   type CapabilityLearningCommand,
   CapabilityLearningCommandSchema,
   capabilityLearningFailureCode,
-  type CapabilityLearningRepository,
   type LearningAttempt,
 } from './capability-learning-contract.js';
-import { type CapabilityDependencyRef, type CapabilityRevision, capabilityDigest } from './capability-revision.js';
+import type { CapabilityLearningDependencies } from './capability-learning-dependencies.js';
+import { type CapabilityDependencyRef, type CapabilityRevision, capabilityApplicabilityDescription, capabilityDigest } from './capability-revision.js';
 import { evolutionBudgetWaitReason } from './evolution-model-attempt-persistence-contract.js';
-import { isCurrentBuiltinLearner } from './learning-method-ref.js';
-import type { LearningMethodRef } from './learning-method-contract.js';
-import type { LearningMethodEvaluation } from './learning-method-evaluation.js';
+import { EvolutionCapacityExceeded } from './evolution-persistence-contract.js';
+import { LearningMethodExecution } from './learning-method-execution.js';
 import { validateLearningMethodFacts } from './learning-method-facts.js';
-import { learningMethodSequence, type LearningMethodProtocol } from './learning-method-protocol.js';
+import { type LearningMethodProtocol, learningMethodSequence } from './learning-method-protocol.js';
+import { isCurrentBuiltinLearner } from './learning-method-ref.js';
 import { type ProductChangeContinuation, ProductChangeContinuationSchema } from './product-change-proposal.js';
-
-export interface CapabilityLearningDependencies {
-  readonly repository: CapabilityLearningRepository;
-  readonly evaluation: CapabilityEvaluation;
-  readonly learningMethods: LearningMethodEvaluation;
-  readonly currentMethod: () => LearningMethodRef;
-  readonly sourceEvidence: SourceEvidence;
-  readonly dataLifecycle: DataLifecycle;
-  readonly userId: () => string;
-  readonly cancelExecution: (executionId: string) => void;
-  readonly learningEnabled: () => boolean;
-  readonly autonomy: AutonomyPolicy;
-  readonly findProblem: (id: string, userId: string) => ProblemThread | null;
-  readonly problemRefs: (id: string) => readonly (ProblemSourceRef & { readonly sourceGeneration: number })[];
-  readonly modelSnapshot: () => CapabilityBuildSnapshot | null;
-  readonly resolveModel: (snapshot: CapabilityBuildSnapshot, sourceIds: readonly string[]) => Promise<CapabilityBuildAccess>;
-  readonly modelSourcesAllowed: (snapshot: CapabilityBuildSnapshot, sourceIds: readonly string[]) => boolean;
-}
 
 /** Explicit requests build unqualified EV revisions; their training permit never grants production activation. */
 export class CapabilityLearning implements OwnerWorkParticipant {
@@ -549,47 +525,72 @@ export class CapabilityLearning implements OwnerWorkParticipant {
     });
   }
 
-  /** One finite successor is queued by the original EV owner; no retry executes inside this transaction. */
-  revise(evaluationId: string, failureCode: string): void {
+  private retryCandidate(evaluationId: string, failureCode: string) {
     const { repository, evaluation } = this.dependencies;
-    repository.transact(() => {
-      const attempt = repository.findForEvaluation(evaluationId);
-      if (
-        attempt === null ||
-        attempt.gapId === null ||
-        attempt.state !== 'FAILED' ||
-        attempt.reasonCode !== failureCode ||
-        attempt.methodRef === null ||
-        repository.findLatest(attempt.learningAttemptId)?.learningAttemptId !== attempt.learningAttemptId ||
-        !repository.buildUsageKnown(attempt.learningAttemptId)
+    const attempt = repository.findForEvaluation(evaluationId);
+    if (
+      attempt === null ||
+      attempt.gapId === null ||
+      attempt.state !== 'FAILED' ||
+      attempt.reasonCode !== failureCode ||
+      attempt.methodRef === null ||
+      repository.findLatest(attempt.learningAttemptId)?.learningAttemptId !== attempt.learningAttemptId ||
+      !repository.buildUsageKnown(attempt.learningAttemptId)
+    )
+      return null;
+    if (
+      !['TRAINING_FAILED', 'MODEL_OUTPUT_INVALID', 'PROGRAM_ERROR', 'INVALID_PROGRAM', 'INVALID_OUTPUT', 'CAPABILITY_PROBLEM_CLASS_MISMATCH'].includes(
+        failureCode,
       )
-        return;
-      if (
-        !['TRAINING_FAILED', 'MODEL_OUTPUT_INVALID', 'PROGRAM_ERROR', 'INVALID_PROGRAM', 'INVALID_OUTPUT', 'CAPABILITY_PROBLEM_CLASS_MISMATCH'].includes(
-          failureCode,
-        )
-      ) {
-        evaluation.hold(attempt.userId, attempt.gapId, 'BLOCKED');
-        return;
-      }
+    ) {
+      evaluation.hold(attempt.userId, attempt.gapId, 'BLOCKED');
+      return null;
+    }
+    try {
+      this.evidence(attempt, false, false);
+    } catch {
+      return null;
+    }
+    return canonicalJsonScj1(this.dependencies.modelSnapshot()) === canonicalJsonScj1(attempt.modelSnapshot) ? attempt : null;
+  }
+
+  comparisonRetries(evaluationId: string, failureCode: string): number {
+    const attempt = this.retryCandidate(evaluationId, failureCode);
+    return attempt?.orchestratorEvaluationId == null ? 0 : this.dependencies.evaluation.remainingRetries({ userId: attempt.userId, evaluationId });
+  }
+
+  /** Preserve the settled failure; a savepoint owns only the finite, not-yet-created successor. */
+  revise(evaluationId: string, failureCode: string): 'CREATED' | 'DEFERRED' | 'NONE' {
+    const { repository, evaluation, learningMethods } = this.dependencies;
+    return repository.transact(() => {
+      const attempt = this.retryCandidate(evaluationId, failureCode);
+      if (attempt === null || attempt.methodRef === null) return 'NONE';
       try {
-        this.evidence(attempt, false, false);
-      } catch {
-        return;
+        return repository.transact(() => {
+          const next = evaluation.prepareRetry({ userId: attempt.userId, evaluationId });
+          if (next === null) return 'NONE';
+          const id = randomUUID();
+          repository.accept({
+            ...attempt,
+            methodRef: attempt.methodRef!,
+            ...next,
+            learningAttemptId: id,
+            retryOfLearningAttemptId: attempt.learningAttemptId,
+            requestId: id,
+            createdAtMs: Date.now(),
+          });
+          return 'CREATED';
+        });
+      } catch (error) {
+        if (
+          attempt.orchestratorEvaluationId !== null &&
+          error instanceof EvolutionCapacityExceeded &&
+          error.code === 'EVOLUTION_EVALUATION_CAPACITY' &&
+          learningMethods.deferRetry(evaluationId)
+        )
+          return 'DEFERRED';
+        throw error;
       }
-      if (canonicalJsonScj1(this.dependencies.modelSnapshot()) !== canonicalJsonScj1(attempt.modelSnapshot)) return;
-      const next = evaluation.prepareRetry({ userId: attempt.userId, evaluationId });
-      if (next === null) return;
-      const id = randomUUID();
-      repository.accept({
-        ...attempt,
-        methodRef: attempt.methodRef,
-        ...next,
-        learningAttemptId: id,
-        retryOfLearningAttemptId: attempt.learningAttemptId,
-        requestId: id,
-        createdAtMs: Date.now(),
-      });
     });
   }
 
@@ -618,7 +619,7 @@ export class CapabilityLearning implements OwnerWorkParticipant {
           title: revision.specification.title,
           inputSchema: revision.specification.inputSchema,
           outputSchema: revision.specification.outputSchema,
-          applicability: revision.specification.applicability,
+          applicability: capabilityApplicabilityDescription(revision.specification.applicability),
           dependencyLayers: (revision.specification.dependencies?.length ?? 0) === 0 ? 1 : 2,
         },
       ];

@@ -49,6 +49,8 @@ export class CompletingLifecycleService implements CoreServiceController {
     this.installed = this.renderDefinition(descriptor);
     this.loaded = true;
     const operation = new InstallationLifecycleStore(this.storePath).read()?.coordinatorPayload.currentOperation;
+    // Restoring an unmanaged service has no lifecycle activation to attest yet.
+    if (operation == null) return;
     if (operation?.kind === 'BASELINE_ADOPT' && descriptor.programArguments.some((value) => value.includes('stable-launcher'))) {
       if (process.platform === 'win32') {
         const pending = new Promise<void>((resolve) => setTimeout(resolve, 0)).then(() => this.attest(descriptor));

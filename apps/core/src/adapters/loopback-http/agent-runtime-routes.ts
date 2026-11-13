@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { AgentRuntimeRunUnknown } from '../../modules/agent-runtime/agent-runtime.js';
 import { RunFeedbackRunDeleted, RunFeedbackRunUnknown, RunFeedbackTargetMismatch } from '../../application/run-feedback-command.js';
-import { RunFeedbackConflict, RunFeedbackInvalid } from '../../modules/source-evidence/source-run-feedback.js';
+import { AgentRuntimeRunUnknown } from '../../modules/agent-runtime/agent-runtime.js';
 import type { ContextExposureRecord, RunCoordinationRecord } from '../../modules/agent-runtime/agent-runtime-contract.js';
+import { RunFeedbackConflict, RunFeedbackInvalid } from '../../modules/source-evidence/source-run-feedback.js';
 import { recordActivityAfterCommit } from '../../support/activity-log-support.js';
 import {
   AgentRunDeleteCommandSchema,
@@ -16,10 +16,10 @@ import {
   AgentRunFactsResponseSchema,
   AgentRunFeedbackCommandSchema,
   AgentRunFeedbackResponseSchema,
-  AgentRunSuggestionDismissalParamsSchema,
-  AgentRunSuggestionDismissalResponseSchema,
   AgentRunStopCommandSchema,
   AgentRunStopResponseSchema,
+  AgentRunSuggestionDismissalParamsSchema,
+  AgentRunSuggestionDismissalResponseSchema,
   AgentRunsResponseSchema,
 } from './contracts/agent-runtime.js';
 import type { VerticalRouteContext } from './route-context.js';
@@ -28,6 +28,16 @@ type AgentRuntimeRouteContext = VerticalRouteContext<
   'activityLog' | 'agentRuntime' | 'runFeedback' | 'context' | 'dataLifecycle' | 'needsAttention' | 'transaction' | 'userControl' | 'agentGateway',
   'requireWebSession'
 >;
+
+const AgentRunsQuerySchema = z
+  .object({
+    agentRegistrationId: z.string().min(1).optional(),
+    state: z.enum(['OPEN', 'ENDED']).optional(),
+    cursor: z.string().min(1).max(1_024).optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(50),
+  })
+  .strict();
+const AgentRunParamsSchema = z.object({ runId: z.string().min(1) }).strict();
 
 const RunCursorSchema = z.tuple([z.literal(1), z.number().int().nonnegative(), z.string().min(1)]);
 const FactCursorSchema = z.tuple([z.literal(1), z.number().int().nonnegative(), z.string().min(1)]);
@@ -156,15 +166,7 @@ export function registerAgentRuntimeRoutes(context: AgentRuntimeRouteContext): v
 
   app.get('/api/v1/agent-runs', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const parsed = z
-      .object({
-        agentRegistrationId: z.string().min(1).optional(),
-        state: z.enum(['OPEN', 'ENDED']).optional(),
-        cursor: z.string().min(1).max(1_024).optional(),
-        limit: z.coerce.number().int().min(1).max(100).default(50),
-      })
-      .strict()
-      .safeParse(request.query);
+    const parsed = AgentRunsQuerySchema.safeParse(request.query);
     if (!parsed.success) return sendError(reply, 400, 'AGENT_RUN_QUERY_INVALID');
     let after: { createdAtMs: number; runId: string } | null;
     try {
@@ -189,10 +191,7 @@ export function registerAgentRuntimeRoutes(context: AgentRuntimeRouteContext): v
 
   app.get('/api/v1/agent-runs/:runId', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const params = z
-      .object({ runId: z.string().min(1) })
-      .strict()
-      .safeParse(request.params);
+    const params = AgentRunParamsSchema.safeParse(request.params);
     if (!params.success) return sendError(reply, 400, 'AGENT_RUN_ID_INVALID');
     const response = options.transaction(() => {
       const inspection = options.agentRuntime.inspectRun(params.data.runId, 50);
@@ -215,10 +214,7 @@ export function registerAgentRuntimeRoutes(context: AgentRuntimeRouteContext): v
 
   app.get('/api/v1/agent-runs/:runId/facts', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const params = z
-      .object({ runId: z.string().min(1) })
-      .strict()
-      .safeParse(request.params);
+    const params = AgentRunParamsSchema.safeParse(request.params);
     const query = z
       .object({ cursor: z.string().min(1).max(1_024).optional(), limit: z.coerce.number().int().min(1).max(100).default(50) })
       .strict()
@@ -241,10 +237,7 @@ export function registerAgentRuntimeRoutes(context: AgentRuntimeRouteContext): v
 
   app.post('/api/v1/agent-runs/:runId/feedback', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const params = z
-      .object({ runId: z.string().min(1) })
-      .strict()
-      .safeParse(request.params);
+    const params = AgentRunParamsSchema.safeParse(request.params);
     const body = AgentRunFeedbackCommandSchema.safeParse(request.body);
     if (!params.success || !body.success) return sendError(reply, 400, 'RUN_FEEDBACK_INVALID');
     try {
@@ -270,10 +263,7 @@ export function registerAgentRuntimeRoutes(context: AgentRuntimeRouteContext): v
 
   app.post('/api/v1/agent-runs/:runId/stop', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const params = z
-      .object({ runId: z.string().min(1) })
-      .strict()
-      .safeParse(request.params);
+    const params = AgentRunParamsSchema.safeParse(request.params);
     const body = AgentRunStopCommandSchema.safeParse(request.body);
     if (!params.success || !body.success) return sendError(reply, 400, 'AGENT_RUN_STOP_INVALID');
     try {
@@ -288,10 +278,7 @@ export function registerAgentRuntimeRoutes(context: AgentRuntimeRouteContext): v
 
   app.post('/api/v1/agent-runs/:runId/end-coordination', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const params = z
-      .object({ runId: z.string().min(1) })
-      .strict()
-      .safeParse(request.params);
+    const params = AgentRunParamsSchema.safeParse(request.params);
     const body = AgentRunEndCoordinationCommandSchema.safeParse(request.body);
     if (!params.success || !body.success) return sendError(reply, 400, 'AGENT_RUN_END_INVALID');
     const result = options.agentRuntime.controls.end({
@@ -336,10 +323,7 @@ export function registerAgentRuntimeRoutes(context: AgentRuntimeRouteContext): v
 
   app.post('/api/v1/agent-runs/:runId/deletion-previews', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const params = z
-      .object({ runId: z.string().min(1) })
-      .strict()
-      .safeParse(request.params);
+    const params = AgentRunParamsSchema.safeParse(request.params);
     const body = AgentRunDeletionPreviewCommandSchema.safeParse(request.body);
     if (!params.success || !body.success) return sendError(reply, 400, 'AGENT_RUN_DELETION_PREVIEW_INVALID');
     const run = options.agentRuntime.findRun(params.data.runId);
@@ -360,10 +344,7 @@ export function registerAgentRuntimeRoutes(context: AgentRuntimeRouteContext): v
 
   app.delete('/api/v1/agent-runs/:runId', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const params = z
-      .object({ runId: z.string().min(1) })
-      .strict()
-      .safeParse(request.params);
+    const params = AgentRunParamsSchema.safeParse(request.params);
     const body = AgentRunDeleteCommandSchema.safeParse(request.body);
     if (!params.success || !body.success) return sendError(reply, 400, 'AGENT_RUN_DELETE_INVALID');
     const id = operationId(body.data.commandId);

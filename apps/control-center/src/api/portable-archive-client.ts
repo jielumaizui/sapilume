@@ -1,16 +1,18 @@
 import {
-  PortableArchivePreviewResponseSchema,
-  PortableArchiveStatusResponseSchema,
+  type PortableArchiveCurrentResponse,
+  PortableArchiveCurrentResponseSchema,
   type PortableArchivePreviewResponse,
+  PortableArchivePreviewResponseSchema,
   type PortableArchiveStatusResponse,
+  PortableArchiveStatusResponseSchema,
 } from '@sapilume/core/control-center/portable-archive-contract';
 import {
-  PortableRestoreAcceptedResponseSchema,
-  PortableRestoreCancelledResponseSchema,
-  PortableRestorePreviewResponseSchema,
   type PortableRestoreAcceptedResponse,
+  PortableRestoreAcceptedResponseSchema,
   type PortableRestoreCancelledResponse,
+  PortableRestoreCancelledResponseSchema,
   type PortableRestorePreviewResponse,
+  PortableRestorePreviewResponseSchema,
 } from '@sapilume/core/control-center/portable-restore-contract';
 import { type BrowserSessionTransport, browserSessionTransport } from './transport';
 
@@ -33,6 +35,10 @@ export class PortableArchiveClient {
         }),
       ),
     );
+  }
+
+  current(signal?: AbortSignal): Promise<PortableArchiveCurrentResponse> {
+    return this.transport.read(PortableArchiveCurrentResponseSchema, '/api/v1/portable-archives/current', undefined, signal);
   }
 
   status(operationId: string, signal?: AbortSignal): Promise<PortableArchiveStatusResponse> {

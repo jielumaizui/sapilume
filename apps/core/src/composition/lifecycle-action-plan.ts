@@ -1,7 +1,17 @@
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import type { LifecycleOperationArtifactEntry } from './lifecycle-operation-artifact.js';
 
-export type LifecycleActionOwnerKind = 'SERVICE' | 'IDENTITY' | 'CREDENTIAL' | 'EXTERNAL_EFFECT' | 'EXTERNAL_ASSET' | 'DATA' | 'EXECUTABLE' | 'MANAGED_OUTPUT';
+export type LifecycleActionOwnerKind =
+  | 'SERVICE'
+  | 'IDENTITY'
+  | 'CREDENTIAL'
+  | 'EXTERNAL_EFFECT'
+  | 'EXTERNAL_ASSET'
+  | 'DATA'
+  | 'EXECUTABLE'
+  | 'MANAGED_OUTPUT'
+  | 'INSTALL_CONTAINER'
+  | 'INSTALL_LOG';
 export type LifecycleActionKind = 'CREATE' | 'REPLACE' | 'DELETE' | 'REGISTER' | 'UNREGISTER';
 
 export interface LifecycleActionState {

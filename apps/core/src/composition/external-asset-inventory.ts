@@ -11,7 +11,14 @@ import {
 } from './artifact-materializer.js';
 import { canonicalArtifactSecurityPlatformPolicy } from './artifact-security-platform-policy.js';
 import { type ArtifactFileV1, walkArtifactFilesV1 } from './artifact-tree.js';
-import { directoryIdentity, fsyncDirectory, ownerOnlyDirectoryIdentity, parseArtifactPathV1, verifyRootIdentityV1 } from './fs-target-discipline.js';
+import {
+  type RootIdentityV1,
+  directoryIdentity,
+  fsyncDirectory,
+  ownerOnlyDirectoryIdentity,
+  parseArtifactPathV1,
+  verifyRootIdentityV1,
+} from './fs-target-discipline.js';
 import type { InstallLayout } from './install-layout.js';
 import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 
@@ -29,13 +36,15 @@ function sourceFiles(root: string): ArtifactMaterializerFile[] {
   }));
 }
 
-export function materializeExternalAssets(input: {
+export async function materializeExternalAssets(input: {
   readonly layout: InstallLayout;
   readonly sourceRoot: string;
+  readonly expectedParent?: RootIdentityV1 | undefined;
   readonly platform: 'darwin' | 'win32';
-}): ExternalAssets {
-  const materialized = materializeArtifactRoot({
+}): Promise<ExternalAssets> {
+  const materialized = await materializeArtifactRoot({
     parentRoot: input.layout.controlRoot,
+    expectedParent: input.expectedParent,
     destinationLeaf: 'agent-assets',
     files: sourceFiles(input.sourceRoot),
     inventorySchema: 'EXTERNAL_ASSET_INVENTORY_V1',
@@ -46,7 +55,12 @@ export function materializeExternalAssets(input: {
   });
   if (materialized.root !== input.layout.externalAssetsRoot) throw invalid('materialized root differs from the lifecycle layout');
   const bytes = inventoryBytes(materialized.files);
-  createUtf8RegularFileIfMissingOrExact(input.layout.externalAssetsInventoryPath, bytes.toString('utf8'));
+  const parent = input.expectedParent === undefined ? undefined : ownerOnlyDirectoryIdentity(input.layout.controlRoot, invalid, input.expectedParent);
+  createUtf8RegularFileIfMissingOrExact(
+    input.layout.externalAssetsInventoryPath,
+    bytes.toString('utf8'),
+    parent === undefined ? undefined : { dev: BigInt(parent.dev), ino: BigInt(parent.ino) },
+  );
   fsyncDirectory(input.layout.controlRoot);
   const reopened = readUtf8RegularFileNoFollow(input.layout.externalAssetsInventoryPath, 64 * 1024 ** 2);
   if (!Buffer.from(reopened.content, 'utf8').equals(bytes)) throw invalid('inventory changed after publication');
@@ -80,7 +94,13 @@ export function attestExternalAssets(descriptor: ExternalAssets, layout: Install
 }
 
 /** Idempotent cleanup of the one store-bound asset root and its exact inventory. */
-export function removeExternalAssets(descriptor: ExternalAssets, layout: InstallLayout, progress?: AuthorizedArtifactTreeDeletionProgress): void {
+export function removeExternalAssets(
+  descriptor: ExternalAssets,
+  layout: InstallLayout,
+  progress?: AuthorizedArtifactTreeDeletionProgress,
+  expectedParent?: RootIdentityV1,
+): void {
+  const parent = expectedParent === undefined ? undefined : ownerOnlyDirectoryIdentity(layout.controlRoot, invalid, expectedParent);
   if (!existsSync(descriptor.root) && !existsSync(descriptor.inventoryPath)) return;
   if (descriptor.root !== layout.externalAssetsRoot || descriptor.inventoryPath !== layout.externalAssetsInventoryPath) {
     throw invalid('descriptor paths differ from the lifecycle layout');
@@ -105,11 +125,15 @@ export function removeExternalAssets(descriptor: ExternalAssets, layout: Install
     : { path: descriptor.root, dev: BigInt(descriptor.rootIdentity.deviceIdDecimal), ino: BigInt(descriptor.rootIdentity.inodeDecimal) };
   removeAuthorizedArtifactTree(
     root,
-    directoryIdentity(layout.controlRoot, invalid),
+    parent ?? directoryIdentity(layout.controlRoot, invalid),
     (parsed as { files: ArtifactFileV1[] }).files,
     progress ?? { nextOrdinal: 0, checkpoint: () => undefined },
   );
-  removeUtf8RegularFileIfExact(descriptor.inventoryPath, expected.toString('utf8'));
+  removeUtf8RegularFileIfExact(
+    descriptor.inventoryPath,
+    expected.toString('utf8'),
+    parent === undefined ? undefined : { dev: BigInt(parent.dev), ino: BigInt(parent.ino) },
+  );
   fsyncDirectory(layout.controlRoot);
   if (existsSync(descriptor.root) || existsSync(descriptor.inventoryPath)) throw invalid('external assets remained after cleanup');
 }

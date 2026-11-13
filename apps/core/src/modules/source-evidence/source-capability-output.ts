@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ProblemSourceRef } from '../cognition/problem-thread.js';
 import type { SourceEvidenceRepository } from './source-evidence-persistence-contract.js';
-import { SourceEvidenceStateCorrupt, sourceDigest, stableOriginKey } from './source-evidence-values.js';
+import { SourceEvidenceStateCorrupt, sourceDigest, stableOriginKey, sourceTextLineCount } from './source-evidence-values.js';
 
 export interface CapabilityOutputReceipt extends ProblemSourceRef {
   readonly executionId: string;
@@ -41,6 +41,7 @@ export class SourceCapabilityOutput {
     }
     const nowMs = Date.now();
     const source = this.repository.insertSource({
+      conversationCaptureGeneration: 0,
       sourceId: randomUUID(),
       userId: input.userId,
       sourceKind: 'CAPABILITY_OUTPUT',
@@ -84,7 +85,7 @@ export class SourceCapabilityOutput {
         endUtf8Byte: payload.length,
         quoteSha256: sourceDigest(payload),
         lineStart: 1,
-        lineEnd: input.text.split('\n').length,
+        lineEnd: sourceTextLineCount(input.text),
         createdAtMs: nowMs,
       },
     ])[0];

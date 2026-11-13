@@ -45,48 +45,42 @@ export function checkP2WindowsPhase2Contract(root, fail) {
     fail('a production Codex process identity path regained a PowerShell/CIM owner');
   }
   const coreClient = read('packages/agent-connector-bridge/src/core-client.ts');
-  requireText(coreClient, 'function windowsLoopbackJson(', 'Windows connector loopback transport has no single node:http owner');
-  requireText(
-    coreClient,
-    'const win32Response = await windowsVerifiedLoopbackJson({\n        port: this.port,',
-    'Windows connector request bypasses the health-verified connection owner',
-  );
-  requireText(coreClient, 'runtimeId: this.runtimeId,', 'Windows connector drops its descriptor runtime identity');
-  const verifiedExchange = coreClient.match(/export async function windowsVerifiedLoopbackJson\([\s\S]*?\n\}(?=\r?\n|$)/u)?.[0] ?? '';
-  requireText(verifiedExchange, "const socket = createConnection({ host: '127.0.0.1', port: input.port });", 'Windows verified exchange has no owned socket');
-  requireText(verifiedExchange, 'requestOnWindowsLoopbackSocket({\n      ...value,\n      socket,', 'Windows exchange loses the owned socket identity');
-  requireText(verifiedExchange, 'const health = await request({', 'Windows health read bypasses the owned socket');
-  requireText(verifiedExchange, 'return request(prepared);', 'Windows sensitive request bypasses the verified socket');
-  if ((verifiedExchange.match(/createConnection\(/gu) ?? []).length !== 1) fail('Windows verified exchange permits a replacement connection');
-  requireText(
-    read('apps/core/src/composition/control-center-launcher.ts'),
-    'await windowsVerifiedLoopbackJson({',
-    'Windows launcher bypasses the verified connection owner',
-  );
-  requireText(
-    read('apps/core/src/composition/control-center-launcher.ts'),
-    'port: runtime.port,\n        runtimeId: runtime.runtimeId,',
-    'Windows launcher drops its descriptor runtime identity',
-  );
+  requireText(coreClient, 'function loopbackJson(', 'content-free discovery has no single node:http owner');
+  const businessRequest = coreClient.match(/  private async request\([\s\S]*?\n  \}/u)?.[0] ?? '';
+  requireText(businessRequest, 'const response = await verifiedLoopbackJson({', 'connector request bypasses the shared verified connection owner');
+  requireText(businessRequest, 'runtimeId: this.runtimeId,', 'connector drops its frozen descriptor epoch');
+  if (/fetch\(|this\.platform|loopbackJson\(/u.test(businessRequest)) fail('connector regained an independent or platform-specific sensitive sender');
+  const verifiedExchange = coreClient.match(/export async function verifiedLoopbackJson\([\s\S]*?\n\}(?=\r?\n|$)/u)?.[0] ?? '';
+  requireText(verifiedExchange, "const socket = createConnection({ host: '127.0.0.1', port: input.port });", 'verified exchange has no owned socket');
+  requireText(verifiedExchange, 'requestOnLoopbackSocket({\n      ...value,\n      socket,', 'exchange loses the owned socket identity');
+  requireText(verifiedExchange, 'const health = await request({', 'health bypasses the owned socket');
+  requireText(verifiedExchange, 'return request(prepared);', 'sensitive request bypasses the verified socket');
+  requireText(verifiedExchange, 'const deadlineAtMs = performance.now() + timeoutMs;', 'exchange lost its absolute monotonic deadline');
+  requireText(verifiedExchange, 'socket.destroyed || performance.now() >= deadlineAtMs', 'prepare can outlive its original deadline');
+  if ((verifiedExchange.match(/createConnection\(/gu) ?? []).length !== 1) fail('verified exchange permits a replacement connection');
+  const launcher = read('apps/core/src/composition/control-center-launcher.ts');
+  requireText(launcher, 'await verifiedLoopbackJson({', 'launcher bypasses the shared verified connection owner');
+  requireText(launcher, 'port: runtime.port,\n      runtimeId: runtime.runtimeId,', 'launcher drops its descriptor epoch');
+  if (/httpRequest|fetch\(|process\.platform/u.test(launcher)) fail('launcher regained a duplicate platform transport');
   const runtimeIdentityVerification = coreClient.match(/async function verifyRuntimeIdentity\([\s\S]*?\n\}/u)?.[0] ?? '';
   requireText(
     runtimeIdentityVerification,
-    'platform: NodeJS.Platform = process.platform',
-    'runtime identity verification no longer defaults to the production platform',
+    "const response = await loopbackJson({ port: descriptor.port, method: 'GET', path: '/health/live', headers: {} });",
+    'runtime discovery bypasses the content-free node:http probe',
   );
-  requireText(runtimeIdentityVerification, "if (platform === 'win32') {", 'Windows runtime identity verification bypasses its platform policy');
-  requireText(
-    runtimeIdentityVerification,
-    "const win32Response = await windowsLoopbackJson({ port: descriptor.port, method: 'GET', path: '/health/live', headers: {} });",
-    'Windows runtime identity verification bypasses the node:http loopback transport',
-  );
-  requireText(
-    coreClient,
-    'const platform = options.platform ?? process.platform;',
-    'connector client platform seam no longer defaults to the production platform',
-  );
-  requireText(coreClient, 'private readonly platform: NodeJS.Platform,', 'connector client does not freeze the verified platform identity');
-  requireText(coreClient, "if (this.platform === 'win32') {", 'Windows connector request bypasses its frozen transport policy');
+  requireText(coreClient, 'const platform = options.platform ?? process.platform;', 'data-root platform seam lost its production default');
+  if (
+    [
+      'windowsVerifiedLoopbackJson',
+      'windowsLoopbackJson',
+      'requestOnWindowsLoopbackSocket',
+      'windows-loopback-connection',
+      'readBoundedJsonResponse',
+      'private readonly platform:',
+    ].some((retired) => coreClient.includes(retired))
+  ) {
+    fail('obsolete platform-specific transport remains');
+  }
   const exportTarget = read('apps/core/src/composition/export-target.ts');
   const targetDiscipline = read('apps/core/src/composition/fs-target-discipline.ts');
   const fileSync = targetDiscipline.match(/export function fsyncFile\([\s\S]*?\n\}/)?.[0] ?? '';

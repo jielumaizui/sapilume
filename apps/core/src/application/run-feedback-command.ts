@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
+import type { StoredJudgmentSignal, StoredUserReferenceFact } from '../adapters/sqlite/cognition-judgment-signal-store.js';
 import type { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
+import type { JudgmentFeedbackFacts } from '../modules/cognition/judgment-signals.js';
 import type { ContextFeedbackItemsPort } from '../modules/context/context-contract.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
@@ -8,8 +10,6 @@ import type { RunFeedbackSourceRecord } from '../modules/source-evidence/source-
 import { RunFeedbackConflict } from '../modules/source-evidence/source-run-feedback.js';
 import type { TaskOutcomeFeedbackV1 } from '../modules/source-evidence/task-outcome-feedback.js';
 import type { JudgmentFeedbackObserver } from './judgment-feedback-observer.js';
-import type { StoredJudgmentSignal, StoredUserReferenceFact } from '../adapters/sqlite/cognition-judgment-signal-store.js';
-import type { JudgmentFeedbackFacts } from '../modules/cognition/judgment-signals.js';
 
 export type RunFeedbackCheckpoint = 'GRANT_WRITTEN' | 'SOURCE_WRITTEN' | 'LINK_WRITTEN';
 
@@ -137,6 +137,18 @@ export class RunFeedbackCommand {
         if (!matches) throw new RunFeedbackConflict();
         const run = this.dependencies.agentRuntime.findRun(input.runId);
         if (run === null) throw new RunFeedbackRunDeleted();
+        const judgment = typed
+          ? undefined
+          : this.dependencies.judgmentFeedback?.record({
+              runId: input.runId,
+              exposureId,
+              sourceRevisionId: source.sourceRevisionId,
+              userEvidenceSpanId: source.evidenceSpanId,
+              replay: true,
+            });
+        if (judgment?.supersedesReferenceId !== undefined) {
+          this.dependencies.invalidateEvolutionCut?.(source.sourceId, runIds);
+        }
         return this.result(
           input.runId,
           runIds,
@@ -146,7 +158,7 @@ export class RunFeedbackCommand {
           run.revision,
           typed ? input.expectedFeedbackRevision + 1 : 1,
           false,
-          typed ? undefined : this.dependencies.judgmentFeedback?.forEvidenceSpan(source.evidenceSpanId),
+          this.dependencies.judgmentFeedback?.visible(judgment),
         );
       }
 

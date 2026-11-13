@@ -241,15 +241,19 @@ export class PortableArchiveRelationships {
         const surface = nullableText(body.surface, 200);
         const readerVersion = nullableNumber(body.readerVersion);
         const captureOrigin = body.captureOrigin === null ? null : oneOf(body.captureOrigin, ['LIVE', 'HISTORY_BACKFILL', 'MIXED']);
-        const fidelity = oneOf(body.fidelity, ['LIVE_CAPTURE', 'UNMAPPED_CURRENT_SCHEMA', 'CANONICAL']);
+        const fidelity = oneOf(body.fidelity, ['LIVE_CAPTURE', 'UNMAPPED_CURRENT_SCHEMA', 'CANONICAL', 'ACCEPTED_METADATA_ONLY']);
         if (this.origins.has(alias)) invalid();
         if (originClass === 'AGENT') {
           if (
             sourceKind !== 'AGENT_CONVERSATION' ||
             agentType === null ||
             captureOrigin === null ||
-            (captureOrigin === 'LIVE' && (surface !== null || readerVersion !== null || fidelity !== 'LIVE_CAPTURE')) ||
-            (captureOrigin !== 'LIVE' && (surface === null || readerVersion === null || readerVersion < 1 || fidelity !== 'UNMAPPED_CURRENT_SCHEMA'))
+            (fidelity === 'ACCEPTED_METADATA_ONLY'
+              ? (surface === null) !== (readerVersion === null) ||
+                (captureOrigin === 'LIVE' && surface !== null) ||
+                (readerVersion !== null && readerVersion < 1)
+              : (captureOrigin === 'LIVE' && (surface !== null || readerVersion !== null || fidelity !== 'LIVE_CAPTURE')) ||
+                (captureOrigin !== 'LIVE' && (surface === null || readerVersion === null || readerVersion < 1 || fidelity !== 'UNMAPPED_CURRENT_SCHEMA')))
           )
             invalid();
         } else if (originClass === 'COGNITION_DERIVATION') {
@@ -265,7 +269,7 @@ export class PortableArchiveRelationships {
         ) {
           invalid();
         }
-        this.origins.set(alias, { originClass, sourceKind });
+        this.origins.set(alias, { originClass, sourceKind, fidelity });
         return;
       }
       if (recordType === 'CONTENT_META') {
@@ -685,6 +689,7 @@ export class PortableArchiveRelationships {
         source.userId !== this.userId ||
         origin === undefined ||
         origin.sourceKind !== source.sourceKind ||
+        (origin.fidelity === 'ACCEPTED_METADATA_ONLY' && revisionSummary !== undefined) ||
         (source.sourceKind === 'AGENT_CONVERSATION' ? origin.originClass !== 'AGENT' : origin.originClass !== source.sourceKind) ||
         (source.sourceKind === 'WEB') !== this.webSources.has(sourceId) ||
         (source.sourceKind === 'CAPABILITY_OUTPUT') !== this.capabilitySources.has(sourceId) ||

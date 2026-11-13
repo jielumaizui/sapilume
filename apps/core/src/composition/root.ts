@@ -46,7 +46,7 @@ import { enforceOwnerOnlyUmask } from './fs-target-discipline.js';
 import type { ActivePair } from './installation-lifecycle-contract.js';
 import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
-import { assertLegacyAdoptionFenceAbsent } from './legacy-adoption-fence.js';
+import { assertLegacyAdoptionFenceAbsent, assertLegacyBaselineWriterAbsent } from './legacy-adoption-fence.js';
 import { legacyBootstrapCredentialAccount } from './legacy-credential-account.js';
 import { LifecycleCredentialRegistry } from './lifecycle-credential-registry.js';
 import { defaultControlCenterUiDir, defaultMigrationsDir } from './paths.js';
@@ -69,6 +69,10 @@ export interface StartCoreOptions {
   autoOpen?: boolean | undefined;
   uiDir?: string | undefined;
   migrationsDir?: string | undefined;
+  workBuddyProbe?: import('../adapters/workbuddy/workbuddy-observation.js').WorkBuddyInstallationProbe | undefined;
+  workBuddyHookProbe?: import('../adapters/workbuddy/workbuddy-observation.js').WorkBuddyHookProbe | undefined;
+  workBuddyProfileRoot?: string | undefined;
+  workBuddyHistorySource?: import('../adapters/workbuddy/workbuddy-history.js').WorkBuddyHistorySource | undefined;
   codexProbe?: CodexInstallationProbe | undefined;
   codexPluginProbe?: CodexPluginProbe | undefined;
   claudeCodeProbe?: ClaudeCodeInstallationProbe | undefined;
@@ -177,6 +181,10 @@ function createCoreStackBuilder(input: {
             },
       credentials: input.credentials,
       publicWebTransport: options.publicWebTransport,
+      workBuddyProbe: options.workBuddyProbe,
+      workBuddyHookProbe: options.workBuddyHookProbe,
+      workBuddyProfileRoot: options.workBuddyProfileRoot,
+      workBuddyHistorySource: options.workBuddyHistorySource,
       codexProbe: options.codexProbe,
       codexPluginProbe: options.codexPluginProbe,
       claudeCodeProbe: options.claudeCodeProbe,
@@ -312,12 +320,12 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
   const dbPath = join(dataDir, 'sapilume.db');
   const db = (() => {
     try {
+      if (lifecycle === undefined) assertLegacyBaselineWriterAbsent(dataDir);
       // Bound launchd-captured logs even under a KeepAlive crash loop. Only
       // the process that owns the data directory may rotate them.
       rotateCoreLogs(operationalRoot);
-      // A crash inside a restore switch leaves only the pre-restore copy; put
-      // it back instead of booting into a fresh empty database. Then sweep
-      // crash-orphaned backup/restore scratch files and export staging.
+      // Resolve precommit rollback or committed retirement before opening
+      // SQLite. An ambiguous file set must also block scratch cleanup.
       runtimePlatformPolicy.databaseSwitch.recover(dbPath);
       runtimePlatformPolicy.databaseSwitch.physicalFiles.sweepBackupScratchFiles(dataDir);
       sweepExportStagingDirectories(dataDir);

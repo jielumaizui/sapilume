@@ -1,15 +1,15 @@
-import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { CognitionContextReadFacade } from '../../modules/cognition/cognition-context-read-facade.js';
-import { ContextIndexStale } from '../../modules/context/context-contract.js';
+import { ContextIndexStale } from '../../modules/context/context-errors.js';
 import { ContextEvidencePackager } from '../../modules/context/context-evidence-packager.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
 import { SqliteCognitionRepository } from './cognition-repository.js';
 import { openDatabase, type SqliteDatabase } from './database.js';
@@ -80,14 +80,17 @@ describe('Context exact EvidenceSpan production composition', () => {
       repository: new SqliteCognitionRepository(database, readModels),
       sourceEvidence,
     });
-    const packager = new ContextEvidencePackager({ cognition, sourceEvidence });
+    const packager = new ContextEvidencePackager({ cognition });
     const exact = sourceEvidence.read({
       mode: 'EXACT_SPANS',
       purpose: 'CONTEXT_PACKAGING',
       evidenceSpanIds: [imported.evidenceSpanId],
     }).spans[0]!;
+    const reads = vi.spyOn(sourceEvidence, 'read');
     const packaged = packager.package([{ revisionId: 'revision-1', cognitionId: 'cognition-1' }])[0]!.evidenceSpans[0]!;
 
+    expect(reads).toHaveBeenCalledOnce();
+    expect(reads).toHaveBeenCalledWith({ mode: 'EXACT_SPANS', purpose: 'CONTEXT_PACKAGING', evidenceSpanIds: [imported.evidenceSpanId] });
     expect(exact.quote).toBe(quote);
     expect(exact.quoteSha256).toBe(createHash('sha256').update(quote).digest('hex'));
     expect(packaged).toMatchObject({

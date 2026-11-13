@@ -49,6 +49,7 @@ async function sendEvent(agent: Agent, kind: 'USER_PROMPT_SUBMITTED' | 'ASSISTAN
       ...agent.native,
       nativeTurnId: turn,
       schemaVersion: 2,
+      nativeEvent: null,
       eventKind: kind,
       role: kind === 'USER_PROMPT_SUBMITTED' ? 'USER' : 'ASSISTANT',
       finality: kind === 'USER_PROMPT_SUBMITTED' ? null : 'TERMINAL',

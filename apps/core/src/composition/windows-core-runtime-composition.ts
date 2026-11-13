@@ -1,5 +1,6 @@
 import type { BackupRestoreRoutes } from '../adapters/loopback-http/server.js';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import { type DatabaseChildRetirement, pendingDatabaseChildren } from '../adapters/sqlite/database-integrity.js';
 import { requireWindowsSqliteCheckpointPort } from '../adapters/sqlite/windows-sqlite-database.js';
 import { supportErrorCode } from '../support/error-code.js';
 import type {
@@ -79,14 +80,17 @@ export class WindowsCoreRuntimeComposition implements CoreRuntimeComposition {
   readonly backupRestore: BackupRestoreRoutes;
   private retirement: WindowsCoreRuntimeRetirement | null = null;
   private ingressCleanupBlocked = false;
-  private readonly pendingTargets = new Set<CoreRuntimeCompositionInput['live']['stack']>();
+  private readonly pendingTargets = new Map<CoreRuntimeCompositionInput['live']['stack'], WindowsDatabaseRetirementReceipt | undefined>();
+  private readonly pendingDatabases = new Map<SqliteDatabase, WindowsDatabaseRetirementReceipt | undefined>();
   private readonly pendingArtifacts = new Set<string>();
+  private readonly pendingDatabaseChildren = new Set<DatabaseChildRetirement>();
   private shutdown: (() => void) | null = null;
   private shutdownPending = false;
 
   constructor(private readonly input: CoreRuntimeCompositionInput) {
     this.backupRestore = createWindowsOnlineBackupRestore({
       backupDeps: input.backupDeps,
+      statusAdmission: input.admissionGate,
       live: input.live,
       buildStack: input.buildStack,
       prepareLiveStackPublication: input.prepareLiveStackPublication,
@@ -95,7 +99,12 @@ export class WindowsCoreRuntimeComposition implements CoreRuntimeComposition {
       activeControlCenterPort: input.activeControlCenterPort,
       durableWorkPollIntervalMs: input.durableWorkPollIntervalMs,
       restoreSwitch: windowsOnlineRestoreSwitchPort,
-      retainRetirementTarget: (stack) => this.retainTarget(stack),
+      retainRetirementTarget: (stack, receipt) => this.retainTarget(stack, receipt),
+      retainUnattachedDatabase: (database, receipt) => this.retainDatabase(database, receipt),
+      retainDatabaseChild: (reader) => {
+        if (this.retirement === null) this.pendingDatabaseChildren.add(reader);
+        else this.retirement.retainDatabaseChild(reader);
+      },
       retainRetiredDatabaseArtifact: (path) => this.retainArtifact(path),
       scheduleFailClosedShutdown: () => {
         input.admissionGate.close();
@@ -149,10 +158,14 @@ export class WindowsCoreRuntimeComposition implements CoreRuntimeComposition {
       cleanupRetiredDatabaseArtifact: cleanupRetiredWindowsDatabaseArtifact,
       releaseSerialization: () => this.input.serialization.release(),
     });
-    for (const target of this.pendingTargets) retirement.retainTarget(target);
+    for (const [target, receipt] of this.pendingTargets) retirement.retainTarget(target, receipt);
+    for (const [database, receipt] of this.pendingDatabases) retirement.retainUnattachedDatabase(database, receipt);
     for (const path of this.pendingArtifacts) retirement.retainRetiredDatabaseArtifact(path);
+    for (const reader of this.pendingDatabaseChildren) retirement.retainDatabaseChild(reader);
     this.pendingTargets.clear();
+    this.pendingDatabases.clear();
     this.pendingArtifacts.clear();
+    this.pendingDatabaseChildren.clear();
     this.retirement = retirement;
   }
 
@@ -202,6 +215,14 @@ export class WindowsCoreRuntimeComposition implements CoreRuntimeComposition {
           if (!retirement.state().terminalSafe) {
             process.stderr.write(`[sapilume] graceful shutdown remains fail-closed (${supportErrorCode(terminalError)})\n`);
           }
+          const readers = pendingDatabaseChildren(terminalError);
+          if (readers.length > 0) {
+            void Promise.all(readers.map((reader) => reader.settlement)).then(() => {
+              shutdownRequested = false;
+              requestShutdown();
+            });
+            return;
+          }
           rejectClosed(terminalError);
         })();
       });
@@ -245,9 +266,14 @@ export class WindowsCoreRuntimeComposition implements CoreRuntimeComposition {
     });
   }
 
-  private retainTarget(stack: CoreRuntimeCompositionInput['live']['stack']): void {
-    if (this.retirement === null) this.pendingTargets.add(stack);
-    else this.retirement.retainTarget(stack);
+  private retainTarget(stack: CoreRuntimeCompositionInput['live']['stack'], receipt?: WindowsDatabaseRetirementReceipt): void {
+    if (this.retirement === null) this.pendingTargets.set(stack, receipt ?? this.pendingTargets.get(stack));
+    else this.retirement.retainTarget(stack, receipt);
+  }
+
+  private retainDatabase(database: SqliteDatabase, receipt?: WindowsDatabaseRetirementReceipt): void {
+    if (this.retirement === null) this.pendingDatabases.set(database, receipt ?? this.pendingDatabases.get(database));
+    else this.retirement.retainUnattachedDatabase(database, receipt);
   }
 
   private retainArtifact(path: string): void {

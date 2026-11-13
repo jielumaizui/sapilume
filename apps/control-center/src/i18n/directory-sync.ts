@@ -21,6 +21,10 @@ export const DIRECTORY_SYNC_STRINGS = {
   directoryConfirmBind: { zh: '授权并绑定', en: 'Authorize and bind' },
   directoryBinding: { zh: '正在绑定…', en: 'Binding…' },
   directoryBindNotice: { zh: '目录已绑定，首次扫描已排队。', en: 'Directory bound; the first scan is queued.' },
+  directoryBindingUnconfirmed: {
+    zh: '绑定请求的结果尚未确认。可查看此目录的当前状态。',
+    en: 'The binding request result is not confirmed. Check this directory’s current status.',
+  },
   directoryEmpty: { zh: '还没有绑定任何目录。', en: 'No directory is bound yet.' },
   directoryBindingsLoadMore: { zh: '加载更多目录', en: 'Load more directories' },
   directoryBindingsLoadingMore: { zh: '正在加载更多目录…', en: 'Loading more directories…' },

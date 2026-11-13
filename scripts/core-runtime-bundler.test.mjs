@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -19,7 +19,7 @@ function loadHook(plugin) {
 }
 
 function firstUrl(contents) {
-  const match = contents.match(/new URL\(("(?:[^"\\]|\\.)*"), import\.meta\.url\)/u);
+  const match = contents.match(/new URL\(("(?:[^"\\]|\\.)*"),\s*import\.meta\.url\)/u);
   assert.notEqual(match, null);
   return JSON.parse(match[1]);
 }
@@ -54,6 +54,39 @@ test('all relocated worker constructors retain their body and resolve to the exi
     assert.equal(generated.contents.replace(`new URL(${JSON.stringify(target)}, import.meta.url)`, `new URL('./worker/${worker}', import.meta.url)`), original);
   }
   assert.equal(load({ path: join(coreRoot, 'other', 'context-worker-pool.ts') }), undefined);
+});
+
+test('production and measurement fingerprint paths read the actual relocated generation assets', async () => {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), 'sapilume-runtime-contract-paths-')));
+  try {
+    const generation = join(directory, 'dist', 'development-executable');
+    const assets = [
+      'core/capability-runtime/quickjs-child-entry.blob',
+      'core/capability-runtime/quickjs-child-entry.cjs',
+      'core/capability-runtime/capability_exit.node',
+      'build/Release/secure_files.node',
+    ];
+    for (const asset of assets) {
+      const target = join(generation, asset);
+      mkdirSync(dirname(target), { recursive: true });
+      copyFileSync(join(coreRoot, 'dist', 'development-executable', asset), target);
+    }
+    for (const [output, relativeRoot] of [
+      [join(generation, 'core', 'contract-probe.mjs'), '../'],
+      [join(directory, 'performance', 'build', 'contract-probe.mjs'), '../../dist/development-executable/'],
+    ]) {
+      const generated = loadHook(createGenerationPathsPlugin(coreRoot, relativeRoot))({ path: join(coreRoot, 'src', 'composition', 'paths.ts') });
+      mkdirSync(dirname(output), { recursive: true });
+      writeFileSync(output, generated.contents);
+      const paths = await import(pathToFileURL(output).href);
+      assert.equal(paths.capabilityRuntimeContractFiles.length, assets.length);
+      for (const [index, path] of paths.capabilityRuntimeContractFiles.entries()) {
+        assert.deepEqual(readFileSync(path), readFileSync(join(coreRoot, 'dist', 'development-executable', assets[index])));
+      }
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test('worker relocation rejects missing or ambiguous source bindings instead of falling back', () => {

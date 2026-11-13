@@ -259,6 +259,20 @@ export async function seedExternalEvidenceModel(): Promise<void> {
   await seeded;
 }
 
+export async function seedRobotsFetch(holdBody: boolean): Promise<void> {
+  const child = coreProcess;
+  if (child === null) throw new Error('Core is not running');
+  const seeded = waitForProcessMessage(child, 'robots-fetch-seeded');
+  child.send?.({ type: 'seed-robots-fetch', holdBody });
+  await seeded;
+}
+
+export function waitForRobotsFetchEvent(type: 'robots-response' | 'robots-fetch-body' | 'robots-fetch-aborted'): Promise<ProcessMessage> {
+  const child = coreProcess;
+  if (child === null) throw new Error('Core is not running');
+  return waitForProcessMessage(child, type);
+}
+
 export async function expectGardenHealthy(page: Page): Promise<void> {
   await expect(page.getByRole('region', { name: 'System health: Healthy', exact: true })).toBeVisible();
 }

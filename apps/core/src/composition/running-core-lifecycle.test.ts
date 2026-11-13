@@ -1,12 +1,18 @@
 import { expect, it, vi } from 'vitest';
+import { DatabaseIntegrityChildUnreapedError } from '../adapters/sqlite/database-integrity.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import { ApplicationAdmissionGate } from '../support/request-quiescence.js';
+import * as backup from './backup-restore.js';
 import { baselineDatabasePhysicalFiles } from './backup-restore.js';
 import type { CoreStack } from './core-stack.js';
 import { BaselineCoreRuntimeComposition, type CoreRuntimeCompositionInput } from './running-core-lifecycle.js';
 import { WebSessionBootstrap } from './web-session-bootstrap.js';
 
-function baselineOwner(events: string[]): { readonly owner: BaselineCoreRuntimeComposition; readonly stack: CoreStack } {
+function baselineOwner(events: string[]): {
+  readonly owner: BaselineCoreRuntimeComposition;
+  readonly stack: CoreStack;
+  readonly admissionGate: ApplicationAdmissionGate;
+} {
   const database = {
     isOpen: true,
     close: vi.fn(function (this: { isOpen: boolean }) {
@@ -23,6 +29,7 @@ function baselineOwner(events: string[]): { readonly owner: BaselineCoreRuntimeC
       events.push('owners');
     }),
   } as unknown as CoreStack;
+  const admissionGate = new ApplicationAdmissionGate(false);
   const input: CoreRuntimeCompositionInput = {
     backupDeps: {
       dataDir: 'data',
@@ -42,12 +49,52 @@ function baselineOwner(events: string[]): { readonly owner: BaselineCoreRuntimeC
     installationId: 'installation',
     activeControlCenterPort: () => 43119,
     durableWorkPollIntervalMs: 1,
-    admissionGate: new ApplicationAdmissionGate(false),
+    admissionGate,
     clearPublishedRuntime: () => events.push('runtime'),
     serialization: { release: () => events.push('serialization') },
   };
-  return { owner: new BaselineCoreRuntimeComposition(input), stack };
+  return { owner: new BaselineCoreRuntimeComposition(input), stack, admissionGate };
 }
+
+it('keeps serialization during an unconfirmed staging reader and retries retirement once at exact close', async () => {
+  const events: string[] = [];
+  const { owner, admissionGate } = baselineOwner(events);
+  owner.attachIngress({ server: { close: async () => undefined }, watcher: { close: async () => undefined } });
+  const running = owner.running({ url: 'http://localhost/', port: 43119, dataDir: 'data' });
+  let settle!: () => void;
+  const reader = new DatabaseIntegrityChildUnreapedError(
+    'data/staging.db',
+    7331,
+    new Promise<void>((resolve) => {
+      settle = resolve;
+    }),
+  );
+  const stage = vi.spyOn(backup, 'stageRestoredDatabase').mockRejectedValueOnce(reader);
+  const report = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+  try {
+    admissionGate.open();
+    await admissionGate.enter('restore', 'MUTATION');
+    await expect(
+      owner.backupRestore
+        .restore({ path: 'owned.sapbk' }, (operation) => admissionGate.runExclusive('restore', 'ALL', operation))
+        .finally(() => admissionGate.leave('restore')),
+    ).rejects.toMatchObject({
+      cause: reader,
+    });
+    await vi.waitFor(() => expect(report).toHaveBeenCalled());
+    await expect(running.close()).rejects.toMatchObject({ errors: [reader] });
+    expect(events).not.toContain('serialization');
+    settle();
+    await reader.settlement;
+    await vi.waitFor(() => expect(events.filter((event) => event === 'serialization')).toHaveLength(1));
+    await running.close();
+    expect(events.filter((event) => event === 'database')).toHaveLength(1);
+  } finally {
+    stage.mockRestore();
+    report.mockRestore();
+    settle();
+  }
+});
 
 it('preserves the baseline normal-close order and commits each successful phase once', async () => {
   const events: string[] = [];

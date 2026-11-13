@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { RunFeedbackSourceRecord } from './source-evidence-contract.js';
 import type { SourceEvidenceRepository, UserCommandTypedKind } from './source-evidence-persistence-contract.js';
-import { sourceDigest, SourceEvidenceStateCorrupt, stableOriginKey, unicodeScalarLength } from './source-evidence-values.js';
+import { sourceDigest, SourceEvidenceStateCorrupt, stableOriginKey, unicodeScalarLength, sourceTextLineCount } from './source-evidence-values.js';
 import { encodeTaskOutcomeFeedback, TaskOutcomeFeedbackV1Schema, type TaskOutcomeFeedbackV1 } from './task-outcome-feedback.js';
 import { encodePairedComparisonJudgment, type PairedComparisonJudgmentV1 } from './paired-comparison-judgment.js';
 import { encodeNudgeFeedback, type NudgeFeedbackV1 } from './nudge-feedback.js';
@@ -513,6 +513,7 @@ export class SourceRunFeedback {
     const source =
       existing === null
         ? this.repository.insertSource({
+            conversationCaptureGeneration: 0,
             sourceId: input.sourceId,
             userId: input.userId,
             sourceKind: 'USER_COMMAND',
@@ -581,7 +582,7 @@ export class SourceRunFeedback {
         endUtf8Byte: payload.byteLength,
         quoteSha256: textSha256,
         lineStart: 1,
-        lineEnd: input.text.split('\n').length,
+        lineEnd: sourceTextLineCount(input.text),
         createdAtMs: nowMs,
       },
     ])[0];

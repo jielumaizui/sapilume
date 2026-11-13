@@ -204,13 +204,116 @@ test('mutation targets survive formatter-only whitespace changes', () => {
     'values.every((value) => value.active && !value.deleted,)',
     'values.every(() => true)',
     'formatter-stable target',
+    'target.ts',
   );
   assert.match(mutated, /const result = values\.every\(\(\) => true\);/u);
 });
 
 test('mutation targets still reject missing and repeated syntax', () => {
-  assert.throws(() => replaceMutationTargetExactly('const value = 1;', 'const absent = 1;', 'const absent = 2;', 'missing'), /exactly once/u);
-  assert.throws(() => replaceMutationTargetExactly('check(owner); check(owner);', 'check(owner);', 'check(false);', 'repeated'), /exactly once/u);
+  assert.throws(() => replaceMutationTargetExactly('const value = 1;', 'const absent = 1;', 'const absent = 2;', 'missing', 'target.ts'), /exactly once/u);
+  assert.throws(() => replaceMutationTargetExactly('check(owner); check(owner);', 'check(owner);', 'check(false);', 'repeated', 'target.ts'), /exactly once/u);
+});
+
+const matchingCases = [
+  ['incomplete if', 'function f(x:number) { if (x > 0) { return x; } return 0; }', 'if (x>0) {', 'target.ts'],
+  ['method', 'class X { f () { return 1; } }', 'f() { return 1; }', 'target.ts'],
+  ['object member', 'const obj = { a: 1, b: 2 };', 'a:1,', 'target.ts'],
+  ['regex hash', 'const rx = /[#]foo\\s+/u;', 'const rx=/[#]foo\\s+/u;', 'target.ts'],
+  ['division', 'const f = (a:number,b:number) => a / b;', 'a/b', 'target.ts'],
+  ['template interpolation', 'const text = `hello ${a + b}`;', 'a+b', 'target.ts'],
+  ['empty template head', 'const s = `${x}`;', '${ x }', 'target.ts'],
+  ['empty template middle', 'const s = `${x}${y}`;', '${ y }', 'target.ts'],
+  ['tsx attribute', 'const X = <Box color="red" disabled={x > 1}>Hello world</Box>;', 'disabled={x>1}', 'target.tsx'],
+  ['exact comment', 'const /* keep */ x = 1;', 'const /* keep */ x = 1;', 'target.ts'],
+  ['exact SQL', 'SELECT  x FROM table;', 'SELECT  x', 'target.sql'],
+];
+for (const [name, source, search, target] of matchingCases) {
+  test(`locates original contextual anchor: ${name}`, () => {
+    const replacement = '__changed__';
+    const patched = replaceMutationTargetExactly(source, search, replacement, name, target);
+    assert.equal(patched.split(replacement).length, 2);
+    assert.notEqual(patched, source);
+  });
+}
+const rejectedCases = [
+  ['ASI return', 'function f(){ return value; }', 'return\nvalue;'],
+  ['ASI postfix', 'function f(){ x++; y(); }', 'x\n++;'],
+  ['overlapping literal', "const x = 'aaa';", 'aa'],
+  ['empty', 'const x = 1;', ''],
+  ['blank', 'const x = 1;', ' \n\t'],
+  ['jsx text', 'const X = <Box>Hello world</Box>;', 'Hello  world', 'target.tsx'],
+  ['string content', 'const x = "a b";', '"a  b"'],
+  ['regex content', 'const x = /a b/;', '/a  b/'],
+  ['identifier joining', 'const x = typeof foo;', 'typeoffoo'],
+  ['ambiguous', 'function f(){x();x();}', 'x ( ) ;'],
+  ['changed token', 'const x = a + b;', 'a - b'],
+  ['invalid context', 'function f(){ if(a){ b(); }}', 'if(a){{'],
+  ['source comment', 'const /* keep */ x = 1;', 'const x=1;'],
+  ['source pragma', 'function f(){\n// @ts-expect-error\nconst x: string = 1;\n}', 'function f(){const x:string=1;}'],
+  ['search pragma', 'const x = 1;', 'const /* @__PURE__ */ x=1;'],
+  ['SQL whitespace', 'SELECT x FROM table;', 'SELECT  x', 'target.sql'],
+  ['malformed source', 'const = 1;', 'const=1;'],
+];
+for (const [name, source, search, target = 'target.ts'] of rejectedCases) {
+  test(`rejects unsafe contextual anchor: ${name}`, () => {
+    assert.throws(() => replaceMutationTargetExactly(source, search, 'changed', name, target), /exactly once|must not be empty|preflight failed/u);
+  });
+}
+
+test('preserves source boundaries and never slices non-shared replacement characters', () => {
+  const source = 'function f() {\n  x (1);\n}';
+  assert.equal(replaceMutationTargetExactly(source, '\n  x(1);\n', '\n  y(2);\n', 'included boundary', 'target.ts'), 'function f() {\n  y(2);\n}');
+  assert.equal(replaceMutationTargetExactly(source, '    x(1);\n\n', '    y(2);\n\n', 'retained boundary', 'target.ts'), 'function f() {\n  y(2);\n}');
+  assert.equal(replaceMutationTargetExactly(source, '    x(1);\n\n', 'z();', 'different replacement', 'target.ts'), 'function f() {\n  z();\n}');
+  assert.equal(replaceMutationTargetExactly('x (1);', 'x(1);', '', 'empty replacement', 'target.ts'), '');
+});
+
+test('bounds exact and contextual input and candidate work before executing any mutation', () => {
+  for (const target of ['target.ts', 'target.sql']) {
+    assert.throws(() => replaceMutationTargetExactly(' '.repeat(2 * 1024 * 1024) + 'x', 'x', 'y', 'source bound', target), /exceeds 2 MiB/u);
+    assert.throws(() => replaceMutationTargetExactly('x', ' '.repeat(2 * 1024 * 1024) + 'x', 'y', 'search bound', target), /exceeds 2 MiB/u);
+  }
+  assert.throws(() => replaceMutationTargetExactly('x();'.repeat(9), 'x ( );', 'y();', 'candidate bound', 'target.ts'), /exceeds 8 candidate contexts/u);
+  const tooManyTokens = `const values = [${'0,'.repeat(125_000)}];`;
+  assert.throws(() => replaceMutationTargetExactly(tooManyTokens, 'const values=[', 'const values=[];', 'token bound', 'target.ts'), /exceeds 250000 tokens/u);
+});
+
+test('parser deadline and output cap terminate the owned child and fail preflight', (context) => {
+  const root = mkdtempSync(join(tmpdir(), 'sapilume-matcher-limits-'));
+  context.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const scenario of ['deadline', 'output']) {
+    const pidPath = join(root, `${scenario}.pid`);
+    const runner = new URL('./p2-adverse-mutation-runner.mjs', import.meta.url).href;
+    const script = `
+      import assert from 'node:assert/strict';
+      import cp from 'node:child_process';
+      import { syncBuiltinESMExports } from 'node:module';
+      const original = cp.execFileSync;
+      cp.execFileSync = (executable, args, options) => {
+        assert.equal(args[0], '--max-old-space-size=128');
+        assert.ok(args[1].endsWith('p2-mutation-target-worker.mjs'));
+        assert.equal(options.timeout, 2000);
+        assert.equal(options.maxBuffer, 65536);
+        assert.equal(options.killSignal, 'SIGKILL');
+        const payload = JSON.parse(options.input);
+        assert.equal(payload.target, 'limits.ts');
+        return original(executable, [args[0], '--input-type=module', '--eval',
+          ${JSON.stringify(`import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(pidPath)}, String(process.pid));`)} +
+          ${JSON.stringify(scenario === 'deadline' ? 'while (true) {}' : 'writeFileSync(1, "x".repeat(128 * 1024)); while (true) {}')}
+        ], options);
+      };
+      syncBuiltinESMExports();
+      const { replaceMutationTargetExactly } = await import(${JSON.stringify(runner)});
+      assert.throws(() => replaceMutationTargetExactly('const x = 1;', 'const x=1;', 'const x=2;', 'limits', 'limits.ts'),
+        error => /mutation parser preflight failed/.test(error.message) &&
+          error.cause.code === ${JSON.stringify(scenario === 'deadline' ? 'ETIMEDOUT' : 'ENOBUFS')});
+    `;
+    const result = spawnSync(process.execPath, ['--input-type=module', '--eval', script], { encoding: 'utf8', timeout: 10_000 });
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 0, result.stderr);
+    const pid = Number(readFileSync(pidPath, 'utf8'));
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  }
 });
 
 test('normalizes diagnostic output without treating formatted text as execution evidence', () => {
@@ -249,6 +352,7 @@ test('collects both surviving mutations before failing and preserves the product
   assert.deepEqual(
     receipts.filter((receipt) => receipt.mutation).map(({ mutation, outcome, targetRestored }) => ({ mutation, outcome, targetRestored })),
     mutations.map(({ name }) => ({ mutation: name, outcome: 'SURVIVED', targetRestored: true })),
+    result.stdout + result.stderr,
   );
   const baselines = receipts.filter((receipt) => receipt.baselineSelection);
   assert.equal(baselines.length, 1);

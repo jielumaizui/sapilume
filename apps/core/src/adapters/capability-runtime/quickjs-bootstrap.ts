@@ -3,6 +3,7 @@ export function pureJsonGuestBootstrap(
   inputJson: string,
   referenceTime: number,
   seed: number,
+  outputLimitBytes: number,
 ): Readonly<{ run: () => string; classify: (error: unknown) => string }> {
   const ownKeys = Reflect.ownKeys;
   const descriptor = Object.getOwnPropertyDescriptor;
@@ -124,7 +125,7 @@ export function pureJsonGuestBootstrap(
         } else throw 'INVALID_OUTPUT';
       }
       units += fragment.length;
-      if (units > 1024 * 1024) throw 'INVALID_OUTPUT';
+      if (units > outputLimitBytes) throw 'INVALID_OUTPUT';
       parts.push(fragment);
     }
     return parts.join('');

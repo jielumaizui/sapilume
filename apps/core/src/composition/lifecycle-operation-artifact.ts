@@ -1,14 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, fchmodSync, fstatSync, fsyncSync, lstatSync, readFileSync, writeSync } from 'node:fs';
+import { closeSync, fchmodSync, fsyncSync, lstatSync, writeSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
-import { openRegularFileNoFollowSync } from '../platform/open-regular-file-no-follow.js';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
 import { removeOwnedArtifactTree } from './artifact-materializer.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
 import {
   type DirectoryIdentity,
+  type RootIdentityV1,
   directoryIdentity,
   fsyncDirectory,
   ownerOnlyDirectoryIdentity,
@@ -32,6 +32,7 @@ import {
 import { ensureLifecycleOperationArtifactParent } from './lifecycle-operation-artifact-parent.js';
 import {
   exactKeys,
+  readEntryBytes,
   type ManifestEntry,
   validateActionPlanContent,
   validateActionPlansFromDisk,
@@ -282,32 +283,13 @@ function writeOwnerFile(root: DirectoryIdentity, path: string, bytes: Uint8Array
   fsyncDirectory(parent.path);
 }
 
-function readEntryBytes(path: string, expected: ManifestEntry): Buffer {
-  const before = lstatSync(path, { bigint: true });
-  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1n || before.size !== BigInt(expected.bytes)) {
-    throw invalid('action state is not the expected regular file');
-  }
-  const descriptor = openRegularFileNoFollowSync(path);
-  try {
-    const opened = fstatSync(descriptor, { bigint: true });
-    if (opened.dev !== before.dev || opened.ino !== before.ino || opened.size !== before.size) {
-      throw invalid('action state identity changed while opening');
-    }
-    const content = readFileSync(descriptor);
-    if (createHash('sha256').update(content).digest('hex') !== expected.sha256) {
-      throw invalid('action state bytes differ from the manifest');
-    }
-    return content;
-  } finally {
-    closeSync(descriptor);
-  }
-}
 /** Publishes the one immutable, manifest-last artifact owned by an operation. */
 export function publishLifecycleOperationArtifact(input: {
   readonly operationId: string;
   readonly kind: Operation['kind'];
   readonly operationsRoot: string;
   readonly entries: readonly LifecycleOperationArtifactEntry[];
+  readonly expectedParent?: RootIdentityV1 | undefined;
   readonly platform?: 'darwin' | 'win32' | undefined;
 }): Artifact {
   const operationLeaf = parseArtifactPathV1(input.operationId, invalid);
@@ -377,8 +359,11 @@ export function publishLifecycleOperationArtifact(input: {
     'utf8',
   );
   if (manifestBytes.length > MAX_MANIFEST_BYTES) throw invalid('manifest exceeds its byte bound');
-  secureNativeFiles.ensureOwnerOnlyDirectory(input.operationsRoot);
-  const parent = directoryIdentity(input.operationsRoot, invalid);
+  if (input.expectedParent === undefined) secureNativeFiles.ensureOwnerOnlyDirectory(input.operationsRoot);
+  const parent =
+    input.expectedParent === undefined
+      ? directoryIdentity(input.operationsRoot, invalid)
+      : ownerOnlyDirectoryIdentity(input.operationsRoot, invalid, input.expectedParent);
   const destinationPath = join(parent.path, `${operationLeaf.path}${migrationSource === null ? '' : PACKAGE_FACTS_MIGRATION_SUFFIX}`);
   if (!secureNativeFiles.ownerOnlyLeafIsAbsent(destinationPath, BigInt(parent.dev), BigInt(parent.ino))) {
     const manifestPath = join(destinationPath, 'manifest.scj1');

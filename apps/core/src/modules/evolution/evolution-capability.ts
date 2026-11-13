@@ -5,7 +5,7 @@ import type { FrozenActionExecution } from '../action/action-persistence-port.js
 import { dataUseGrantCovers, exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import { autonomyModelSelected, autonomySourceSelected } from '../user-control/autonomy-envelope.js';
 import { CAPABILITY_PROTOCOL_PROMPT_VERSION, CAPABILITY_SELECTOR_VERSION } from './capability-evaluation-protocol.js';
-import { type CapabilityDependencyRef, capabilityDigest, matchesJsonSchema } from './capability-revision.js';
+import { type CapabilityDependencyRef, capabilityApplicabilityDescription, capabilityDigest, matchesJsonSchema } from './capability-revision.js';
 import { type CapabilityActivationCommand, CapabilityActivationCommandSchema, type CapabilityActivationSubject } from './evolution-capability-contract.js';
 import { EvolutionCommandConflict } from './evolution-comparison.js';
 import { EvolutionDecisionSupport } from './evolution-decision-support.js';
@@ -136,7 +136,7 @@ export class EvolutionCapability extends EvolutionDecisionSupport {
       : null;
   }
 
-  selectTaskCapability(input: unknown, capabilityId?: string, problemClass?: import('../cognition/problem-thread.js').ProblemClass) {
+  selectTaskCapabilityCandidate(input: unknown, capabilityId?: string, problemClass?: import('../cognition/problem-thread.js').ProblemClass) {
     if (capabilityId === undefined && problemClass !== 'CHANGE_EXPLANATION_V1') return null;
     if (!(this.repository.findProgramme(this.userId)?.canUseValidated ?? false)) return null;
     this.reconcileCapabilitySlots(Date.now());
@@ -232,7 +232,7 @@ export class EvolutionCapability extends EvolutionDecisionSupport {
       evaluationId,
       title: subject.revision.specification.title,
       problemClass: subject.protocol.problemClass,
-      applicability: subject.revision.specification.applicability,
+      applicability: capabilityApplicabilityDescription(subject.revision.specification.applicability),
       slotRevision,
       ucChoiceRevision: this.capabilityPolicy.choices.read().revision,
       active,

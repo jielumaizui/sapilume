@@ -134,12 +134,13 @@ describe('Cline plugin with the real isolated Core', () => {
     };
     await extension.hooks.beforeModel({ snapshot: { messages: [second] }, request: { messages: [second] } });
     await core.stack.durableWorkRunner.runDueNow({ lanes: ['CAPTURE'] });
-    const sourceId = core.stack.sourceEvidence.connectorCapture.findConversationSourceId({
+    const sourceId = core.stack.sourceEvidence.connectorCapture.conversationScope({
       userId: core.stack.userControl.getState().userId,
       agentRegistrationId: connection.agentRegistrationId,
       connectorInstallationId: INSTALLATION_ID,
       nativeSessionId: 'native-session-2',
-    });
+      nativeTurnId: second.id,
+    }).sourceId;
     if (sourceId === null) throw new Error('Cline user capture source was not committed');
     const target = core.stack.sourceEvidence.findSourceDeletionTarget(sourceId);
     if (target === null) throw new Error('Cline deletion target was not found');

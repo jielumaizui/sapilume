@@ -257,4 +257,41 @@ describe('ClineConversationHistoryReader', () => {
       ranges: [{ fidelity: 'ORIGINAL_PARTIAL', missingReason: 'CLINE_MESSAGES_NON_TEXT_PART_OMITTED' }],
     });
   });
+  it('preserves empty text parts, Unicode separators and omitted-part fidelity', () => {
+    const turns = clineTurnsFromMessages('session-1', {
+      sessionId: 'session-1',
+      messages: [
+        { id: 'user-1', role: 'user', content: [{ type: 'text', text: '' }, { type: 'image' }, { type: 'text', text: '中😀' }, { type: 'text', text: '' }] },
+      ],
+    });
+    expect(turns).toEqual([
+      { turnId: 'user-1', nativeTurnId: 'user-1', role: 'USER', text: '\n中😀\n', occurredAtMs: null, missingReason: 'CLINE_MESSAGES_NON_TEXT_PART_OMITTED' },
+    ]);
+  });
+  it('keeps ambiguity local to its user turn with three terminal candidates and an intermediate message', () => {
+    const turns = clineTurnsFromMessages('session-1', {
+      sessionId: 'session-1',
+      messages: [
+        { id: 'user-1', role: 'user', content: [{ type: 'text', text: 'first prompt' }] },
+        { id: 'intermediate', role: 'assistant', content: [{ type: 'text', text: 'checking' }, { type: 'tool_use' }] },
+        ...['a', 'b', 'c'].map((id) => ({ id, role: 'assistant', content: [{ type: 'text', text: id }] })),
+        { id: 'user-2', role: 'user', content: [{ type: 'text', text: 'second prompt' }] },
+        { id: 'final', role: 'assistant', content: [{ type: 'text', text: 'answer' }] },
+      ],
+    });
+    expect(turns.slice(1, 5)).toEqual(
+      Array.from({ length: 4 }, () => expect.objectContaining({ nativeTurnId: 'user-1', text: null, missingReason: 'CLINE_MESSAGES_TERMINAL_AMBIGUOUS' })),
+    );
+    expect(turns.at(-1)).toMatchObject({ nativeTurnId: 'user-2', text: 'answer', missingReason: null });
+  });
+  it('retains the full content-part bound and reports an oversized joined body without truncation', () => {
+    const content = Array.from({ length: 4_096 }, () => ({ type: 'text', text: '中😀'.repeat(64) }));
+    const raw = { sessionId: 'session-1', messages: [{ id: 'user-1', role: 'user', content }] };
+    const turns = clineTurnsFromMessages('session-1', raw);
+    expect(turns).toHaveLength(1);
+    expect(turns[0]?.missingReason).toBe('CLINE_MESSAGES_VISIBLE_TEXT_TOO_LARGE');
+    expect(turns[0]?.text).toBeNull();
+    content.push({ type: 'text', text: '' });
+    expect(() => clineTurnsFromMessages('session-1', raw)).toThrow('CLINE_MESSAGES_INVALID');
+  });
 });

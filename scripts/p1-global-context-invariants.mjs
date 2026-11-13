@@ -8,7 +8,7 @@ function hasAtomicContextCommit(contextOwner) {
     [
       'const\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*this\\.dependencies\\.evidenceAnswer',
       '\\.isCurrent\\((prepared|candidate)\\.evidenceAnswer(?:,\\s*policyPayloadDigest)?\\)\\s*\\?\\s*\\2\\s*:',
-      '\\s*downgradeStaleAnswer\\(\\2\\)\\s*;',
+      '\\s*\\{\\s*\\.\\.\\.\\2\\s*,\\s*\\.\\.\\.\\2\\.evidenceOnlyFallback\\s*\\}\\s*;',
     ].join(''),
   );
   const value = body.match(currentAnswerPattern)?.[1];

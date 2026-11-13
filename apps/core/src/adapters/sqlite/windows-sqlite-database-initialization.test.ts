@@ -50,7 +50,8 @@ vi.mock('better-sqlite3', () => ({
   },
 }));
 
-import { openWindowsDatabase, openWindowsReadonlyDatabase, openWindowsTransientScratchDatabase } from './windows-sqlite-database.js';
+import { openWindowsDatabase, openWindowsTransientScratchDatabase } from './windows-sqlite-database.js';
+import { openWindowsReadonlyDatabase } from './readonly-database.js';
 
 function expectPrimaryPreserved(open: () => unknown, kind: string): void {
   let caught: unknown;

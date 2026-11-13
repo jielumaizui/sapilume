@@ -39,7 +39,7 @@ export class ProcessOpenCodeCliRunner implements OpenCodeCliRunner {
       maxBuffer: MAX_CLI_OUTPUT_BYTES,
       signal: input.signal,
     });
-    if (error !== null) throw process.platform !== 'win32' && input.signal.aborted ? new Error('OPENCODE_HISTORY_CANCELLED') : error;
+    if (error !== null) throw error;
     if (Buffer.byteLength(stdout, 'utf8') > MAX_CLI_OUTPUT_BYTES) throw new Error('OPENCODE_HISTORY_OUTPUT_TOO_LARGE');
     return stdout;
   }

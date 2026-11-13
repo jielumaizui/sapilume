@@ -37,8 +37,9 @@ export const mutations = [
     ? ['cline', 'hermes', 'opencode'].map((agent) => ({
         name: `Windows ${agent} catalog default requires a supported version`,
         target: `apps/core/src/adapters/${agent}/${agent}-agent-adapter.ts`,
-        search: "process.platform !== 'win32' ||",
-        replacement: 'true ||',
+        search:
+          agent === 'cline' ? 'stableVersionAtLeast(detection.cli.version, CLINE_COMPATIBILITY_POLICY.minSupportedVersion)' : "process.platform !== 'win32' ||",
+        replacement: agent === 'cline' ? 'true' : 'true ||',
         suite: 'src/composition/root-agent-adapter-composition.test.ts',
         testNamePattern: 'uses native Agent version policies for Windows catalog defaults',
       }))
@@ -128,12 +129,13 @@ export const mutations = [
       'position uses the managed layout through the default Codex, Claude, OpenCode and Cline adapter stack|root Agen' +
       't adapter composition uses native Agent version policies for Windows catalog defaults: supported|root Agent ad' +
       'apter composition uses native Agent version policies for Windows catalog defaults: unsupported|root Agent adap' +
-      'ter composition uses native Agent version policies for Windows catalog defaults: missing)$',
+      'ter composition uses native Agent version policies for Windows catalog defaults: missing)$|' +
+      '^root Agent adapter composition uses Cline minimum version for catalog defaults on supported platforms: (?:supported|unsupported|missing)$',
   },
   {
     name: 'Cross-Agent source deletion rejects a late terminal result',
     target: 'apps/core/src/adapters/agent-connector/agent-connector-ingress.ts',
-    search: 'if (userEvent === null || facts.deletionGeneration > userEvent.deletionGenerationObserved) {',
+    search: 'if (userEvent === null || !facts.available || facts.deletionGeneration > userEvent.deletionGenerationObserved) {',
     replacement: 'if (userEvent === null || false) {',
     suite: 'src/composition/root-agent-adapter-composition.test.ts',
     expectedFailureTestPattern: 'keeps two provider ports scoped through Context revocation and Source deletion',

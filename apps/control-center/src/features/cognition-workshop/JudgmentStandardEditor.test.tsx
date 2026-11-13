@@ -56,6 +56,7 @@ describe('JudgmentStandardEditor', () => {
         standard: judgmentStandardFixture({
           normativeText: command.normativeText,
           payload: command.payload,
+          temporalValidity: command.temporalValidity,
           materialApplicabilityCovered: command.materialApplicabilityCovered,
           projection: command.materialApplicabilityCovered
             ? { eligibility: 'ELIGIBLE', baseMaturity: 'ESTABLISHED', contested: false, reviewDue: false, reason: 'DIRECT_USER_NORM' }
@@ -77,6 +78,7 @@ describe('JudgmentStandardEditor', () => {
           revisionNo: 2,
           normativeText: command.normativeText,
           payload: command.payload,
+          temporalValidity: command.temporalValidity,
         }),
       }),
     );
@@ -197,6 +199,31 @@ describe('JudgmentStandardEditor', () => {
     await act(async () => vi.waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(2)));
 
     expect(mocks.create.mock.calls[1]?.[0].commandId).toBe(mocks.create.mock.calls[0]?.[0].commandId);
+    expect(mocks.create.mock.calls[0]?.[0].temporalValidity).toEqual({ kind: 'STANDING' });
+  });
+
+  it.each([
+    { kind: 'STANDING' },
+    { kind: 'EFFECTIVE_FROM', effectiveFromMs: 2_000_000_000_001 },
+    { kind: 'EXPIRES_AT', expiresAtMs: 2_000_000_000_999 },
+    { kind: 'EFFECTIVE_DURING', effectiveFromMs: 2_000_000_000_001, expiresAtMs: 2_000_000_000_999 },
+  ] as const)('preserves $kind across consecutive text-only corrections', async (temporalValidity) => {
+    mocks.settings.mockResolvedValue(enabledSettings);
+    const initial = judgmentStandardFixture({ temporalValidity });
+    await act(async () => root.render(<JudgmentStandardEditor locale="en" initial={initial} />));
+    await act(async () => vi.waitFor(() => expect(container.textContent).toContain('Revision relation')));
+    const save = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Save new revision');
+
+    await change(control('Your exact normative wording', 'textarea'), 'Prefer reversible changes before adoption.');
+    await act(async () => save?.click());
+    await act(async () => vi.waitFor(() => expect(mocks.correct).toHaveBeenCalledTimes(1)));
+    expect(mocks.correct.mock.calls[0]?.[1]).toMatchObject({ expectedRevisionId: initial.revisionId, temporalValidity });
+
+    await change(control('Your exact normative wording', 'textarea'), 'Prefer reversible changes before each adoption.');
+    await act(async () => save?.click());
+    await act(async () => vi.waitFor(() => expect(mocks.correct).toHaveBeenCalledTimes(2)));
+    expect(mocks.correct.mock.calls[1]?.[1]).toMatchObject({ expectedRevisionId: 'cognitive-revision-2', temporalValidity });
+    expect(mocks.create).not.toHaveBeenCalled();
   });
 
   it('shows a settings read failure instead of presenting an enabled editor', async () => {

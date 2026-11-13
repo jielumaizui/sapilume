@@ -14,15 +14,18 @@ export interface DisplayCacheKey {
   readonly queryKey: string;
 }
 
-export interface DisplayCacheRecord<T> {
+export interface DisplayCacheMetadata {
   readonly cacheKey: string;
   readonly lookupKey: string;
   readonly key: DisplayCacheKey;
-  readonly value: T;
   readonly byteSize: number;
   readonly storedAtMs: number;
   readonly lastAccessedAtMs: number;
   readonly expiresAtMs: number;
+}
+
+export interface DisplayCacheRecord<T> extends DisplayCacheMetadata {
+  readonly value: T;
 }
 
 export interface DisplayCacheDescriptor {
@@ -47,12 +50,12 @@ export interface DisplayCachePurgeInput {
 }
 
 export interface DisplayCacheBackend {
-  version(): Promise<number>;
-  get<T>(key: string): Promise<DisplayCacheRecord<T> | null>;
-  latest<T>(lookupKey: string): Promise<DisplayCacheRecord<T> | null>;
-  touch<T>(key: string, lastAccessedAtMs: number): Promise<DisplayCacheRecord<T> | null>;
-  put<T>(record: DisplayCacheRecord<T>, expectedVersion: number): Promise<boolean>;
-  records(): Promise<DisplayCacheRecord<unknown>[]>;
+  version(signal?: AbortSignal): Promise<number>;
+  get<T>(key: string, signal?: AbortSignal): Promise<DisplayCacheRecord<T> | null>;
+  latest<T>(lookupKey: string, signal?: AbortSignal): Promise<DisplayCacheRecord<T> | null>;
+  touch<T>(key: string, lastAccessedAtMs: number, signal?: AbortSignal): Promise<DisplayCacheRecord<T> | null>;
+  put<T>(record: DisplayCacheRecord<T>, expectedVersion: number, signal?: AbortSignal): Promise<boolean>;
+  metadata(): Promise<DisplayCacheMetadata[]>;
   reconcile(
     installation: string,
     userId: string,
@@ -60,9 +63,10 @@ export interface DisplayCacheBackend {
     descriptors: DisplayCacheDescriptors,
     nowMs: number,
     expectedVersion: number,
+    signal?: AbortSignal,
   ): Promise<number | null>;
   purge(input: DisplayCachePurgeInput): Promise<void>;
-  evict(force: boolean): Promise<void>;
-  delete(keys: readonly string[]): Promise<void>;
-  clear(): Promise<void>;
+  evict(force: boolean, signal?: AbortSignal): Promise<void>;
+  delete(keys: readonly string[], signal?: AbortSignal): Promise<void>;
+  clear(signal?: AbortSignal): Promise<void>;
 }

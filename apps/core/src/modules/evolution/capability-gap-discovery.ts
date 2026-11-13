@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { canonicalJsonScj1 } from '../../support/canonical-json.js';
+import type { ApplicabilityGuardFact } from '../action/applicability-guard-receipt.js';
 import type { ProblemSourceRef } from '../cognition/problem-thread.js';
 import type { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
@@ -21,6 +22,8 @@ export interface CapabilityEpisodeFact {
   readonly episodeRevision: number;
   readonly goal: ProblemSourceRef;
   readonly inputRefs: readonly ProblemSourceRef[];
+  readonly associationRef: ProblemSourceRef | null;
+  readonly guardResults: readonly ApplicabilityGuardFact[];
   readonly outcomeRef: ProblemSourceRef | null;
   readonly outcome: 'SATISFIED' | 'UNSATISFIED' | 'UNKNOWN';
   readonly state: string;
@@ -40,18 +43,23 @@ interface DiscoveryRepository {
     readonly more: boolean;
   };
   advanceCapabilityRevisionCursor(programmeId: string, previous: CapabilityRevisionCursor, next: CapabilityRevisionCursor): void;
-  capabilityEpisodeFacts(userId: string, problemClass?: 'CHANGE_EXPLANATION_V1'): readonly CapabilityEpisodeFact[];
+  capabilityEpisodeFacts(userId: string, problemClass?: 'CHANGE_EXPLANATION_V1', runtimeFingerprint?: string): readonly CapabilityEpisodeFact[];
   automaticCapabilityGap(userId: string): CapabilityGap | null;
   capabilityGapInputCurrent(gap: CapabilityGap): boolean;
   activeCapabilityLibrary(userId: string): readonly { readonly revisionId: string }[];
-  applicableCapabilityMethods(userId: string, input: unknown): readonly string[];
+  candidateCapabilityMethods(
+    userId: string,
+    input: unknown,
+    triedRootDigests: readonly string[],
+    current: (capabilityId: string, revisionId: string) => boolean,
+  ): readonly string[];
   saveCapabilityGap(gap: CapabilityGap, expectedRevision: number): void;
 }
 type IndependentFact = CapabilityEpisodeFact & {
   readonly independenceKeys: readonly string[];
   readonly evidenceRefs: readonly ProblemSourceRef[];
   readonly diagnosticFailure: 'EVOLUTION_PERMISSION_REQUIRED' | 'DIAGNOSIS_CAPACITY_EXCEEDED' | null;
-  readonly applicableMethods: readonly string[];
+  readonly candidateMethods: readonly string[];
 };
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const failure = (fact: IndependentFact) => fact.failureCode ?? (fact.outcome === 'UNSATISFIED' ? 'USER_UNSATISFIED' : null);
@@ -81,6 +89,8 @@ export class CapabilityGapDiscovery {
       sourceEvidence: SourceEvidence;
       dataLifecycle: Pick<DataLifecycle, 'checkEligibility'>;
       nativeSessions: (sourceId: string) => readonly string[] | null;
+      runtimeFingerprint: () => string;
+      candidateCurrent: (input: unknown, capabilityId: string, revisionId: string) => boolean;
       userId: string;
     },
   ) {}
@@ -88,9 +98,19 @@ export class CapabilityGapDiscovery {
   private fact(programmeId: string, fact: CapabilityEpisodeFact): IndependentFact | null {
     const { sourceEvidence, dataLifecycle, userId, repository } = this.dependencies;
     const unique = [
-      ...new Map([fact.goal, ...fact.inputRefs, ...(fact.outcomeRef === null ? [] : [fact.outcomeRef])].map((ref) => [ref.evidenceSpanId, ref])).values(),
+      ...new Map(
+        [
+          fact.goal,
+          ...fact.inputRefs,
+          ...(fact.associationRef === null ? [] : [fact.associationRef]),
+          ...(fact.outcomeRef === null ? [] : [fact.outcomeRef]),
+        ].map((ref) => [ref.evidenceSpanId, ref]),
+      ).values(),
     ];
-    const roots = [...fact.inputRefs, fact.goal].flatMap((ref) => [ref, ...sourceEvidence.capabilityOutputInputRefs(ref.sourceId)]);
+    const roots = [...fact.inputRefs, fact.goal, ...(fact.associationRef === null ? [] : [fact.associationRef])].flatMap((ref) => [
+      ref,
+      ...sourceEvidence.capabilityOutputInputRefs(ref.sourceId),
+    ]);
     const keys = new Set([`problem:${fact.problemId}`]);
     for (const ref of roots) {
       keys.add(`source:${hash(ref.sourceId)}`);
@@ -106,7 +126,7 @@ export class CapabilityGapDiscovery {
           scope: exactDataUseScope({ operation: programmeId, source: ref.sourceId }),
         }).eligible,
     );
-    let applicableMethods: readonly string[] = [];
+    let candidateMethods: readonly string[] = [];
     if (permitted && bounded) {
       const spans = sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'EXPLICIT_COMMAND', evidenceSpanIds: unique.map((ref) => ref.evidenceSpanId) }).spans;
       const byId = new Map(spans.map((span) => [span.evidenceSpanId, span]));
@@ -137,13 +157,18 @@ export class CapabilityGapDiscovery {
           return { alias: `e${index}`, role: span.role, quote: span.quote };
         }),
       };
-      applicableMethods = repository.applicableCapabilityMethods(userId, input);
+      candidateMethods = repository.candidateCapabilityMethods(
+        userId,
+        input,
+        fact.guardResults.map((result) => result.rootCandidateRevisionDigest),
+        (capabilityId, revisionId) => this.dependencies.candidateCurrent(input, capabilityId, revisionId),
+      );
     }
     return {
       ...fact,
       independenceKeys: [...keys].sort(),
       evidenceRefs: unique,
-      applicableMethods,
+      candidateMethods,
       diagnosticFailure: !bounded ? 'DIAGNOSIS_CAPACITY_EXCEEDED' : !permitted ? 'EVOLUTION_PERMISSION_REQUIRED' : null,
     };
   }
@@ -155,7 +180,7 @@ export class CapabilityGapDiscovery {
     if (!changes.changed) return false;
     const independent = independentCapabilityFacts(
       repository
-        .capabilityEpisodeFacts(userId, 'CHANGE_EXPLANATION_V1')
+        .capabilityEpisodeFacts(userId, 'CHANGE_EXPLANATION_V1', this.dependencies.runtimeFingerprint())
         .map((fact) => this.fact(programmeId, fact))
         .filter((fact): fact is IndependentFact => fact !== null),
     );
@@ -189,13 +214,15 @@ export class CapabilityGapDiscovery {
         const fault = support.find(
           (fact) =>
             fact.diagnosticFailure === 'EVOLUTION_PERMISSION_REQUIRED' ||
-            (fact.failureCode !== null && !['PROGRAM_ERROR', 'INVALID_OUTPUT', 'INVALID_PROGRAM'].includes(fact.failureCode)),
+            (fact.failureCode !== null &&
+              !['PROGRAM_ERROR', 'INVALID_OUTPUT', 'INVALID_PROGRAM', 'METHOD_NOT_APPLICABLE', 'METHOD_APPLICABILITY_UNKNOWN'].includes(fact.failureCode)),
         );
         const missing = support.find((fact) => fact.state === 'WAITING_OBSERVATION' || fact.evidenceGapId !== null);
-        const unmet = support.filter((fact) => failure(fact) !== null);
-        const commonMethod = unmet[0]!.applicableMethods.find((revisionId) =>
-          unmet.every((fact) => fact.methodRevisionId === null && fact.applicableMethods.includes(revisionId)),
+        const unknown = support.find(
+          (fact) => fact.failureCode === 'METHOD_APPLICABILITY_UNKNOWN' || fact.guardResults.some((result) => result.verdict === 'UNKNOWN'),
         );
+        const unmet = support.filter((fact) => failure(fact) !== null);
+        const commonMethod = unmet[0]!.candidateMethods.find((revisionId) => unmet.every((fact) => fact.candidateMethods.includes(revisionId)));
         const usable = commonMethod === undefined ? undefined : unmet[0];
         const capacity = support.some((fact) => fact.diagnosticFailure === 'DIAGNOSIS_CAPACITY_EXCEEDED');
         const nextStep = capacity
@@ -204,17 +231,23 @@ export class CapabilityGapDiscovery {
             ? 'VERIFY_PERMISSION'
             : missing !== undefined
               ? 'REQUEST_EVIDENCE'
-              : usable !== undefined
-                ? 'USE_CURRENT_METHOD'
-                : 'BUILD_METHOD';
+              : unknown !== undefined
+                ? 'HOLD'
+                : usable !== undefined
+                  ? 'USE_CURRENT_METHOD'
+                  : 'BUILD_METHOD';
         const causes: CapabilityGap['causes'] = [];
         if (capacity) causes.push({ kind: 'UNCERTAIN', reasonCode: 'DIAGNOSIS_CAPACITY_EXCEEDED', evidenceRefs: [] });
         if (fault !== undefined)
           causes.push({ kind: 'TOOL', reasonCode: fault.diagnosticFailure ?? fault.failureCode!, evidenceRefs: [...fault.evidenceRefs].slice(0, 20) });
         if (missing !== undefined)
           causes.push({ kind: 'OBSERVATION', reasonCode: 'INDEPENDENT_INPUT_REQUIRED', evidenceRefs: [...missing.evidenceRefs].slice(0, 20) });
+        if (unknown !== undefined)
+          causes.push({ kind: 'UNCERTAIN', reasonCode: 'METHOD_APPLICABILITY_UNKNOWN', evidenceRefs: [...unknown.evidenceRefs].slice(0, 20) });
+        const excluded = support.find((fact) => fact.failureCode === 'METHOD_NOT_APPLICABLE');
+        if (excluded !== undefined) causes.push({ kind: 'METHOD', reasonCode: 'METHOD_NOT_APPLICABLE', evidenceRefs: [...excluded.evidenceRefs].slice(0, 20) });
         if (usable !== undefined)
-          causes.push({ kind: 'METHOD', reasonCode: 'VALIDATED_CURRENT_METHOD_APPLIES', evidenceRefs: [...usable.evidenceRefs].slice(0, 20) });
+          causes.push({ kind: 'METHOD', reasonCode: 'CURRENT_METHOD_CANDIDATE_REQUIRES_INPUT_CHECK', evidenceRefs: [...usable.evidenceRefs].slice(0, 20) });
         if (causes.length === 0)
           causes.push({ kind: 'UNCERTAIN', reasonCode: 'REPEATED_EXPLICIT_TASK_INSUFFICIENCY', evidenceRefs: [...support[0]!.evidenceRefs].slice(0, 20) });
         let gap: CapabilityGap = {

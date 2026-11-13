@@ -187,15 +187,22 @@ napi_value ensure_owner_only_directory(napi_env env, napi_callback_info info) {
 }
 
 napi_value create_owner_only_directory(napi_env env, napi_callback_info info) {
-  napi_value args[4];
-  size_t count = 4;
+  napi_value args[5];
+  size_t count = 0;
+  napi_get_cb_info(env, info, &count, nullptr, nullptr, nullptr);
+  if (count != 4 && count != 5) {
+    throw_error(env, "CONNECTOR_PATH_INVALID", "expected a directory leaf and optional parent policy");
+    return nullptr;
+  }
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   std::string parent_path;
   std::string leaf;
   uint64_t expected_dev = 0;
   uint64_t expected_ino = 0;
-  if (count != 4 || !string_argument(env, args[0], &parent_path) || !bigint_argument(env, args[1], &expected_dev) ||
-      !bigint_argument(env, args[2], &expected_ino) || !string_argument(env, args[3], &leaf) || !leaf_name(leaf)) {
+  bool require_owner_only_parent = true;
+  if (!string_argument(env, args[0], &parent_path) || !bigint_argument(env, args[1], &expected_dev) ||
+      !bigint_argument(env, args[2], &expected_ino) || !string_argument(env, args[3], &leaf) || !leaf_name(leaf) ||
+      (count == 5 && !bool_argument(env, args[4], &require_owner_only_parent))) {
     throw_error(env, "CONNECTOR_PATH_INVALID", "expected an owner-only directory leaf");
     return nullptr;
   }
@@ -212,7 +219,7 @@ napi_value create_owner_only_directory(napi_env env, napi_callback_info info) {
     throw_error(env, "CONNECTOR_PATH_CHANGED", "CONNECTOR_PATH_CHANGED: " + parent_path);
     return nullptr;
   }
-  if (!owner_only_directory(env, parent.get(), parent_path, false))
+  if (require_owner_only_parent && !owner_only_directory(env, parent.get(), parent_path, false))
     return nullptr;
   if (mkdirat(parent.get(), leaf.c_str(), 0700) != 0) {
     throw_errno(env, "CONNECTOR_PATH_CREATE_FAILED", parent_path + "/" + leaf);
@@ -322,7 +329,7 @@ napi_value describe_owner_only_regular_file(napi_env env, napi_callback_info inf
   std::string leaf;
   if (!open_parent(env, path, &parent, &leaf))
     return nullptr;
-  FileDescriptor file(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+  FileDescriptor file(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
   if (file.get() < 0) {
     throw_errno(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", path);
     return nullptr;
@@ -420,7 +427,7 @@ napi_value open_owner_only_regular_file(napi_env env, napi_callback_info info) {
   std::string leaf;
   if (!open_parent(env, path, &parent, &leaf))
     return nullptr;
-  FileDescriptor file(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+  FileDescriptor file(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
   if (file.get() < 0) {
     throw_errno(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", path);
     return nullptr;
@@ -447,7 +454,7 @@ napi_value remove_owner_only_regular_file(napi_env env, napi_callback_info info)
     return nullptr;
   if (!publish_directory(env, parent.get(), path))
     return nullptr;
-  FileDescriptor file(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+  FileDescriptor file(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
   if (file.get() < 0) {
     throw_errno(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", path);
     return nullptr;
@@ -479,7 +486,7 @@ napi_value remove_owner_only_artifact_regular_file(napi_env env, napi_callback_i
     return nullptr;
   if (!publish_directory(env, parent.get(), path))
     return nullptr;
-  FileDescriptor file(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+  FileDescriptor file(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
   if (file.get() < 0) {
     throw_errno(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", path);
     return nullptr;
@@ -566,7 +573,8 @@ napi_value publish_owner_only_regular_file(napi_env env, napi_callback_info info
   if (!publish_directory(env, staging_parent.get(), staging_path) ||
       !publish_directory(env, destination_parent.get(), destination_path))
     return nullptr;
-  FileDescriptor staging(openat(staging_parent.get(), staging_leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+  FileDescriptor staging(
+      openat(staging_parent.get(), staging_leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
   if (staging.get() < 0) {
     throw_errno(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", staging_path);
     return nullptr;
@@ -586,7 +594,7 @@ napi_value publish_owner_only_regular_file(napi_env env, napi_callback_info info
     return nullptr;
   }
   FileDescriptor published(
-      openat(destination_parent.get(), destination_leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+      openat(destination_parent.get(), destination_leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
   struct stat published_status{};
   if (published.get() < 0 ||
       !owner_only_regular_file(env, published.get(), destination_path, false, &published_status) ||
@@ -702,7 +710,7 @@ napi_value sync_regular_file(napi_env env, napi_callback_info info) {
   std::string leaf;
   if (!open_parent(env, path, &parent, &leaf))
     return nullptr;
-  FileDescriptor file(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+  FileDescriptor file(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
   if (file.get() < 0) {
     throw_errno(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", path);
     return nullptr;

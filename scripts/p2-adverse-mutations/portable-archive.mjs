@@ -1,11 +1,55 @@
 export const mutations = [
+  {
+    name: 'portable capability provenance retains the complete legal single-value capacity',
+    target: 'apps/core/src/adapters/sqlite/portable-archive-relationship-index.ts',
+    search: "return kind === 'capability-sources' ? MAX_PORTABLE_CAPABILITY_PROVENANCE_BYTES : MAX_DEFAULT_VALUE_BYTES;",
+    replacement: 'void kind; return MAX_DEFAULT_VALUE_BYTES;',
+    suite: 'src/adapters/sqlite/portable-archive-relationship-index.test.ts',
+    testNamePattern: 'roundtrips the complete legal 17267-byte capability provenance',
+  },
+  {
+    name: 'portable relationship point reads preserve the kind capacity',
+    target: 'apps/core/src/adapters/sqlite/portable-archive-relationship-index.ts',
+    search: 'return row === undefined ? undefined : this.parse(kind, row.value_scj1);',
+    replacement: "return row === undefined ? undefined : this.parse('sources', row.value_scj1);",
+    suite: 'src/adapters/sqlite/portable-archive-relationship-index.test.ts',
+    testNamePattern: 'roundtrips the complete legal 17267-byte capability provenance',
+  },
+  {
+    name: 'portable relationship streamed reads preserve the kind capacity',
+    target: 'apps/core/src/adapters/sqlite/portable-archive-relationship-index.ts',
+    search: 'yield [row.relation_key, this.parse(kind, row.value_scj1)];',
+    replacement: "yield [row.relation_key, this.parse('sources', row.value_scj1)];",
+    suite: 'src/adapters/sqlite/portable-archive-relationship-index.test.ts',
+    testNamePattern: 'roundtrips the complete legal 17267-byte capability provenance',
+  },
+  {
+    name: 'portable non-capability relationships retain the original 4096-byte capacity',
+    target: 'apps/core/src/adapters/sqlite/portable-archive-relationship-index.ts',
+    search: "return kind === 'capability-sources' ? MAX_PORTABLE_CAPABILITY_PROVENANCE_BYTES : MAX_DEFAULT_VALUE_BYTES;",
+    replacement: 'void kind; return MAX_PORTABLE_CAPABILITY_PROVENANCE_BYTES;',
+    suite: 'src/adapters/sqlite/portable-archive-relationship-index.test.ts',
+    testNamePattern: 'retains 4096-byte limits for every other relationship kind',
+  },
+  {
+    name: 'portable judgment standards sort their final canonical ID before encoding',
+    target: 'apps/core/src/adapters/sqlite/cognition-portable-export-repository.ts',
+    search: 'ORDER BY json_array(portable_standard_id) COLLATE BINARY',
+    replacement:
+      "ORDER BY json_array(CASE WHEN proposal_kind = 1 THEN 'p5-portable-judgment-standard:' || portable_standard_id " +
+      'ELSE portable_standard_id END) COLLATE BINARY',
+    suite: 'src/adapters/sqlite/judgment-standard-portable-order.test.ts',
+    testNamePattern: 'orders final portable IDs before encoding mixed native and restored proposals',
+  },
   ...(process.platform === 'win32'
     ? [
         {
           name: 'portable unknown start reconciles the durable operation',
           target: 'apps/control-center/src/features/portable-archive/PortableArchivePanel.tsx',
-          search: 'error instanceof ApiCommandOutcomeUnknown ||',
-          replacement: 'false ||',
+          // START settlement resumes the durable observer for known and unknown outcomes.
+          search: "      if (!commandWasDefinitelyRejected(error)) setUncertainCommand('START');\n    } finally {\n      if (current()) finishCommand();",
+          replacement:
+            "      if (!commandWasDefinitelyRejected(error)) setUncertainCommand('START');\n    } finally {\n      if (current()) {\n        pendingCommand.current = false;\n        setPending(null);\n      }",
           package: '@sapilume/control-center',
           suite: 'src/features/portable-archive/PortableArchivePanel.test.tsx',
           testNamePattern: 'reconciles an uncertain start against the same durable operation',

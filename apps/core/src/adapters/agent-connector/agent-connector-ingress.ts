@@ -17,7 +17,11 @@ import { AgentRuntimeRunDeleted } from '../../modules/agent-runtime/agent-runtim
 import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import type { SourceConnectorTurnRecord } from '../../modules/source-evidence/source-evidence-contract.js';
-import { SourceEvidenceCaptureBackpressure, SourceEvidenceEventConflict } from '../../modules/source-evidence/source-evidence-values.js';
+import {
+  SourceEvidenceCaptureBackpressure,
+  SourceEvidenceEventConflict,
+  SourceEvidenceTurnDeleted,
+} from '../../modules/source-evidence/source-evidence-values.js';
 import type { UserControl } from '../../modules/user-control/user-control.js';
 import type { AgentTypeId } from '../../modules/user-control/user-control-contract.js';
 import { canonicalizeCwdIdentity } from '../../platform/cwd-identity.js';
@@ -77,7 +81,10 @@ export class AgentConnectorIngress {
     if (request.eventKind === 'ASSISTANT_STOP_OBSERVED' && request.nativeTurnId === null) {
       return { ...base, outcome: 'STALE_AGENT_SESSION' };
     }
-    const facts = this.eligibility(connection.agentRegistrationId, request.connectorInstallationId, request.nativeSessionId);
+    const facts = this.eligibility(connection.agentRegistrationId, request.connectorInstallationId, request.nativeSessionId, request.nativeTurnId);
+    // Accepted work may drain after permission revocation, but Delete retires its
+    // original read scope. Check that owner before authorizing a replay read.
+    if (!facts.available) return { ...base, deletionGeneration: facts.deletionGeneration, outcome: 'STALE_AGENT_SESSION' };
     const replay =
       contentEvent && request.nativeTurnId !== null
         ? this.dependencies.sourceEvidence.connectorCapture.findEvent({
@@ -103,7 +110,7 @@ export class AgentConnectorIngress {
     let captureGeneration = captureEligible ? facts.capture.generation : null;
     if (request.eventKind === 'ASSISTANT_STOP_OBSERVED') {
       const userEvent = this.userEvent(connection.agentRegistrationId, request.connectorInstallationId, request.nativeSessionId, request.nativeTurnId!);
-      if (userEvent === null || facts.deletionGeneration > userEvent.deletionGenerationObserved) {
+      if (userEvent === null || !facts.available || facts.deletionGeneration > userEvent.deletionGenerationObserved) {
         return { ...base, deletionGeneration: facts.deletionGeneration, outcome: 'STALE_AGENT_SESSION' };
       }
       captureEligible = true;
@@ -153,6 +160,7 @@ export class AgentConnectorIngress {
       nativeSessionId: envelope.nativeSessionId,
       nativeTurnId: envelope.nativeTurnId,
       eventKind: envelope.eventKind,
+      nativeEvent: envelope.nativeEvent,
     });
     if (replay !== null && replay.origin === 'LIVE') {
       return this.acceptEvent(
@@ -165,7 +173,8 @@ export class AgentConnectorIngress {
         replay.stopHookActive,
       );
     }
-    const facts = this.eligibility(connection.agentRegistrationId, envelope.connectorInstallationId, envelope.nativeSessionId);
+    const facts = this.eligibility(connection.agentRegistrationId, envelope.connectorInstallationId, envelope.nativeSessionId, envelope.nativeTurnId);
+    if (!facts.available) return response('DISCARDED_DELETED_GENERATION');
     let permissionGeneration = facts.capture.generation;
     if (envelope.eventKind === 'USER_PROMPT_SUBMITTED') {
       if (facts.capture.eligible || facts.context.eligible) {
@@ -215,7 +224,8 @@ export class AgentConnectorIngress {
     const session = this.activeSession(connection.agentRegistrationId, request.connectorInstallationId, request.nativeSessionId);
     if (session === null) return { ...base, outcome: 'STALE_AGENT_SESSION' };
     if (request.boundary === 'START') {
-      const facts = this.eligibility(connection.agentRegistrationId, request.connectorInstallationId, request.nativeSessionId);
+      const facts = this.eligibility(connection.agentRegistrationId, request.connectorInstallationId, request.nativeSessionId, request.nativeTurnId);
+      if (!facts.available) return { ...base, outcome: 'RUN_NOT_FOUND' };
       if (!facts.capture.eligible && !facts.context.eligible) return { ...base, outcome: 'DATA_USE_DENIED' };
       let ensured: ReturnType<AgentRuntime['ensureNativeRun']>;
       try {
@@ -297,11 +307,13 @@ export class AgentConnectorIngress {
     try {
       const accepted = this.dependencies.sourceEvidence.connectorCapture.accept(
         {
+          userId: this.dependencies.userControl.getState().userId,
           agentRegistrationId,
           connectorInstallationId: envelope.connectorInstallationId,
           nativeSessionId: envelope.nativeSessionId,
           nativeTurnId: envelope.nativeTurnId,
           eventKind: envelope.eventKind,
+          nativeEvent: envelope.nativeEvent,
           origin: 'LIVE',
           bridgeRequestId: envelope.bridgeRequestId,
           nativeCursor: envelope.cursor,
@@ -329,6 +341,9 @@ export class AgentConnectorIngress {
         stopCycle: accepted.stopCycle,
       };
     } catch (error) {
+      if (error instanceof SourceEvidenceTurnDeleted) {
+        return { contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, outcome: 'DISCARDED_DELETED_GENERATION', inboxId: null, stopCycle: null };
+      }
       if (error instanceof SourceEvidenceEventConflict) {
         return {
           contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
@@ -362,30 +377,29 @@ export class AgentConnectorIngress {
     return session?.connectorInstallationId === connectorInstallationId && session.activeNativeSessionIds.includes(nativeSessionId) ? session : null;
   }
 
-  private eligibility(agentRegistrationId: string, connectorInstallationId: string, nativeSessionId: string) {
+  private eligibility(agentRegistrationId: string, connectorInstallationId: string, nativeSessionId: string, nativeTurnId: string | null) {
     const userId = this.dependencies.userControl.getState().userId;
-    const sourceId = this.dependencies.sourceEvidence.connectorCapture.findConversationSourceId({
+    const captureScope = this.dependencies.sourceEvidence.connectorCapture.conversationScope({
       userId,
       agentRegistrationId,
       connectorInstallationId,
       nativeSessionId,
+      nativeTurnId,
     });
+    const { sourceId } = captureScope;
+    const barrier = sourceId === null ? null : this.dependencies.dataLifecycle.deletionBarrierFor('source', sourceId);
+    const available = captureScope.available && barrier === null;
     const scope = exactDataUseScope({
       agent: agentRegistrationId,
       ...(sourceId === null ? {} : { source: sourceId }),
     });
+    const capture = this.dependencies.dataLifecycle.checkEligibility({ useKind: 'NEW_CONVERSATION_CAPTURE', userId, scope });
+    const context = this.dependencies.dataLifecycle.checkEligibility({ useKind: 'CONTEXT_DELIVERY', userId, scope });
     return {
-      capture: this.dependencies.dataLifecycle.checkEligibility({
-        useKind: 'NEW_CONVERSATION_CAPTURE',
-        userId,
-        scope,
-      }),
-      context: this.dependencies.dataLifecycle.checkEligibility({
-        useKind: 'CONTEXT_DELIVERY',
-        userId,
-        scope,
-      }),
-      deletionGeneration: sourceId === null ? 0 : (this.dependencies.dataLifecycle.deletionBarrierFor('source', sourceId)?.generation ?? 0),
+      available,
+      capture: { ...capture, eligible: available && capture.eligible },
+      context: { ...context, eligible: available && context.eligible },
+      deletionGeneration: barrier?.generation ?? 0,
     };
   }
 

@@ -21,10 +21,12 @@ export async function buildPerformanceRuntime() {
   if (!generationMetadata.isDirectory() || generationMetadata.isSymbolicLink()) throw new Error('PERFORMANCE_RUNTIME_GENERATION_INVALID');
   for (const asset of [
     'core/main.mjs',
+    process.platform === 'darwin' ? 'core/database-checkpoint' : 'core/database-checkpoint-entry.js',
     'core/worker/context-worker-entry.js',
     'core/worker/office-worker-entry.js',
-    'core/capability-runtime/quickjs-child-entry.js',
-    'core/capability-runtime/quickjs.wasm',
+    ...['quickjs-child-entry.blob', 'quickjs-child-entry.cjs', 'quickjs-child-entry.cjs.map', 'capability_exit.node'].map(
+      (name) => `core/capability-runtime/${name}`,
+    ),
     'build/Release/secure_files.node',
     'native/better_sqlite3.node',
     `native/vec0${process.platform === 'win32' ? '.dll' : '.dylib'}`,

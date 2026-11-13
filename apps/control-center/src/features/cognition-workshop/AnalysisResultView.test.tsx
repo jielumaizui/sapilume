@@ -73,3 +73,37 @@ it('renders a learned view from the same structured method output without droppi
   expect(container.querySelector('dd')?.textContent).toBe('-2');
   expect(container.textContent).toContain('Unverified hypothesis');
 });
+
+it.each([
+  ['HYPOTHESIS', 'Unverified hypothesis'],
+  ['COMPUTED', 'Computed output'],
+  ['UNKNOWN', 'Unknown'],
+] as const)('renders learned %s without promoting its structured output or losing limitations', async (kind, label) => {
+  await act(async () =>
+    root.render(
+      <AnalysisResultView
+        locale="en"
+        result={{
+          ...result,
+          methodRef: { kind: 'LEARNED', capabilityRevisionId: crypto.randomUUID() },
+          claims: [
+            {
+              ...result.claims[0]!,
+              kind,
+              computationStepRef: kind === 'COMPUTED' ? `${result.executionId}:26:2` : null,
+              conditions: ['The input contains unverified inference.'],
+            },
+          ],
+          counterEvidence: [{ evidenceRef: 'span-2', affectsClaimIndexes: [0] }],
+          limits: ['Execution does not establish task success.'],
+          methodResult: { output: { count: 1 }, view: { components: [{ kind: 'card', title: 'Output', fields: [{ label: 'Count', path: '/count' }] }] } },
+        }}
+      />,
+    ),
+  );
+  expect(container.textContent).toContain(label);
+  expect(container.textContent).toContain('unverified inference');
+  expect(container.textContent).toContain('Execution does not establish task success.');
+  expect(container.querySelector('dd')?.textContent).toBe('1');
+  if (kind !== 'COMPUTED') expect(container.textContent).not.toContain('Computed output');
+});

@@ -523,3 +523,142 @@ diff --git a/src/util/row-builder.hpp b/src/util/row-builder.hpp
  	Napi::FunctionReference row_factory;
  	Napi::FunctionReference create_row;
  	Napi::FunctionReference array_factory;
+diff --git a/src/objects/database.cpp b/src/objects/database.cpp
+--- a/src/objects/database.cpp
++++ b/src/objects/database.cpp
+@@ -155,14 +155,14 @@
+ 		: must_exist ? SQLITE_OPEN_READWRITE
+ 		: (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
+ 
+-	if (sqlite3_open_v2(utf8.c_str(), &db_handle, mask, NULL) != SQLITE_OK) {
++	if (sqlite3_open_v2(utf8.c_str(), &db_handle, mask | SQLITE_OPEN_FULLMUTEX, NULL) != SQLITE_OK) {
+ 		ThrowSqliteError(env, addon, db_handle);
+ 		int status = sqlite3_close(db_handle);
+ 		assert(status == SQLITE_OK); ((void)status);
+ 		return env.Undefined();
+ 	}
+ 
+-	assert(sqlite3_db_mutex(db_handle) == NULL);
++	assert(sqlite3_db_mutex(db_handle) != NULL);
+ 	sqlite3_extended_result_codes(db_handle, 1);
+ 	sqlite3_busy_timeout(db_handle, timeout);
+ 	sqlite3_limit(db_handle, SQLITE_LIMIT_LENGTH, MAX_BUFFER_SIZE < MAX_STRING_SIZE ? MAX_BUFFER_SIZE : MAX_STRING_SIZE);
+diff --git a/src/objects/backup.hpp b/src/objects/backup.hpp
+--- a/src/objects/backup.hpp
++++ b/src/objects/backup.hpp
+@@ -18,6 +18,8 @@
+ 	static INIT(Init);
+ 
+ private:
++	friend class BackupTransferWorker;
++	std::mutex handles_mutex;
+ 
+ 	NODE_METHOD(JS_new);
+ 	static NODE_METHOD(JS_transfer);
+diff --git a/src/objects/backup.cpp b/src/objects/backup.cpp
+--- a/src/objects/backup.cpp
++++ b/src/objects/backup.cpp
+@@ -1,3 +1,43 @@
++// Copy each bounded step on the original connection. SQLite serializes source
++// access; the handle mutex also orders explicit close and environment teardown.
++class BackupTransferWorker : public Napi::AsyncWorker {
++public:
++    BackupTransferWorker(Napi::Object receiver, Backup* backup, int pages)
++        : Napi::AsyncWorker(receiver.Env()), receiver(Napi::Persistent(receiver)), backup(backup), pages(pages),
++          deferred(Napi::Promise::Deferred::New(receiver.Env())) {}
++    Napi::Promise Promise() { return deferred.Promise(); }
++    void Execute() override {
++        std::lock_guard<std::mutex> lock(backup->handles_mutex);
++        if (!backup->alive) { closed = true; return; }
++        status = sqlite3_backup_step(backup->backup_handle, pages) & 0xff;
++        total = sqlite3_backup_pagecount(backup->backup_handle);
++        remaining = sqlite3_backup_remaining(backup->backup_handle);
++        if (status == SQLITE_DONE) backup->unlink = false;
++    }
++    void OnOK() override {
++        Napi::Env env = Env();
++        if (closed || !backup->db->GetState()->open) {
++            deferred.Reject(Napi::TypeError::New(env, "The database connection is not open").Value());
++        } else if (status == SQLITE_OK || status == SQLITE_DONE || status == SQLITE_BUSY) {
++            Napi::Object result = Napi::Object::New(env);
++            result.Set("totalPages", total);
++            result.Set("remainingPages", remaining);
++            deferred.Resolve(result);
++        } else {
++            Database::ThrowSqliteError(env, backup->db->GetAddon(), sqlite3_errstr(status), status);
++            deferred.Reject(env.GetAndClearPendingException().Value());
++        }
++    }
++    void OnError(const Napi::Error& error) override { deferred.Reject(error.Value()); }
++private:
++    Napi::ObjectReference receiver;
++    Backup* backup;
++    int pages;
++    Napi::Promise::Deferred deferred;
++    int status = SQLITE_ERROR, total = 0, remaining = 0;
++    bool closed = false;
++};
++
+ const napi_type_tag Backup::TYPE_TAG = RandomTypeTag();
+ 
+ Backup::Backup(const Napi::CallbackInfo& info) :
+@@ -19,6 +59,7 @@
+ 
+ // Whenever this is used, db->RemoveBackup must be invoked beforehand.
+ void Backup::CloseHandles() {
++	std::lock_guard<std::mutex> lock(handles_mutex);
+ 	if (alive) {
+ 		alive = false;
+ 		std::string filename(sqlite3_db_filename(dest_handle, "main"));
+@@ -56,7 +97,7 @@
+ 	std::string attached_name = attachedName.Utf8Value();
+ 	int mask = (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
+ 
+-	if (sqlite3_open_v2(dest_file.c_str(), &dest_handle, mask, NULL) != SQLITE_OK) {
++	if (sqlite3_open_v2(dest_file.c_str(), &dest_handle, mask | SQLITE_OPEN_FULLMUTEX, NULL) != SQLITE_OK) {
+ 		Database::ThrowSqliteError(env, addon, dest_handle);
+ 		int status = sqlite3_close(dest_handle);
+ 		assert(status == SQLITE_OK); ((void)status);
+@@ -93,23 +134,10 @@
+ 	assert(backup->db->GetState()->busy == false);
+ 	assert(backup->alive == true);
+ 
+-	UseIsolate;
+-	sqlite3_backup* backup_handle = backup->backup_handle;
+-	int status = sqlite3_backup_step(backup_handle, pages) & 0xff;
+-
+-	Addon* addon = backup->db->GetAddon();
+-	if (status == SQLITE_OK || status == SQLITE_DONE || status == SQLITE_BUSY) {
+-		int total_pages = sqlite3_backup_pagecount(backup_handle);
+-		int remaining_pages = sqlite3_backup_remaining(backup_handle);
+-		Napi::Object result = Napi::Object::New(env);
+-		result.Set(addon->cs.totalPages.Value(), Napi::Number::New(env, total_pages));
+-		result.Set(addon->cs.remainingPages.Value(), Napi::Number::New(env, remaining_pages));
+-		if (status == SQLITE_DONE) backup->unlink = false;
+-		return result;
+-	} else {
+-		Database::ThrowSqliteError(env, addon, sqlite3_errstr(status), status);
+-		return env.Undefined();
+-	}
++	BackupTransferWorker* worker = new BackupTransferWorker(info.This().As<Napi::Object>(), backup, pages);
++	Napi::Promise promise = worker->Promise();
++	worker->Queue();
++	return promise;
+ }
+ 
+ NODE_METHOD(Backup::JS_close) {
+diff --git a/lib/methods/backup.js b/lib/methods/backup.js
+--- a/lib/methods/backup.js
++++ b/lib/methods/backup.js
+@@ -38,9 +38,9 @@
+ 	let useDefault = true;
+ 
+ 	return new Promise((resolve, reject) => {
+-		setImmediate(function step() {
++		setImmediate(async function step() {
+ 			try {
+-				const progress = backup.transfer(rate);
++				const progress = await backup.transfer(rate);
+ 				if (!progress.remainingPages) {
+ 					backup.close();
+ 					resolve(progress);

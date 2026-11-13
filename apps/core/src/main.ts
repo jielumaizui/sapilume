@@ -1,24 +1,27 @@
 #!/usr/bin/env node
+import { artifactMaterializationRetirements } from './composition/artifact-materialization-retirement.js';
 import { realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openControlCenter, type OpenedControlCenter } from './composition/control-center-launcher.js';
-import { formatDoctorReport, runDoctor } from './composition/doctor.js';
-import { restoreOfflineBackup, type OfflineRestoreResult } from './composition/offline-restore.js';
-import { InstallationLifecycleInProgress, type InstallationLifecycleLockBaton } from './composition/installation-lifecycle-lock.js';
-import { stableCoreServiceDescriptor, type InstallLayout } from './composition/install-layout.js';
-import { startCore, type RunningCore, type StartCoreOptions } from './composition/root.js';
-import { createDefaultPlatformAdapter } from './platform/default-platform.js';
-import { isInstallLifecyclePlatformAdapter, type InstallLifecyclePlatformAdapter, type PlatformAdapter } from './platform/platform-adapter.js';
-import { executeInstallationReset, planInstallationReset, type InstallationResetOwners } from './composition/installation-reset.js';
-import type { ActivePair, InstallationLifecyclePayload } from './composition/installation-lifecycle-contract.js';
-import { InstallationLifecycleStore } from './composition/installation-lifecycle-store.js';
-import { canonicalJsonScj1 } from './support/canonical-json.js';
-import { attestStableCoreActivation } from './composition/lifecycle-activation.js';
-import { createProductionLifecycleExternalEffectRegistries, ProductionInstallationLifecycle } from './composition/production-installation-lifecycle.js';
-import { readStableLauncherStoreFile } from './composition/stable-launcher-files.js';
-import { acknowledgeStableRollbackBootstrap } from './composition/stable-core-bootstrap.js';
+import { pendingDatabaseChildren } from './adapters/sqlite/database-integrity.js';
+import { type OpenedControlCenter, openControlCenter } from './composition/control-center-launcher.js';
 import { coreRuntimePlatformPolicyFor } from './composition/core-runtime-platform-policy.js';
+import { formatDoctorReport, runDoctor } from './composition/doctor.js';
+import { type InstallLayout, stableCoreServiceDescriptor } from './composition/install-layout.js';
+import { pendingBaselineMaterializationRetirements } from './composition/installation-lifecycle-baseline-preparation.js';
+import type { ActivePair, InstallationLifecyclePayload } from './composition/installation-lifecycle-contract.js';
+import { InstallationLifecycleInProgress, type InstallationLifecycleLockBaton } from './composition/installation-lifecycle-lock.js';
+import { InstallationLifecycleStore } from './composition/installation-lifecycle-store.js';
+import { executeInstallationReset, type InstallationResetOwners, planInstallationReset } from './composition/installation-reset.js';
+import { attestStableCoreActivation } from './composition/lifecycle-activation.js';
+import { type OfflineRestoreResult, restoreOfflineBackup } from './composition/offline-restore.js';
+import { createProductionLifecycleExternalEffectRegistries, ProductionInstallationLifecycle } from './composition/production-installation-lifecycle.js';
+import { type RunningCore, type StartCoreOptions, startCore } from './composition/root.js';
+import { acknowledgeStableRollbackBootstrap } from './composition/stable-core-bootstrap.js';
+import { readStableLauncherStoreFile } from './composition/stable-launcher-files.js';
+import { createDefaultPlatformAdapter } from './platform/default-platform.js';
+import { type InstallLifecyclePlatformAdapter, isInstallLifecyclePlatformAdapter, type PlatformAdapter } from './platform/platform-adapter.js';
+import { canonicalJsonScj1 } from './support/canonical-json.js';
 
 export { openControlCenter } from './composition/control-center-launcher.js';
 
@@ -56,6 +59,7 @@ export async function startStableCore(input: StableCoreLaunchInput, baton: Insta
   const layout = platform.resolveInstallLayout(process.env, installationRoot);
   if (layout.installationRoot !== installationRoot || layout.controlRoot !== controlRoot || layout.lifecycleStorePath !== storePath)
     throw new Error('INSTALL_LIFECYCLE_LAYOUT_MISMATCH');
+  coreRuntimePlatformPolicyFor(platform.kind).attestInitialInstallLogs({ layout, control, pair: input.pair, operationToken: input.operationToken });
   const service = platform.createCoreLauncher(layout);
   const serviceDescriptor = stableCoreServiceDescriptor(layout);
   const rollbackAttempt = control.launcherView?.launchAttempt?.phase === 'ROLLBACK_PREVIOUS';
@@ -331,6 +335,21 @@ export function createCoreShutdownHandler(
       () => ports.exit(0),
       (error: unknown) => {
         ports.reportError(`Sapilume core shutdown failed: ${error instanceof Error ? error.message : String(error)}`);
+        const readers = pendingDatabaseChildren(error);
+        if (readers.length > 0) {
+          void Promise.all(readers.map((reader) => reader.settlement))
+            .then(() => core.close())
+            .then(
+              () => ports.exit(1),
+              (retryError: unknown) => {
+                ports.reportError(
+                  `Sapilume core retirement after reader close failed: ${retryError instanceof Error ? retryError.message : String(retryError)}`,
+                );
+                ports.exit(1);
+              },
+            );
+          return;
+        }
         ports.exit(1);
       },
     );
@@ -384,16 +403,35 @@ async function commandDoctor(flags: CliFlags): Promise<void> {
   console.log(await executeDoctorCommand(flags, createDefaultPlatformAdapter()));
 }
 
-export function executeRestoreCommand(flags: CliFlags, platform: PlatformAdapter): Promise<OfflineRestoreResult> {
+export async function executeRestoreCommand(flags: CliFlags, platform: PlatformAdapter): Promise<OfflineRestoreResult> {
   if (flags.backupPath === undefined) {
     throw new Error('restore requires --backup FILE');
   }
   const lifecyclePlatform = requireInstallLifecyclePlatform(platform);
-  return restoreOfflineBackup({
-    layout: lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir),
-    backupPath: flags.backupPath,
-    platform: lifecyclePlatform,
-  });
+  const cancellation = new AbortController();
+  const cancel = (): void => cancellation.abort();
+  process.on('SIGINT', cancel);
+  process.on('SIGTERM', cancel);
+  let failure: unknown;
+  try {
+    return await restoreOfflineBackup({
+      layout: lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir),
+      backupPath: flags.backupPath,
+      platform: lifecyclePlatform,
+      signal: cancellation.signal,
+    });
+  } catch (error) {
+    failure = error;
+    throw error;
+  } finally {
+    const removeSignals = (): void => {
+      process.off('SIGINT', cancel);
+      process.off('SIGTERM', cancel);
+    };
+    const readers = pendingDatabaseChildren(failure);
+    if (readers.length === 0) removeSignals();
+    else void Promise.all(readers.map((reader) => reader.settlement)).then(removeSignals);
+  }
 }
 
 /**
@@ -454,6 +492,9 @@ async function commandRestore(flags: CliFlags): Promise<void> {
     );
     if (!result.mergedCurrentState) {
       console.log('The previous database was unreadable or absent: restored permissions stay off (default deny).');
+    }
+    if (result.cleanupPending) {
+      console.log('Restore completed. Previous database cleanup is pending and will be retried when Sapilume next starts.');
     }
   } catch (error) {
     if (error instanceof InstallationLifecycleInProgress) {
@@ -591,6 +632,32 @@ export function isInvokedAsScript(metaUrl: string, argv1: string | undefined): b
 if (isInvokedAsScript(import.meta.url, process.argv[1])) {
   main().catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : error);
+    const readers = pendingDatabaseChildren(error);
+    const baseline = pendingBaselineMaterializationRetirements(error);
+    const artifacts = artifactMaterializationRetirements(error);
+    const inspectionIncomplete = baseline.inspectionIncomplete || artifacts.inspectionIncomplete;
+    if (readers.length > 0 || baseline.retirements.length > 0 || artifacts.retirements.length > 0 || inspectionIncomplete) {
+      // Preserve the original lock owner while its terminated or still-unconfirmed reader is
+      // awaiting close. Normal repeated signals cannot bypass retirement.
+      const retainOwner = (): void => undefined;
+      process.on('SIGINT', retainOwner);
+      process.on('SIGTERM', retainOwner);
+      process.exitCode = 1;
+      if (baseline.inspectionIncomplete) console.error('BASELINE_RETIREMENT_ERROR_INSPECTION_INCOMPLETE');
+      if (artifacts.inspectionIncomplete) console.error('ARTIFACT_RETIREMENT_ERROR_INSPECTION_INCOMPLETE');
+      void Promise.allSettled([
+        ...readers.map((reader) => reader.settlement),
+        ...baseline.retirements.map((item) => item.retirement),
+        ...artifacts.retirements.map((item) => item.retirement),
+      ]).then((outcomes) => {
+        for (const outcome of outcomes) if (outcome.status === 'rejected') console.error(outcome.reason);
+        if (!inspectionIncomplete) {
+          process.off('SIGINT', retainOwner);
+          process.off('SIGTERM', retainOwner);
+        }
+      });
+      return;
+    }
     process.exit(1);
   });
 }

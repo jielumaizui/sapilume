@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { openDiagnosticReadonlyDatabase } from '../adapters/sqlite/diagnostic-readonly-database.js';
-import { RootIdentityV1Schema } from '../composition/installation-lifecycle-contract.js';
+import { RootIdentityV1Schema } from '../composition/root-identity-v1-schema.js';
 import { verifyRootIdentityV1 } from '../composition/root-identity-v1.js';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from './canonical-json.js';
 

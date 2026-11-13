@@ -10,6 +10,7 @@ import { applyStableLauncherTransition, decideStableLaunch } from './stable-laun
 import { stableLauncherPlatformPolicyForPair, type StableLauncherPlatformPolicy } from './stable-launcher-platform-policy.js';
 import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 import type { ProcessDirectoryLockDurability } from './process-directory-lock.js';
+import { cleanupAndRethrow } from '../support/resource-cleanup.js';
 
 type LauncherControl = InstallationLifecyclePayload['launcherControl'];
 type ActivePair = Extract<LauncherControl['installationState'], { mode: 'ACTIVE' }>['activePair'];
@@ -158,7 +159,7 @@ async function runStableLaunch(argv: readonly string[]): Promise<void> {
     throw new Error('STABLE_LAUNCHER_TRANSITION_BOUND_EXCEEDED');
   } catch (error) {
     failed = true;
-    throw error;
+    cleanupAndRethrow(error, 'stable launch and lock release failed', policy.releaseBatonAfterLaunch(true) ? [() => baton.release()] : []);
   } finally {
     if (policy.releaseBatonAfterLaunch(failed)) baton.release();
   }

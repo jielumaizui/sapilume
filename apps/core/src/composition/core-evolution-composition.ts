@@ -66,6 +66,8 @@ export function buildEvolutionStack(input: {
     dataLifecycle: input.dataLifecycle,
     userId: input.userControl.getState().userId,
     nativeSessions: (sourceId) => input.agentRuntime.sourceNativeSessionKeys(sourceId),
+    runtimeFingerprint: capabilityRuntimeFingerprint,
+    candidateCurrent: (frame, capabilityId, revisionId) => evolution.selectTaskCapabilityCandidate(frame, capabilityId)?.revision.revisionId === revisionId,
   });
   const evolution: Evolution = new Evolution(
     input.repository,

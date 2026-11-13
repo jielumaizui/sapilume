@@ -3,12 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { afterEach, describe, expect, it } from 'vitest';
-import { lifecyclePayloadFixture } from '../src/test-support/installation-lifecycle-fixture.js';
 import { acquireInstallationLifecycleLock } from '../src/composition/installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from '../src/composition/installation-lifecycle-store.js';
 import { nativeLockDurability } from '../src/composition/native-lock-durability.js';
 import { inspectStableLaunch } from '../src/composition/stable-launcher-main.js';
 import { runAllCleanups } from '../src/support/resource-cleanup.js';
+import { lifecyclePayloadFixture } from '../src/test-support/installation-lifecycle-fixture.js';
+import { removeInstallationFixtureRootGate } from '../src/test-support/temporary-installation-root.js';
 
 const roots: string[] = [];
 const batons: Array<ReturnType<typeof acquireInstallationLifecycleLock>> = [];
@@ -22,11 +23,18 @@ afterEach(() => {
       ...roots
         .splice(0)
         .reverse()
-        .map((root) => () => rmSync(root, { recursive: true, force: true })),
+        .map((root) => () => {
+          removeInstallationFixtureRootGate(root);
+          rmSync(root, { recursive: true, force: true });
+        }),
     ]);
     return;
   }
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  while (roots.length > 0) {
+    const root = roots.pop()!;
+    removeInstallationFixtureRootGate(root);
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 function percentile(values: readonly number[], fraction: number): number {

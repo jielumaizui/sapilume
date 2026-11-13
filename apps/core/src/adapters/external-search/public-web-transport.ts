@@ -37,8 +37,14 @@ export interface PublicWebTransportResponse {
   readonly peerAddress: string;
 }
 
+export type PublicWebSendFact = 'NOT_SENT' | 'UNKNOWN' | 'RESPONSE_RECEIVED';
+
+export type PublicWebTransportResult =
+  | { readonly outcome: 'RESPONSE'; readonly response: PublicWebTransportResponse }
+  | { readonly outcome: 'FAILED'; readonly sendFact: PublicWebSendFact; readonly error: unknown };
+
 export interface PublicWebTransport {
-  request(input: PublicWebTransportRequest): Promise<PublicWebTransportResponse>;
+  request(input: PublicWebTransportRequest): Promise<PublicWebTransportResult>;
 }
 
 function ipv4InCidr(value: number, network: string, prefix: number): boolean {
@@ -176,7 +182,7 @@ async function resolveThroughCloudflare(
       const url = new URL('https://cloudflare-dns.com/dns-query');
       url.searchParams.set('name', hostname);
       url.searchParams.set('type', type);
-      const response = await transport.request({
+      const result = await transport.request({
         url: url.href,
         method: 'GET',
         headers: { accept: 'application/dns-json' },
@@ -186,17 +192,19 @@ async function resolveThroughCloudflare(
         policy: { allowedPorts: [443], hostAllowlist: ['cloudflare-dns.com'] },
         signal,
       });
+      if (result.outcome === 'FAILED') throw result.error;
+      const response = result.response;
       if (response.statusCode !== 200 || !response.headers['content-type']?.toLowerCase().startsWith('application/dns-json')) {
         throw new PublicWebPolicyError('PUBLIC_WEB_DOH_REJECTED');
       }
-      let result: unknown;
+      let decoded: unknown;
       try {
-        result = JSON.parse(response.body.toString('utf8'));
+        decoded = JSON.parse(response.body.toString('utf8'));
       } catch {
         throw new PublicWebPolicyError('PUBLIC_WEB_DOH_REJECTED');
       }
-      if (typeof result !== 'object' || result === null) throw new PublicWebPolicyError('PUBLIC_WEB_DOH_REJECTED');
-      const data = result as { Status?: unknown; Question?: unknown; Answer?: unknown };
+      if (typeof decoded !== 'object' || decoded === null) throw new PublicWebPolicyError('PUBLIC_WEB_DOH_REJECTED');
+      const data = decoded as { Status?: unknown; Question?: unknown; Answer?: unknown };
       const recordType = family === 4 ? 1 : 28;
       const question = Array.isArray(data.Question) ? (data.Question[0] as { name?: unknown; type?: unknown } | undefined) : undefined;
       if (
@@ -254,147 +262,165 @@ export class NodePublicWebTransport implements PublicWebTransport {
     private readonly route: (url: URL) => Promise<PublicWebRoute> = systemPublicWebRoute,
   ) {}
 
-  async request(input: PublicWebTransportRequest): Promise<PublicWebTransportResponse> {
-    if (!Number.isSafeInteger(input.maximumResponseBytes) || input.maximumResponseBytes < 1 || !Number.isSafeInteger(input.timeoutMs) || input.timeoutMs < 1)
-      throw new PublicWebPolicyError('PUBLIC_WEB_LIMIT_INVALID');
-    const deadline = AbortSignal.timeout(input.timeoutMs);
-    const signal = input.signal === undefined ? deadline : AbortSignal.any([input.signal, deadline]);
-    const abortError = () => new PublicWebPolicyError(deadline.aborted ? 'PUBLIC_WEB_TIMEOUT' : 'PUBLIC_WEB_ABORTED');
-    if (signal.aborted) throw abortError();
-    const url = parsePublicHttpsUrl(input.url, input.policy);
-    const forbiddenHeaders = ['cookie', 'proxy-authorization', 'proxy-connection'];
-    if (Object.keys(input.headers).some((name) => forbiddenHeaders.includes(name.toLowerCase()))) {
-      throw new PublicWebPolicyError('PUBLIC_WEB_HEADER_REJECTED');
-    }
-    const route = await withAbort(this.route(url), signal, abortError);
-    const authorized = await withAbort(
-      authorizePublicHttpsUrl(input.url, input.policy, async (hostname) => {
-        const addresses = await this.resolve(hostname);
-        return route.kind !== 'DIRECT' && addresses.length > 0 && addresses.every(isFakeIp)
-          ? await resolveThroughCloudflare(hostname, route, input.timeoutMs, signal)
-          : addresses;
-      }),
-      signal,
-      abortError,
-    );
-    if (signal.aborted) throw abortError();
-    return await new Promise<PublicWebTransportResponse>((resolve, reject) => {
-      let settled = false;
-      const fail = (error: Error): void => {
-        if (settled) return;
-        settled = true;
-        reject(signal.aborted ? abortError() : error);
-      };
-      let proxyPeer: string | null = null;
-      const matchesPeer = (remoteAddress: string | undefined): remoteAddress is string => {
-        const expected = route.kind === 'DIRECT' ? authorized.address : proxyPeer;
-        return remoteAddress !== undefined && expected !== null && comparableAddress(remoteAddress) === comparableAddress(expected);
-      };
-      const request = httpsRequest(
-        authorized.url,
-        {
-          method: input.method,
-          headers: input.headers,
-          agent: route.kind === 'DIRECT' ? false : undefined,
-          createConnection:
-            route.kind === 'DIRECT'
-              ? undefined
-              : (_options, callback) => {
-                  void openPublicWebProxyTunnel(route, authorized, signal).then(
-                    (socket) => {
-                      proxyPeer = socket.remoteAddress ?? null;
-                      callback(null, socket);
-                    },
-                    (error: Error) => callback(error, null as unknown as Duplex),
-                  );
-                  return undefined;
-                },
-          family: authorized.family,
-          servername: authorized.url.hostname,
-          lookup: (_hostname, _options, callback) => callback(null, authorized.address, authorized.family),
-          rejectUnauthorized: true,
-          signal,
-        },
-        (response) => {
-          if (signal.aborted) {
-            response.destroy();
-            fail(abortError());
-            return;
-          }
-          const remoteAddress = response.socket.remoteAddress;
-          if (!matchesPeer(remoteAddress)) {
-            response.destroy();
-            fail(new PublicWebPolicyError('PUBLIC_WEB_PEER_MISMATCH'));
-            return;
-          }
-          const contentLength = Number(response.headers['content-length']);
-          if (Number.isFinite(contentLength) && contentLength > input.maximumResponseBytes) {
-            response.destroy();
-            fail(new PublicWebPolicyError('PUBLIC_WEB_RESPONSE_TOO_LARGE'));
-            return;
-          }
-          const chunks: Buffer[] = [];
-          let length = 0;
-          response.on('data', (chunk: Buffer) => {
-            length += chunk.length;
-            if (length > input.maximumResponseBytes) {
+  async request(input: PublicWebTransportRequest): Promise<PublicWebTransportResult> {
+    let sendFact: PublicWebSendFact = 'NOT_SENT';
+    try {
+      if (!Number.isSafeInteger(input.maximumResponseBytes) || input.maximumResponseBytes < 1 || !Number.isSafeInteger(input.timeoutMs) || input.timeoutMs < 1)
+        throw new PublicWebPolicyError('PUBLIC_WEB_LIMIT_INVALID');
+      const deadline = AbortSignal.timeout(input.timeoutMs);
+      const signal = input.signal === undefined ? deadline : AbortSignal.any([input.signal, deadline]);
+      const abortError = () => new PublicWebPolicyError(deadline.aborted ? 'PUBLIC_WEB_TIMEOUT' : 'PUBLIC_WEB_ABORTED');
+      if (signal.aborted) throw abortError();
+      const url = parsePublicHttpsUrl(input.url, input.policy);
+      const forbiddenHeaders = ['cookie', 'proxy-authorization', 'proxy-connection'];
+      if (Object.keys(input.headers).some((name) => forbiddenHeaders.includes(name.toLowerCase()))) {
+        throw new PublicWebPolicyError('PUBLIC_WEB_HEADER_REJECTED');
+      }
+      const route = await withAbort(this.route(url), signal, abortError);
+      const authorized = await withAbort(
+        authorizePublicHttpsUrl(input.url, input.policy, async (hostname) => {
+          const addresses = await this.resolve(hostname);
+          return route.kind !== 'DIRECT' && addresses.length > 0 && addresses.every(isFakeIp)
+            ? await resolveThroughCloudflare(hostname, route, input.timeoutMs, signal)
+            : addresses;
+        }),
+        signal,
+        abortError,
+      );
+      if (signal.aborted) throw abortError();
+      const response = await new Promise<PublicWebTransportResponse>((resolve, reject) => {
+        let settled = false;
+        const fail = (error: unknown): void => {
+          if (settled) return;
+          settled = true;
+          reject(signal.aborted ? abortError() : error);
+        };
+        let proxyPeer: string | null = null;
+        const matchesPeer = (remoteAddress: string | undefined): remoteAddress is string => {
+          const expected = route.kind === 'DIRECT' ? authorized.address : proxyPeer;
+          return remoteAddress !== undefined && expected !== null && comparableAddress(remoteAddress) === comparableAddress(expected);
+        };
+        const request = httpsRequest(
+          authorized.url,
+          {
+            method: input.method,
+            headers: input.headers,
+            agent: route.kind === 'DIRECT' ? false : undefined,
+            createConnection:
+              route.kind === 'DIRECT'
+                ? undefined
+                : (_options, callback) => {
+                    void openPublicWebProxyTunnel(route, authorized, signal).then(
+                      (socket) => {
+                        proxyPeer = socket.remoteAddress ?? null;
+                        callback(null, socket);
+                      },
+                      (error: Error) => callback(error, null as unknown as Duplex),
+                    );
+                    return undefined;
+                  },
+            family: authorized.family,
+            servername: authorized.url.hostname,
+            lookup: (_hostname, _options, callback) => callback(null, authorized.address, authorized.family),
+            rejectUnauthorized: true,
+            signal,
+          },
+          (response) => {
+            if (settled) {
+              response.destroy();
+              return;
+            }
+            const remoteAddress = response.socket.remoteAddress;
+            if (!matchesPeer(remoteAddress)) {
+              response.destroy();
+              fail(new PublicWebPolicyError('PUBLIC_WEB_PEER_MISMATCH'));
+              return;
+            }
+            sendFact = 'RESPONSE_RECEIVED';
+            if (signal.aborted) {
+              response.destroy();
+              fail(abortError());
+              return;
+            }
+            const contentLength = Number(response.headers['content-length']);
+            if (Number.isFinite(contentLength) && contentLength > input.maximumResponseBytes) {
               response.destroy();
               fail(new PublicWebPolicyError('PUBLIC_WEB_RESPONSE_TOO_LARGE'));
               return;
             }
-            chunks.push(Buffer.from(chunk));
-          });
-          response.once('error', fail);
-          response.once('end', () => {
-            if (settled) return;
+            const chunks: Buffer[] = [];
+            let length = 0;
+            response.on('data', (chunk: Buffer) => {
+              length += chunk.length;
+              if (length > input.maximumResponseBytes) {
+                response.destroy();
+                fail(new PublicWebPolicyError('PUBLIC_WEB_RESPONSE_TOO_LARGE'));
+                return;
+              }
+              chunks.push(Buffer.from(chunk));
+            });
+            response.once('error', fail);
+            response.once('end', () => {
+              if (settled) return;
+              if (signal.aborted) {
+                fail(abortError());
+                return;
+              }
+              settled = true;
+              const headers: Record<string, string> = {};
+              for (const [name, raw] of Object.entries(response.headers)) {
+                if (raw !== undefined) headers[name.toLowerCase()] = Array.isArray(raw) ? raw.join(', ') : raw;
+              }
+              resolve({
+                statusCode: response.statusCode ?? 0,
+                headers,
+                body: Buffer.concat(chunks, length),
+                url: authorized.url.href,
+                peerAddress: remoteAddress,
+              });
+            });
+          },
+        );
+        request.once('socket', (socket) => {
+          const verifyPeer = (): boolean => {
+            const remoteAddress = socket.remoteAddress;
+            if (!matchesPeer(remoteAddress)) {
+              request.destroy(new PublicWebPolicyError('PUBLIC_WEB_PEER_MISMATCH'));
+              return false;
+            }
+            return true;
+          };
+          const sendAfterTls = (): void => {
             if (signal.aborted) {
-              fail(abortError());
+              request.destroy(abortError());
               return;
             }
-            settled = true;
-            const headers: Record<string, string> = {};
-            for (const [name, raw] of Object.entries(response.headers)) {
-              if (raw !== undefined) headers[name.toLowerCase()] = Array.isArray(raw) ? raw.join(', ') : raw;
+            if (settled || !verifyPeer()) return;
+            if ((socket as TLSSocket).authorized !== true) {
+              request.destroy(new PublicWebPolicyError('PUBLIC_WEB_TLS_UNVERIFIED'));
+              return;
             }
-            resolve({
-              statusCode: response.statusCode ?? 0,
-              headers,
-              body: Buffer.concat(chunks, length),
-              url: authorized.url.href,
-              peerAddress: remoteAddress,
-            });
-          });
-        },
-      );
-      request.once('socket', (socket) => {
-        const verifyPeer = (): boolean => {
-          const remoteAddress = socket.remoteAddress;
-          if (!matchesPeer(remoteAddress)) {
-            request.destroy(new PublicWebPolicyError('PUBLIC_WEB_PEER_MISMATCH'));
-            return false;
-          }
-          return true;
-        };
-        const sendAfterTls = (): void => {
-          if (signal.aborted) {
-            request.destroy(abortError());
-            return;
-          }
-          if (settled || !verifyPeer()) return;
-          if ((socket as TLSSocket).authorized !== true) {
-            request.destroy(new PublicWebPolicyError('PUBLIC_WEB_TLS_UNVERIFIED'));
-            return;
-          }
-          if (input.body !== null) request.write(input.body);
-          request.end();
-        };
-        if (socket.connecting) socket.once('connect', verifyPeer);
-        else if (!verifyPeer()) return;
-        if ((socket as TLSSocket).authorized === true) sendAfterTls();
-        else socket.once('secureConnect', sendAfterTls);
+            try {
+              // A write/end exception cannot prove that no business bytes escaped.
+              sendFact = 'UNKNOWN';
+              if (input.body !== null) request.write(input.body);
+              request.end();
+            } catch (error) {
+              request.destroy();
+              fail(error);
+            }
+          };
+          if (socket.connecting) socket.once('connect', verifyPeer);
+          else if (!verifyPeer()) return;
+          if ((socket as TLSSocket).authorized === true) sendAfterTls();
+          else socket.once('secureConnect', sendAfterTls);
+        });
+        request.setTimeout(input.timeoutMs, () => request.destroy(new PublicWebPolicyError('PUBLIC_WEB_TIMEOUT')));
+        request.once('error', fail);
       });
-      request.setTimeout(input.timeoutMs, () => request.destroy(new PublicWebPolicyError('PUBLIC_WEB_TIMEOUT')));
-      request.once('error', fail);
-    });
+      return { outcome: 'RESPONSE', response };
+    } catch (error) {
+      return { outcome: 'FAILED', sendFact, error };
+    }
   }
 }

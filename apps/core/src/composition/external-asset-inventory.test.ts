@@ -15,7 +15,7 @@ afterEach(() => {
 });
 
 describe('external asset inventory owner', () => {
-  it('materializes, exhaustively attests and idempotently removes the store-bound tree', () => {
+  it('materializes, exhaustively attests and idempotently removes the store-bound tree', async () => {
     const root = mkdtempSync(join(tmpdir(), 'sapilume-external-assets-'));
     roots.push(root);
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, join(root, 'installation'));
@@ -25,7 +25,7 @@ describe('external asset inventory owner', () => {
     chmodSync(sourceRoot, 0o700);
     chmodSync(join(sourceRoot, 'nested'), 0o700);
 
-    const descriptor = materializeExternalAssets({ layout, sourceRoot, platform: process.platform === 'win32' ? 'win32' : 'darwin' });
+    const descriptor = await materializeExternalAssets({ layout, sourceRoot, platform: process.platform === 'win32' ? 'win32' : 'darwin' });
     expect(attestExternalAssets(descriptor, layout)).toBeInstanceOf(Buffer);
     writeFileSync(join(descriptor.root, 'foreign.js'), 'foreign', { mode: 0o600 });
     expect(() => attestExternalAssets(descriptor, layout)).toThrow(/reconstructed inventory/u);

@@ -66,6 +66,8 @@ export function deferred(): { readonly promise: Promise<void>; readonly resolve:
 
 export function harness(
   options: {
+    /** Reopen an existing isolated fixture database without reseeding its user. */
+    reopenDatabasePath?: string;
     claimLeaseMs?: number;
     maxAttempts?: number;
     officeParser?: OfficeParsePort | null;
@@ -84,10 +86,11 @@ export function harness(
     rootRead?: DirectoryRootReadPort['read'];
   } = {},
 ) {
-  const database = openDatabase(join(temporaryDirectory('sapilume-directory-db-'), 'sapilume.db'), 1_000);
+  const databasePath = options.reopenDatabasePath ?? join(temporaryDirectory('sapilume-directory-db-'), 'sapilume.db');
+  const database = openDatabase(databasePath, 1_000);
   databases.push(database);
   runMigrations(database, defaultMigrationsDir);
-  database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
+  if (options.reopenDatabasePath === undefined) database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
   const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database, new ReadModelStore(database)));
   const rawRepository = new SqliteSourceEvidenceRepository(database, new ReadModelStore(database));
   let entryRowScans = 0;
@@ -190,6 +193,13 @@ export function harness(
   });
   return {
     database,
+    databasePath,
+    closeDatabase: () => {
+      const index = databases.indexOf(database);
+      if (index === -1) return;
+      database.close();
+      databases.splice(index, 1);
+    },
     dataLifecycle,
     sourceEvidence,
     service,

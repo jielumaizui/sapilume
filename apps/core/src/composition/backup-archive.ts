@@ -25,6 +25,7 @@ const KEY_SLOT = 1;
 const DATABASE_CHUNK = 0x01;
 const FINAL_MANIFEST = 0x7f;
 const ARCHIVE_IO_SEGMENT_BYTES = 16 * 1024;
+const NONCE_GENERATION_ATTEMPTS = 32;
 
 interface ClosableOutputHandle {
   close(): Promise<void>;
@@ -331,13 +332,14 @@ export async function writeBackupArchive(
     const hash = createHash('sha256');
     const usedNonces = new Set<string>();
     const nextNonce = (): Buffer => {
-      for (;;) {
+      for (let attempt = 0; attempt < NONCE_GENERATION_ATTEMPTS; attempt += 1) {
         const nonce = randomBytes(12);
         const key = nonce.toString('hex');
         if (usedNonces.has(key)) continue;
         usedNonces.add(key);
         return nonce;
       }
+      throw new BackupArchiveInvalid('unique archive nonce generation exhausted');
     };
     input.onProgress?.(0, databaseStat.size);
     await writeExactlyAt(destination, header, archivePosition);

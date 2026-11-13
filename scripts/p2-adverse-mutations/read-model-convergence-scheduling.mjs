@@ -4,7 +4,7 @@ export const mutations = [
         {
           name: 'Hive retains canvas cells across an invalidated revision',
           target: 'apps/control-center/src/pages/CognitionHivePage.tsx',
-          search: 'tileSnapshot?.revision === cacheRevision ? tileSnapshot.value : null',
+          search: 'tileSnapshot?.revision === cacheRevision && tileSnapshot.key === tileKey ? tileSnapshot.value : null',
           replacement: 'tileSnapshot?.value ?? null',
           package: '@sapilume/control-center',
           suite: 'src/pages/CognitionHivePage.test.tsx',
@@ -22,8 +22,8 @@ export const mutations = [
         {
           name: 'App retains an admitted import across browser session replacement',
           target: 'apps/control-center/src/App.tsx',
-          search: '<BrowserRouter key={sessionIdentity(session)}>',
-          replacement: '<BrowserRouter>',
+          search: '<ApplicationWorkspace key={sessionIdentity(session)} />',
+          replacement: '<ApplicationWorkspace />',
           package: '@sapilume/control-center',
           suite: 'src/App.session-lifetime.test.tsx',
           expectedFailureTestPattern: 'discards old import UI on',
@@ -87,8 +87,8 @@ export const mutations = [
   {
     name: 'read-model convergence retains the previous query timer',
     target: 'apps/control-center/src/display-cache/use-read-model-convergence.ts',
-    search: '  }, [busy, queryIdentity, readiness, revision, visible]);',
-    replacement: '  }, [busy, readiness, revision, visible]);',
+    search: '  }, [busy, queryIdentity, readiness, retryAfterMs, revision, visible]);',
+    replacement: '  }, [busy, readiness, retryAfterMs, revision, visible]);',
     package: '@sapilume/control-center',
     suite: 'src/display-cache/use-read-model-convergence.test.tsx',
     testNamePattern: 'schedules one next revision only after an updating request settles for the same query',
@@ -96,8 +96,8 @@ export const mutations = [
   {
     name: 'read-model convergence restores an unconditional repeating interval',
     target: 'apps/control-center/src/display-cache/use-read-model-convergence.ts',
-    search: '    const timer = window.setTimeout(() => setRevision((current) => current + 1), READ_MODEL_CONVERGENCE_POLL_MS);',
-    replacement: '    const timer = window.setInterval(() => setRevision((current) => current + 1), READ_MODEL_CONVERGENCE_POLL_MS);',
+    search: '    const timer = window.setTimeout(() => setRevision((current) => current + 1), retryAfterMs);',
+    replacement: '    const timer = window.setInterval(() => setRevision((current) => current + 1), retryAfterMs);',
     package: '@sapilume/core',
     suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
     testNamePattern: 'schedules read-model convergence only after the current query read settles',
@@ -114,8 +114,9 @@ export const mutations = [
   {
     name: 'Hive convergence ignores an in-flight list read',
     target: 'apps/control-center/src/pages/CognitionHivePage.tsx',
-    search: '    tileBusy || listBusy,',
-    replacement: '    tileBusy,',
+    search: "  const listConvergence = useReadModelConvergence(listError !== null ? 'FAILED' : (list?.readModel.readiness ?? null), listBusy, cacheRevision);",
+    replacement:
+      "  const listConvergence = useReadModelConvergence(listError !== null ? 'FAILED' : (list?.readModel.readiness ?? null), false, cacheRevision);",
     package: '@sapilume/core',
     suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
     testNamePattern: 'schedules read-model convergence only after the current query read settles',

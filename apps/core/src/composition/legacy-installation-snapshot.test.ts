@@ -1,9 +1,10 @@
-import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { chmodSync, linkSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { applyLegacyPermissionRepairs, classifyLegacyInstallationRoot } from './legacy-installation-snapshot.js';
+import { CAPABILITY_RUNTIME_FENCE_FILENAME, capabilityRuntimeFencePath } from '../adapters/capability-runtime/quickjs-fence.js';
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
+import { applyLegacyPermissionRepairs, classifyLegacyInstallationRoot, verifyLegacySnapshotEntry } from './legacy-installation-snapshot.js';
 
 const roots: string[] = [];
 const temporaryRoot = (): string => {
@@ -19,6 +20,38 @@ afterEach(() => {
 });
 
 describe('legacy installation snapshot', () => {
+  it('retains only the exact empty single-link runtime fence and rejects content drift after classification', () => {
+    const root = temporaryRoot();
+    writeFileSync(join(root, 'sapilume.db'), 'legacy-database', { mode: 0o600 });
+    const path = capabilityRuntimeFencePath(root);
+    writeFileSync(path, '', { mode: 0o600 });
+    const entry = classifyLegacyInstallationRoot(root)!.entries.find((entry) => entry.name === CAPABILITY_RUNTIME_FENCE_FILENAME)!;
+    expect(entry).toMatchObject({ type: 'REGULAR_FILE', bytes: 0 });
+    expect(() => verifyLegacySnapshotEntry(entry)).not.toThrow();
+    writeFileSync(path, 'foreign');
+    expect(() => classifyLegacyInstallationRoot(root)).toThrow('bounded single-link regular file');
+    expect(() => verifyLegacySnapshotEntry(entry)).toThrow('bounded single-link regular file');
+  });
+
+  it.each(['HARD_LINK', 'SYMLINK', 'DIRECTORY'] as const)('rejects a %s runtime fence', (kind) => {
+    const root = temporaryRoot();
+    writeFileSync(join(root, 'sapilume.db'), 'legacy-database', { mode: 0o600 });
+    const path = capabilityRuntimeFencePath(root),
+      outside = join(temporaryRoot(), 'outside');
+    writeFileSync(outside, '', { mode: 0o600 });
+    if (kind === 'HARD_LINK') linkSync(outside, path);
+    else if (kind === 'SYMLINK') symlinkSync(outside, path);
+    else mkdirSync(path, { mode: 0o700 });
+    expect(() => classifyLegacyInstallationRoot(root)).toThrow();
+  });
+
+  it.skipIf(process.platform === 'win32')('rejects a runtime fence with wider POSIX permissions', () => {
+    const root = temporaryRoot();
+    writeFileSync(join(root, 'sapilume.db'), 'legacy-database', { mode: 0o600 });
+    writeFileSync(capabilityRuntimeFencePath(root), '', { mode: 0o644 });
+    expect(() => classifyLegacyInstallationRoot(root)).toThrow('not owner-only');
+  });
+
   it('freezes only the exact legacy top-level vocabulary without creating E roots', () => {
     const root = temporaryRoot();
     writeFileSync(join(root, 'sapilume.db'), 'legacy-database', { mode: 0o600 });

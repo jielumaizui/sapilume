@@ -13,8 +13,8 @@ export const mutations = [
         {
           name: 'Cline terminal body remains unread when capture is denied',
           target: 'apps/cline-connector/src/plugin.ts',
-          search: '    if (!decision.captureEligible) return;\n    const payload = visibleText(assistantMessage.content);',
-          replacement: '    const payload = visibleText(assistantMessage.content);\n    if (!decision.captureEligible) return;',
+          search: '    if (!decision.captureEligible) return;\n    const payload = result.outputText;',
+          replacement: '    const payload = result.outputText;\n    if (!decision.captureEligible) return;',
           package: '@sapilume/cline-connector',
           suite: 'src/plugin.test.ts',
           testNamePattern: 'reads Cline terminal content only inside authorized capture',

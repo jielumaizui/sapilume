@@ -1,6 +1,7 @@
 import { createHash, type KeyObject, verify } from 'node:crypto';
 import { closeSync, fstatSync, lstatSync, readSync } from 'node:fs';
 import { z } from 'zod';
+import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-version';
 import { parseCanonicalJsonScj1 } from '../support/canonical-json.js';
 import { openRegularFileNoFollowSync } from '../platform/open-regular-file-no-follow.js';
 import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
@@ -77,7 +78,7 @@ export const SapkgManifestV1Schema = z
       .readonly(),
     migrationPlan: MigrationPlanSchema,
     contentLayoutVersion: z.literal(1),
-    connectorVersion: z.literal(15),
+    connectorVersion: z.literal(AGENT_CONNECTOR_CONTRACT_VERSION),
     portableFormatVersions: z.tuple([z.literal(1)]).readonly(),
     ownerSegmentVersions: z
       .object({

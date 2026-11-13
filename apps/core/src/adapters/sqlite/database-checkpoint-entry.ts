@@ -5,7 +5,7 @@ import {
   createDatabaseChildProcessIpcLifecycle,
   DatabaseChildParentDisconnected,
 } from './database-child-process-entry-lifecycle.js';
-import { assertWindowsDatabaseSourceIdentity, assertWindowsDatabaseSourceIdentityUnchanged } from './database-child-process-supervisor.js';
+import { assertDatabaseSourceIdentity, assertDatabaseSourceIdentityUnchanged } from './database-source-identity.js';
 
 const argumentsReceived = process.argv.slice(2);
 const [sourcePath, expectedDev, expectedIno, busyTimeoutText, mode] = argumentsReceived;
@@ -23,19 +23,20 @@ if (
 )
   process.exit(64);
 
-const ipc = createDatabaseChildProcessIpcLifecycle();
+const ipc = createDatabaseChildProcessIpcLifecycle('CHECKPOINT');
 try {
-  const source = assertWindowsDatabaseSourceIdentity({ sourcePath, expectedDev, expectedIno });
+  await ipc.waitForStart();
+  const source = assertDatabaseSourceIdentity({ sourcePath, expectedDev, expectedIno });
   const database = new Database(toNamespacedPath(source.path), { fileMustExist: true, timeout: busyTimeoutMs });
   let terminal: unknown;
   try {
-    assertWindowsDatabaseSourceIdentityUnchanged(source);
+    assertDatabaseSourceIdentityUnchanged(source);
     const journalMode = database.pragma('journal_mode', { simple: true });
     database.pragma('synchronous = FULL');
     const synchronous = database.pragma('synchronous', { simple: true });
     if (journalMode !== 'wal' || synchronous !== 2) throw new Error('SQLITE_CHECKPOINT_CHILD_WAL_POLICY_REJECTED');
     const result = database.pragma(`wal_checkpoint(${mode})`) as Array<{ busy: number; log: number; checkpointed: number }>;
-    assertWindowsDatabaseSourceIdentityUnchanged(source);
+    assertDatabaseSourceIdentityUnchanged(source);
     terminal = result[0] === undefined ? null : { type: 'complete', ...result[0], journalMode, synchronous };
   } catch (error) {
     closeDatabaseChildResourceAfterFailure(database, error);

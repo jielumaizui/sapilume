@@ -1,16 +1,18 @@
-import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
+import { SqliteConfigurationRepository } from '../../adapters/sqlite/configuration-repository.js';
 import type { RunningCore } from '../../composition/root.js';
 import { startCapabilityLearningHttpFixture } from '../../test-support/capability-learning-http-fixture.js';
-import { SqliteConfigurationRepository } from '../../adapters/sqlite/configuration-repository.js';
-import { AutonomyPolicy } from '../user-control/autonomy-policy.js';
 import { AUTONOMY_RECOMMENDED_BUDGET } from '../user-control/autonomy-envelope.js';
+import { AutonomyPolicy } from '../user-control/autonomy-policy.js';
 
 const roots: string[] = [],
   cores: RunningCore[] = [];
+const { QuickJsCapabilityRuntime: ProductionRuntime } = await import('../../../dist/adapters/capability-runtime/quickjs-runtime.js');
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const core of cores.splice(0).reverse()) await core.close();
   for (const root of roots.splice(0).reverse()) rmSync(root, { recursive: true, force: true });
 });
@@ -54,9 +56,14 @@ describe.runIf(capabilityRuntimePlatformSupported)('background learning computat
     const claim = work.claimDue(Date.now(), 1)[0]!;
     await expect(work.executeClaim(claim, new AbortController().signal)).rejects.toThrow('synthetic artifact failure');
     const cost = db.get<{ compute_elapsed_ms: number }>('SELECT compute_elapsed_ms FROM ac_execution_steps WHERE node_id = 2')!;
+    const guard = db.get<{ ms: number }>(
+      'SELECT guard_charged_compute_ms AS ms FROM ac_execution_steps WHERE execution_id = ? AND node_id = 1',
+      claim.workId,
+    )!.ms;
+    expect(guard).toBeGreaterThan(0);
     expect(cost.compute_elapsed_ms).toBeGreaterThan(0);
     expect(db.get('SELECT 1 FROM ev_training_artifacts WHERE node_id = 2')).toBeUndefined();
-    expect(db.get('SELECT budget_compute_ms FROM ev_programme')).toEqual({ budget_compute_ms: Math.ceil(cost.compute_elapsed_ms) });
+    expect(db.get('SELECT budget_compute_ms FROM ev_programme')).toEqual({ budget_compute_ms: guard + Math.ceil(cost.compute_elapsed_ms) });
     db.run('UPDATE ac_execution_steps SET compute_elapsed_ms = NULL WHERE node_id = 2');
     await expect(work.executeClaim(claim, new AbortController().signal)).rejects.toThrow('ACTION_COMPUTATION_BUDGET_EXHAUSTED');
     expect(db.get('SELECT 1 FROM ev_training_artifacts WHERE node_id = 2')).toBeUndefined();
@@ -75,9 +82,14 @@ describe.runIf(capabilityRuntimePlatformSupported)('background learning computat
       `SELECT compute_elapsed_ms FROM ac_execution_steps WHERE node_id = 2
        AND execution_id IN (SELECT execution_id FROM ac_executions WHERE purpose = 'TRAIN')`,
     )!;
+    const guard = db.get<{ ms: number }>(
+      `SELECT guard_charged_compute_ms AS ms FROM ac_execution_steps WHERE node_id = 1
+       AND execution_id IN (SELECT execution_id FROM ac_executions WHERE purpose = 'TRAIN')`,
+    )!.ms;
+    expect(guard).toBeGreaterThan(0);
     expect(step.compute_elapsed_ms).toBeGreaterThan(0);
     configure(f, 60000);
-    expect(f.core.stack.autonomySetup.read().usage.learning.computeMs).toBe(Math.ceil(step.compute_elapsed_ms));
+    expect(f.core.stack.autonomySetup.read().usage.learning.computeMs).toBe(guard + Math.ceil(step.compute_elapsed_ms));
   });
 
   it('keeps one real training step across repeated day waits and settles measured child usage', async () => {
@@ -89,6 +101,8 @@ describe.runIf(capabilityRuntimePlatformSupported)('background learning computat
       work = f.core.stack.action.work('MAINTENANCE');
     const id = db.get<{ execution_id: string }>("SELECT execution_id FROM ac_executions WHERE purpose = 'TRAIN'")!.execution_id;
     await work.executeClaim(work.claimDue(Date.now(), 1)[0]!, new AbortController().signal);
+    const guard = db.get<{ ms: number }>('SELECT guard_charged_compute_ms AS ms FROM ac_execution_steps WHERE execution_id = ? AND node_id = 1', id)!.ms;
+    expect(guard).toBeGreaterThan(0);
     db.run('UPDATE ev_programme SET compute_budget_day = ?, budget_compute_ms = 60000', new Date().toISOString().slice(0, 10));
     for (let pause = 0; pause < 3; pause += 1) {
       db.run('UPDATE ac_executions SET due_at_ms = 0 WHERE execution_id = ?', id);
@@ -112,7 +126,7 @@ describe.runIf(capabilityRuntimePlatformSupported)('background learning computat
       'SELECT reserved_compute_ms,compute_elapsed_ms FROM ac_execution_steps WHERE execution_id = ? AND node_id = 2',
       id,
     )!;
-    expect(step.reserved_compute_ms).toBe(10000);
+    expect(step.reserved_compute_ms + guard).toBe(10000);
     expect(step.compute_elapsed_ms).toBeGreaterThan(0);
     expect(db.get('SELECT budget_compute_ms FROM ev_programme')).toEqual({ budget_compute_ms: Math.ceil(step.compute_elapsed_ms) });
     expect(f.core.stack.autonomySetup.read().usage).toMatchObject({
@@ -124,26 +138,34 @@ describe.runIf(capabilityRuntimePlatformSupported)('background learning computat
     expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
   });
 
-  it('waits for explicit configuration at zero compute budget and wakes the same unsent step', async () => {
+  it.each(['GUARD', 'BODY'] as const)('waits at zero compute budget and wakes the same unsent %s step', async (phase) => {
     const f = await startCapabilityLearningHttpFixture(roots, cores);
     await f.learn(await f.create());
     await f.generate();
-    configure(f, 0);
     const db = f.core.stack.db,
       work = f.core.stack.action.work('MAINTENANCE');
-    await work.executeClaim(work.claimDue(Date.now(), 1)[0]!, new AbortController().signal);
+    if (phase === 'BODY') await work.executeClaim(work.claimDue(Date.now(), 1)[0]!, new AbortController().signal);
+    const before = db.get<{ budget_compute_ms: number }>('SELECT budget_compute_ms FROM ev_programme')!.budget_compute_ms;
+    if (phase === 'BODY') expect(before).toBeGreaterThan(0);
+    else expect(before).toBe(0);
+    configure(f, 0);
+    const runtime = vi.spyOn(ProductionRuntime.prototype, 'execute');
     const claim = work.claimDue(Date.now(), 1)[0]!;
     await expect(work.executeClaim(claim, new AbortController().signal)).rejects.toMatchObject({
       code: 'EVOLUTION_COMPUTE_BUDGET_CONFIGURATION_REQUIRED',
       reason: 'BUDGET_CONFIGURATION_REQUIRED',
     });
+    expect(runtime).not.toHaveBeenCalled();
     work.failClaim(claim, { errorCode: 'EVOLUTION_COMPUTE_BUDGET_CONFIGURATION_REQUIRED' });
     expect(work.claimDue(Date.now() + 86400000, 1)).toEqual([]);
-    expect(db.get('SELECT budget_compute_ms FROM ev_programme')).toEqual({ budget_compute_ms: 0 });
+    expect(db.get('SELECT budget_compute_ms FROM ev_programme')).toEqual({ budget_compute_ms: before });
     configure(f, 60000);
     const resumed = work.claimDue(Date.now(), 1)[0]!;
     expect(resumed.workId).toBe(claim.workId);
     await work.executeClaim(resumed, new AbortController().signal);
-    expect(db.get('SELECT attempt_no FROM ac_execution_steps WHERE execution_id = ? AND node_id = 2', claim.workId)).toEqual({ attempt_no: 1 });
+    expect(runtime.mock.calls.map(([request]) => request.purpose)).toEqual([phase === 'GUARD' ? 'GUARD' : 'COMPUTE']);
+    expect(db.get('SELECT attempt_no FROM ac_execution_steps WHERE execution_id = ? AND node_id = ?', claim.workId, phase === 'GUARD' ? 1 : 2)).toEqual({
+      attempt_no: 1,
+    });
   });
 });

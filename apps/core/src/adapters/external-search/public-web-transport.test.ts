@@ -33,6 +33,7 @@ class FakeRequest extends EventEmitter {
 
 function fixture() {
   const request = new FakeRequest();
+  const controller = new AbortController();
   let respond: ((response: IncomingMessage) => void) | null = null;
   const mock = httpsRequest as unknown as Mock;
   mock.mockImplementation((_url: URL, _options: unknown, handler: (response: IncomingMessage) => void) => {
@@ -43,16 +44,17 @@ function fixture() {
     async () => [{ address: '93.184.216.34', family: 4 }],
     async () => ({ kind: 'DIRECT' }),
   );
-  const response = (peerAddress: string) => {
+  const response = (peerAddress: string, headers: Record<string, string> = {}, end = true) => {
     const incoming = Object.assign(new EventEmitter(), {
       statusCode: 200,
-      headers: {},
+      headers,
       socket: { remoteAddress: peerAddress },
       destroy: () => undefined,
     }) as unknown as IncomingMessage;
     if (respond === null) throw new Error('REQUEST_NOT_STARTED');
     respond(incoming);
-    incoming.emit('end');
+    if (end) incoming.emit('end');
+    return incoming;
   };
   const send = transport.request({
     url: 'https://example.com/search',
@@ -62,11 +64,75 @@ function fixture() {
     maximumResponseBytes: 1024,
     timeoutMs: 1000,
     policy: { allowedPorts: [443], hostAllowlist: ['example.com'] },
+    signal: controller.signal,
   });
-  return { request, mock, response, send };
+  return { request, mock, response, send, controller };
 }
 
 describe('public HTTPS transport pinned peer', () => {
+  it('reports a syntactically valid HTTP destination as not sent without opening a socket', async () => {
+    const result = await new NodePublicWebTransport().request({
+      url: 'http://example.com/page',
+      method: 'GET',
+      headers: {},
+      body: null,
+      maximumResponseBytes: 1024,
+      timeoutMs: 1000,
+      policy: { allowedPorts: [443], hostAllowlist: [] },
+    });
+    expect(result).toEqual({ outcome: 'FAILED', sendFact: 'NOT_SENT', error: expect.objectContaining({ code: 'PUBLIC_WEB_URL_REJECTED' }) });
+    expect(httpsRequest).not.toHaveBeenCalled();
+  });
+
+  it.each(['write', 'end'] as const)('retains the original synchronous %s error and uncertain send fact', async (method) => {
+    const { request, mock, send } = fixture();
+    await vi.waitFor(() => expect(mock).toHaveBeenCalledOnce());
+    const error = Object.assign(new Error('synthetic write failure'), { code: 'SYNTHETIC_WRITE_FAILURE' });
+    vi.spyOn(request, method).mockImplementation(() => {
+      throw error;
+    });
+    const socket = Object.assign(new EventEmitter(), { connecting: true, remoteAddress: '93.184.216.34', authorized: true });
+    expect(() => request.emit('socket', socket)).not.toThrow();
+    const result = await send;
+    expect(result).toEqual({ outcome: 'FAILED', sendFact: 'UNKNOWN', error });
+    if (result.outcome !== 'FAILED') throw new Error('EXPECTED_FAILED');
+    expect(result.error).toBe(error);
+  });
+
+  it.each(['header-limit', 'data-limit', 'stream-error', 'abort'] as const)('keeps confirmed response facts after %s', async (failure) => {
+    const { request, mock, response, send, controller } = fixture();
+    await vi.waitFor(() => expect(mock).toHaveBeenCalledOnce());
+    const socket = Object.assign(new EventEmitter(), { connecting: true, remoteAddress: '93.184.216.34', authorized: true });
+    request.emit('socket', socket);
+    const incoming = response('93.184.216.34', failure === 'header-limit' ? { 'content-length': '1025' } : {}, false);
+    const error = Object.assign(new Error('synthetic body failure'), { code: 'SYNTHETIC_BODY_FAILURE' });
+    if (failure === 'data-limit') incoming.emit('data', Buffer.alloc(1025));
+    if (failure === 'stream-error') incoming.emit('error', error);
+    if (failure === 'abort') {
+      const options = mock.mock.calls[0]![1] as { signal: AbortSignal };
+      options.signal.addEventListener('abort', () => request.destroy(error), { once: true });
+      controller.abort();
+    }
+    const result = await send;
+    expect(result).toMatchObject({ outcome: 'FAILED', sendFact: 'RESPONSE_RECEIVED' });
+    if (result.outcome !== 'FAILED') throw new Error('EXPECTED_FAILED');
+    if (failure === 'stream-error') expect(result.error).toBe(error);
+    else expect(result.error).toMatchObject({ code: failure === 'abort' ? 'PUBLIC_WEB_ABORTED' : 'PUBLIC_WEB_RESPONSE_TOO_LARGE' });
+    expect(request.ends).toBe(1);
+  });
+
+  it('does not confirm an untrusted response peer or revise a settled failure on late headers', async () => {
+    const { request, mock, response, send } = fixture();
+    await vi.waitFor(() => expect(mock).toHaveBeenCalledOnce());
+    request.emit('socket', Object.assign(new EventEmitter(), { connecting: true, remoteAddress: '93.184.216.34', authorized: true }));
+    response('127.0.0.1');
+    const result = await send;
+    expect(result).toEqual({ outcome: 'FAILED', sendFact: 'UNKNOWN', error: expect.objectContaining({ code: 'PUBLIC_WEB_PEER_MISMATCH' }) });
+    response('93.184.216.34');
+    expect(await send).toBe(result);
+    expect(result).toMatchObject({ sendFact: 'UNKNOWN' });
+  });
+
   it('rejects forbidden headers before selecting a route or resolving DNS', async () => {
     const resolve = vi.fn(async () => [{ address: '198.18.0.48', family: 4 as const }]);
     const route = vi.fn(async () => ({ kind: 'DIRECT' as const }));
@@ -80,7 +146,11 @@ describe('public HTTPS transport pinned peer', () => {
         timeoutMs: 1000,
         policy: { allowedPorts: [443], hostAllowlist: ['example.com'] },
       }),
-    ).rejects.toThrow('PUBLIC_WEB_HEADER_REJECTED');
+    ).resolves.toEqual({
+      outcome: 'FAILED',
+      sendFact: 'NOT_SENT',
+      error: expect.objectContaining({ code: 'PUBLIC_WEB_HEADER_REJECTED', message: 'PUBLIC_WEB_HEADER_REJECTED' }),
+    });
     expect(route).not.toHaveBeenCalled();
     expect(resolve).not.toHaveBeenCalled();
     expect(httpsRequest).not.toHaveBeenCalled();
@@ -129,7 +199,12 @@ describe('public HTTPS transport pinned peer', () => {
         maximumRedirects: 2,
         signal: new AbortController().signal,
       }),
-    ).resolves.toEqual({ outcome: 'FAILED', code: 'PUBLIC_WEB_DNS_REJECTED' });
+    ).resolves.toEqual({
+      outcome: 'FAILED',
+      code: 'PUBLIC_WEB_DNS_REJECTED',
+      sendFact: 'RESPONSE_RECEIVED',
+      transportFailure: { error: expect.objectContaining({ code: 'PUBLIC_WEB_DNS_REJECTED' }) },
+    });
     expect(resolve).toHaveBeenCalledTimes(3);
     expect(mock).toHaveBeenCalledTimes(2);
   });
@@ -149,7 +224,11 @@ describe('public HTTPS transport pinned peer', () => {
         timeoutMs: 50,
         policy: { allowedPorts: [443], hostAllowlist: ['example.com'] },
       }),
-    ).rejects.toThrow('PUBLIC_WEB_TIMEOUT');
+    ).resolves.toEqual({
+      outcome: 'FAILED',
+      sendFact: 'NOT_SENT',
+      error: expect.objectContaining({ code: 'PUBLIC_WEB_TIMEOUT', message: 'PUBLIC_WEB_TIMEOUT' }),
+    });
     expect(httpsRequest).not.toHaveBeenCalled();
   }, 1_000);
 
@@ -164,7 +243,11 @@ describe('public HTTPS transport pinned peer', () => {
     socket.authorized = true;
     socket.emit('secureConnect');
     expect(request.ends).toBe(1);
-    await expect(send).rejects.toThrow('PUBLIC_WEB_TIMEOUT');
+    await expect(send).resolves.toEqual({
+      outcome: 'FAILED',
+      sendFact: 'UNKNOWN',
+      error: expect.objectContaining({ code: 'PUBLIC_WEB_TIMEOUT', message: 'PUBLIC_WEB_TIMEOUT' }),
+    });
   }, 2_000);
 
   it('never writes a request body before the socket peer matches the resolved address', async () => {
@@ -175,7 +258,11 @@ describe('public HTTPS transport pinned peer', () => {
     expect(request.writes).toEqual([]);
     expect(request.ends).toBe(0);
     socket.emit('connect');
-    await expect(send).rejects.toThrow('PUBLIC_WEB_PEER_MISMATCH');
+    await expect(send).resolves.toEqual({
+      outcome: 'FAILED',
+      sendFact: 'NOT_SENT',
+      error: expect.objectContaining({ code: 'PUBLIC_WEB_PEER_MISMATCH', message: 'PUBLIC_WEB_PEER_MISMATCH' }),
+    });
     expect(request.writes).toEqual([]);
     expect(request.ends).toBe(0);
   });
@@ -193,7 +280,7 @@ describe('public HTTPS transport pinned peer', () => {
     expect(request.writes.map((body) => body.toString('utf8'))).toEqual(['synthetic query']);
     expect(request.ends).toBe(1);
     response('93.184.216.34');
-    await expect(send).resolves.toMatchObject({ statusCode: 200, peerAddress: '93.184.216.34' });
+    await expect(send).resolves.toMatchObject({ outcome: 'RESPONSE', response: { statusCode: 200, peerAddress: '93.184.216.34' } });
   });
 
   it('rejects an unverified TLS session even when the TCP peer matches', async () => {
@@ -203,7 +290,11 @@ describe('public HTTPS transport pinned peer', () => {
     request.emit('socket', socket);
     socket.emit('connect');
     socket.emit('secureConnect');
-    await expect(send).rejects.toThrow('PUBLIC_WEB_TLS_UNVERIFIED');
+    await expect(send).resolves.toEqual({
+      outcome: 'FAILED',
+      sendFact: 'NOT_SENT',
+      error: expect.objectContaining({ code: 'PUBLIC_WEB_TLS_UNVERIFIED', message: 'PUBLIC_WEB_TLS_UNVERIFIED' }),
+    });
     expect(request.writes).toEqual([]);
     expect(request.ends).toBe(0);
   });

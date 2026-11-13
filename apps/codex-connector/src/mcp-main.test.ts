@@ -1,17 +1,18 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { createServer } from 'node:http';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AddressInfo } from 'node:net';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { CoreClientError } from '@sapilume/agent-connector-bridge/core-client';
 import {
   AGENT_CONNECTOR_CONTRACT_VERSION,
   AgentConnectorCapabilityRequestSchema,
-  agentConnectorCapabilityFingerprint,
   type AgentConnectorCapabilityResponse,
   type AgentConnectorRunContextResponse,
   type AgentConnectorStatusResponse,
+  agentConnectorCapabilityFingerprint,
 } from '@sapilume/contracts/agent-connector-contract';
 import {
   CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION,
@@ -19,8 +20,7 @@ import {
   type CodexCognitionCommandStatusResponse,
 } from '@sapilume/contracts/codex-connector-extension-contract';
 import { afterEach, describe, expect, it } from 'vitest';
-import { CoreClientError } from '@sapilume/agent-connector-bridge/core-client';
-import { buildConnectorMcpServer, RunContextToolInputSchema, runMcpMain, type ConnectorMcpHandlers } from './mcp-main.js';
+import { buildConnectorMcpServer, type ConnectorMcpHandlers, RunContextToolInputSchema, runMcpMain } from './mcp-main.js';
 
 const connections: Array<{ close(): Promise<void> }> = [];
 const capabilityRequestId = '21212121-2121-4212-8212-212121212121';
@@ -201,6 +201,7 @@ describe('connector MCP bridge', () => {
       'cancel_capability_execution',
       'submit_capability_observation',
     ]);
+    expect(tools.tools.find((tool) => tool.name === 'run_capability')?.description).toContain('ACCEPTED confirms the request only');
     const requestContext = tools.tools.find((tool) => tool.name === 'request_run_context');
     expect(requestContext?.description).toMatch(/exact runId.*baseExposureId/i);
     expect(JSON.stringify(requestContext?.inputSchema ?? {})).toContain('queryText');

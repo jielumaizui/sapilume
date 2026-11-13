@@ -120,7 +120,7 @@ describe('trusted package candidate permission envelope', () => {
       });
       const verified = readVerifiedSapkg01({ packagePath: built.packagePath, signerPublicKey: built.publicKey });
       const executableGenerationId = randomUUID();
-      const executable = materializeVerifiedSapkg01({
+      const executable = await materializeVerifiedSapkg01({
         packagePath: built.packagePath,
         verifiedPackage: verified,
         executableGenerationsRoot: join(installation, 'generations', 'executable'),

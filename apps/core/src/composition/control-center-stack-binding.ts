@@ -41,6 +41,7 @@ type StackBoundServerOptions = Pick<
   | 'sourceLibraryReadModel'
   | 'cognitionWorkshopReadModel'
   | 'cognitionHiveReadModel'
+  | 'queryHiveTile'
   | 'cognitionMocReadModel'
   | 'globalDiscoveryReadModel'
   | 'readModelStore'
@@ -93,6 +94,7 @@ export function coreStackServerOptions(stack: CoreStack): StackBoundServerOption
     sourceLibraryReadModel: stack.sourceLibraryReadModel,
     cognitionWorkshopReadModel: stack.cognitionWorkshopReadModel,
     cognitionHiveReadModel: stack.cognitionHiveReadModel,
+    queryHiveTile: stack.queryHiveTile,
     cognitionMocReadModel: stack.cognitionMocReadModel,
     globalDiscoveryReadModel: stack.globalDiscoveryReadModel,
     readModelStore: stack.readModelStore,

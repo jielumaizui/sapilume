@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { isolatedCoreResidentBytes, startIsolatedCore } from './read-model-performance-runtime.js';
+import { isolatedCoreResidentBytes, measureConcurrentHttp, startIsolatedCore } from './read-model-performance-runtime.js';
 
 it.skipIf(process.platform !== 'darwin')('reads the real isolated Core and retires its reader with the child', { timeout: 30_000 }, async () => {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-native-rss-integration-'));
@@ -31,6 +31,41 @@ it.skipIf(process.platform !== 'darwin')('reads the real isolated Core and retir
       expect(bytes).toBeGreaterThan(0);
       if (index < 3) await new Promise((resolve) => setTimeout(resolve, 10));
     }
+    let sampledReads = 0;
+    const startupFailure = new Error('injected lag startup rejection with real native RSS');
+    await expect(
+      measureConcurrentHttp(
+        {
+          ...core,
+          readResidentBytes: async (scope) => {
+            sampledReads += 1;
+            return core!.readResidentBytes(scope);
+          },
+          startLagMeasurement: async () => {
+            throw startupFailure;
+          },
+        },
+        0,
+        0,
+        1,
+        async () => {
+          throw new Error('operation must not run after lag startup rejection');
+        },
+      ),
+    ).rejects.toBe(startupFailure);
+    expect(sampledReads).toBeGreaterThanOrEqual(2);
+    const readsAtFailure = sampledReads;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(sampledReads).toBe(readsAtFailure);
+    const measured = await measureConcurrentHttp(core, 0, 1, 2, async () => {
+      const response = await fetch(`${core!.origin}/health/live`);
+      expect(response.status).toBe(200);
+      return (await response.arrayBuffer()).byteLength;
+    });
+    expect(measured.samples).toHaveLength(2);
+    expect(measured.maxResponseBytes).toBeGreaterThan(0);
+    expect(measured.rssDeltaBytes).toBeGreaterThanOrEqual(0);
+    expect(Number.isFinite(measured.lagP99Ms)).toBe(true);
     const closing = core.close();
     expect(core.close()).toBe(closing);
     await closing;

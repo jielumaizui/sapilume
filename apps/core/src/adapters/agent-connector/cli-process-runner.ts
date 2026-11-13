@@ -1,15 +1,14 @@
-import { execFile, spawn, type ChildProcessByStdio } from 'node:child_process';
+import { type ChildProcessByStdio, spawn } from 'node:child_process';
 import type { Readable } from 'node:stream';
 import type { CliProcessInvocation } from './cli-process-invocation.js';
 import { terminateWindowsProcessTree, WINDOWS_PROCESS_TREE_SETTLEMENT_MAX_MS } from './windows-process-tree.js';
 
-const WINDOWS_CHILD_CLOSE_MAX_MS = 5_000;
-const WINDOWS_CHILD_FINAL_CLOSE_MAX_MS = 1_000;
-export const WINDOWS_CLI_CANCELLATION_SETTLEMENT_MAX_MS =
-  WINDOWS_PROCESS_TREE_SETTLEMENT_MAX_MS + WINDOWS_CHILD_CLOSE_MAX_MS + WINDOWS_CHILD_FINAL_CLOSE_MAX_MS;
+const CHILD_CLOSE_MAX_MS = 5_000;
+const CHILD_FINAL_CLOSE_MAX_MS = 1_000;
+export const WINDOWS_CLI_CANCELLATION_SETTLEMENT_MAX_MS = WINDOWS_PROCESS_TREE_SETTLEMENT_MAX_MS + CHILD_CLOSE_MAX_MS + CHILD_FINAL_CLOSE_MAX_MS;
 const WINDOWS_TIMER_MAX_MS = 0x7fff_ffff;
 const WINDOWS_OUTPUT_MAX_BYTES = 0x7fff_ffff;
-const WINDOWS_SETTLEMENT_FAILURE_MAX = 4;
+const SETTLEMENT_FAILURE_MAX = 4;
 
 export interface CliProcessResult {
   readonly error: Error | null;
@@ -63,7 +62,7 @@ function unsettledFailure(message: string, failures: readonly unknown[], process
   return error as CliProcessSettlementError;
 }
 
-/** Preserves execFile on POSIX; owns Windows children until their close event. */
+/** Owns CLI processes through close; cancellation also retires their platform process tree. */
 export class CliProcessRunner {
   private readonly children = new Set<{ stop(): Promise<void> }>();
   private retired = false;
@@ -93,42 +92,31 @@ export class CliProcessRunner {
     readonly cwd?: string | undefined;
   }): Promise<CliProcessResult> {
     if (this.retired) return Promise.resolve({ error: processError('AGENT_CLI_OWNER_CLOSED'), stdout: '', stderr: '' });
-    if ((input.platform ?? process.platform) !== 'win32') {
-      return new Promise((resolve) => {
-        execFile(
-          input.invocation.executable,
-          input.invocation.args,
-          {
-            env: input.invocation.env,
-            ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
-            timeout: input.timeoutMs,
-            maxBuffer: input.maxBuffer,
-            windowsHide: true,
-            ...(input.signal === undefined ? {} : { signal: input.signal }),
-          },
-          (error, stdout, stderr) => resolve({ error, stdout, stderr }),
-        );
-      });
-    }
-
+    const windows = (input.platform ?? process.platform) === 'win32';
     if (input.signal?.aborted === true) {
       const error = processError('AGENT_CLI_PROCESS_ABORTED', 'ABORT_ERR');
       error.killed = true;
       return Promise.resolve({ error, stdout: '', stderr: '' });
     }
-    if (!Number.isSafeInteger(input.timeoutMs) || input.timeoutMs < 1 || input.timeoutMs > WINDOWS_TIMER_MAX_MS) {
+    if (!Number.isSafeInteger(input.timeoutMs) || input.timeoutMs < (windows ? 1 : 0) || (windows && input.timeoutMs > WINDOWS_TIMER_MAX_MS)) {
       return Promise.resolve({ error: processError('AGENT_CLI_PROCESS_TIMEOUT_INVALID', 'ERR_INVALID_ARG_VALUE'), stdout: '', stderr: '' });
     }
-    if (!Number.isSafeInteger(input.maxBuffer) || input.maxBuffer < 1 || input.maxBuffer > WINDOWS_OUTPUT_MAX_BYTES) {
+    if (
+      typeof input.maxBuffer !== 'number' ||
+      Number.isNaN(input.maxBuffer) ||
+      input.maxBuffer < (windows ? 1 : 0) ||
+      (windows && (!Number.isSafeInteger(input.maxBuffer) || input.maxBuffer > WINDOWS_OUTPUT_MAX_BYTES))
+    ) {
       return Promise.resolve({ error: processError('AGENT_CLI_MAX_BUFFER_INVALID', 'ERR_INVALID_ARG_VALUE'), stdout: '', stderr: '' });
     }
-    const deadlineAtMs = Date.now() + input.timeoutMs;
+    const deadlineAtMs = input.timeoutMs === 0 ? null : Date.now() + (input.timeoutMs > WINDOWS_TIMER_MAX_MS ? 1 : input.timeoutMs);
     let child: ChildProcessByStdio<null, Readable, Readable>;
     try {
       child = spawn(input.invocation.executable, [...input.invocation.args], {
         env: input.invocation.env,
         ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
         windowsHide: true,
+        detached: !windows,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
     } catch (error) {
@@ -156,7 +144,44 @@ export class CliProcessRunner {
       const closed = new Promise<ChildClose>((resolveClose) => {
         resolveClosed = resolveClose;
       });
-      const processSettlement = closed.then(() => undefined);
+      let groupRetired = windows;
+      let resolveGroupRetired = (): void => undefined;
+      const groupSettlement = new Promise<void>((resolveGroup) => {
+        resolveGroupRetired = resolveGroup;
+      });
+      if (windows) resolveGroupRetired();
+      const processSettlement = Promise.all([closed, groupSettlement]).then(() => undefined);
+      const retireGroup = (): void => {
+        groupRetired = true;
+        resolveGroupRetired();
+        if (hasClosed) this.children.delete(owned);
+      };
+      const observeGroupRetirement = async (): Promise<void> => {
+        if (groupRetired) return;
+        if (child.pid === undefined) {
+          retireGroup();
+          return;
+        }
+        const deadline = Date.now() + CHILD_CLOSE_MAX_MS;
+        let observationFailure: unknown;
+        while (Date.now() < deadline) {
+          try {
+            process.kill(-child.pid, 0);
+          } catch (failure) {
+            const code = (failure as NodeJS.ErrnoException).code;
+            if (code === 'ESRCH') {
+              retireGroup();
+              return;
+            }
+            if (code !== 'EPERM') throw failure;
+            // Permission failure is not absence; keep the fence until an exact
+            // absence observation or fail with the original bounded deadline.
+            observationFailure = failure;
+          }
+          await new Promise<void>((resolveDelay) => setTimeout(resolveDelay, 10));
+        }
+        throw new Error('AGENT_CLI_PROCESS_GROUP_CLOSE_TIMEOUT', { cause: observationFailure });
+      };
 
       const output = (): Pick<CliProcessResult, 'stdout' | 'stderr'> => ({
         stdout: Buffer.concat(stdout).toString('utf8'),
@@ -167,7 +192,7 @@ export class CliProcessRunner {
           failure instanceof Error
             ? `${failure.name}\u0000${failure.message}\u0000${String((failure as NodeJS.ErrnoException).code ?? '')}`
             : `${typeof failure}\u0000${String(failure)}`;
-        if (settlementFailureKeys.has(key) || settlementFailures.length >= WINDOWS_SETTLEMENT_FAILURE_MAX) return;
+        if (settlementFailureKeys.has(key) || settlementFailures.length >= SETTLEMENT_FAILURE_MAX) return;
         settlementFailureKeys.add(key);
         settlementFailures.push(failure);
       };
@@ -191,7 +216,7 @@ export class CliProcessRunner {
         input.signal?.removeEventListener('abort', abort);
         void (async () => {
           if (child.pid === undefined) {
-            const close = await waitForChildClose(closed, WINDOWS_CHILD_FINAL_CLOSE_MAX_MS);
+            const close = await waitForChildClose(closed, CHILD_FINAL_CLOSE_MAX_MS);
             if (close === null) {
               finish(
                 unsettledFailure(
@@ -208,7 +233,14 @@ export class CliProcessRunner {
             return;
           }
           try {
-            await terminateWindowsProcessTree(child.pid, true);
+            if (windows) await terminateWindowsProcessTree(child.pid, true);
+            else {
+              try {
+                process.kill(-child.pid, 'SIGKILL');
+              } catch (failure) {
+                if ((failure as NodeJS.ErrnoException).code !== 'ESRCH') throw failure;
+              }
+            }
           } catch (failure) {
             recordSettlementFailure(failure);
           }
@@ -219,7 +251,7 @@ export class CliProcessRunner {
               recordSettlementFailure(failure);
             }
           }
-          let close = await waitForChildClose(closed, WINDOWS_CHILD_CLOSE_MAX_MS);
+          let close = await waitForChildClose(closed, CHILD_CLOSE_MAX_MS);
           if (close === null) {
             try {
               if (child.exitCode === null && child.signalCode === null && !child.kill('SIGKILL')) {
@@ -228,9 +260,16 @@ export class CliProcessRunner {
             } catch (failure) {
               recordSettlementFailure(failure);
             }
-            close = await waitForChildClose(closed, WINDOWS_CHILD_FINAL_CLOSE_MAX_MS);
+            close = await waitForChildClose(closed, CHILD_FINAL_CLOSE_MAX_MS);
           }
-          if (close === null) {
+          if (!windows) {
+            try {
+              await observeGroupRetirement();
+            } catch (failure) {
+              recordSettlementFailure(failure);
+            }
+          }
+          if (close === null || !groupRetired) {
             finish(unsettledFailure('AGENT_CLI_PROCESS_CLOSE_TIMEOUT', [error, ...settlementFailures], processSettlement));
           } else if (settlementFailures.length > 0) {
             finish(cleanupFailure('AGENT_CLI_PROCESS_TERMINATION_FAILED', [error, ...settlementFailures]));
@@ -265,12 +304,20 @@ export class CliProcessRunner {
       };
       const childClosed = (code: number | null, signal: NodeJS.Signals | null): void => {
         hasClosed = true;
-        this.children.delete(owned);
+        if (windows || child.pid === undefined) retireGroup();
+        if (groupRetired) this.children.delete(owned);
         detachErrors();
         const result = { code, signal };
         resolveClosed(result);
         if (terminating || settled) return;
-        finish(code === 0 ? null : processError(`AGENT_CLI_PROCESS_EXITED: ${code ?? signal ?? 'UNKNOWN'}`, code ?? undefined));
+        const error = code === 0 ? null : processError(`AGENT_CLI_PROCESS_EXITED: ${code ?? signal ?? 'UNKNOWN'}`, code ?? undefined);
+        // A direct child can close its pipes while a same-group writer remains.
+        // Keep cancellation and the owner fence live until that group retires.
+        if (groupRetired) finish(error);
+        else
+          void observeGroupRetirement().then(() => {
+            if (!terminating) finish(error);
+          }, processFailure);
       };
       const detachErrors = (): void => {
         child.stdout.off('error', stdoutError);
@@ -281,6 +328,7 @@ export class CliProcessRunner {
         stop: async (): Promise<void> => {
           terminate(processError('AGENT_CLI_OWNER_CLOSED'));
           await settlement;
+          if (!groupRetired) await observeGroupRetirement();
           if (!hasClosed) throw cleanupFailure('AGENT_CLI_PROCESS_CLOSE_TIMEOUT', settlementFailures);
           if (settledError?.message === 'AGENT_CLI_PROCESS_TERMINATION_FAILED') throw settledError;
         },
@@ -292,11 +340,11 @@ export class CliProcessRunner {
       child.stderr.on('error', stderrError);
       child.on('error', childError);
       child.once('close', childClosed);
-      const remaining = deadlineAtMs - Date.now();
+      const remaining = deadlineAtMs === null ? null : deadlineAtMs - Date.now();
       if (input.signal?.aborted === true) abort();
-      else if (remaining <= 0) terminate(processError('AGENT_CLI_PROCESS_TIMEOUT', 'ETIMEDOUT'));
+      else if (remaining !== null && remaining <= 0) terminate(processError('AGENT_CLI_PROCESS_TIMEOUT', 'ETIMEDOUT'));
       else {
-        timeout = setTimeout(() => terminate(processError('AGENT_CLI_PROCESS_TIMEOUT', 'ETIMEDOUT')), remaining);
+        if (remaining !== null) timeout = setTimeout(() => terminate(processError('AGENT_CLI_PROCESS_TIMEOUT', 'ETIMEDOUT')), remaining);
         input.signal?.addEventListener('abort', abort, { once: true });
       }
     });

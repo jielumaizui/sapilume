@@ -11,6 +11,7 @@ import { type ActivePair, InstallationLifecyclePayloadSchema } from '../composit
 import { acquireInstallationLifecycleLock } from '../composition/installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from '../composition/installation-lifecycle-store.js';
 import { nativeLockDurability } from '../composition/native-lock-durability.js';
+import { defaultMigrationsDir } from '../composition/paths.js';
 import type { PortableArchiveCryptoPolicy } from '../composition/portable-archive-format.js';
 import { PortableArchiveRestoreCoordinator } from '../composition/portable-archive-restore.js';
 import { baselineReadModelPublication, type ReadModelPublicationStrategy } from '../composition/read-model-publication.js';
@@ -19,9 +20,9 @@ import type { WebSessions } from '../composition/web-sessions.js';
 import type { PortableRestoreOperationStore } from '../modules/data-lifecycle/portable-restore-operation-contract.js';
 import { ApplicationAdmissionGate } from '../support/request-quiescence.js';
 import { cleanupAndRethrow, runAllCleanups } from '../support/resource-cleanup.js';
-import { defaultMigrationsDir } from '../composition/paths.js';
-import { openMigratedFixtureDatabase } from './migrated-database-fixture.js';
 import { lifecyclePayloadFixture } from './installation-lifecycle-fixture.js';
+import { openMigratedFixtureDatabase } from './migrated-database-fixture.js';
+import { removeInstallationFixtureRootGate } from './temporary-installation-root.js';
 
 export interface PortableRestoreFixtureOptions {
   readonly cryptoPolicy?: PortableArchiveCryptoPolicy;
@@ -180,6 +181,7 @@ export function createPortableRestoreFixture(options: PortableRestoreFixtureOpti
           },
           () => {
             if (rootRemoved) return;
+            removeInstallationFixtureRootGate(installationRoot);
             restoreWindowsWritableTree(installationRoot);
             rmSync(installationRoot, { recursive: true, force: true });
             rootRemoved = true;
@@ -194,6 +196,7 @@ export function createPortableRestoreFixture(options: PortableRestoreFixtureOpti
       },
       () => acquiredBaton?.release(),
       () => {
+        removeInstallationFixtureRootGate(installationRoot);
         restoreWindowsWritableTree(installationRoot);
         rmSync(installationRoot, { recursive: true, force: true });
       },

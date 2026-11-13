@@ -186,6 +186,13 @@ export function sourceDigest(bytes: Buffer): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
+/** One-based end line for an entire text span; only LF advances a line. */
+export function sourceTextLineCount(text: string): number {
+  let count = 1;
+  for (let newline = text.indexOf('\n'); newline !== -1; newline = text.indexOf('\n', newline + 1)) count += 1;
+  return count;
+}
+
 export function unicodeScalarLength(value: string): number | null {
   let scalars = 0;
   for (let index = 0; index < value.length; index += 1) {
@@ -246,4 +253,12 @@ export function paragraphBoundaries(canonical: Buffer): ParagraphBoundary[] {
   }
   append(canonical.length, 0);
   return boundaries;
+}
+
+export function sourceFolderName(value: string): string {
+  const name = value.trim();
+  if (name.length === 0 || Buffer.byteLength(name, 'utf8') > 512) {
+    throw new SourceFolderConflict('Source folder and display names must be 1—512 UTF-8 bytes');
+  }
+  return name;
 }

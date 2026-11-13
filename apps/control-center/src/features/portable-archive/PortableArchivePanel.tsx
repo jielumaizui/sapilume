@@ -1,35 +1,35 @@
 import type { PortableArchivePreview, PortableArchiveStatus } from '@sapilume/core/control-center/portable-archive-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { commandErrorText } from '../../api/command-error';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { commandErrorText, commandWasDefinitelyRejected } from '../../api/command-error';
 import { portableArchiveClient } from '../../api/portable-archive-client';
-import { ApiCommandError, ApiCommandOutcomeUnknown, ApiRequestTimeout } from '../../api/transport';
-import { commandWasDefinitelyRejected } from '../../api/command-error';
+import { ApiCommandError } from '../../api/transport';
 import management from '../../components/management-card.module.css';
 import primitives from '../../components/primitives.module.css';
 import { translate as t } from '../../i18n';
+import { useDurableOperationObservation } from '../durable-operation-observation';
 import { PortableRestoreForm } from './PortableRestoreForm';
 import styles from './portable-archive.module.css';
 
-const RETRIEVAL_ATTEMPTS = 3;
+type ArchiveSelection = { readonly kind: 'CURRENT' | 'DRAFT' } | { readonly kind: 'OPERATION'; readonly operationId: string };
+type ArchiveCommand = 'PREVIEW' | 'START' | 'CANCEL';
 
 type WaitingState = 'REQUESTED' | 'PREPARING_CUT' | 'CUT_READY';
 type ActiveState = 'ENCRYPTING' | 'VERIFYING' | 'PUBLISH_INTENT' | 'PUBLISHING';
 type ArchivePresentation =
   | { readonly kind: 'PREVIEW' }
-  | { readonly kind: 'RECONCILIATION' }
   | { readonly kind: 'WAITING'; readonly state: WaitingState }
   | { readonly kind: 'ACTIVE'; readonly state: ActiveState }
   | { readonly kind: 'TERMINAL' };
 
-function archivePresentation(status: PortableArchiveStatus | null, reconciliationNeeded: boolean): ArchivePresentation {
-  if (reconciliationNeeded) return { kind: 'RECONCILIATION' };
+function archivePresentation(status: PortableArchiveStatus | null, startUnknown: boolean): ArchivePresentation {
   if (status === null) return { kind: 'PREVIEW' };
   switch (status.state) {
     case 'REQUESTED':
     case 'PREPARING_CUT':
-    case 'CUT_READY':
       return { kind: 'WAITING', state: status.state };
+    case 'CUT_READY':
+      return startUnknown ? { kind: 'WAITING', state: status.state } : { kind: 'PREVIEW' };
     case 'ENCRYPTING':
     case 'VERIFYING':
     case 'PUBLISH_INTENT':
@@ -156,156 +156,187 @@ function ArchiveFacts({
   );
 }
 
+function RecoveredArchiveFacts({ status, locale }: { readonly status: PortableArchiveStatus; readonly locale: Locale }) {
+  const expiry = timestampView(status.expiresAtMs);
+  const completion = status.completedAtMs === null ? null : timestampView(status.completedAtMs);
+  return (
+    <div data-testid="portable-archive-recovered-facts">
+      <p>{t('portableArchiveRecovered', locale)}</p>
+      <p>
+        <code>{status.operationId}</code>
+      </p>
+      <p>
+        {t('portableArchiveItems', locale).replace('{count}', String(status.totalItems))} ·{' '}
+        {t('portableArchiveBytes', locale).replace('{bytes}', String(status.totalBytes))}
+      </p>
+      {status.cutDigest === null ? null : (
+        <p>
+          {t('portableArchiveCut', locale)}: <code>{status.cutDigest}</code>
+        </p>
+      )}
+      {status.state === 'CUT_READY' ? (
+        <p>
+          {t('portableArchiveExpiresAt', locale)}: {expiry.dateTime === null ? expiry.text : <time dateTime={expiry.dateTime}>{expiry.text}</time>}
+        </p>
+      ) : null}
+      {completion === null ? null : (
+        <p>
+          {t('portableArchiveCompletedAt', locale)}:{' '}
+          {completion.dateTime === null ? completion.text : <time dateTime={completion.dateTime}>{completion.text}</time>}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Data & Privacy consumer for one durable SAPPA01 operation. */
 export function PortableArchivePanel({ locale }: { locale: Locale }) {
   const [destinationPath, setDestinationPath] = useState('');
   const [passphrase, setPassphrase] = useState('');
   const [preview, setPreview] = useState<PortableArchivePreview | null>(null);
   const [status, setStatus] = useState<PortableArchiveStatus | null>(null);
-  const [previewing, setPreviewing] = useState(false);
-  const [reconciling, setReconciling] = useState(false);
-  const [reconciliationNeeded, setReconciliationNeeded] = useState(false);
+  const [selection, setSelection] = useState<ArchiveSelection>({ kind: 'CURRENT' });
+  const [pending, setPending] = useState<ArchiveCommand | null>(null);
+  const pendingCommand = useRef(false);
+  const [uncertainCommand, setUncertainCommand] = useState<ArchiveCommand | null>(null);
   const [failure, setFailure] = useState<unknown>(null);
-  const presentation = archivePresentation(status, reconciliationNeeded);
-  const running = presentation.kind === 'ACTIVE';
+  const [observationError, setObservationError] = useState<unknown>(null);
+  const presentation = archivePresentation(status, uncertainCommand === 'START');
+  const operationId = selection.kind === 'OPERATION' ? selection.operationId : null;
+  const readOperationId = uncertainCommand === 'PREVIEW' ? null : operationId;
   const lifetime = useRef<AbortController | null>(null);
+  const commandEpoch = useRef(0);
   useLayoutEffect(() => {
     const controller = new AbortController();
     lifetime.current = controller;
     return () => {
       controller.abort();
       lifetime.current = null;
+      commandEpoch.current += 1;
     };
   }, []);
 
-  const reconcileStatus = useCallback(async (operationId: string, signal?: AbortSignal): Promise<PortableArchiveStatus | null> => {
-    signal = signal ?? lifetime.current?.signal;
-    if (signal === undefined || signal.aborted) return null;
-    setReconciling(true);
+  const { observation, resume, stop } = useDurableOperationObservation({
+    identity: selection.kind === 'DRAFT' ? null : `portable-archive:${readOperationId ?? 'current'}`,
+    backoffOnProcessing: false,
+    readReceipt: async (signal) => {
+      const next = (readOperationId === null ? await portableArchiveClient.current(signal) : await portableArchiveClient.status(readOperationId, signal))
+        .status;
+      const view = archivePresentation(next, false);
+      return { status: next, outcome: view.kind === 'ACTIVE' || view.kind === 'WAITING' ? ('PROCESSING' as const) : ('FINAL' as const) };
+    },
+    onReceipt: ({ status: next }) => {
+      setStatus(next);
+      if (next?.state !== 'CUT_READY' || next?.operationId !== operationId) setPassphrase('');
+      setObservationError(null);
+      if (next !== null && readOperationId === null && next.operationId !== operationId) setSelection({ kind: 'OPERATION', operationId: next.operationId });
+      if (next !== null && next.state !== 'CUT_READY' && uncertainCommand !== null && uncertainCommand !== 'PREVIEW') {
+        setUncertainCommand(null);
+        setFailure(null);
+      }
+    },
+    rejectWhen: (error) => error instanceof ApiCommandError && [401, 403, 404].includes(error.status),
+    onTransientError: setObservationError,
+    onRejected: (error) => {
+      setStatus(null);
+      setPreview(null);
+      setPassphrase('');
+      setObservationError(error);
+    },
+  });
+
+  const beginCommand = (action: ArchiveCommand) => {
+    const signal = lifetime.current?.signal;
+    if (signal === undefined || signal.aborted || pendingCommand.current) return null;
+    pendingCommand.current = true;
+    const epoch = ++commandEpoch.current;
+    stop();
+    setPending(action);
     setFailure(null);
-    let lastFailure: unknown = null;
-    try {
-      for (let attempt = 0; attempt < RETRIEVAL_ATTEMPTS; attempt += 1) {
-        try {
-          if (signal.aborted) return null;
-          const response = await portableArchiveClient.status(operationId, signal);
-          const next = response.status;
-          if (signal?.aborted) return null;
-          setStatus(next);
-          setReconciliationNeeded(false);
-          return next;
-        } catch (error) {
-          if (signal?.aborted) return null;
-          lastFailure = error;
-        }
-      }
-      setFailure(lastFailure);
-      setReconciliationNeeded(true);
-      return null;
-    } finally {
-      if (!signal?.aborted) setReconciling(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!running || preview === null) return;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const poll = async (): Promise<void> => {
-      try {
-        const next = (await portableArchiveClient.status(preview.operationId, controller.signal)).status;
-        if (controller.signal.aborted) return;
-        setStatus(next);
-        if (archivePresentation(next, false).kind === 'ACTIVE' && !controller.signal.aborted) timer = setTimeout(() => void poll(), 250);
-      } catch {
-        if (!controller.signal.aborted) {
-          const recovered = await reconcileStatus(preview.operationId, controller.signal);
-          if (recovered !== null && archivePresentation(recovered, false).kind === 'ACTIVE' && !controller.signal.aborted) {
-            timer = setTimeout(() => void poll(), 250);
-          }
-        }
-      }
-    };
-    void poll();
-    return () => {
-      controller.abort();
-      if (timer !== null) clearTimeout(timer);
-    };
-  }, [preview, reconcileStatus, running]);
-
+    setObservationError(null);
+    return () => !signal.aborted && epoch === commandEpoch.current;
+  };
+  const finishCommand = () => {
+    pendingCommand.current = false;
+    setPending(null);
+    resume();
+  };
   const reset = (): void => {
+    if (pendingCommand.current) return;
+    commandEpoch.current += 1;
+    stop();
+    setSelection({ kind: 'DRAFT' });
     setDestinationPath('');
     setPassphrase('');
     setPreview(null);
     setStatus(null);
     setFailure(null);
-    setReconciling(false);
-    setReconciliationNeeded(false);
+    setObservationError(null);
+    setUncertainCommand(null);
   };
 
   const createPreview = async (): Promise<void> => {
-    const signal = lifetime.current?.signal;
-    if (signal === undefined || signal.aborted) return;
-    setPreviewing(true);
-    setFailure(null);
+    const current = beginCommand('PREVIEW');
+    if (current === null) return;
+    setSelection({ kind: 'DRAFT' });
+    setPreview(null);
     setStatus(null);
-    setReconciliationNeeded(false);
+    setUncertainCommand(null);
     try {
       const next = (await portableArchiveClient.preview()).preview;
-      if (signal.aborted) return;
+      if (!current()) return;
       setPreview(next);
+      setSelection({ kind: 'OPERATION', operationId: next.operationId });
     } catch (error) {
-      if (signal.aborted) return;
-      setPreview(null);
+      if (!current()) return;
       setFailure(error);
+      if (!commandWasDefinitelyRejected(error)) {
+        setUncertainCommand('PREVIEW');
+        setSelection({ kind: 'CURRENT' });
+      }
     } finally {
-      if (!signal.aborted) setPreviewing(false);
+      if (current()) finishCommand();
     }
   };
 
   const start = async (): Promise<void> => {
-    const signal = lifetime.current?.signal;
-    if (preview === null || signal === undefined || signal.aborted) return;
-    setFailure(null);
+    if (operationId === null || presentation.kind !== 'PREVIEW' || uncertainCommand === 'START') return;
+    const current = beginCommand('START');
+    if (current === null) return;
     const submittedPassphrase = passphrase;
     setPassphrase('');
     try {
-      const response = await portableArchiveClient.start({
-        operationId: preview.operationId,
-        passphrase: submittedPassphrase,
-        destinationPath,
-      });
-      if (signal.aborted) return;
+      const response = await portableArchiveClient.start({ operationId, passphrase: submittedPassphrase, destinationPath });
+      if (!current()) return;
       setStatus(response.status);
+      setUncertainCommand(null);
     } catch (error) {
-      if (signal.aborted) return;
-      if (
-        error instanceof ApiCommandOutcomeUnknown ||
-        (error instanceof ApiRequestTimeout && error.outcomeMayBeCommitted) ||
-        (error instanceof ApiCommandError && !commandWasDefinitelyRejected(error))
-      ) {
-        await reconcileStatus(preview.operationId, signal);
-        return;
-      }
+      if (!current()) return;
       setFailure(error);
+      if (!commandWasDefinitelyRejected(error)) setUncertainCommand('START');
+    } finally {
+      if (current()) finishCommand();
     }
   };
 
   const cancel = async (): Promise<void> => {
-    const signal = lifetime.current?.signal;
-    if (preview === null || signal === undefined || signal.aborted) return;
+    if (operationId === null) return;
+    const current = beginCommand('CANCEL');
+    if (current === null) return;
     setPassphrase('');
     try {
-      const response = await portableArchiveClient.cancel(preview.operationId);
-      if (signal.aborted) return;
+      const response = await portableArchiveClient.cancel(operationId);
+      if (!current()) return;
       setStatus(response.status);
+      setUncertainCommand(null);
     } catch (error) {
-      if (signal.aborted) return;
-      if (error instanceof ApiCommandError && error.code === 'PORTABLE_ARCHIVE_NOT_CANCELLABLE') {
-        await reconcileStatus(preview.operationId, signal);
-        return;
-      }
-      setFailure(error);
+      if (!current()) return;
+      // A completed/publishing operation can outlive the displayed cancellable state.
+      // The ensuing owner read reports that state, or its own explicit read error.
+      setFailure(error instanceof ApiCommandError && error.code === 'PORTABLE_ARCHIVE_NOT_CANCELLABLE' ? null : error);
+      if (!commandWasDefinitelyRejected(error)) setUncertainCommand('CANCEL');
+    } finally {
+      if (current()) finishCommand();
     }
   };
 
@@ -317,7 +348,7 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
         <p className={styles.summary}>{t('portableArchiveDescription', locale)}</p>
       </div>
 
-      {preview === null ? (
+      {preview === null && status === null && operationId === null && uncertainCommand === null ? (
         <form
           className={styles.form}
           onSubmit={(event) => {
@@ -335,13 +366,13 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
               onChange={(event) => setDestinationPath(event.target.value)}
             />
           </label>
-          <button type="submit" className="primary" disabled={previewing}>
+          <button type="submit" className="primary" disabled={pending !== null}>
             {t('portableArchivePreview', locale)}
           </button>
         </form>
       ) : null}
 
-      {preview !== null && presentation.kind === 'PREVIEW' ? (
+      {(preview !== null || status?.state === 'CUT_READY') && presentation.kind === 'PREVIEW' && uncertainCommand !== 'START' ? (
         <form
           className={styles.preview}
           data-testid="portable-archive-preview"
@@ -350,7 +381,23 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
             void start();
           }}
         >
-          <ArchiveFacts preview={preview} locale={locale} />
+          {preview !== null ? (
+            <ArchiveFacts preview={preview} locale={locale} />
+          ) : status === null ? null : (
+            <RecoveredArchiveFacts status={status} locale={locale} />
+          )}
+          {preview === null ? (
+            <label>
+              <span>{t('portableArchiveDestination', locale)}</span>
+              <input
+                required
+                type="text"
+                value={destinationPath}
+                placeholder={t('portableArchiveDestinationPlaceholder', locale)}
+                onChange={(event) => setDestinationPath(event.target.value)}
+              />
+            </label>
+          ) : null}
           <label htmlFor="portable-archive-passphrase">
             <span>{t('portableArchivePassphrase', locale)}</span>
           </label>
@@ -367,33 +414,34 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
           <span id="portable-archive-passphrase-hint" className={styles.hint}>
             {t('portableArchivePassphraseHint', locale)}
           </span>
-          <button type="submit" className="primary">
+          <button type="submit" className="primary" disabled={pending !== null}>
             {t('portableArchiveConfirm', locale)}
           </button>
-          <button type="button" onClick={() => void cancel()}>
+          <button type="button" onClick={() => void cancel()} disabled={pending !== null}>
             {t('portableArchiveCancel', locale)}
           </button>
         </form>
       ) : null}
 
-      {preview !== null && presentation.kind === 'RECONCILIATION' ? (
+      {uncertainCommand !== null && (uncertainCommand === 'PREVIEW' || status === null || status.state === 'CUT_READY') ? (
         <div className={styles.reconciliation} role="alert" data-testid="portable-archive-reconciliation">
           <p>{t('portableArchiveStatusUncertain', locale)}</p>
-          <button type="button" onClick={() => void reconcileStatus(preview.operationId)} disabled={reconciling}>
-            {reconciling ? t('portableArchiveCheckingStatus', locale) : t('portableArchiveCheckStatus', locale)}
-          </button>
         </div>
       ) : null}
 
-      {preview !== null && presentation.kind === 'WAITING' ? (
+      {preview === null && status !== null && (presentation.kind === 'WAITING' || presentation.kind === 'ACTIVE') ? (
+        <RecoveredArchiveFacts status={status} locale={locale} />
+      ) : null}
+
+      {presentation.kind === 'WAITING' ? (
         <div className={styles.progress} role="status" aria-live="polite" data-testid="portable-archive-waiting">
           <span>
             {t('portableArchiveWorking', locale)} · {observationStateText(presentation.state, locale)}
           </span>
-          <button type="button" onClick={() => void reconcileStatus(preview.operationId)} disabled={reconciling}>
-            {reconciling ? t('portableArchiveCheckingStatus', locale) : t('portableArchiveCheckStatus', locale)}
+          <button type="button" onClick={resume} disabled={pending !== null}>
+            {t('portableArchiveCheckStatus', locale)}
           </button>
-          <button type="button" onClick={() => void cancel()} disabled={reconciling}>
+          <button type="button" onClick={() => void cancel()} disabled={pending !== null}>
             {t('portableArchiveCancel', locale)}
           </button>
         </div>
@@ -406,7 +454,7 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
           </span>
           <progress aria-labelledby="portable-archive-progress-label" max={Math.max(1, status.totalItems)} value={status.completedItems} />
           {status.state === 'ENCRYPTING' ? (
-            <button type="button" onClick={() => void cancel()}>
+            <button type="button" onClick={() => void cancel()} disabled={pending !== null}>
               {t('portableArchiveCancel', locale)}
             </button>
           ) : null}
@@ -421,16 +469,27 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
               <code>{status.archive.sha256}</code> · {t('portableArchiveBytes', locale).replace('{bytes}', String(status.archive.bytes))}
             </p>
           )}
-          {preview?.operationId === status.operationId ? <ArchiveFacts preview={preview} locale={locale} receipt completedAtMs={status.completedAtMs} /> : null}
+          {preview?.operationId === status.operationId ? (
+            <ArchiveFacts preview={preview} locale={locale} receipt completedAtMs={status.completedAtMs} />
+          ) : (
+            <RecoveredArchiveFacts status={status} locale={locale} />
+          )}
           {status.state !== 'CLEANUP_PENDING' && status.cleanupState === 'CLEANUP_PENDING' ? (
             <p className={styles.cleanupRepair}>{t('portableArchiveCleanupRepair', locale)}</p>
           ) : null}
-          <button type="button" onClick={reset}>
+          <button type="button" onClick={reset} disabled={pending !== null}>
             {t('portableArchiveAgain', locale)}
           </button>
         </div>
       ) : null}
 
+      {observation.kind === 'PAUSED' ? <p role="status">{t('portableArchiveObservationPaused', locale)}</p> : null}
+      {presentation.kind !== 'WAITING' && (operationId !== null || uncertainCommand !== null || observationError !== null || observation.kind === 'PAUSED') ? (
+        <button type="button" onClick={resume} disabled={pending !== null}>
+          {t('portableArchiveCheckStatus', locale)}
+        </button>
+      ) : null}
+      {observationError === null ? null : <p role="alert">{commandErrorText(observationError, locale)}</p>}
       {failure === null ? null : <p role="alert">{commandErrorText(failure, locale)}</p>}
       <PortableRestoreForm locale={locale} />
     </section>

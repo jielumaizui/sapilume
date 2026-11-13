@@ -240,6 +240,7 @@ class ClinePluginBridge {
         const acceptance = await prepared.client.event(
           {
             schemaVersion: 2,
+            nativeEvent: null,
             ...CLINE_CONNECTOR_IDENTITY,
             connectorInstallationId: prepared.connectorInstallationId,
             nativeSessionId,
@@ -342,6 +343,7 @@ class ClinePluginBridge {
     const acceptance = await prepared.client.event(
       {
         schemaVersion: 2,
+        nativeEvent: null,
         ...CLINE_CONNECTOR_IDENTITY,
         connectorInstallationId: prepared.connectorInstallationId,
         nativeSessionId,

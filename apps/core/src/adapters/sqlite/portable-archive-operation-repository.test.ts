@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DataLifecycleStateCorrupt } from '../../modules/data-lifecycle/data-lifecycle.js';
 import {
   createPortableArchiveCutDescriptor,
   createPortableSnapshotIdentity,
@@ -9,7 +10,6 @@ import {
 } from '../../modules/data-lifecycle/portable-archive-cut.js';
 import { portableDirectoryIdentityScj1, portableFileIdentityScj1, portableTargetPathToken } from '../../modules/data-lifecycle/portable-archive-facts.js';
 import type { PortableContentPin } from '../../modules/data-lifecycle/portable-archive-operation-contract.js';
-import { DataLifecycleStateCorrupt } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { createGlobalSchemaTestHarness, defaultMigrationsDir, join, runMigrations } from '../../test-support/global-schema-test-support.js';
 import { discardRestoredPortableArchiveOperations, SqlitePortableArchiveOperationRepository } from './portable-archive-operation-repository.js';
 
@@ -115,6 +115,35 @@ function markCutReady(
 }
 
 describe('portable archive operation repository', () => {
+  it('selects one owned latest creation through the current index, independent of older progress and cleanup', () => {
+    const database = databaseAt(join(temporaryDirectory(), 'portable-current.db'));
+    runMigrations(database, defaultMigrationsDir);
+    database.run(`INSERT INTO uc_users VALUES ('first-user', 'en', 'done', 1, 1)`);
+    const subject = new SqlitePortableArchiveOperationRepository(database);
+    expect(subject.findCurrent('first-user')).toBeNull();
+    subject.createRequested({ operationId: 'older', userId: 'first-user', createdAtMs: 1, expiresAtMs: 100 });
+    subject.createRequested({ operationId: 'tie-a', userId: 'first-user', createdAtMs: 2, expiresAtMs: 100 });
+    subject.createRequested({ operationId: 'tie-z', userId: 'first-user', createdAtMs: 2, expiresAtMs: 100 });
+    expect(subject.findCurrent('first-user')?.operationId).toBe('tie-z');
+    expect(subject.findCurrent('other-user')).toBeNull();
+    expect(subject.findCurrent("first-user' OR 1=1 --")).toBeNull();
+    expect(subject.findCurrent('absent-user')).toBeNull();
+    expect(subject.fail('older', 'SYNTHETIC_FAILURE', 90)).toBe(true);
+    expect(subject.markCleanupPending('older', 91)).toBe(true);
+    expect(subject.findCurrent('first-user')?.operationId).toBe('tie-z');
+    expect(subject.cancel('tie-z', 92)).toBe(true);
+    const read = vi.spyOn(database, 'get');
+    expect(subject.findCurrent('first-user')).toMatchObject({ operationId: 'tie-z', state: 'CANCELLED' });
+    expect(read).toHaveBeenCalledTimes(1);
+    const [query, ...bindings] = read.mock.calls[0]!;
+    read.mockRestore();
+    expect(bindings).toEqual(['first-user']);
+    expect(query).toMatch(/LIMIT\s+1\s*$/u);
+    expect(database.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, ...bindings).map((row) => row.detail)).toEqual([
+      expect.stringContaining('SEARCH operation USING INDEX dl_portable_archive_operations_current (user_id=?)'),
+    ]);
+  });
+
   it('accepts a pre-portable legacy database but rejects a partial portable schema', () => {
     const database = databaseAt(join(temporaryDirectory(), 'pre-portable-operation.db'));
     const subject = new SqlitePortableArchiveOperationRepository(database);

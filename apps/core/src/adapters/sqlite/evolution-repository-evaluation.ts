@@ -8,7 +8,7 @@ import {
 } from '../../modules/evolution/behavior-policy.js';
 import { SqliteEvolutionRepositoryNudge } from './evolution-repository-nudge.js';
 import { insertModelRouteUnits } from './evolution-repository-route-units.js';
-import { EvolutionCapacityExceeded } from './evolution-repository-policy.js';
+import { EvolutionCapacityExceeded } from '../../modules/evolution/evolution-persistence-contract.js';
 import { COGNITION_PROMPT_VERSION } from '../../modules/cognition/cognition-model-port.js';
 
 export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionRepositoryNudge {

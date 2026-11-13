@@ -1,3 +1,4 @@
+export const PURE_COMPUTATION_RUNTIME_VERSION = 'QUICKJS_JSON_PURE_V2';
 export interface PureComputationMeasurements {
   readonly sampleIntervalMs: number;
   readonly samples: number;
@@ -28,7 +29,9 @@ export type PureJsonExecutionResult =
       resources: PureComputationMeasurements;
     }>
   | Readonly<{ status: 'FAILED'; code: PureComputationFailure; elapsedMs: number; resources?: PureComputationMeasurements }>;
+export type PureComputationPurpose = 'COMPUTE' | 'GUARD';
 export interface PureJsonExecutionInput {
+  readonly purpose: PureComputationPurpose;
   readonly executionId: string;
   readonly sourceUtf8: string;
   readonly inputJson: string;
@@ -38,6 +41,8 @@ export interface PureJsonExecutionInput {
   readonly deadlineMs?: number;
 }
 export interface PureComputationPort {
+  /** Synchronous recovery only, under the same exclusion inherited by every child. */
+  withIdleChildFence(operation: () => void): boolean;
   execute(input: PureJsonExecutionInput): Promise<PureJsonExecutionResult>;
   quiesce(): Promise<void>;
 }

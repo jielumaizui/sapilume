@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { clearCapabilityEvaluationContent } from './capability-evaluation-content.js';
 import type { EvolutionProgramme, EvolutionRepository } from '../../modules/evolution/evolution-persistence-contract.js';
-import { SqliteEvolutionRepositoryRecovery } from './evolution-repository-recovery.js';
+import { SqliteEvolutionRepositoryLearningMethod } from './evolution-repository-learning-method.js';
 
-export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryRecovery implements EvolutionRepository {
+export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryLearningMethod implements EvolutionRepository {
   requestCapabilityScan(userId: string, nowMs: number): void {
     if (!this.settings.read().canLearn) return;
     this.db.run(`UPDATE ev_programme SET next_due_at_ms = MIN(COALESCE(next_due_at_ms,?),?) WHERE user_id = ?`, nowMs, nowMs, userId);

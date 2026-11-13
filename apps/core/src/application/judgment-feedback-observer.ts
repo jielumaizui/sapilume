@@ -1,10 +1,9 @@
 import type { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
-import type { Context } from '../modules/context/context.js';
-import type { JudgmentSignals } from '../modules/cognition/judgment-signals.js';
-import type { P5Settings } from '../modules/user-control/p5-settings.js';
-import type { JudgmentFeedbackFacts } from '../modules/cognition/judgment-signals.js';
 import type { JudgmentReviews } from '../modules/cognition/judgment-reviews.js';
+import type { JudgmentFeedbackFacts, JudgmentSignals } from '../modules/cognition/judgment-signals.js';
+import type { Context } from '../modules/context/context.js';
 import type { Evolution } from '../modules/evolution/evolution.js';
+import type { P5Settings } from '../modules/user-control/p5-settings.js';
 
 /** Joins canonical Run and Pack facts inside the existing feedback transaction. */
 export class JudgmentFeedbackObserver {
@@ -22,8 +21,9 @@ export class JudgmentFeedbackObserver {
     readonly exposureId: string | null;
     readonly sourceRevisionId: string;
     readonly userEvidenceSpanId: string;
+    readonly replay?: boolean;
   }): JudgmentFeedbackFacts | null {
-    if (!this.settings.read().p5Enabled) return null;
+    if (!this.settings.read().p5Enabled) return this.forEvidenceSpan(input.userEvidenceSpanId);
     const run = this.agentRuntime.findRun(input.runId);
     const exposure = input.exposureId === null ? null : this.agentRuntime.findExposure(input.exposureId);
     const summary = run !== null && exposure?.runId === run.runId ? this.agentRuntime.explanationSummary(run, exposure) : null;
@@ -32,6 +32,7 @@ export class JudgmentFeedbackObserver {
     const facts = this.judgmentSignals.record({
       sourceRevisionId: input.sourceRevisionId,
       userEvidenceSpanId: input.userEvidenceSpanId,
+      replay: input.replay ?? false,
       presentationTargets:
         support?.presentation.packIncluded === true
           ? support.frame.standards.map((standard) => ({
@@ -82,7 +83,11 @@ export class JudgmentFeedbackObserver {
   }
 
   forEvidenceSpan(userEvidenceSpanId: string): JudgmentFeedbackFacts | null {
-    const facts = this.judgmentSignals.forEvidenceSpan(userEvidenceSpanId);
+    return this.visible(this.judgmentSignals.forEvidenceSpan(userEvidenceSpanId));
+  }
+
+  visible(facts: JudgmentFeedbackFacts | null | undefined): JudgmentFeedbackFacts | null {
+    if (facts === undefined) return null;
     if (facts?.reference.presentationPackId === null || facts === null) return facts;
     const support = this.context.explain({ packId: facts.reference.presentationPackId })?.decisionSupport;
     return support?.frame.standards.some((standard) => standard.revisionId === facts.reference.targetRevisionId) ? facts : null;

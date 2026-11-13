@@ -8,13 +8,14 @@ import { CognitionVectorQueryCapacityExceeded, SqliteCognitionVectorStore } from
 import type { SqliteDatabase } from '../../../adapters/sqlite/database.js';
 import { runMigrations } from '../../../adapters/sqlite/migrations.js';
 import { requireWindowsSqliteCheckpointPort } from '../../../adapters/sqlite/windows-sqlite-database.js';
-import { openDatabase, openReadonlyDatabase } from '../../../composition/database-platform-policy.js';
+import { openDatabase } from '../../../composition/database-platform-policy.js';
+import { openReadonlyDatabase } from '../../../composition/readonly-database-platform-policy.js';
 import { defaultMigrationsDir } from '../../../composition/paths.js';
 import { modelDestinationFingerprint } from '../../../support/model-destination-fingerprint.js';
 import { frozenBoundaryResponse } from '../../../test-support/context-worker-boundary-responses.js';
 import { canonicalDataUseScopeJson, dataUseScopeAllAny, exactDataUseScope } from '../../data-lifecycle/data-lifecycle-contract.js';
 import { freezeModelDestination } from '../../user-control/user-control-contract.js';
-import { ContextSelectionUnavailable } from '../context-contract.js';
+import { ContextSelectionUnavailable } from '../context-errors.js';
 import { ContextWorkerPool } from '../context-worker-pool.js';
 import { evidenceAnswerRetrievalMode } from '../evidence-answer-contract.js';
 import { extractRetrievalTerms, RETRIEVAL_TERM_MAX_CHARS } from '../retrieval-terms.js';

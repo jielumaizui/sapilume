@@ -1,22 +1,22 @@
-import { renderAgentAnalysis } from '../modules/action/analysis-result.js';
 import { createHash } from 'node:crypto';
 import {
   AGENT_CONNECTOR_CONTRACT_VERSION,
   type AgentConnectorCapabilityRequest,
   type AgentConnectorCapabilityResponse,
 } from '@sapilume/contracts/agent-connector-contract';
-import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import { SqliteAgentCapabilityRequestStore } from '../adapters/sqlite/agent-capability-request-store.js';
-import { AgentCapabilityRequests } from '../modules/agent-runtime/agent-capability-requests.js';
+import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import type { AgentSessionStore } from '../gateway/local-agent-gateway/gateway-ports.js';
+import { renderAgentAnalysis } from '../modules/action/analysis-result.js';
 import type { NativeCapabilityIdentity } from '../modules/agent-runtime/agent-capability-request.js';
+import { AgentCapabilityRequests } from '../modules/agent-runtime/agent-capability-requests.js';
 import type { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
-import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
-import type { UserControl } from '../modules/user-control/user-control.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
-import type { AgentSessionStore } from '../gateway/local-agent-gateway/gateway-ports.js';
-import type { CapabilityCommands } from './capability-commands.js';
+import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
+import type { UserControl } from '../modules/user-control/user-control.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import type { CapabilityCommands } from './capability-commands.js';
 
 /** Normalizes proven native identity and evidence before the shared application command. */
 export class NativeCapabilityCommands {
@@ -51,6 +51,7 @@ export class NativeCapabilityCommands {
       agentRegistrationId: registrationId,
       connectorInstallationId: request.connectorInstallationId,
       nativeSessionId: run.nativeSessionId,
+      nativeTurnId: run.nativeTurnId,
     });
     const context = this.deps.dataLifecycle.checkEligibility({ useKind: 'CONTEXT_DELIVERY', userId: this.deps.userControl.getState().userId, scope });
     const capture = this.deps.dataLifecycle.checkEligibility({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: this.deps.userControl.getState().userId, scope });
@@ -102,7 +103,10 @@ export class NativeCapabilityCommands {
       run.agentSessionGeneration !== identity.sessionGeneration
     )
       return 'CAPABILITY_NATIVE_IDENTITY_STALE';
-    const scope = this.scope(identity);
+    const captureScope = this.deps.sourceEvidence.connectorCapture.conversationScope(identity);
+    if (!captureScope.available || (captureScope.sourceId !== null && dataLifecycle.deletionBarrierFor('source', captureScope.sourceId) !== null))
+      return 'CAPABILITY_DELETE_INVALIDATED';
+    const scope = exactDataUseScope({ agent: identity.agentRegistrationId, ...(captureScope.sourceId === null ? {} : { source: captureScope.sourceId }) });
     const context = dataLifecycle.checkEligibility({ useKind: 'CONTEXT_DELIVERY', userId: identity.userId, scope });
     const capture = dataLifecycle.checkEligibility({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: identity.userId, scope });
     if (
@@ -121,8 +125,11 @@ export class NativeCapabilityCommands {
       return 'CAPABILITY_SESSION_STALE';
     return null;
   }
-  private scope(identity: Pick<NativeCapabilityIdentity, 'userId' | 'agentRegistrationId' | 'connectorInstallationId' | 'nativeSessionId'>) {
-    const sourceId = this.deps.sourceEvidence.connectorCapture.findConversationSourceId(identity);
+  private scope(identity: Pick<NativeCapabilityIdentity, 'userId' | 'agentRegistrationId' | 'connectorInstallationId' | 'nativeSessionId' | 'nativeTurnId'>) {
+    const captureScope = this.deps.sourceEvidence.connectorCapture.conversationScope(identity);
+    if (!captureScope.available) throw new Error('CAPABILITY_DELETE_INVALIDATED');
+    const { sourceId } = captureScope;
+    if (sourceId !== null && this.deps.dataLifecycle.deletionBarrierFor('source', sourceId) !== null) throw new Error('CAPABILITY_DELETE_INVALIDATED');
     return exactDataUseScope({ agent: identity.agentRegistrationId, ...(sourceId === null ? {} : { source: sourceId }) });
   }
   exchange(request: AgentConnectorCapabilityRequest, registrationId: string): AgentConnectorCapabilityResponse {
@@ -278,7 +285,17 @@ export class NativeCapabilityCommands {
         output,
         observation: status.observation === null ? null : { requestRef: status.observation.evidenceSpanId, text: status.observation.text },
       },
-      renderedText: status.analysisResult === null ? null : renderAgentAnalysis(status.analysisResult).text,
+      renderedText:
+        status.analysisResult !== null
+          ? renderAgentAnalysis(status.analysisResult).text
+          : status.failureCode === 'METHOD_NOT_APPLICABLE'
+            ? 'The selected method does not apply to this input; no further method steps will run. Review its scope and the input.'
+            : status.failureCode === 'METHOD_APPLICABILITY_UNKNOWN'
+              ? 'It is currently unclear whether the selected method applies to this input; ' +
+                'no further method steps will run. Review its conditions and evidence.'
+              : status.state === 'ACCEPTED'
+                ? 'Request accepted. Any selected method will be checked for applicability before execution.'
+                : null,
     };
   }
 }

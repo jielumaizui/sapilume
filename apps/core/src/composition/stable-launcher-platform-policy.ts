@@ -11,15 +11,31 @@ function baselineDurability(loaded: Partial<ProcessDirectoryLockDurability>): Pr
     typeof loaded.createFileIfMissingOrExact !== 'function' ||
     typeof loaded.lockRegularFile !== 'function' ||
     typeof loaded.syncDirectory !== 'function' ||
-    typeof loaded.syncRegularFile !== 'function'
+    typeof loaded.syncRegularFile !== 'function' ||
+    typeof loaded.describeDirectory !== 'function' ||
+    typeof loaded.describeOwnerOnlyRegularFile !== 'function' ||
+    typeof loaded.openOwnerOnlyRegularFile !== 'function' ||
+    typeof loaded.ownerOnlyDirectoryEntries !== 'function' ||
+    typeof loaded.removeOwnerOnlyArtifactRegularFile !== 'function' ||
+    typeof loaded.removeOwnerOnlyDirectory !== 'function' ||
+    typeof loaded.createOwnerOnlyDirectory !== 'function' ||
+    typeof loaded.createOwnerOnlyRegularFile !== 'function'
   ) {
     throw new Error('STABLE_LAUNCHER_NATIVE_DURABILITY_INVALID');
   }
   return {
-    createFileIfMissingOrExact: (path, content) => loaded.createFileIfMissingOrExact!(path, content),
+    createFileIfMissingOrExact: (path, content, ...parentIdentity) => loaded.createFileIfMissingOrExact!(path, content, ...parentIdentity),
     lockRegularFile: (path, expectedContent) => loaded.lockRegularFile!(path, expectedContent),
     syncDirectory: (path) => loaded.syncDirectory!(path),
     syncRegularFile: (path) => loaded.syncRegularFile!(path),
+    describeDirectory: (...args) => loaded.describeDirectory!(...args),
+    describeOwnerOnlyRegularFile: (...args) => loaded.describeOwnerOnlyRegularFile!(...args),
+    openOwnerOnlyRegularFile: (...args) => loaded.openOwnerOnlyRegularFile!(...args),
+    ownerOnlyDirectoryEntries: (...args) => loaded.ownerOnlyDirectoryEntries!(...args),
+    removeOwnerOnlyArtifactRegularFile: (...args) => loaded.removeOwnerOnlyArtifactRegularFile!(...args),
+    removeOwnerOnlyDirectory: (...args) => loaded.removeOwnerOnlyDirectory!(...args),
+    createOwnerOnlyDirectory: (...args) => loaded.createOwnerOnlyDirectory!(...args),
+    createOwnerOnlyRegularFile: (...args) => loaded.createOwnerOnlyRegularFile!(...args),
   };
 }
 

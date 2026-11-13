@@ -24,21 +24,25 @@ export function buildAgentRuntime(
     () => configuration.effectiveContextRunBudget(),
     (input) => {
       const userId = userControl.getState().userId;
-      const sourceId = sourceEvidence.connectorCapture.findConversationSourceId({
+      const captureScope = sourceEvidence.connectorCapture.conversationScope({
         userId,
         agentRegistrationId: input.agentRegistrationId,
         connectorInstallationId: input.connectorInstallationId,
         nativeSessionId: input.nativeSessionId,
+        nativeTurnId: input.nativeTurnId,
       });
+      const { sourceId } = captureScope;
+      const barrier = sourceId === null ? null : dataLifecycle.deletionBarrierFor('source', sourceId);
       const contextEligibility = dataLifecycle.checkEligibility({
         useKind: 'CONTEXT_DELIVERY',
         userId,
         scope: exactDataUseScope({ agent: input.agentRegistrationId, ...(sourceId === null ? {} : { source: sourceId }) }),
       });
       return {
-        eligible: contextEligibility.eligible,
+        eligible: captureScope.available && barrier === null && contextEligibility.eligible,
+        conversationCaptureGeneration: captureScope.conversationCaptureGeneration,
         contextPermissionGeneration: contextEligibility.generation,
-        deletionGenerationObserved: sourceId === null ? 0 : (dataLifecycle.deletionBarrierFor('source', sourceId)?.generation ?? 0),
+        deletionGenerationObserved: barrier?.generation ?? 0,
       };
     },
     (runKey) => dataLifecycle.agentRunDeletionBarrier(runKey) !== null,

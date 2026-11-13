@@ -170,6 +170,26 @@ it('shows actionable missing-model information without exposing internal failure
   expect(container.textContent).not.toContain('PROBLEM_ANALYSIS_PROFILE_REQUIRED');
 });
 
+it.each([
+  ['METHOD_NOT_APPLICABLE', '所选方法不适用于本次输入，已停止继续执行该方法。'],
+  ['METHOD_APPLICABILITY_UNKNOWN', '目前无法判断所选方法是否适用于本次输入，已停止继续执行该方法。'],
+])('shows semantic refusal without suggesting a model permission repair: %s', async (failureCode, message) => {
+  client.problem.mockResolvedValue({ ...problem, status: 'OPEN' });
+  client.status.mockResolvedValue({ ...waiting, state: 'FAILED', failureCode, observation: null });
+  await openProblem();
+  expect(container.textContent).toContain(message);
+  expect(container.textContent).not.toContain(failureCode);
+  expect(container.textContent).not.toContain('检查模型配置');
+  expect(client.analyze).not.toHaveBeenCalled();
+});
+
+it('presents request acceptance without claiming the selected method is already applicable', async () => {
+  client.status.mockResolvedValue({ ...waiting, state: 'ACCEPTED', observation: null });
+  await openProblem();
+  expect(container.textContent).toContain('所选方法的适用性将在执行前检查');
+  expect(client.analyze).not.toHaveBeenCalled();
+});
+
 it('shows applicability before selecting one activated method and renders its declarative result', async () => {
   const capabilityId = crypto.randomUUID();
   client.library.mockResolvedValue({

@@ -30,7 +30,7 @@ export const mutations = [
         {
           name: 'Windows online restore preserves staging after unsafe file rollback',
           target: 'apps/core/src/composition/windows-online-backup-restore.ts',
-          search: 'if (!windowsDatabaseFileRollbackBlocked(error)) {',
+          search: 'if (!staged.stagingDb.isOpen && !databaseFileRollbackBlocked(error)) {',
           replacement: 'if (true) {',
           suite: 'src/composition/online-backup-restore.test.ts',
           expectedFailureTestPattern: 'retains split database files and refuses fallback after unsafe adoption',
@@ -38,13 +38,31 @@ export const mutations = [
         {
           name: 'Windows online restore refuses fallback for split database files',
           target: 'apps/core/src/composition/windows-online-backup-restore.ts',
-          search: 'if (windowsDatabaseFileRollbackBlocked(error)) {',
+          search: 'if (databaseFileRollbackBlocked(error)) {',
           replacement: 'if (false) {',
           suite: 'src/composition/online-backup-restore.test.ts',
           expectedFailureTestPattern: 'retains split database files and refuses fallback after unsafe adoption',
         },
       ]
-    : []),
+    : [
+        {
+          name: 'SAPBK02 committed cleanup failure preserves the adopted current database',
+          target: 'apps/core/src/composition/backup-restore.ts',
+          search: '  return { committed: true, cleanupPending: { path: committedRetired, error: cleanupError } };',
+          replacement:
+            '  await removeDatabaseFileSetAsync(dbPath);\n  return { committed: true, cleanupPending: { path: committedRetired, error: cleanupError } };',
+          suite: 'src/composition/baseline-database-switch.test.ts',
+          testNamePattern: 'keeps the committed current after',
+        },
+        {
+          name: 'SAPBK02 recovery distinguishes committed retirement from precommit rollback',
+          target: 'apps/core/src/composition/backup-restore.ts',
+          search: '      removeDatabaseFileSet(committedRetired);',
+          replacement: '      removeDatabaseFileSet(dbPath);\n      moveDatabaseFileSet(committedRetired, dbPath);',
+          suite: 'src/composition/baseline-database-switch.test.ts',
+          testNamePattern: 'keeps committed current while removing legal retired sidecar residue',
+        },
+      ]),
   {
     name: 'portable restore migration preserves the Source user cardinality owner',
     target: 'db/global-migrations/0031_portable_restore.sql',

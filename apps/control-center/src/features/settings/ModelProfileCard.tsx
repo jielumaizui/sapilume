@@ -1,6 +1,3 @@
-import { ModelPurposePreviews } from './ModelPurposePreviews';
-import { capabilityText } from '../../i18n/capability';
-import { MODEL_ROLE_COPY, REMOTE_GRANTS, EVALUATION_GRANT, PROPOSAL_GRANT, type GrantPurpose } from './model-profile-copy';
 import type { EvidenceAnswerQualificationStatusResponse } from '@sapilume/core/control-center/context-contract';
 import type { ControlCenterSession } from '@sapilume/core/control-center/system-contract';
 import type { ModelProfileView, VectorIndexStatusResponse } from '@sapilume/core/control-center/user-control-contract';
@@ -10,11 +7,14 @@ import { commandErrorText } from '../../api/command-error';
 import { dataLifecycleClient } from '../../api/data-lifecycle-client';
 import { modelProfileClient } from '../../api/model-profile-client';
 import { translate as t } from '../../i18n';
+import { capabilityText } from '../../i18n/capability';
 import { evolutionText } from '../../i18n/evolution';
 import { platformCopy } from '../../i18n/platform-copy';
+import { LlmFormatFields } from './LlmFormatFields';
+import { ModelPurposePreviews } from './ModelPurposePreviews';
+import { EVALUATION_GRANT, type GrantPurpose, MODEL_ROLE_COPY, PROPOSAL_GRANT, REMOTE_GRANTS } from './model-profile-copy';
 import { adoptModelProfileResult, editModelProfileDraft, type ModelProfileDraft, modelProfileEditor, refreshModelProfileEditor } from './model-profile-editor';
 import styles from './settings.module.css';
-import { LlmFormatFields } from './LlmFormatFields';
 
 type AsyncOwner = 'profile' | 'qualification' | 'vector';
 
@@ -166,14 +166,6 @@ function ModelProfileFields({
   );
 }
 
-/**
- * Functional remote model role card: the shared surface with a 3px
- * sky semantic bar and a text+icon state badge. The user walks candidate →
- * synthetic smoke → activate; failures render in place; the secret is
- * write-only; an active profile explains its exact remote grant requirement
- * and the frozen destination. Embedding also exposes its explicit local
- * generation rebuild.
- */
 function ModelProfileFacts({ profile, locale }: { readonly profile: ModelProfileView; readonly locale: Locale }) {
   const stateLabel = {
     candidate: 'settingsModelStateCandidate',
@@ -231,6 +223,14 @@ function ModelProcessingGrants({
   );
 }
 
+/**
+ * Functional remote model role card: the shared surface with a 3px semantic
+ * bar (LLM sky, Embedding leaf, Reranker honey) and a text+icon state badge.
+ * The user walks candidate → synthetic smoke → activate; failures render in
+ * place; the secret is write-only; an active profile explains its exact remote
+ * grant requirement and the frozen destination. Embedding also exposes its
+ * explicit local generation rebuild.
+ */
 export function ModelProfileCard({
   locale,
   platform,
@@ -623,6 +623,7 @@ export function ModelProfileCard({
   return (
     <section
       className={`${styles.languageCard} ${styles.modelRoleCard}`}
+      data-model-role={role}
       aria-labelledby={`model-profile-heading-${role.toLowerCase()}${cardKey === undefined ? '' : `-${cardKey}`}`}
       data-testid={`model-profile-${role.toLowerCase()}${cardKey === undefined ? '' : `-${cardKey}`}`}
     >

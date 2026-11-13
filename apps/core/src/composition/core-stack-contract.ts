@@ -66,6 +66,7 @@ import type { HumanReadableExportCoordinator } from './export-composer.js';
 import type { PortableArchiveExportCoordinator } from './portable-archive-export.js';
 import type { PortableArchivePlatformPolicy } from './portable-archive-platform-policy.js';
 import type { ReadModelPublicationStrategy } from './read-model-publication.js';
+import type { HiveTileQuery } from './read-model-stack.js';
 import type { ConversationHistoryDiscovery } from './source-conversation-history-stack.js';
 import type { SupportBundleService } from './support-bundle.js';
 
@@ -128,6 +129,7 @@ export interface CoreStack extends CoreStackLifecycle {
   sourceLibraryReadModel: SourceLibraryReadModel;
   cognitionWorkshopReadModel: CognitionWorkshopReadModel;
   cognitionHiveReadModel: CognitionHiveReadModel;
+  queryHiveTile: HiveTileQuery;
   cognitionMocReadModel: CognitionMocReadModel;
   globalDiscoveryReadModel: GlobalDiscoveryReadModel;
   readModelStore: ReadModelStore;
@@ -136,6 +138,7 @@ export interface CoreStack extends CoreStackLifecycle {
   commandRouter: ApplicationCommandRouter;
   agentGateway: LocalAgentGateway;
   codexAdapter: CodexAgentAdapter;
+  workBuddyAdapter: import('../adapters/workbuddy/workbuddy-agent-adapter.js').WorkBuddyAgentAdapter;
   claudeCodeAdapter: ClaudeCodeAgentAdapter;
   openCodeAdapter: OpenCodeAgentAdapter;
   hermesAdapter: HermesAgentAdapter;
@@ -173,6 +176,10 @@ export interface CoreStackDeps {
   readonly databasePath: string;
   readonly diagnosticsLifecycle?: OnlineDiagnosticLifecycle | undefined;
   readonly credentials: SecureCredentialStore;
+  readonly workBuddyProbe?: import('../adapters/workbuddy/workbuddy-observation.js').WorkBuddyInstallationProbe | undefined;
+  readonly workBuddyHookProbe?: import('../adapters/workbuddy/workbuddy-observation.js').WorkBuddyHookProbe | undefined;
+  readonly workBuddyProfileRoot?: string | undefined;
+  readonly workBuddyHistorySource?: import('../adapters/workbuddy/workbuddy-history.js').WorkBuddyHistorySource | undefined;
   readonly codexProbe?: CodexInstallationProbe | undefined;
   readonly codexPluginProbe?: CodexPluginProbe | undefined;
   readonly claudeCodeProbe?: ClaudeCodeInstallationProbe | undefined;

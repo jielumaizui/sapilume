@@ -51,7 +51,7 @@ import { MacosKeychain } from './macos-keychain.js';
 import { assertNonSymlinkDirectory, readUtf8RegularFileNoFollow } from './safe-files.js';
 import { defaultWindowsCoreServiceLocation, WindowsCoreService } from './windows-core-service.js';
 import { WindowsCredentialManager } from './windows-desktop.js';
-import { requestOnWindowsLoopbackSocket } from './windows-loopback-connection.js';
+import { requestOnLoopbackSocket } from './loopback-connection.js';
 
 export class CoreClientError extends Error {
   constructor(
@@ -98,65 +98,22 @@ export type CredentialReader = (service: string, account: string) => Promise<str
 const STATUS_REQUEST_TIMEOUT_MS = 2_000;
 const MAX_CORE_RESPONSE_BYTES = 256 * 1024;
 
-async function readBoundedJsonResponse(response: Response, maxBytes = MAX_CORE_RESPONSE_BYTES): Promise<unknown> {
-  if (response.body === null) return null;
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-  try {
-    for (;;) {
-      const next = await reader.read();
-      if (next.done) break;
-      totalBytes += next.value.byteLength;
-      if (totalBytes > maxBytes) {
-        await reader.cancel();
-        throw new CoreClientError('CORE_RESPONSE_TOO_LARGE', 'core response exceeded byte limit');
-      }
-      chunks.push(next.value);
-    }
-  } catch (error) {
-    if (error instanceof CoreClientError) throw error;
-    throw new CoreClientError('CORE_RESPONSE_INVALID', 'core response body could not be read');
-  }
-  try {
-    return JSON.parse(Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString('utf8')) as unknown;
-  } catch {
-    return null;
-  }
-}
-
-async function verifyRuntimeIdentity(descriptor: RuntimeDescriptor, platform: NodeJS.Platform = process.platform): Promise<void> {
-  // Windows uses the node:http loopback transport (see windowsLoopbackJson);
-  // the POSIX fetch path below is unchanged.
-  if (platform === 'win32') {
-    const win32Response = await windowsLoopbackJson({ port: descriptor.port, method: 'GET', path: '/health/live', headers: {} });
-    const win32Parsed = CoreLivenessPayloadSchema.safeParse(win32Response.body);
-    if (!win32Response.ok || !win32Parsed.success || win32Parsed.data.runtimeId !== descriptor.runtimeId) {
-      throw new CoreClientError('CORE_RUNTIME_IDENTITY_MISMATCH', 'The loopback listener does not match the active Sapilume runtime descriptor');
-    }
-    return;
-  }
-  let response: Response;
-  try {
-    response = await fetch(`http://127.0.0.1:${descriptor.port}/health/live`, {
-      signal: AbortSignal.timeout(STATUS_REQUEST_TIMEOUT_MS),
-    });
-  } catch {
-    throw new CoreClientError('CORE_UNREACHABLE', 'Sapilume core is not reachable');
-  }
-  const parsed = CoreLivenessPayloadSchema.safeParse(await readBoundedJsonResponse(response));
+/** Content-free discovery only; the public epoch does not authenticate a server. */
+async function verifyRuntimeIdentity(descriptor: RuntimeDescriptor): Promise<void> {
+  const response = await loopbackJson({ port: descriptor.port, method: 'GET', path: '/health/live', headers: {} });
+  const parsed = CoreLivenessPayloadSchema.safeParse(response.body);
   if (!response.ok || !parsed.success || parsed.data.runtimeId !== descriptor.runtimeId) {
     throw new CoreClientError('CORE_RUNTIME_IDENTITY_MISMATCH', 'The loopback listener does not match the active Sapilume runtime descriptor');
   }
 }
 
-interface WindowsLoopbackResponse {
+interface LoopbackJsonResponse {
   readonly ok: boolean;
   readonly status: number;
   readonly body: unknown;
 }
 
-interface WindowsLoopbackRequest {
+interface LoopbackRequest {
   readonly port: number;
   readonly method: string;
   readonly path: string;
@@ -164,27 +121,37 @@ interface WindowsLoopbackRequest {
   readonly body?: string | undefined;
 }
 
-/** One health-verified connection owns one sensitive Windows request. */
-export async function windowsVerifiedLoopbackJson(input: {
+/** One actual connection checks the public runtime epoch and owns one sensitive request. */
+export async function verifiedLoopbackJson(input: {
   readonly port: number;
   readonly runtimeId: string;
   readonly timeoutMs?: number | undefined;
   readonly maxResponseBytes?: number | undefined;
-  readonly prepare: () => Promise<Omit<WindowsLoopbackRequest, 'port'>>;
-}): Promise<WindowsLoopbackResponse> {
+  readonly prepare: () => Promise<Omit<LoopbackRequest, 'port'>>;
+}): Promise<LoopbackJsonResponse> {
   const timeoutMs = input.timeoutMs ?? STATUS_REQUEST_TIMEOUT_MS;
+  const deadlineAtMs = performance.now() + timeoutMs;
   const controller = new AbortController();
   const socket = createConnection({ host: '127.0.0.1', port: input.port });
   // Keep errors observed while asynchronous credential preparation owns the gap
   // between responses; no replacement connection is ever opened.
-  socket.on('error', () => socket.destroy());
-  const closed = new Promise<void>((resolveClose) => socket.once('close', () => resolveClose()));
-  const request = (value: Omit<WindowsLoopbackRequest, 'port'>) =>
-    requestOnWindowsLoopbackSocket({
+  const observeError = (): void => {
+    socket.destroy();
+  };
+  socket.on('error', observeError);
+  const closed = new Promise<void>((resolveClose) =>
+    socket.once('close', () => {
+      socket.off('error', observeError);
+      resolveClose();
+    }),
+  );
+  const request = (value: Omit<LoopbackRequest, 'port'>) =>
+    requestOnLoopbackSocket({
       ...value,
       socket,
       port: input.port,
       signal: controller.signal,
+      deadlineAtMs,
       maxResponseBytes: input.maxResponseBytes ?? MAX_CORE_RESPONSE_BYTES,
       error: (code, message) => new CoreClientError(code, message),
     });
@@ -197,7 +164,7 @@ export async function windowsVerifiedLoopbackJson(input: {
     rejectDeadline(new CoreClientError('CORE_UNREACHABLE', 'Sapilume core request deadline exceeded'));
   }, timeoutMs);
   const failures: unknown[] = [];
-  let result: WindowsLoopbackResponse | undefined;
+  let result: LoopbackJsonResponse | undefined;
   try {
     result = await Promise.race([
       expired,
@@ -211,8 +178,10 @@ export async function windowsVerifiedLoopbackJson(input: {
         if (!health.ok || !parsed.success || parsed.data.runtimeId !== input.runtimeId || health.closesConnection || socket.destroyed) {
           throw new CoreClientError('CORE_RUNTIME_IDENTITY_MISMATCH', 'The loopback listener does not match the active Sapilume runtime descriptor');
         }
+        if (performance.now() >= deadlineAtMs) throw new CoreClientError('CORE_UNREACHABLE', 'Sapilume core request deadline exceeded');
         const prepared = await input.prepare();
-        if (controller.signal.aborted || socket.destroyed) throw new CoreClientError('CORE_UNREACHABLE', 'The verified loopback connection closed');
+        if (controller.signal.aborted || socket.destroyed || performance.now() >= deadlineAtMs)
+          throw new CoreClientError('CORE_UNREACHABLE', 'The verified loopback connection closed');
         return request(prepared);
       })(),
     ]);
@@ -222,47 +191,33 @@ export async function windowsVerifiedLoopbackJson(input: {
     clearTimeout(deadline);
     controller.abort();
     socket.destroy();
-    if (closed !== undefined) {
-      let closeDeadline: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await Promise.race([
-          closed,
-          new Promise<never>((_resolve, reject) => {
-            closeDeadline = setTimeout(() => reject(new CoreClientError('CORE_CONNECTION_CLOSE_UNCONFIRMED', 'The loopback connection did not close')), 1_000);
-          }),
-        ]);
-      } catch (error) {
-        failures.push(error);
-      } finally {
-        clearTimeout(closeDeadline);
-      }
+    let closeDeadline: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        closed,
+        new Promise<never>((_resolve, reject) => {
+          closeDeadline = setTimeout(() => reject(new CoreClientError('CORE_CONNECTION_CLOSE_UNCONFIRMED', 'The loopback connection did not close')), 1_000);
+        }),
+      ]);
+    } catch (error) {
+      failures.push(error);
+    } finally {
+      clearTimeout(closeDeadline);
     }
   }
   if (failures.length === 1) throw failures[0];
-  if (failures.length > 1) throw new AggregateError(failures, 'Windows loopback request and connection cleanup failed');
+  if (failures.length > 1) throw new AggregateError(failures, 'Loopback request and connection cleanup failed');
   return result!;
 }
 
-/**
- * Windows loopback transport for the connector↔Core protocol. The pinned
- * Node 24 toolchain's bundled fetch pays a ~12ms per-request scheduling stall
- * on Windows (an llhttp/undici interaction introduced by the Node 24.17
- * security train; node:http and raw sockets are unaffected). The vNext
- * connector protocol is deliberately chatty — health, bootstrap and preflight
- * per native turn — so that stall breaks the bounded Windows turn tests while
- * the production semantics stay correct. This transport issues the exact same
- * HTTP requests through node:http with the same timeout, byte bound and error
- * contract. This unauthenticated liveness read carries no sensitive data.
- * Sensitive exchanges above own the actual socket so native Bun hosts cannot
- * bypass connection identity by ignoring node:http Agent.createConnection.
- */
-function windowsLoopbackJson(
-  input: WindowsLoopbackRequest & {
+/** Bounded content-free discovery probe; sensitive exchanges always own their actual socket. */
+function loopbackJson(
+  input: LoopbackRequest & {
     readonly maxResponseBytes?: number | undefined;
     readonly signal?: AbortSignal | undefined;
     readonly timeoutMs?: number | undefined;
   },
-): Promise<WindowsLoopbackResponse> {
+): Promise<LoopbackJsonResponse> {
   return new Promise((resolveRequest, rejectRequest) => {
     let settled = false;
     let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -310,7 +265,7 @@ function windowsLoopbackJson(
       },
     );
     deadline = setTimeout(() => {
-      request.destroy(new Error('windows loopback request timed out'));
+      request.destroy(new Error('loopback request timed out'));
     }, input.timeoutMs ?? STATUS_REQUEST_TIMEOUT_MS);
     request.on('error', (error) => {
       if (error instanceof CoreClientError) {
@@ -403,7 +358,6 @@ export class AgentConnectorCoreClient {
     private readonly port: number,
     private readonly credential: string,
     private readonly runtimeId: string,
-    private readonly platform: NodeJS.Platform,
   ) {}
 
   static async connect(options: {
@@ -414,7 +368,7 @@ export class AgentConnectorCoreClient {
     const platform = options.platform ?? process.platform;
     const dataDir = options.dataDir ?? defaultConnectorDataDir({ platform });
     const descriptor = readConnectorRuntimeDescriptor(dataDir);
-    await verifyRuntimeIdentity(descriptor, platform);
+    await verifyRuntimeIdentity(descriptor);
     const credential = await options.credentialReader(CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE, descriptor.bootstrapCredentialAccount);
     if (credential === null || credential.length < 32) {
       throw new CoreClientError(
@@ -422,7 +376,7 @@ export class AgentConnectorCoreClient {
         'The InstallationBootstrapCredential is missing; start Sapilume core once to recreate it',
       );
     }
-    return new AgentConnectorCoreClient(descriptor.port, credential, descriptor.runtimeId, platform);
+    return new AgentConnectorCoreClient(descriptor.port, credential, descriptor.runtimeId);
   }
 
   async status(agentType: string): Promise<AgentConnectorStatusResponse> {
@@ -510,8 +464,7 @@ export class AgentConnectorCoreClient {
       path,
       {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
+        body,
       },
       auth,
       { [extensionHeader.name]: String(extensionHeader.version) },
@@ -532,8 +485,7 @@ export class AgentConnectorCoreClient {
       path,
       {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
+        body,
       },
       auth,
       undefined,
@@ -543,54 +495,34 @@ export class AgentConnectorCoreClient {
 
   private async request(
     path: string,
-    init: RequestInit,
+    init: { readonly method: 'GET' } | { readonly method: 'POST'; readonly body: unknown },
     auth: { kind: 'bootstrap' } | { kind: 'binding'; bindingSecret: string },
     additionalHeaders: Record<string, string> = {
       'x-sapilume-contract-version': String(AGENT_CONNECTOR_CONTRACT_VERSION),
     },
     maxResponseBytes = MAX_CORE_RESPONSE_BYTES,
   ): Promise<unknown> {
-    const headers = {
-      ...(init.headers ?? {}),
-      ...(auth.kind === 'bootstrap' ? { 'x-sapilume-connector-bootstrap': this.credential } : { 'x-sapilume-agent-binding': auth.bindingSecret }),
-      ...additionalHeaders,
-    } as Record<string, string>;
-    if (this.platform === 'win32') {
-      const win32Response = await windowsVerifiedLoopbackJson({
-        port: this.port,
-        runtimeId: this.runtimeId,
-        maxResponseBytes,
-        prepare: async () => ({
-          method: init.method ?? 'GET',
-          path,
-          headers,
-          body: typeof init.body === 'string' ? init.body : undefined,
-        }),
-      });
-      if (!win32Response.ok) {
-        const win32Candidate = win32Response.body as { error?: { code?: unknown } } | null;
-        const win32Code = typeof win32Candidate?.error?.code === 'string' ? win32Candidate.error.code : 'CORE_RESPONSE_INVALID';
-        throw new CoreClientError(win32Code, `core answered ${win32Response.status}: ${win32Code}`);
-      }
-      return win32Response.body;
-    }
-    let response: Response;
-    try {
-      response = await fetch(`http://127.0.0.1:${this.port}${path}`, {
-        ...init,
-        headers,
-        signal: AbortSignal.timeout(STATUS_REQUEST_TIMEOUT_MS),
-      });
-    } catch {
-      throw new CoreClientError('CORE_UNREACHABLE', 'Sapilume core is not reachable');
-    }
-    const body = await readBoundedJsonResponse(response, maxResponseBytes);
+    const response = await verifiedLoopbackJson({
+      port: this.port,
+      runtimeId: this.runtimeId,
+      maxResponseBytes,
+      prepare: async () => ({
+        method: init.method,
+        path,
+        headers: {
+          ...(init.method === 'POST' ? { 'content-type': 'application/json' } : {}),
+          ...(auth.kind === 'bootstrap' ? { 'x-sapilume-connector-bootstrap': this.credential } : { 'x-sapilume-agent-binding': auth.bindingSecret }),
+          ...additionalHeaders,
+        },
+        body: init.method === 'POST' ? JSON.stringify(init.body) : undefined,
+      }),
+    });
     if (!response.ok) {
-      const candidate = body as { error?: { code?: unknown } } | null;
+      const candidate = response.body as { error?: { code?: unknown } } | null;
       const code = typeof candidate?.error?.code === 'string' ? candidate.error.code : 'CORE_RESPONSE_INVALID';
       throw new CoreClientError(code, `core answered ${response.status}: ${code}`);
     }
-    return body;
+    return response.body;
   }
 }
 

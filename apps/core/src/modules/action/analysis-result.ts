@@ -3,6 +3,7 @@ import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 import { ProblemSourceRefSchema } from '../cognition/problem-thread.js';
 import type { CapabilityRevision } from '../evolution/capability-revision.js';
 import type { FrozenActionExecution } from './action-persistence-port.js';
+import type { MethodOutputProvenance } from './method-output-provenance.js';
 import type { ProblemAnalysisResult } from './problem-analysis-model.js';
 import { ResultViewSpecSchema } from './result-view.js';
 
@@ -100,38 +101,70 @@ export function methodAnalysisResult(
   output: unknown,
   revision: CapabilityRevision,
   execution: FrozenActionExecution,
-  computationNodeId: number,
+  provenance: MethodOutputProvenance,
 ): AnalysisResult {
-  return AnalysisResultSchema.parse({
-    version: ANALYSIS_RESULT_VERSION,
-    problemId: execution.problemId,
-    executionId: execution.executionId,
-    methodRef: { kind: 'LEARNED', capabilityRevisionId: revision.revisionId },
-    summary: revision.specification.title,
-    claims: [
-      {
-        text: 'The method produced the attached structured output; its interpretation is not independently verified.',
-        kind: 'COMPUTED',
-        evidenceRefs: execution.currentRefs.map((item) => item.evidenceSpanId),
-        computationStepRef: `${execution.executionId}:${computationNodeId}`,
-        conditions: revision.specification.applicability.conditions,
-      },
-    ],
-    counterEvidence: [],
-    unresolved: [
-      {
-        variable: 'Whether this analysis resolves the user problem.',
-        whyItMatters: 'Execution completion does not establish task success.',
-        nextObservation: null,
-      },
-    ],
-    limits: [
-      ...revision.specification.applicability.exclusions,
-      ...revision.specification.applicability.requiredInputs.map((input) => `Required input: ${input}`),
-    ],
-    evidenceRefs: execution.currentRefs.map(({ sourceId, sourceRevisionId, evidenceSpanId }) => ({ sourceId, sourceRevisionId, evidenceSpanId })),
-    methodResult: { view: revision.specification.view, output },
-  });
+  const result = interpretMethodAnalysis(
+    {
+      version: ANALYSIS_RESULT_VERSION,
+      problemId: execution.problemId,
+      executionId: execution.executionId,
+      methodRef: { kind: 'LEARNED', capabilityRevisionId: revision.revisionId },
+      summary: revision.specification.title,
+      claims: [
+        {
+          text: 'The method produced the attached structured output; its interpretation is not independently verified.',
+          kind: provenance.kind,
+          evidenceRefs: execution.currentRefs.map((item) => item.evidenceSpanId),
+          computationStepRef: provenance.computationStepRef,
+          conditions: revision.specification.applicability.conditions,
+        },
+      ],
+      counterEvidence: [],
+      unresolved: [
+        {
+          variable: 'Whether this analysis resolves the user problem.',
+          whyItMatters: 'Execution completion does not establish task success.',
+          nextObservation: null,
+        },
+      ],
+      limits: [
+        ...revision.specification.applicability.exclusions,
+        ...revision.specification.applicability.requiredInputs.map((input) => `Required input: ${input}`),
+      ],
+      evidenceRefs: execution.currentRefs.map(({ sourceId, sourceRevisionId, evidenceSpanId }) => ({ sourceId, sourceRevisionId, evidenceSpanId })),
+      methodResult: { view: revision.specification.view, output },
+    },
+    provenance,
+  );
+  return AnalysisResultSchema.parse(result);
+}
+
+/** Bounded interpretation; Source parsing and output construction own full schema validation. */
+export function interpretMethodAnalysis(result: AnalysisResult, provenance: MethodOutputProvenance | null): AnalysisResult {
+  if (result.methodRef.kind !== 'LEARNED') return result;
+  const qualification = 'This program processed unverified inference input; computation does not independently verify that input or its conclusions.';
+  const unavailable = 'The committed producer or its input provenance cannot be reconstructed; this output is not established as a program computation.';
+  const needsQualification = provenance?.kind === 'COMPUTED' && provenance.unverifiedInferenceInput;
+  const fits =
+    !needsQualification ||
+    (result.claims.every((claim) => claim.conditions.includes(qualification) || claim.conditions.length < 32) &&
+      (result.limits.includes(qualification) || result.limits.length < 32));
+  // Learned results have one producer claim. Unknown historical shapes retain their content without asserting a producer.
+  const established = fits && result.claims.length === 1 ? provenance : null;
+  const note = established === null || established.kind === 'UNKNOWN' ? unavailable : needsQualification ? qualification : null;
+  return {
+    ...result,
+    claims: result.claims.map((claim) => ({
+      ...claim,
+      kind: established?.kind ?? 'UNKNOWN',
+      computationStepRef: established?.computationStepRef ?? null,
+      conditions:
+        established?.kind === 'COMPUTED' && needsQualification && !claim.conditions.includes(qualification)
+          ? [...claim.conditions, qualification]
+          : claim.conditions,
+    })),
+    limits: note !== null && !result.limits.includes(note) && result.limits.length < 32 ? [...result.limits, note] : result.limits,
+  };
 }
 
 export function serializeAnalysisResult(result: AnalysisResult, maxBytes: number): string {

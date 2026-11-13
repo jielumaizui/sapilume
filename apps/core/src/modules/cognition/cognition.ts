@@ -13,6 +13,7 @@ import {
   COGNITION_PROCESSOR_VERSION,
   COGNITION_TERMINAL_STATES,
   CognitionCommandInvalid,
+  CognitionCommandReplayConflict,
   type CognitionCommandView,
   type CognitionLexicalProjection,
   type CognitionReadPort,
@@ -271,15 +272,15 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
     return this.dependencies.repository.transact(() => {
       const existing = this.dependencies.repository.findCommandByIdempotency(input.channel, input.callerIdempotencyKey);
       if (existing !== null) {
-        // A retry uses the first accepted head, even after a direct command
-        // changed it. The owner, not the caller, captures expectedRevisionId.
+        // Only an omitted expected head reuses the first accepted target.
+        // An explicit head remains part of the original input digest.
         const targetHint =
-          input.targetHint?.kind === 'COGNITION_ID' && existing.targetHint?.kind === 'COGNITION_ID'
+          input.targetHint?.kind === 'COGNITION_ID' && input.targetHint.expectedRevisionId === undefined && existing.targetHint?.kind === 'COGNITION_ID'
             ? { ...input.targetHint, expectedRevisionId: existing.targetHint.expectedRevisionId }
             : input.targetHint;
-        const operation = this.dependencies.repository.getOperation(existing.operationId);
-        if (existing.agentRegistrationId !== input.agentRegistrationId || operation?.inputDigest !== explicitCommandInputDigest(input, targetHint)) {
-          throw new CognitionCommandInvalid('the caller or input changed for this command idempotency key');
+        const inputDigest = this.dependencies.repository.getOperationInputDigest(existing.operationId);
+        if (existing.agentRegistrationId !== input.agentRegistrationId || inputDigest !== explicitCommandInputDigest(input, targetHint)) {
+          throw new CognitionCommandReplayConflict();
         }
         return {
           commandId: existing.commandId,
@@ -296,8 +297,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
       if (input.useForEvolution && this.dependencies.evolutionProgrammeId?.() == null) {
         throw new CognitionCommandInvalid('Enable improvements before using a correction for this improvement');
       }
-      const targetHint = this.direct.captureDirectTargetHead(input);
-      const targetCognitionId = targetHint?.kind === 'COGNITION_ID' ? targetHint.cognitionId : null;
+      const { targetHint, targetCognitionId } = this.direct.captureDirectTargetHead(input);
       if (targetCognitionId !== null && this.dependencies.repository.findActiveCommandByTarget(targetCognitionId) !== null) {
         throw new CognitionTargetBusy(targetCognitionId);
       }
@@ -360,11 +360,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
     });
   }
 
-  /**
-   * A direct command owns the head it was shown at submission. Persisting the
-   * expected revision turns a later head move into a visible CAS conflict;
-   * callers cannot inject or retain an arbitrary expected revision.
-   */
+  /** Content-free view of the accepted command and its durable operation. */
   commandView(operationId: string): CognitionCommandView | null {
     const command = this.dependencies.repository.findCommandByOperationId(operationId);
     return command === null ? null : this.toCommandView(command);
@@ -687,6 +683,10 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
    */
   readCurrent(revisionIds: readonly string[]): readonly CurrentCognitionRevision[] {
     return this.contextReads.readCurrent(revisionIds);
+  }
+
+  readCurrentWithEvidence(revisionIds: readonly string[]) {
+    return this.contextReads.readCurrentWithEvidence(revisionIds);
   }
 
   // ---- OwnerWorkParticipant (MODEL lane) ----

@@ -1,19 +1,19 @@
-export const WINDOWS_CHECKPOINT_QUIET_MS = 250;
-export const WINDOWS_CHECKPOINT_MIN_INTERVAL_MS = 1_000;
-export const WINDOWS_CHECKPOINT_MAX_DEFERRAL_MS = 8_000;
-export const WINDOWS_CHECKPOINT_PHYSICAL_WAL_EMERGENCY_BYTES = 512 * 1024 * 1024;
+export const SQLITE_CHECKPOINT_QUIET_MS = 250;
+export const SQLITE_CHECKPOINT_MIN_INTERVAL_MS = 1_000;
+export const SQLITE_CHECKPOINT_MAX_DEFERRAL_MS = 8_000;
+export const SQLITE_CHECKPOINT_PHYSICAL_WAL_EMERGENCY_BYTES = 512 * 1024 * 1024;
 
 function assertMonotonicMs(value: number): void {
   if (!Number.isFinite(value) || value < 0) throw new Error('SQLITE_CHECKPOINT_MONOTONIC_TIME_INVALID');
 }
 
 /**
- * The Windows adapter's one pending publication record. It coalesces writes
+ * The Core SQLite adapter's one pending publication record. It coalesces writes
  * without moving the first-pending deadline. Physical-WAL high water bypasses
  * only the minimum interval, never the writer-quiet fence; the fixed maximum
  * deferral still bounds a sustained writer.
  */
-export class WindowsCheckpointPublication {
+export class CheckpointPublication {
   private generation: bigint | undefined;
   private pendingSinceMonotonicMs = 0;
   private physicalWalEmergencyArmed = true;
@@ -40,12 +40,12 @@ export class WindowsCheckpointPublication {
     } else assertMonotonicMs(lastStartedAtMonotonicMs);
     if (!Number.isSafeInteger(physicalWalBytes) || physicalWalBytes < 0) throw new Error('SQLITE_CHECKPOINT_WAL_SIZE_INVALID');
     if (this.generation === undefined) return undefined;
-    if (physicalWalBytes < WINDOWS_CHECKPOINT_PHYSICAL_WAL_EMERGENCY_BYTES) this.physicalWalEmergencyArmed = true;
-    const physicalWalEmergency = this.physicalWalEmergencyArmed && physicalWalBytes >= WINDOWS_CHECKPOINT_PHYSICAL_WAL_EMERGENCY_BYTES;
-    const quietAt = this.lastWriteAtMonotonicMs + WINDOWS_CHECKPOINT_QUIET_MS;
-    const intervalAt = physicalWalEmergency ? nowMonotonicMs : lastStartedAtMonotonicMs + WINDOWS_CHECKPOINT_MIN_INTERVAL_MS;
+    if (physicalWalBytes < SQLITE_CHECKPOINT_PHYSICAL_WAL_EMERGENCY_BYTES) this.physicalWalEmergencyArmed = true;
+    const physicalWalEmergency = this.physicalWalEmergencyArmed && physicalWalBytes >= SQLITE_CHECKPOINT_PHYSICAL_WAL_EMERGENCY_BYTES;
+    const quietAt = this.lastWriteAtMonotonicMs + SQLITE_CHECKPOINT_QUIET_MS;
+    const intervalAt = physicalWalEmergency ? nowMonotonicMs : lastStartedAtMonotonicMs + SQLITE_CHECKPOINT_MIN_INTERVAL_MS;
     const ordinaryAt = Math.max(quietAt, intervalAt);
-    const forcedAt = this.pendingSinceMonotonicMs + WINDOWS_CHECKPOINT_MAX_DEFERRAL_MS;
+    const forcedAt = this.pendingSinceMonotonicMs + SQLITE_CHECKPOINT_MAX_DEFERRAL_MS;
     return Math.max(0, Math.min(ordinaryAt, forcedAt) - nowMonotonicMs);
   }
 
@@ -67,7 +67,7 @@ export class WindowsCheckpointPublication {
     // PASSIVE resets logical WAL progress but does not have to shrink the
     // physical file. Treat a high physical extent as one emergency edge until
     // a later observation below the threshold rearms it; it is not a hard cap.
-    if (physicalWalBytes >= WINDOWS_CHECKPOINT_PHYSICAL_WAL_EMERGENCY_BYTES) this.physicalWalEmergencyArmed = false;
+    if (physicalWalBytes >= SQLITE_CHECKPOINT_PHYSICAL_WAL_EMERGENCY_BYTES) this.physicalWalEmergencyArmed = false;
     this.generation = undefined;
     this.pendingSinceMonotonicMs = 0;
     this.lastWriteAtMonotonicMs = 0;

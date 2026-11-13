@@ -268,6 +268,7 @@ async function handleUserTurn(
         const acceptance = await connected.client.event(
           {
             schemaVersion: 2,
+            nativeEvent: null,
             ...HERMES_CONNECTOR_IDENTITY,
             connectorInstallationId: connected.connectorInstallationId,
             nativeSessionId: request.native_session_id,
@@ -358,6 +359,7 @@ async function handleAssistantTurn(request: Extract<HermesBridgeRequest, { actio
     const acceptance = await connected.client.event(
       {
         schemaVersion: 2,
+        nativeEvent: null,
         ...HERMES_CONNECTOR_IDENTITY,
         connectorInstallationId: connected.connectorInstallationId,
         nativeSessionId: request.native_session_id,

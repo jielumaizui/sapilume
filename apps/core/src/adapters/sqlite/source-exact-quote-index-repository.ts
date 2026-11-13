@@ -5,6 +5,11 @@ import type {
   ExactQuoteIndexReadiness,
   SourceExactQuoteIndexRepository,
 } from '../../modules/source-evidence/source-evidence-persistence-contract.js';
+import {
+  BASELINE_EXACT_QUOTE_BATCH_CHUNKS,
+  EXACT_QUOTE_CHUNK_BYTES,
+  EXACT_QUOTE_CHUNK_OVERLAP_BYTES,
+} from '../../modules/source-evidence/source-exact-quote-index-work.js';
 import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
 import type { SqliteDatabase } from './database.js';
 import { EXACT_QUOTE_CANDIDATES_SQL } from './source-evidence-sql.js';
@@ -300,53 +305,63 @@ export class SqliteSourceExactQuoteIndexRepository implements SourceExactQuoteIn
     };
   }
 
-  appendChunk(claim: ExactQuoteIndexClaim, chunk: string, nextUtf8ByteOffset: number, finalChunk: boolean): boolean {
-    return this.appendChunkTransaction(claim, chunk, () => {
-      if (finalChunk) this.completeChunkProgress(claim, nextUtf8ByteOffset);
-      else this.advanceHeldChunkProgress(claim, nextUtf8ByteOffset);
+  appendChunks(claim: ExactQuoteIndexClaim, chunks: readonly string[], nextUtf8ByteOffset: number, finalChunk: boolean): boolean {
+    return this.appendChunksTransaction(claim, chunks, () => {
+      if (finalChunk) this.completeChunkProgress(claim, nextUtf8ByteOffset, chunks.length);
+      else this.advanceHeldChunkProgress(claim, nextUtf8ByteOffset, chunks.length);
     });
   }
 
-  protected appendChunkTransaction(claim: ExactQuoteIndexClaim, chunk: string, settle: () => void): boolean {
+  protected appendChunksTransaction(claim: ExactQuoteIndexClaim, chunks: readonly string[], settle: () => void): boolean {
+    if (
+      chunks.length < 1 ||
+      chunks.length > BASELINE_EXACT_QUOTE_BATCH_CHUNKS ||
+      chunks.some((chunk) => chunk.length === 0 || Buffer.byteLength(chunk, 'utf8') > EXACT_QUOTE_CHUNK_BYTES + EXACT_QUOTE_CHUNK_OVERLAP_BYTES + 3)
+    )
+      throw new SourceEvidenceStateCorrupt();
     return this.db.transaction(() => {
       if (!this.isTargetReadable(claim)) return false;
-      const documentId =
-        claim.nextChunkOrdinal === 0
-          ? this.db.get<{ document_id: number }>(
-              `SELECT document_id FROM se_exact_quote_documents
+      for (const [index, chunk] of chunks.entries()) {
+        const ordinal = claim.nextChunkOrdinal + index;
+        const documentId =
+          ordinal === 0
+            ? this.db.get<{ document_id: number }>(
+                `SELECT document_id FROM se_exact_quote_documents
              WHERE evidence_id = ? AND source_revision_id = ? AND chunk_ordinal = 0`,
-              claim.evidenceId,
-              claim.sourceRevisionId,
-            )?.document_id
-          : Number(
-              this.db.run(
-                `INSERT INTO se_exact_quote_documents (
-               evidence_id, source_revision_id, chunk_ordinal
-             ) VALUES (?, ?, ?)`,
                 claim.evidenceId,
                 claim.sourceRevisionId,
-                claim.nextChunkOrdinal,
-              ).lastInsertRowid,
-            );
-      if (documentId === undefined || !Number.isSafeInteger(documentId)) {
-        throw new SourceEvidenceStateCorrupt();
+              )?.document_id
+            : Number(
+                this.db.run(
+                  `INSERT INTO se_exact_quote_documents (
+               evidence_id, source_revision_id, chunk_ordinal
+             ) VALUES (?, ?, ?)`,
+                  claim.evidenceId,
+                  claim.sourceRevisionId,
+                  ordinal,
+                ).lastInsertRowid,
+              );
+        if (documentId === undefined || !Number.isSafeInteger(documentId)) {
+          throw new SourceEvidenceStateCorrupt();
+        }
+        this.db.run('INSERT INTO se_exact_quote_index (rowid, content) VALUES (?, ?)', documentId, chunk);
       }
-      this.db.run('INSERT INTO se_exact_quote_index (rowid, content) VALUES (?, ?)', documentId, chunk);
       settle();
       return true;
     });
   }
 
-  protected completeChunkProgress(claim: ExactQuoteIndexClaim, nextUtf8ByteOffset: number): void {
+  protected completeChunkProgress(claim: ExactQuoteIndexClaim, nextUtf8ByteOffset: number, chunks = 1): void {
     if (
       this.db.run(
         `UPDATE se_exact_quote_index_work
-         SET next_utf8_byte_offset = ?, next_chunk_ordinal = next_chunk_ordinal + 1,
+         SET next_utf8_byte_offset = ?, next_chunk_ordinal = next_chunk_ordinal + ?,
              status = 'done', claim_token = NULL, lease_until_ms = NULL,
              last_error_code = NULL, completed_at_ms = ?
          WHERE receipt_id = ? AND claim_token = ? AND status = 'processing'
            AND next_utf8_byte_offset = ? AND next_chunk_ordinal = ?`,
         nextUtf8ByteOffset,
+        chunks,
         Date.now(),
         claim.receiptId,
         claim.claimToken,
@@ -358,14 +373,15 @@ export class SqliteSourceExactQuoteIndexRepository implements SourceExactQuoteIn
     }
   }
 
-  private advanceHeldChunkProgress(claim: ExactQuoteIndexClaim, nextUtf8ByteOffset: number): void {
+  private advanceHeldChunkProgress(claim: ExactQuoteIndexClaim, nextUtf8ByteOffset: number, chunks: number): void {
     if (
       this.db.run(
         `UPDATE se_exact_quote_index_work
-         SET next_utf8_byte_offset = ?, next_chunk_ordinal = next_chunk_ordinal + 1
+         SET next_utf8_byte_offset = ?, next_chunk_ordinal = next_chunk_ordinal + ?
          WHERE receipt_id = ? AND claim_token = ? AND status = 'processing'
            AND next_utf8_byte_offset = ? AND next_chunk_ordinal = ?`,
         nextUtf8ByteOffset,
+        chunks,
         claim.receiptId,
         claim.claimToken,
         claim.nextUtf8ByteOffset,

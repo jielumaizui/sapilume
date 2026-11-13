@@ -169,8 +169,12 @@ describe('SessionProvider attention and revalidation owner', () => {
       expect(load).not.toHaveBeenCalled();
       await act(async () => pending.resolve(19));
       expect(load).toHaveBeenCalledOnce();
-      expect(reconcileSessionCache).toHaveBeenCalledWith(expect.any(Object), 19);
+      expect(reconcileSessionCache).toHaveBeenCalledWith(expect.any(Object), 19, expect.any(AbortSignal));
+      const maintenanceSignal = vi.mocked(reconcileSessionCache).mock.calls[0]![2]!;
+      expect(maintenanceSignal.aborted).toBe(false);
       expect(container.querySelector('output')?.dataset.loadState).toBe('ready');
+      await act(async () => root.render(null));
+      expect(maintenanceSignal.aborted).toBe(true);
     } finally {
       await act(async () => pending.resolve(19));
     }

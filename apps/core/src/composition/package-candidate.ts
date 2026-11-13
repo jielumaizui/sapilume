@@ -25,13 +25,13 @@ export class PackageCandidateInvalid extends Error {
 const candidateInvalid = (detail: string): PackageCandidateInvalid => new PackageCandidateInvalid(detail);
 
 /** SAPKG01 adapter into the sole immutable artifact publication owner. */
-export function materializeVerifiedSapkg01(input: {
+export async function materializeVerifiedSapkg01(input: {
   readonly packagePath: string;
   readonly verifiedPackage: VerifiedSapkg01;
   readonly executableGenerationsRoot: string;
   readonly executableGenerationId: string;
   readonly stagingLeaf?: string | undefined;
-}): MaterializedSapkg01 {
+}): Promise<MaterializedSapkg01> {
   const manifest = input.verifiedPackage.manifest;
   const byPath = new Map(input.verifiedPackage.entries.map((entry) => [entry.path, entry]));
   const entrypoint = byPath.get(manifest.entrypointRelative);
@@ -41,7 +41,7 @@ export function materializeVerifiedSapkg01(input: {
   if (entrypoint === undefined || candidate === undefined || uiIndex === undefined || migrationPlanProjection?.modeClass !== 'REGULAR_0644') {
     throw new Error('SAPKG_MATERIALIZATION_INVALID: authenticated entrypoints, UI index or migration plan projection are absent');
   }
-  const materialized = materializeArtifactRoot({
+  const materialized = await materializeArtifactRoot({
     parentRoot: input.executableGenerationsRoot,
     destinationLeaf: input.executableGenerationId,
     stagingLeaf: input.stagingLeaf,

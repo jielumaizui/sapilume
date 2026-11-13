@@ -3,7 +3,12 @@ import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import { readDirectoryFileAtCut } from '../modules/source-evidence/source-directory-scan-fs.js';
 import type { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
 import { baselineDatabasePhysicalFiles } from './backup-restore.js';
-import { baselineCoreRuntimePlatformPolicy, coreRuntimePlatformPolicyFor, windowsCoreRuntimePlatformPolicy } from './core-runtime-platform-policy.js';
+import {
+  baselineCoreRuntimePlatformPolicy,
+  macOSCoreRuntimePlatformPolicy,
+  coreRuntimePlatformPolicyFor,
+  windowsCoreRuntimePlatformPolicy,
+} from './core-runtime-platform-policy.js';
 import type { CoreStack } from './core-stack.js';
 import {
   baselineDatabaseSwitchPlatformPolicy,
@@ -23,7 +28,8 @@ import {
 
 it('selects all runtime and switch owners from explicit platform identities', () => {
   expect(coreRuntimePlatformPolicyFor('windows')).toBe(windowsCoreRuntimePlatformPolicy);
-  expect(coreRuntimePlatformPolicyFor('macos')).toBe(baselineCoreRuntimePlatformPolicy);
+  expect(coreRuntimePlatformPolicyFor('macos')).toBe(macOSCoreRuntimePlatformPolicy);
+  expect(coreRuntimePlatformPolicyFor('darwin')).toBe(macOSCoreRuntimePlatformPolicy);
   expect(coreRuntimePlatformPolicyFor('fake')).toBe(baselineCoreRuntimePlatformPolicy);
   expect(baselineCoreRuntimePlatformPolicy.portableArchive).toBe(baselinePortableArchivePlatformPolicy);
   expect(windowsCoreRuntimePlatformPolicy.portableArchive).toBe(windowsPortableArchivePlatformPolicy);
@@ -42,6 +48,7 @@ it('keeps database publication baseline by default and requires the typed Window
   baselineCoreRuntimePlatformPolicy.startDatabasePublication(generic);
   expect(checkpointWriteAheadLog).toHaveBeenCalledOnce();
   expect(() => windowsCoreRuntimePlatformPolicy.startDatabasePublication(generic)).toThrow('WINDOWS_SQLITE_CHECKPOINT_PORT_REQUIRED');
+  expect(() => macOSCoreRuntimePlatformPolicy.startDatabasePublication(generic)).toThrow('SQLITE_CHECKPOINT_PORT_REQUIRED');
 });
 
 it('binds directory reads to the selected database checkpoint owner and propagates its failure before reading', async () => {
@@ -72,6 +79,7 @@ it('binds directory reads to the selected database checkpoint owner and propagat
         dev: '0',
         ino: '0',
         byteLength: 0,
+        maxBytes: 0,
         mtimeNs: '0',
         ctimeNs: '0',
         deadlineAtMs: Date.now() + 1000,
@@ -169,13 +177,21 @@ it('keeps native durability and prepared transitions inside the stable launcher 
     syncDirectory,
     syncRegularFile,
     windowsProcessIdentity,
+    describeDirectory: vi.fn(),
+    describeOwnerOnlyRegularFile: vi.fn(),
+    openOwnerOnlyRegularFile: vi.fn(),
+    ownerOnlyDirectoryEntries: vi.fn(),
+    removeOwnerOnlyArtifactRegularFile: vi.fn(),
+    removeOwnerOnlyDirectory: vi.fn(),
+    createOwnerOnlyDirectory: vi.fn(),
+    createOwnerOnlyRegularFile: vi.fn(),
   };
 
   expect(baselineStableLauncherPlatformPolicy.nativeDurability(loaded).windowsProcessIdentity).toBeUndefined();
   expect(windowsStableLauncherPlatformPolicy.nativeDurability(loaded).windowsProcessIdentity?.(1)).toBe('identity');
-  expect(() => windowsStableLauncherPlatformPolicy.nativeDurability({ createFileIfMissingOrExact, lockRegularFile, syncDirectory, syncRegularFile })).toThrow(
-    'STABLE_LAUNCHER_WINDOWS_PROCESS_IDENTITY_INVALID',
-  );
+  const baselineOnly = { ...loaded };
+  delete baselineOnly.windowsProcessIdentity;
+  expect(() => windowsStableLauncherPlatformPolicy.nativeDurability(baselineOnly)).toThrow('STABLE_LAUNCHER_WINDOWS_PROCESS_IDENTITY_INVALID');
 
   type LauncherControl = Parameters<StableLauncherPlatformPolicy['preparedTransition']>[0];
   const portable = { operationControl: { kindToken: 'PORTABLE_RESTORE_ACTIVATION' } } as LauncherControl;

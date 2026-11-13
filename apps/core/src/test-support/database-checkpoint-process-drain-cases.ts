@@ -1,4 +1,3 @@
-import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, toNamespacedPath } from 'node:path';
@@ -6,6 +5,7 @@ import Database from 'better-sqlite3';
 import { afterEach, expect, it, vi } from 'vitest';
 import { type DatabaseCheckpointResult, parseDatabaseCheckpointResult } from '../adapters/sqlite/database-checkpoint-process.js';
 import { openWindowsDatabase as openDatabase, WindowsSqliteDatabase } from '../adapters/sqlite/windows-sqlite-database.js';
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 
 const fixtureDirectories = new Set<string>();
 const fixtureDatabases = new Set<{ close(): void; readonly open?: boolean; readonly isOpen?: boolean }>();
@@ -55,7 +55,7 @@ function checkpointResult(busy = 0, log = 0, checkpointed = 0): DatabaseCheckpoi
   return parseDatabaseCheckpointResult(checkpointMessage(busy, log, checkpointed));
 }
 
-it.runIf(process.platform === 'win32')('drain settles a deferred small write before authorizing close', async () => {
+it.runIf(process.platform === 'win32' || process.platform === 'darwin')('drain settles a deferred small write before authorizing close', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-deferred-drain-'));
   if (process.platform === 'win32') {
     fixtureDirectories.add(directory);
@@ -182,71 +182,74 @@ it.runIf(process.platform === 'win32')('registers a frame-bearing WAL inherited 
   }
 });
 
-it.runIf(process.platform === 'win32')('keeps writes fenced after a failed drain and permits an idempotent retry', async () => {
-  const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-drain-retry-'));
-  if (process.platform === 'win32') {
-    fixtureDirectories.add(directory);
-  }
-  const path = join(directory, 'writer.db');
-  const database = openDatabase(path, 100);
-  if (process.platform === 'win32') {
-    fixtureDatabases.add(database);
-  }
-  let reader: Database.Database | undefined;
-  let drained = false;
-  const primaryFailures: unknown[] = [];
-  try {
-    database.enableWriteAheadLog();
-    database.exec('CREATE TABLE payload (id INTEGER PRIMARY KEY, value BLOB NOT NULL)');
-    database.run('INSERT INTO payload VALUES (?, ?)', 1, Buffer.from('before'));
-    database.checkpointWriteAheadLog();
-
-    reader = new Database(toNamespacedPath(path), { readonly: true, fileMustExist: true, timeout: 100 });
-    reader.pragma('query_only = ON');
-    reader.exec('BEGIN');
-    reader.prepare('SELECT value FROM payload WHERE id = 1').get();
-    database.run('UPDATE payload SET value = ? WHERE id = 1', Buffer.alloc(LARGE_WAL_PAYLOAD_BYTES, 0x71));
-
-    await expect(database.drainWriteAheadLogCheckpoint()).rejects.toThrow('SQLITE_CHECKPOINT_BURST_EXHAUSTED');
-    expect(() => database.run('UPDATE payload SET value = ? WHERE id = 1', Buffer.from('forbidden'))).toThrow('SQLITE_CHECKPOINT_RECOVERY_REQUIRED');
-
-    reader.exec('ROLLBACK');
-    reader.close();
-    reader = undefined;
-    await database.drainWriteAheadLogCheckpoint();
-    await database.drainWriteAheadLogCheckpoint();
-    drained = true;
-    expect(statSync(`${path}-wal`).size).toBe(0);
-    database.close();
-  } catch (error) {
-    primaryFailures.push(error);
-    throw error;
-  } finally {
-    const failures: unknown[] = [...primaryFailures];
-    for (const cleanup of [
-      () => {
-        if (reader?.open && reader.inTransaction) reader.exec('ROLLBACK');
-      },
-      () => {
-        if (reader?.open) reader.close();
-      },
-      () => {
-        if (database.isOpen && !drained) return database.drainWriteAheadLogCheckpoint();
-      },
-      () => {
-        if (database.isOpen) database.close();
-      },
-      () => removeTestDirectory(directory),
-    ]) {
-      try {
-        await cleanup();
-      } catch (error) {
-        failures.push(error);
-      }
+it.runIf(process.platform === 'win32' || process.platform === 'darwin')(
+  'keeps writes fenced after a failed drain and permits an idempotent retry',
+  async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-drain-retry-'));
+    if (process.platform === 'win32') {
+      fixtureDirectories.add(directory);
     }
-    if (failures.length > primaryFailures.length) throw new AggregateError(failures, 'checkpoint fixture cleanup failed');
-  }
-});
+    const path = join(directory, 'writer.db');
+    const database = openDatabase(path, 100);
+    if (process.platform === 'win32') {
+      fixtureDatabases.add(database);
+    }
+    let reader: Database.Database | undefined;
+    let drained = false;
+    const primaryFailures: unknown[] = [];
+    try {
+      database.enableWriteAheadLog();
+      database.exec('CREATE TABLE payload (id INTEGER PRIMARY KEY, value BLOB NOT NULL)');
+      database.run('INSERT INTO payload VALUES (?, ?)', 1, Buffer.from('before'));
+      database.checkpointWriteAheadLog();
+
+      reader = new Database(toNamespacedPath(path), { readonly: true, fileMustExist: true, timeout: 100 });
+      reader.pragma('query_only = ON');
+      reader.exec('BEGIN');
+      reader.prepare('SELECT value FROM payload WHERE id = 1').get();
+      database.run('UPDATE payload SET value = ? WHERE id = 1', Buffer.alloc(LARGE_WAL_PAYLOAD_BYTES, 0x71));
+
+      await expect(database.drainWriteAheadLogCheckpoint()).rejects.toThrow('SQLITE_CHECKPOINT_BURST_EXHAUSTED');
+      expect(() => database.run('UPDATE payload SET value = ? WHERE id = 1', Buffer.from('forbidden'))).toThrow('SQLITE_CHECKPOINT_RECOVERY_REQUIRED');
+
+      reader.exec('ROLLBACK');
+      reader.close();
+      reader = undefined;
+      await database.drainWriteAheadLogCheckpoint();
+      await database.drainWriteAheadLogCheckpoint();
+      drained = true;
+      expect(statSync(`${path}-wal`).size).toBe(0);
+      database.close();
+    } catch (error) {
+      primaryFailures.push(error);
+      throw error;
+    } finally {
+      const failures: unknown[] = [...primaryFailures];
+      for (const cleanup of [
+        () => {
+          if (reader?.open && reader.inTransaction) reader.exec('ROLLBACK');
+        },
+        () => {
+          if (reader?.open) reader.close();
+        },
+        () => {
+          if (database.isOpen && !drained) return database.drainWriteAheadLogCheckpoint();
+        },
+        () => {
+          if (database.isOpen) database.close();
+        },
+        () => removeTestDirectory(directory),
+      ]) {
+        try {
+          await cleanup();
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (failures.length > primaryFailures.length) throw new AggregateError(failures, 'checkpoint fixture cleanup failed');
+    }
+  },
+);
 
 it.runIf(process.platform === 'win32')('closes a retired quiesced handle only through a recoverable closed-WAL receipt', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-quiesced-close-'));
@@ -257,9 +260,7 @@ it.runIf(process.platform === 'win32')('closes a retired quiesced handle only th
   if (process.platform === 'win32') {
     fixtureDatabases.add(driver);
   }
-  const checkpoint = vi.fn(async (_path: string, _timeout: number, mode: 'PASSIVE' | 'TRUNCATE') =>
-    mode === 'PASSIVE' ? checkpointResult(0, 1, 0) : checkpointResult(),
-  );
+  const checkpoint = vi.fn(async () => checkpointResult(0, 1, 0));
   const database = new WindowsSqliteDatabase(driver, { checkpointFile: checkpoint });
   if (process.platform === 'win32') {
     fixtureDatabases.delete(driver);
@@ -368,60 +369,63 @@ it.runIf(process.platform === 'win32')('freezes the identity of every recoverabl
   }
 });
 
-it.runIf(process.platform === 'win32')('does not respawn a child from retained WAL file size without a new write generation', async () => {
-  const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-'));
-  if (process.platform === 'win32') {
-    fixtureDirectories.add(directory);
-  }
-  const databaseRoot = join(directory, ...Array.from({ length: 12 }, () => 'checkpoint-database-owner'));
-  mkdirSync(databaseRoot, { recursive: true });
-  const path = join(databaseRoot, 'writer.db');
-  expect(path.length).toBeGreaterThan(260);
-  const database = openDatabase(path, 5_000);
-  if (process.platform === 'win32') {
-    fixtureDatabases.add(database);
-  }
-  let drained = false;
-  const primaryFailures: unknown[] = [];
-  try {
-    database.enableWriteAheadLog();
-    database.exec('CREATE TABLE payload (id INTEGER PRIMARY KEY, value BLOB NOT NULL)');
-    database.enableAutomaticWriteAheadLogCheckpoints();
-
-    database.transaction(() => {
-      for (let index = 0; index < 20; index += 1) database.run('INSERT INTO payload VALUES (?, ?)', index, Buffer.alloc(1024 * 1024, index));
-    });
-    expect(statSync(`${path}-wal`).size).toBeGreaterThan(16 * 1024 * 1024);
-    await database.waitForWriteAheadLogCheckpoint();
-    expect(statSync(`${path}-wal`).size).toBeGreaterThan(16 * 1024 * 1024);
-
-    await database.waitForWriteAheadLogCheckpoint();
-    expect(statSync(`${path}-wal`).size).toBeGreaterThan(16 * 1024 * 1024);
-    await database.drainWriteAheadLogCheckpoint();
-    drained = true;
-    expect(statSync(`${path}-wal`).size).toBe(0);
-    expect(database.get('SELECT COUNT(*) AS count FROM payload')).toEqual({ count: 20 });
-  } catch (error) {
-    primaryFailures.push(error);
-    throw error;
-  } finally {
-    const failures: unknown[] = [...primaryFailures];
-    for (const cleanup of [
-      () => {
-        if (!drained) return database.drainWriteAheadLogCheckpoint();
-      },
-      () => database.close(),
-      () => removeTestDirectory(directory),
-    ]) {
-      try {
-        await cleanup();
-      } catch (error) {
-        failures.push(error);
-      }
+it.runIf(process.platform === 'win32' || process.platform === 'darwin')(
+  'does not respawn a child from retained WAL file size without a new write generation',
+  async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-'));
+    if (process.platform === 'win32') {
+      fixtureDirectories.add(directory);
     }
-    if (failures.length > primaryFailures.length) throw new AggregateError(failures, 'checkpoint fixture cleanup failed');
-  }
-});
+    const databaseRoot = join(directory, ...Array.from({ length: 12 }, () => 'checkpoint-database-owner'));
+    mkdirSync(databaseRoot, { recursive: true });
+    const path = join(databaseRoot, 'writer.db');
+    expect(path.length).toBeGreaterThan(260);
+    const database = openDatabase(path, 5_000);
+    if (process.platform === 'win32') {
+      fixtureDatabases.add(database);
+    }
+    let drained = false;
+    const primaryFailures: unknown[] = [];
+    try {
+      database.enableWriteAheadLog();
+      database.exec('CREATE TABLE payload (id INTEGER PRIMARY KEY, value BLOB NOT NULL)');
+      database.enableAutomaticWriteAheadLogCheckpoints();
+
+      database.transaction(() => {
+        for (let index = 0; index < 20; index += 1) database.run('INSERT INTO payload VALUES (?, ?)', index, Buffer.alloc(1024 * 1024, index));
+      });
+      expect(statSync(`${path}-wal`).size).toBeGreaterThan(16 * 1024 * 1024);
+      await database.waitForWriteAheadLogCheckpoint();
+      expect(statSync(`${path}-wal`).size).toBeGreaterThan(16 * 1024 * 1024);
+
+      await database.waitForWriteAheadLogCheckpoint();
+      expect(statSync(`${path}-wal`).size).toBeGreaterThan(16 * 1024 * 1024);
+      await database.drainWriteAheadLogCheckpoint();
+      drained = true;
+      expect(statSync(`${path}-wal`).size).toBe(0);
+      expect(database.get('SELECT COUNT(*) AS count FROM payload')).toEqual({ count: 20 });
+    } catch (error) {
+      primaryFailures.push(error);
+      throw error;
+    } finally {
+      const failures: unknown[] = [...primaryFailures];
+      for (const cleanup of [
+        () => {
+          if (!drained) return database.drainWriteAheadLogCheckpoint();
+        },
+        () => database.close(),
+        () => removeTestDirectory(directory),
+      ]) {
+        try {
+          await cleanup();
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (failures.length > primaryFailures.length) throw new AggregateError(failures, 'checkpoint fixture cleanup failed');
+    }
+  },
+);
 
 it.runIf(process.platform === 'win32')('publishes only an outer committed transaction generation and discards nested rollback writes', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-rollback-'));

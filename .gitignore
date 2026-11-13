@@ -15,3 +15,4 @@ apps/core/performance/build/
 !.env.example
 tmp/
 data/
+apps/core/src/adapters/capability-runtime/native/build/

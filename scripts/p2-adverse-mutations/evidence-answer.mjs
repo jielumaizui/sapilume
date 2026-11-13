@@ -160,8 +160,8 @@ export const mutations = [
   {
     name: 'HTTP cancellation observes disconnect after the request body completes',
     target: 'apps/core/src/adapters/loopback-http/application-admission.ts',
-    search: "    reply.raw.once('close', onResponseClose);",
-    replacement: '    void onResponseClose;',
+    search: "    reply.raw.once('close', this.onResponseClose);",
+    replacement: '    void this.onResponseClose;',
     suite: 'src/adapters/loopback-http/context-routes.test.ts',
     expectedFailureTestPattern: 'propagates a disconnected HTTP request into the active qualification model call',
   },

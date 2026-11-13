@@ -448,9 +448,7 @@ export class EvolutionWork extends EvolutionRequalificationWork {
   }
 
   listEvaluations(after: { readonly createdAtMs: number; readonly evaluationId: string } | null, limit: number, historyOnly = false) {
-    const programme = this.repository.findProgramme(this.userId);
-    if (programme === null) return [];
-    return this.repository.listEvaluations(programme.programmeId, after, limit, historyOnly);
+    return this.repository.listEvaluations(this.userId, after, limit, historyOnly);
   }
 
   evaluationDetail(evaluationId: string, afterOrdinal: number, limit = 5) {

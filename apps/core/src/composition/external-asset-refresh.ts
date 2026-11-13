@@ -65,18 +65,18 @@ export function externalAssetsMatchSource(before: Assets, layout: InstallLayout,
 }
 
 /** Caller first attests the active executable; no checkout or unverified download is a refresh source. */
-export function prepareExternalAssetRefresh(input: {
+export async function prepareExternalAssetRefresh(input: {
   readonly layout: InstallLayout;
   readonly operationId: string;
   readonly before: Assets;
   readonly sourceRoot: string;
   readonly platform: 'darwin' | 'win32';
-}): ExternalAssetRefresh | null {
+}): Promise<ExternalAssetRefresh | null> {
   const beforeInventory = attestExternalAssets(input.before, input.layout).toString('utf8');
   const sourceFiles = filesAt(input.sourceRoot);
   if (inventory(sourceFiles) === beforeInventory) return null;
   const { staged } = locations(input.layout, input.operationId);
-  const materialized = materializeArtifactRoot({
+  const materialized = await materializeArtifactRoot({
     parentRoot: input.layout.controlRoot,
     destinationLeaf: staged.slice(input.layout.controlRoot.length + 1),
     files: sourceFiles.map((file) => ({ ...file, sourcePath: join(input.sourceRoot, ...file.path.split('/')) })),

@@ -1,14 +1,14 @@
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import { parsePortableArchiveCutDescriptor } from '../modules/data-lifecycle/portable-archive-cut.js';
+import { PORTABLE_ARCHIVE_MAX_BYTES } from '../modules/data-lifecycle/portable-archive-limits.js';
 import type { PortableArchiveOperationStore, PortableArchiveOperationView } from '../modules/data-lifecycle/portable-archive-operation-contract.js';
 import type { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
 import type { ApplicationAdmissionGate } from '../support/request-quiescence.js';
+import { portableArchiveInvalid } from './portable-archive-errors.js';
 import type { PortableArchiveCryptoPolicy } from './portable-archive-format.js';
 import type { PortableArchivePlatformPolicy } from './portable-archive-platform-policy.js';
-import { PORTABLE_ARCHIVE_MAX_BYTES } from '../modules/data-lifecycle/portable-archive-limits.js';
-import { parsePortableArchiveCutDescriptor } from '../modules/data-lifecycle/portable-archive-cut.js';
 import type { PortableArchiveCut } from './portable-archive-semantic.js';
 import type { PortableOwnerId } from './portable-owner-records.js';
-import { portableArchiveInvalid } from './portable-archive-errors.js';
 
 export interface PortableArchiveOwnerPreview {
   readonly ownerId: PortableOwnerId;
@@ -40,6 +40,7 @@ export interface PortableArchiveCutPreview {
 /** Safe durable state projection for the loopback/UI consumer. */
 export interface PortableArchiveOperationStatus {
   readonly operationId: string;
+  readonly cutDigest: string | null;
   readonly state: PortableArchiveOperationView['state'];
   readonly completedItems: number;
   readonly totalItems: number;
@@ -149,6 +150,7 @@ export function cutFromOperation(operation: PortableArchiveOperationView): Porta
 export function operationStatus(operation: PortableArchiveOperationView): PortableArchiveOperationStatus {
   return {
     operationId: operation.operationId,
+    cutDigest: operation.cutDescriptorSha256,
     state: operation.state,
     completedItems: operation.completedItems,
     totalItems: operation.totalItems,

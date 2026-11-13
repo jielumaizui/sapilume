@@ -1,3 +1,10 @@
+import { homedir } from 'node:os';
+import { WorkBuddyAgentAdapter } from '../adapters/workbuddy/workbuddy-agent-adapter.js';
+import { FileWorkBuddyHookProbe } from '../adapters/workbuddy/workbuddy-hook-probe.js';
+import { NativeWorkBuddyInstallationProbe } from '../adapters/workbuddy/workbuddy-probe.js';
+import type { WorkBuddyProbes } from '../adapters/workbuddy/workbuddy-observation.js';
+import { WORKBUDDY_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
+import { defaultWorkBuddyBridgeMainPath } from './paths.js';
 import { join } from 'node:path';
 import { defaultClinePluginDir } from '@sapilume/agent-connector-bridge/cline-profile-paths';
 import { CLINE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/cline-connector-extension-contract';
@@ -70,6 +77,9 @@ export interface AgentAdapterStackDeps {
   readonly sourceEvidence: SourceEvidence;
   readonly agentRuntime: AgentRuntime;
   readonly dataLifecycle: DataLifecycle;
+  readonly workBuddyProbe?: WorkBuddyProbes['installation'] | undefined;
+  readonly workBuddyHookProbe?: WorkBuddyProbes['hooks'] | undefined;
+  readonly workBuddyProfileRoot?: string | undefined;
   readonly codexProbe?: CodexInstallationProbe | undefined;
   readonly codexPluginProbe?: CodexPluginProbe | undefined;
   readonly claudeCodeProbe?: ClaudeCodeInstallationProbe | undefined;
@@ -90,6 +100,7 @@ export interface AgentAdapterStackDeps {
  * wiring together without granting either adapter a second domain owner.
  */
 export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
+  readonly workBuddyAdapter: WorkBuddyAgentAdapter;
   readonly codexAdapter: CodexAgentAdapter;
   readonly claudeCodeAdapter: ClaudeCodeAgentAdapter;
   readonly openCodeAdapter: OpenCodeAgentAdapter;
@@ -104,6 +115,31 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
   const codexPlatformPolicy = createCodexPlatformPolicy();
   const layout = deps.managedInstallLayout;
   const managed = layout === undefined ? undefined : managedAgentPaths(layout);
+  const workBuddyProfile = deps.workBuddyProfileRoot ?? process.env['WORKBUDDY_CONFIG_DIR'] ?? join(layout?.homeDir ?? homedir(), '.workbuddy');
+  const workBuddyAdapter = new WorkBuddyAgentAdapter({
+    profileRoot: workBuddyProfile,
+    probes: {
+      installation: deps.workBuddyProbe ?? new NativeWorkBuddyInstallationProbe(workBuddyProfile),
+      hooks:
+        deps.workBuddyHookProbe ??
+        new FileWorkBuddyHookProbe({
+          profileRoot: workBuddyProfile,
+          nodePath: managed?.nodePath ?? process.execPath,
+          bridgeMainPath: managed?.assets['workbuddy-connector/main.js'] ?? defaultWorkBuddyBridgeMainPath,
+          dataDir: managed?.dataDir ?? deps.requestedDataDir,
+        }),
+    },
+    userControl: deps.userControl,
+    sessions: deps.sessions,
+    credentials: deps.credentials,
+    bindingCredentialAccount: () => installationAgentBindingCredentialAccountV2(deps.installationId, WORKBUDDY_AGENT_TYPE),
+    observeHistorySession: (observation) => deps.history.workBuddy.observeSession(observation),
+    sourceEvidence: deps.sourceEvidence,
+    agentRuntime: deps.agentRuntime,
+    dataLifecycle: deps.dataLifecycle,
+    limits,
+    database: deps.database,
+  });
   const codexAdapter = new CodexAgentAdapter({
     probes: {
       installation: deps.codexProbe ?? codexPlatformPolicy.createInstallationProbe(config.codexProbeTimeoutMs.value),
@@ -256,5 +292,5 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
     limits,
     database: deps.database,
   });
-  return { codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter, openClawAdapter };
+  return { workBuddyAdapter, codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter, openClawAdapter };
 }

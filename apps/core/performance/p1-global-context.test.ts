@@ -18,7 +18,6 @@ import { runMigrations } from '../src/adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from '../src/composition/paths.js';
 import { AgentRuntime, type TransientContextTimeout, type TurnDelivery } from '../src/modules/agent-runtime/agent-runtime.js';
 import { CognitionContextReadFacade } from '../src/modules/cognition/cognition-context-read-facade.js';
-import type { CognitionReadPort } from '../src/modules/cognition/cognition-contract.js';
 import { ContextWorkerPool } from '../src/modules/context/context-worker-pool.js';
 import { EmbeddingQueryStage } from '../src/modules/context/embedding-query-stage.js';
 import { HybridRetrievalSelector } from '../src/modules/context/hybrid-retrieval-selector.js';
@@ -271,14 +270,11 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
   expect(lexicalIndex.projectionStatus().isCurrent).toBe(true);
   if (process.platform === 'win32') coreRuntimePlatformPolicyFor('windows').startDatabasePublication(database);
 
-  const contextReads = new CognitionContextReadFacade({
+  const cognition = new CognitionContextReadFacade({
     repository: cognitionRepository,
     sourceEvidence,
   });
-  const cognition: CognitionReadPort = {
-    readCurrent: (revisionIds) => contextReads.readCurrent(revisionIds),
-  };
-  const evidencePackager = new ContextEvidencePackager({ cognition, sourceEvidence });
+  const evidencePackager = new ContextEvidencePackager({ cognition });
   const pool = new ContextWorkerPool({
     databasePath: dbPath,
     workerEntryPath: fileURLToPath(new URL('../dist/modules/context/worker/context-worker-entry.js', import.meta.url)),
@@ -389,7 +385,12 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
     cognitionWatermark: String(cognitionRepository.cognitionHeadIdentity().watermark),
     candidateRefs: expect.any(Array),
   });
-  const initialContextEligibility = () => ({ eligible: true, contextPermissionGeneration: grant.generation, deletionGenerationObserved: 0 });
+  const initialContextEligibility = () => ({
+    eligible: true,
+    contextPermissionGeneration: grant.generation,
+    deletionGenerationObserved: 0,
+    conversationCaptureGeneration: 0,
+  });
   const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(database), context, CONTEXT_DEADLINE_MS, initialContextEligibility);
   let ordinal = 0;
   const deliver = () =>
@@ -404,6 +405,7 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
         nativeTurnId: `native-turn-${ordinal++}`,
         contextPermissionGeneration: grant.generation,
         deletionGenerationObserved: 0,
+        conversationCaptureGeneration: 0,
         taskText: 'Review the deployment policy and canonical owner.',
         currentCwd: '/synthetic/performance',
         signal: new AbortController().signal,
@@ -510,6 +512,7 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
           nativeTurnId: `native-timeout-turn-${timeoutOrdinal++}`,
           contextPermissionGeneration: grant.generation,
           deletionGenerationObserved: 0,
+          conversationCaptureGeneration: 0,
           taskText: 'slow',
           currentCwd: '/synthetic/performance',
           signal: new AbortController().signal,

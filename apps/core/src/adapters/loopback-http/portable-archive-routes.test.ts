@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openControlCenter } from '../../composition/control-center-launcher.js';
-import { startCore, type RunningCore } from '../../composition/root.js';
+import { type RunningCore, startCore } from '../../composition/root.js';
 import { FakePlatformAdapter } from '../../platform/platform-adapter.js';
 import { freePort, loopbackHttp as http } from '../../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
@@ -115,6 +115,47 @@ async function terminalStatus(core: RunningCore, headers: Record<string, string>
 }
 
 describe('portable archive routes', () => {
+  it('reads the authenticated current receipt without creating a preview or restarting an operation', async () => {
+    const { core, readHeaders, commandHeaders } = await fixture();
+    const read = () => http({ port: core.port, path: '/api/v1/portable-archives/current', headers: readHeaders });
+    const anonymous = await http({ port: core.port, path: '/api/v1/portable-archives/current', headers: { host: new URL(core.url).host } });
+    expect(anonymous.status).toBe(401);
+    const empty = await read();
+    expect(empty.status).toBe(200);
+    expect(JSON.parse(empty.body)).toEqual({ status: null });
+    const other = await fixture();
+    const wrongSession = await http({
+      port: core.port,
+      path: '/api/v1/portable-archives/current',
+      headers: { ...readHeaders, 'x-sapilume-web-session': other.readHeaders['x-sapilume-web-session'] },
+    });
+    expect(wrongSession.status).toBe(401);
+    const preview = await postJson(core, commandHeaders, '/api/v1/portable-archives/preview');
+    expect(preview.status).toBe(200);
+    const cut = preview.json.preview as { operationId: string; cutDigest: string; totalItems: number; totalBytes: number };
+    const current = await read();
+    expect(current.status).toBe(200);
+    expect(JSON.parse(current.body)).toMatchObject({
+      status: { operationId: cut.operationId, cutDigest: cut.cutDigest, totalItems: cut.totalItems, totalBytes: cut.totalBytes, state: 'CUT_READY' },
+    });
+    const byId = await http({ port: core.port, path: `/api/v1/portable-archives/${cut.operationId}`, headers: readHeaders });
+    expect(current.body).toBe(byId.body);
+    expect((await read()).body).toBe(current.body);
+    const isolated = await http({ port: other.core.port, path: '/api/v1/portable-archives/current', headers: other.readHeaders });
+    expect(isolated.status).toBe(200);
+    expect(JSON.parse(isolated.body)).toEqual({ status: null });
+    const injected = await http({ port: core.port, path: '/api/v1/portable-archives/current?userId=foreign-user', headers: readHeaders });
+    expect(injected.body).toBe(current.body);
+    const cancelled = await postJson(core, commandHeaders, `/api/v1/portable-archives/${cut.operationId}/cancel`);
+    expect(cancelled.status).toBe(200);
+    expect(JSON.parse((await read()).body)).toMatchObject({ status: { operationId: cut.operationId, state: 'CANCELLED' } });
+    const next = await postJson(core, commandHeaders, '/api/v1/portable-archives/preview');
+    expect(next.status).toBe(200);
+    const nextCut = next.json.preview as { operationId: string };
+    expect(nextCut.operationId).not.toBe(cut.operationId);
+    expect(JSON.parse((await read()).body)).toMatchObject({ status: { operationId: nextCut.operationId, state: 'CUT_READY' } });
+  });
+
   it('binds preview, confirmation, progress and receipt to one durable operation', async () => {
     const { core, readHeaders, commandHeaders, destinationPath } = await fixture();
     const anonymous = await http({

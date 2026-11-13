@@ -5,7 +5,13 @@ import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { cleanupAndRethrow } from '../support/resource-cleanup.js';
 import { acquireCoreInstanceLock } from './core-instance-lock.js';
 import type { InstallLayout } from './install-layout.js';
-import { type CurrentInstallationLifecyclePayload, parseCurrentInstallationLifecyclePayload } from './installation-lifecycle-contract.js';
+import {
+  type CurrentInstallationLifecyclePayload,
+  type InstallationLifecyclePayload,
+  parseCurrentInstallationLifecyclePayload,
+} from './installation-lifecycle-contract.js';
+import type { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
+import type { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import { acquireInstallerOperationLock } from './installer-operation-lock.js';
 import { type LegacyInstallationSnapshot, restoreLegacyPermissionRepairs } from './legacy-installation-snapshot.js';
 import { appendLifecycleTerminalReceipt } from './lifecycle-terminal-receipts.js';
@@ -15,7 +21,6 @@ export const digest = (value: Uint8Array): string => createHash('sha256').update
 export const pairDigest = (value: unknown): string => digest(Buffer.from(canonicalJsonScj1(value, invalid), 'utf8'));
 
 interface ReleasableLifecycleResource {
-  isHeld(): boolean;
   release(): void;
 }
 
@@ -23,7 +28,7 @@ export function releaseHeldResources(resources: readonly (ReleasableLifecycleRes
   const failures: unknown[] = [];
   for (const resource of resources) {
     try {
-      if (resource?.isHeld()) resource.release();
+      resource?.release();
     } catch (error) {
       failures.push(error);
     }
@@ -164,4 +169,43 @@ export async function recoverLegacyPreSwitchState(input: {
   if (recoveryFailures.length > 0) {
     throw new AggregateError([input.primaryFailure, ...recoveryFailures], 'baseline pre-switch recovery did not restore the exact legacy state');
   }
+}
+
+export function advanceBaselineOperation(
+  store: InstallationLifecycleStore,
+  current: CurrentInstallationLifecyclePayload,
+  baton: ReturnType<typeof acquireInstallationLifecycleLock>,
+  operationId: string,
+  phase: Extract<NonNullable<InstallationLifecyclePayload['coordinatorPayload']['currentOperation']>, { kind: 'BASELINE_ADOPT' }>['phasePayload']['phase'],
+  patch?:
+    | ((
+        value: CurrentInstallationLifecyclePayload,
+        operation: Extract<NonNullable<CurrentInstallationLifecyclePayload['coordinatorPayload']['currentOperation']>, { kind: 'BASELINE_ADOPT' }>,
+      ) => unknown)
+    | undefined,
+): CurrentInstallationLifecyclePayload {
+  return store.compareAndSwap(current.launcherControl.storeRevision, baton, (value) => {
+    const operation = value.coordinatorPayload.currentOperation;
+    if (operation?.kind !== 'BASELINE_ADOPT' || operation.operationId !== operationId) throw invalid('baseline operation changed');
+    const base = parseCurrentInstallationLifecyclePayload(
+      patch?.(value, operation) ?? {
+        ...value,
+        coordinatorPayload: {
+          ...value.coordinatorPayload,
+          currentOperation: {
+            ...operation,
+            phasePayload: { ...operation.phasePayload, phase },
+          },
+        },
+      },
+    );
+    return {
+      ...base,
+      launcherControl: {
+        ...base.launcherControl,
+        storeRevision: value.launcherControl.storeRevision + 1,
+        operationControl: { operationId, kindToken: 'BASELINE_ADOPT', status: 'RUNNING', updatedAtMs: Date.now() },
+      },
+    };
+  });
 }

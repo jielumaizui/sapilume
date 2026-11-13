@@ -9,12 +9,18 @@ const LIFECYCLE_TEST_FILES = Object.freeze([
   'src/composition/online-backup-restore.test.ts',
   'src/composition/installation-lifecycle-store.test.ts',
   'src/composition/installation-lifecycle-coordinator.test.ts',
+  'src/composition/installation-lifecycle-baseline.test.ts',
+  'src/composition/legacy-data-generation-materializer.test.ts',
+  'src/main-retirement-entry.test.ts',
+  'src/adapters/sqlite/database-child-process-handshake.test.ts',
   'src/composition/installation-lifecycle-repair.test.ts',
   'src/composition/lifecycle-core-start.integration.test.ts',
   'src/composition/stable-launcher-bundle.integration.test.ts',
   'src/composition/offline-restore.test.ts',
   'src/architecture/p2-platform-owner-boundaries.test.ts',
   'src/adapters/loopback-http/application-admission.test.ts',
+  'src/adapters/loopback-http/application-admission-boundaries.test.ts',
+  'src/composition/root-admission-recovery.test.ts',
 ]);
 
 function fail(message) {

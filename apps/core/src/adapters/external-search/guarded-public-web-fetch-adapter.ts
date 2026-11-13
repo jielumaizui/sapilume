@@ -4,11 +4,12 @@ import type { SourceParserId } from '../../modules/source-evidence/source-import
 import type { OfficeParsePort, SourceParseWarning } from '../../modules/source-evidence/source-parsers.js';
 import { SourceParserRegistry } from '../../modules/source-evidence/source-parsers.js';
 import { PublicWebPolicyError } from './public-web-policy.js';
-import { type PublicWebPolicy, type PublicWebTransport, type PublicWebTransportResponse } from './public-web-transport.js';
+import { type PublicWebPolicy, type PublicWebSendFact, type PublicWebTransport, type PublicWebTransportResponse } from './public-web-transport.js';
 
 export type GuardedFetchOutcome =
   | {
       readonly outcome: 'READABLE';
+      readonly sendFact: 'RESPONSE_RECEIVED';
       readonly finalUrl: string;
       readonly mediaType: 'text/html' | 'text/plain' | 'application/pdf';
       readonly parserId: SourceParserId;
@@ -22,6 +23,8 @@ export type GuardedFetchOutcome =
   | {
       readonly outcome: 'REJECTED' | 'FAILED';
       readonly code: string;
+      readonly sendFact: PublicWebSendFact;
+      readonly transportFailure: { readonly error: unknown } | null;
     };
 
 function mediaType(value: string | undefined): 'text/html' | 'text/plain' | 'application/pdf' | null {
@@ -54,6 +57,49 @@ function decompressed(body: Buffer, encoding: string | undefined, maximumBytes: 
     throw new Error('DECOMPRESSION_LIMIT_EXCEEDED');
   }
   throw new Error('CONTENT_ENCODING_REJECTED');
+}
+
+function literalAt(path: readonly string[], literal: readonly string[], start: number): boolean {
+  if (start < 0 || start + literal.length > path.length) return false;
+  return literal.every((character, offset) => path[start + offset] === character);
+}
+
+function findRobotsLiteral(path: readonly string[], literal: readonly string[], start: number, lastStart: number): number {
+  const prefix = new Uint32Array(literal.length);
+  for (let index = 1, matched = 0; index < literal.length; index += 1) {
+    while (matched > 0 && literal[index] !== literal[matched]) matched = prefix[matched - 1]!;
+    if (literal[index] === literal[matched]) matched += 1;
+    prefix[index] = matched;
+  }
+  const end = Math.min(path.length, lastStart + literal.length);
+  for (let index = start, matched = 0; index < end; index += 1) {
+    while (matched > 0 && path[index] !== literal[matched]) matched = prefix[matched - 1]!;
+    if (path[index] === literal[matched]) matched += 1;
+    if (matched === literal.length) return index - literal.length + 1;
+  }
+  return -1;
+}
+
+function matchesRobotsRule(rule: string, path: readonly string[], nextLineTerminator: Uint32Array): boolean {
+  const anchored = rule.endsWith('$');
+  const literals = (anchored ? rule.slice(0, -1) : rule).split('*').map((part) => Array.from(part));
+  const first = literals[0]!;
+  if (!literalAt(path, first, 0)) return false;
+  let cursor = first.length;
+  if (literals.length === 1) return !anchored || cursor === path.length;
+  for (let index = 1; index < literals.length; index += 1) {
+    const literal = literals[index]!;
+    if (anchored && index === literals.length - 1) {
+      const start = path.length - literal.length;
+      return start >= cursor && start <= nextLineTerminator[cursor]! && literalAt(path, literal, start);
+    }
+    if (literal.length === 0) continue;
+    // A star cannot cross a line terminator; the following literal can contain one.
+    const start = findRobotsLiteral(path, literal, cursor, nextLineTerminator[cursor]!);
+    if (start < 0) return false;
+    cursor = start + literal.length;
+  }
+  return true;
 }
 
 function robotsAllows(body: Buffer, path: string): boolean {
@@ -96,19 +142,28 @@ function robotsAllows(body: Buffer, path: string): boolean {
   if (body.length > 0 && groups.length === 0) return false;
   const exact = groups.filter((group) => group.agents.includes('sapilume-evidencefetcher'));
   const selected = exact.length > 0 ? exact : groups.filter((group) => group.agents.includes('*'));
-  const matched = selected
-    .flatMap((group) => group.rules)
-    .filter((rule) => {
-      const anchored = rule.path.endsWith('$');
-      const expression = rule.path
-        .replace(/\$$/u, '')
-        .split('*')
-        .map((part) => part.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'))
-        .join('.*');
-      return new RegExp(`^${expression}${anchored ? '$' : ''}`, 'u').test(decodedPath);
-    });
-  matched.sort((a, b) => b.path.replaceAll('*', '').length - a.path.replaceAll('*', '').length || Number(b.allow) - Number(a.allow));
-  return matched[0]?.allow ?? true;
+  const characters = Array.from(decodedPath);
+  const nextLineTerminator = new Uint32Array(characters.length + 1);
+  let next = characters.length;
+  nextLineTerminator[next] = next;
+  for (let index = characters.length - 1; index >= 0; index -= 1) {
+    if (characters[index] === '\n' || characters[index] === '\r' || characters[index] === '\u2028' || characters[index] === '\u2029') next = index;
+    nextLineTerminator[index] = next;
+  }
+  let bestPriority = -1;
+  let allowed = true;
+  // Each segment advances cursor or ends the rule: O(P + L), without revisiting suffixes.
+  for (const group of selected) {
+    for (const rule of group.rules) {
+      if (!matchesRobotsRule(rule.path, characters, nextLineTerminator)) continue;
+      const priority = rule.path.replaceAll('*', '').length;
+      if (priority > bestPriority || (priority === bestPriority && rule.allow)) {
+        bestPriority = priority;
+        allowed = rule.allow;
+      }
+    }
+  }
+  return allowed;
 }
 
 function declaredCc0(headers: Readonly<Record<string, string>>, body: Buffer, type: string): boolean {
@@ -145,36 +200,47 @@ export class GuardedPublicWebFetchAdapter {
     readonly maximumRedirects: number;
     readonly signal: AbortSignal;
   }): Promise<GuardedFetchOutcome> {
+    let sendFact: PublicWebSendFact = 'NOT_SENT';
     let current: URL;
     try {
       current = new URL(input.url);
     } catch {
-      return { outcome: 'REJECTED', code: 'URL_INVALID' };
+      return { outcome: 'REJECTED', code: 'URL_INVALID', sendFact, transportFailure: null };
     }
     const initialOrigin = current.origin;
     let robots: PublicWebTransportResponse;
     try {
-      robots = await this.transport.request({
-        url: `${initialOrigin}/robots.txt`,
-        method: 'GET',
-        headers: { accept: 'text/plain', 'user-agent': 'Sapilume-EvidenceFetcher/1' },
-        body: null,
-        maximumResponseBytes: 16 * 1024,
-        timeoutMs: 15_000,
-        policy: input.policy,
-        signal: input.signal,
-      });
+      const result = await this.transport
+        .request({
+          url: `${initialOrigin}/robots.txt`,
+          method: 'GET',
+          headers: { accept: 'text/plain', 'user-agent': 'Sapilume-EvidenceFetcher/1' },
+          body: null,
+          maximumResponseBytes: 16 * 1024,
+          timeoutMs: 15_000,
+          policy: input.policy,
+          signal: input.signal,
+        })
+        .catch((error: unknown) => ({ outcome: 'FAILED', sendFact: 'UNKNOWN', error }) as const);
+      if (result.outcome === 'FAILED') {
+        sendFact = result.sendFact;
+        throw result.error;
+      }
+      sendFact = 'RESPONSE_RECEIVED';
+      robots = result.response;
     } catch (error) {
-      if (error instanceof PublicWebPolicyError && /^(?:PUBLIC_WEB_PROXY_|PUBLIC_WEB_DOH_)/u.test(error.code)) return { outcome: 'FAILED', code: error.code };
-      return { outcome: 'REJECTED', code: 'ROBOTS_UNVERIFIED' };
+      if (error instanceof PublicWebPolicyError && /^(?:PUBLIC_WEB_PROXY_|PUBLIC_WEB_DOH_)/u.test(error.code))
+        return { outcome: 'FAILED', code: error.code, sendFact, transportFailure: { error } };
+      return { outcome: 'REJECTED', code: 'ROBOTS_UNVERIFIED', sendFact, transportFailure: { error } };
     }
     if (robots.statusCode !== 404 && robots.statusCode !== 410 && (robots.statusCode !== 200 || mediaType(robots.headers['content-type']) !== 'text/plain'))
-      return { outcome: 'REJECTED', code: 'ROBOTS_DENIED' };
+      return { outcome: 'REJECTED', code: 'ROBOTS_DENIED', sendFact, transportFailure: null };
     for (let redirectCount = 0; redirectCount <= input.maximumRedirects; redirectCount += 1) {
-      if (robots.statusCode === 200 && !robotsAllows(robots.body, current.pathname + current.search)) return { outcome: 'REJECTED', code: 'ROBOTS_DENIED' };
+      if (robots.statusCode === 200 && !robotsAllows(robots.body, current.pathname + current.search))
+        return { outcome: 'REJECTED', code: 'ROBOTS_DENIED', sendFact, transportFailure: null };
       let response: PublicWebTransportResponse;
       try {
-        response = await this.transport.request({
+        const result = await this.transport.request({
           url: current.href,
           method: 'GET',
           headers: {
@@ -188,54 +254,61 @@ export class GuardedPublicWebFetchAdapter {
           policy: input.policy,
           signal: input.signal,
         });
+        // robots has already returned a response; later failures cannot erase that fact.
+        if (result.outcome === 'FAILED') throw result.error;
+        response = result.response;
       } catch (error) {
-        return { outcome: 'FAILED', code: error instanceof Error ? error.message : 'FETCH_FAILED' };
+        return { outcome: 'FAILED', code: error instanceof Error ? error.message : 'FETCH_FAILED', sendFact, transportFailure: { error } };
       }
       if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
         const location = response.headers.location;
-        if (location === undefined) return { outcome: 'REJECTED', code: 'REDIRECT_LOCATION_MISSING' };
-        if (redirectCount === input.maximumRedirects) return { outcome: 'REJECTED', code: 'REDIRECT_LIMIT' };
+        if (location === undefined) return { outcome: 'REJECTED', code: 'REDIRECT_LOCATION_MISSING', sendFact, transportFailure: null };
+        if (redirectCount === input.maximumRedirects) return { outcome: 'REJECTED', code: 'REDIRECT_LIMIT', sendFact, transportFailure: null };
         let next: URL;
         try {
           next = new URL(location, current);
         } catch {
-          return { outcome: 'REJECTED', code: 'REDIRECT_LOCATION_INVALID' };
+          return { outcome: 'REJECTED', code: 'REDIRECT_LOCATION_INVALID', sendFact, transportFailure: null };
         }
-        if (next.origin !== initialOrigin) return { outcome: 'REJECTED', code: 'CROSS_ORIGIN_REDIRECT' };
+        if (next.origin !== initialOrigin) return { outcome: 'REJECTED', code: 'CROSS_ORIGIN_REDIRECT', sendFact, transportFailure: null };
         current = next;
         continue;
       }
-      if (response.statusCode !== 200) return { outcome: 'FAILED', code: `HTTP_${response.statusCode}` };
-      if (/\b(?:noarchive|nosnippet|noindex)\b/iu.test(response.headers['x-robots-tag'] ?? '')) return { outcome: 'REJECTED', code: 'RETENTION_PROHIBITED' };
-      if (/\battachment\b/iu.test(response.headers['content-disposition'] ?? '')) return { outcome: 'REJECTED', code: 'ATTACHMENT_REJECTED' };
+      if (response.statusCode !== 200) return { outcome: 'FAILED', code: `HTTP_${response.statusCode}`, sendFact, transportFailure: null };
+      if (/\b(?:noarchive|nosnippet|noindex)\b/iu.test(response.headers['x-robots-tag'] ?? ''))
+        return { outcome: 'REJECTED', code: 'RETENTION_PROHIBITED', sendFact, transportFailure: null };
+      if (/\battachment\b/iu.test(response.headers['content-disposition'] ?? ''))
+        return { outcome: 'REJECTED', code: 'ATTACHMENT_REJECTED', sendFact, transportFailure: null };
       const type = mediaType(response.headers['content-type']);
-      if (type === null || !input.allowedMediaTypes.includes(type)) return { outcome: 'REJECTED', code: 'MEDIA_TYPE_REJECTED' };
+      if (type === null || !input.allowedMediaTypes.includes(type))
+        return { outcome: 'REJECTED', code: 'MEDIA_TYPE_REJECTED', sendFact, transportFailure: null };
       const charset = /(?:^|;)\s*charset\s*=\s*"?([^;"\s]+)/iu.exec(response.headers['content-type'] ?? '')?.[1]?.toLowerCase();
       if (type !== 'application/pdf' && charset !== undefined && charset !== 'utf-8' && charset !== 'utf8')
-        return { outcome: 'REJECTED', code: 'CHARSET_UNSUPPORTED' };
+        return { outcome: 'REJECTED', code: 'CHARSET_UNSUPPORTED', sendFact, transportFailure: null };
       let originalBytes: Buffer;
       try {
         originalBytes = decompressed(response.body, response.headers['content-encoding'], input.maximumBytes);
       } catch (error) {
-        return { outcome: 'REJECTED', code: error instanceof Error ? error.message : 'DECOMPRESSION_REJECTED' };
+        return { outcome: 'REJECTED', code: error instanceof Error ? error.message : 'DECOMPRESSION_REJECTED', sendFact, transportFailure: null };
       }
-      if (originalBytes.length > input.maximumBytes) return { outcome: 'REJECTED', code: 'DECOMPRESSED_BODY_TOO_LARGE' };
-      if (!hasReadableMimeSignature(type, originalBytes)) return { outcome: 'REJECTED', code: 'MIME_SIGNATURE_REJECTED' };
+      if (originalBytes.length > input.maximumBytes) return { outcome: 'REJECTED', code: 'DECOMPRESSED_BODY_TOO_LARGE', sendFact, transportFailure: null };
+      if (!hasReadableMimeSignature(type, originalBytes)) return { outcome: 'REJECTED', code: 'MIME_SIGNATURE_REJECTED', sendFact, transportFailure: null };
       if (
         type === 'text/html' &&
         /<meta\b(?=[^>]*\bname=["'](?:robots|googlebot)["'])(?=[^>]*\bcontent=["'][^"']*\b(?:noarchive|nosnippet|noindex)\b)[^>]*>/iu.test(
           originalBytes.toString('utf8'),
         )
       )
-        return { outcome: 'REJECTED', code: 'RETENTION_PROHIBITED' };
-      if (!declaredCc0(response.headers, originalBytes, type)) return { outcome: 'REJECTED', code: 'LICENSE_UNVERIFIED' };
+        return { outcome: 'REJECTED', code: 'RETENTION_PROHIBITED', sendFact, transportFailure: null };
+      if (!declaredCc0(response.headers, originalBytes, type)) return { outcome: 'REJECTED', code: 'LICENSE_UNVERIFIED', sendFact, transportFailure: null };
       try {
         const parser = SourceParserRegistry.resolve(parserInput(type));
         const parsed = await parser.parse(originalBytes, this.officeParser);
         if (parsed.canonicalBytes.length === 0 || parsed.canonicalBytes.length > input.maximumBytes)
-          return { outcome: 'REJECTED', code: 'CANONICAL_BODY_TOO_LARGE' };
+          return { outcome: 'REJECTED', code: 'CANONICAL_BODY_TOO_LARGE', sendFact, transportFailure: null };
         return {
           outcome: 'READABLE',
+          sendFact: 'RESPONSE_RECEIVED',
           finalUrl: current.href,
           mediaType: type,
           parserId: parser.id,
@@ -247,9 +320,9 @@ export class GuardedPublicWebFetchAdapter {
           redirectCount,
         };
       } catch (error) {
-        return { outcome: 'REJECTED', code: error instanceof Error ? error.message : 'PARSE_REJECTED' };
+        return { outcome: 'REJECTED', code: error instanceof Error ? error.message : 'PARSE_REJECTED', sendFact, transportFailure: null };
       }
     }
-    return { outcome: 'REJECTED', code: 'REDIRECT_LIMIT' };
+    return { outcome: 'REJECTED', code: 'REDIRECT_LIMIT', sendFact, transportFailure: null };
   }
 }

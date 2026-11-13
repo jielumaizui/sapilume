@@ -93,7 +93,7 @@ describe('SourceInspectorContent delete preview ownership', () => {
     else Object.defineProperty(HTMLDialogElement.prototype, 'close', closeDescriptor);
   });
 
-  it('shows WEB provenance and the exact retention deadline', async () => {
+  it.each(['LIVE_RECEIPT', 'PORTABLE_UNTRUSTED'] as const)('shows %s WEB provenance and the exact retention deadline', async (provenance) => {
     mocks.sourceDetail.mockResolvedValueOnce({
       sourceId: 'web-1',
       sourceKind: 'WEB',
@@ -102,12 +102,13 @@ describe('SourceInspectorContent delete preview ownership', () => {
       latestRevision: null,
       representation: null,
       web: {
+        provenance,
         canonicalUrl: 'https://evidence.example/report',
         retrievedAtMs: 1000,
         publishedAtMs: null,
         author: 'Researcher',
         publisher: 'Publisher',
-        licensingClass: 'DECLARED_CC0',
+        licensingClass: provenance === 'LIVE_RECEIPT' ? 'DECLARED_CC0' : null,
         retentionClass: 'EXCERPT',
         expiresAtMs: 86_401_000,
       },
@@ -125,7 +126,10 @@ describe('SourceInspectorContent delete preview ownership', () => {
     expect(container.textContent).toContain('Researcher');
     expect(container.textContent).toContain('Publisher');
     const license = [...container.querySelectorAll('dt')].find((item) => item.textContent === 'License');
-    expect(license?.nextElementSibling?.textContent).toBe('Source declares CC0');
+    expect(license?.nextElementSibling?.textContent).toBe(
+      provenance === 'LIVE_RECEIPT' ? 'Source declares CC0' : 'License declaration not carried by the archive',
+    );
+    expect(container.textContent).toContain(provenance === 'LIVE_RECEIPT' ? 'Fetched on this installation' : 'Imported from archive for inspection');
     expect(container.textContent).toContain('Expires');
   });
 

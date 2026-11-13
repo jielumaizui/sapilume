@@ -3,9 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DatabaseIntegrityChildUnreapedError } from './adapters/sqlite/database-integrity.js';
 import {
   createCoreShutdownHandler,
   executeInstallCommand,
+  executeRestoreCommand,
   formatInstallLifecycleTargets,
   isInvokedAsScript,
   parseCliArguments,
@@ -17,6 +19,7 @@ import { createDefaultPlatformAdapter, PlatformCapabilityUnavailable } from './p
 import { MacosPlatformAdapter } from './platform/macos-platform.js';
 import { WindowsPlatformAdapter } from './platform/windows-platform.js';
 import { FakePlatformAdapter, InMemorySecureCredentialStore } from './platform/platform-adapter.js';
+import * as offlineRestore from './composition/offline-restore.js';
 
 describe('cli arguments', () => {
   it('rejects --data-dir without a value', () => {
@@ -190,6 +193,74 @@ describe('cli entry detection', () => {
 });
 
 describe('serve shutdown', () => {
+  it('routes offline CLI signals to cancellation before failure and retains handlers until an unconfirmed reader closes', async () => {
+    let settle!: () => void;
+    const reader = new DatabaseIntegrityChildUnreapedError(
+      'owned.db',
+      7337,
+      new Promise<void>((resolve) => {
+        settle = resolve;
+      }),
+    );
+    const signals: AbortSignal[] = [];
+    const sigintBefore = process.listenerCount('SIGINT');
+    const sigtermBefore = process.listenerCount('SIGTERM');
+    const restore = vi.spyOn(offlineRestore, 'restoreOfflineBackup').mockImplementation(
+      (input) =>
+        new Promise((_resolve, reject) => {
+          signals.push(input.signal!);
+          input.signal!.addEventListener('abort', () => reject(reader), { once: true });
+        }),
+    );
+    try {
+      const completion = executeRestoreCommand(
+        { noOpen: true, backupPath: '/isolated/owned.sapbk', dataDir: '/isolated/test-owner' },
+        new MacosPlatformAdapter(new InMemorySecureCredentialStore()),
+      );
+      const failure = expect(completion).rejects.toBe(reader);
+      process.emit('SIGINT');
+      await failure;
+      expect(signals[0]?.aborted).toBe(true);
+      expect(process.listenerCount('SIGINT')).toBe(sigintBefore + 1);
+      process.emit('SIGTERM');
+      expect(restore).toHaveBeenCalledOnce();
+      settle();
+      await reader.settlement;
+      await vi.waitFor(() => expect(process.listenerCount('SIGINT')).toBe(sigintBefore));
+      expect(process.listenerCount('SIGTERM')).toBe(sigtermBefore);
+    } finally {
+      settle();
+      await reader.settlement;
+      restore.mockRestore();
+    }
+  });
+  it('reports an unconfirmed reader promptly, coalesces signals and exits only after exact retirement', async () => {
+    let settle!: () => void;
+    const reader = new DatabaseIntegrityChildUnreapedError(
+      'owned.db',
+      7333,
+      new Promise<void>((resolve) => {
+        settle = resolve;
+      }),
+    );
+    const close = vi
+      .fn()
+      .mockRejectedValueOnce(new AggregateError([reader], 'retirement pending'))
+      .mockResolvedValue(undefined);
+    const exit = vi.fn();
+    const reportError = vi.fn();
+    const shutdown = createCoreShutdownHandler({ close }, { exit, reportError });
+    shutdown();
+    shutdown();
+    await Promise.resolve();
+    expect(reportError).toHaveBeenCalledOnce();
+    expect(exit).not.toHaveBeenCalled();
+    shutdown();
+    expect(close).toHaveBeenCalledOnce();
+    settle();
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledExactlyOnceWith(1));
+    expect(close).toHaveBeenCalledTimes(2);
+  });
   it('coalesces repeated signals into one close and exits zero after cleanup', async () => {
     let finishClose: (() => void) | null = null;
     const close = vi.fn(

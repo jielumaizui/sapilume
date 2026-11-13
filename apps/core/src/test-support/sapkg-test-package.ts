@@ -1,6 +1,7 @@
 import { createHash, createPublicKey, generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
+import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-version';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { developmentExecutablePaths } from '../composition/development-executable-contract.js';
 import type { SapkgManifestV1 } from '../composition/package-format.js';
@@ -10,6 +11,9 @@ export interface SapkgTestFile {
   readonly content: Buffer;
   readonly modeClass: 'REGULAR_0644' | 'EXECUTABLE_0755';
 }
+
+/** Signed negative fixtures may carry a rejected version; they are not verified production manifests. */
+type SapkgTestManifest = Omit<SapkgManifestV1, 'connectorVersion'> & { readonly connectorVersion: number };
 
 export function readSapkgTestFiles(root: string): readonly SapkgTestFile[] {
   const files: SapkgTestFile[] = [];
@@ -53,14 +57,14 @@ const u64 = (value: number): Buffer => {
 export function writeSapkgTestPackage(input: {
   readonly root: string;
   readonly files?: readonly SapkgTestFile[] | undefined;
-  readonly manifest?: Partial<Omit<SapkgManifestV1, 'entries'>> | undefined;
+  readonly manifest?: Partial<Omit<SapkgTestManifest, 'entries'>> | undefined;
   readonly privateKey?: KeyObject | undefined;
   readonly preserveFileOrder?: boolean | undefined;
 }): {
   readonly packagePath: string;
   readonly privateKey: KeyObject;
   readonly publicKey: KeyObject;
-  readonly manifest: SapkgManifestV1;
+  readonly manifest: SapkgTestManifest;
   readonly exactPolicyBytes: string;
 } {
   const generated = input.privateKey === undefined ? generateKeyPairSync('ed25519') : null;
@@ -87,7 +91,7 @@ export function writeSapkgTestPackage(input: {
     ]),
   ];
   const files = input.preserveFileOrder ? inputFiles : inputFiles.sort((left, right) => Buffer.compare(Buffer.from(left.path), Buffer.from(right.path)));
-  const manifest: SapkgManifestV1 = {
+  const manifest: SapkgTestManifest = {
     schema: 'SAPKG_MANIFEST_V1',
     format: 'SAPKG01',
     formatVersion: 1,
@@ -105,7 +109,7 @@ export function writeSapkgTestPackage(input: {
     databaseSchema: { family: 'sapilume-global-v1', inputMin: 32, inputMax: 32, output: 32 },
     migrationPlan,
     contentLayoutVersion: 1,
-    connectorVersion: 15,
+    connectorVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
     portableFormatVersions: [1],
     ownerSegmentVersions: { cognition: 1, 'data-lifecycle': 1, 'source-evidence': 1, 'user-control': 1 },
     entrypointRelative: 'core/main.mjs',

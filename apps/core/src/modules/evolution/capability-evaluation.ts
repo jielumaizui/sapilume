@@ -138,12 +138,24 @@ export class CapabilityEvaluation {
     };
   }
 
-  prepareRetry(input: { userId: string; evaluationId: string }) {
+  private retrySubject(input: { userId: string; evaluationId: string }) {
     const previous = this.dependencies.repository.capabilityProtocol(input.evaluationId);
     if (previous === null || previous.validUntilMs <= Date.now()) return null;
     const gap = this.dependencies.repository.capabilityGap(input.userId, previous.gapId);
     if (gap === null || gap.state !== 'READY' || gap.generation !== previous.gapGeneration || gap.candidateCount !== previous.candidateOrdinal) return null;
     if (!this.dependencies.repository.capabilityGapInputCurrent(gap)) return null;
+    return { previous, gap };
+  }
+
+  remainingRetries(input: { userId: string; evaluationId: string }): number {
+    const subject = this.retrySubject(input);
+    return subject === null ? 0 : Math.max(0, 3 - subject.gap.candidateCount);
+  }
+
+  prepareRetry(input: { userId: string; evaluationId: string }) {
+    const subject = this.retrySubject(input);
+    if (subject === null) return null;
+    const { previous, gap } = subject;
     if (gap.candidateCount >= 3) {
       this.hold(input.userId, gap.gapId, 'EXHAUSTED');
       return null;

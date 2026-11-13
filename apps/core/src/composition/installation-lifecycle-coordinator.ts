@@ -1,12 +1,14 @@
+import { finishArtifactMaterializationScope } from './artifact-materialization-retirement.js';
 import { randomBytes } from 'node:crypto';
-import { lstatSync, readdirSync } from 'node:fs';
+import { lstatSync, opendirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
-import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
+import { type NativeDirectoryIdentity, secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { RetainedUninstallRepository } from '../adapters/sqlite/retained-uninstall-repository.js';
 import type { InstallationCredentialStore } from '../platform/platform-adapter.js';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
+import { cleanupAndRethrow } from '../support/resource-cleanup.js';
 import { openDatabase } from './database-platform-policy.js';
 import { attestExternalAssets } from './external-asset-inventory.js';
 import type { InstallLayout } from './install-layout.js';
@@ -22,10 +24,11 @@ import {
 import { InstallationLifecycleDeleteData, type LifecycleDeleteDataPlan } from './installation-lifecycle-delete-data.js';
 import { InstallationLifecycleInstallPreparation } from './installation-lifecycle-install-preparation.js';
 import { InstallationLifecycleInstallRollback } from './installation-lifecycle-install-rollback.js';
-import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
+import { acquireInstallationLifecycleLock, acquireInstallationRootArbitration } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleRepairEngine } from './installation-lifecycle-repair.js';
 import { InstallationLifecycleRetainedUninstall } from './installation-lifecycle-retained-uninstall.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
+import type { InstallMaterializationParents, InstallOwnedPreparation } from './installation-owned-preparation-contract.js';
 import { finalizeInstallActivation, waitForLifecycleActivation } from './lifecycle-activation.js';
 import { scj1Bytes, sha256Bytes } from './lifecycle-artifact-entry.js';
 import type { LifecycleExternalEffectContext, LifecycleExternalEffectRegistry } from './lifecycle-external-effects.js';
@@ -43,11 +46,24 @@ function assertFreshInstallationRoot(path: string): void {
   try {
     const metadata = lstatSync(path);
     if (!metadata.isDirectory() || metadata.isSymbolicLink()) throw invalid('fresh installation root is not a direct directory');
-    if (readdirSync(path).length !== 0) throw invalid('fresh installation root is not empty');
+    const directory = opendirSync(path, { bufferSize: 2 });
+    try {
+      const first = directory.readSync();
+      if (first !== null && (first.name !== 'control' || !first.isDirectory() || directory.readSync() !== null)) {
+        throw invalid('fresh installation root is not empty or contains foreign entries');
+      }
+    } finally {
+      directory.closeSync();
+    }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
     throw error;
   }
+}
+
+function assertDirectoryIdentity(expected: NativeDirectoryIdentity, ownerOnly: boolean): void {
+  const current = secureNativeFiles.describeDirectory(expected.path, ownerOnly);
+  if (current.dev !== expected.dev || current.ino !== expected.ino) throw invalid('fresh installation root or control identity changed');
 }
 
 /** E's full-store owner. The stable launcher remains a narrow opaque-payload consumer. */
@@ -120,13 +136,40 @@ export class InstallationLifecycleCoordinator {
     return { installationId: payload.launcherControl.installationId };
   }
 
-  async install(controlCenterPort = this.dependencies.controlCenterPort): Promise<void> {
-    assertFreshInstallationRoot(this.layout.installationRoot);
-    secureNativeFiles.ensureOwnerOnlyDirectory(this.layout.controlRoot);
-    const baton = acquireInstallationLifecycleLock(this.layout.controlRoot, 'INSTALLER', nativeLockDurability);
-    let transition: ReturnType<InstallationLifecycleInstallPreparation['beginFresh']>;
+  private acquireFreshLock() {
+    const gate = acquireInstallationRootArbitration(this.layout.installationRoot, 'INSTALLER', nativeLockDurability);
+    let baton: ReturnType<typeof acquireInstallationLifecycleLock> | null = null;
     try {
-      transition = new InstallationLifecycleInstallPreparation(this.layout, {
+      assertFreshInstallationRoot(this.layout.installationRoot);
+      secureNativeFiles.ensureDirectory(this.layout.installationRoot);
+      const rootIdentity = secureNativeFiles.describeDirectory(this.layout.installationRoot, false);
+      assertFreshInstallationRoot(rootIdentity.path);
+      let controlIdentity: NativeDirectoryIdentity;
+      try {
+        // Existing administrative control is validated, never resealed or replaced.
+        controlIdentity = secureNativeFiles.describeDirectory(this.layout.controlRoot, true);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        controlIdentity = secureNativeFiles.createOwnerOnlyDirectory(rootIdentity.path, rootIdentity.dev, rootIdentity.ino, 'control', false);
+      }
+      baton = acquireInstallationLifecycleLock(this.layout.controlRoot, 'INSTALLER', nativeLockDurability, gate);
+      gate.release();
+      return { rootIdentity, controlIdentity, baton };
+    } catch (error) {
+      cleanupAndRethrow(error, 'fresh installation acquisition and lock cleanup failed', [() => baton?.release(), () => gate.release()]);
+    }
+  }
+
+  async install(controlCenterPort = this.dependencies.controlCenterPort): Promise<void> {
+    const { rootIdentity, controlIdentity, baton } = this.acquireFreshLock();
+    let transition: Awaited<ReturnType<InstallationLifecycleInstallPreparation['beginFresh']>>;
+    let failure: { readonly error: unknown } | null = null;
+    try {
+      assertDirectoryIdentity(rootIdentity, false);
+      assertDirectoryIdentity(controlIdentity, true);
+      assertFreshInstallationRoot(rootIdentity.path);
+      baton.assertOnlyAdministrativeEntries();
+      transition = await new InstallationLifecycleInstallPreparation(this.layout, {
         launcher: this.dependencies.launcher,
         materializer: this.dependencies.materializer,
         controlCenterPort,
@@ -136,8 +179,10 @@ export class InstallationLifecycleCoordinator {
         ...transition,
         removeDataOnRollback: true,
       });
+    } catch (error) {
+      failure = { error };
     } finally {
-      if (baton.isHeld()) baton.release();
+      finishArtifactMaterializationScope(failure, () => baton.release());
     }
     await this.dependencies.launcher.install(transition!.descriptor);
     await waitForLifecycleActivation({
@@ -154,6 +199,7 @@ export class InstallationLifecycleCoordinator {
     let operationId: string;
     let descriptor: CoreServiceDescriptor;
     let alreadyCompleted = false;
+    let failure: { readonly error: unknown } | null = null;
     try {
       let current = this.store.read();
       let operation = current?.coordinatorPayload.currentOperation;
@@ -168,7 +214,7 @@ export class InstallationLifecycleCoordinator {
       operationId = operation.operationId;
       descriptor = stableCoreServiceDescriptor(this.layout);
       if (operation.phasePayload.phase === 'PREPARING' || operation.phasePayload.phase === 'MATERIALIZED') {
-        const transition = new InstallationLifecycleInstallPreparation(this.layout, {
+        const transition = await new InstallationLifecycleInstallPreparation(this.layout, {
           launcher: this.dependencies.launcher,
           materializer: this.dependencies.materializer,
           controlCenterPort: this.dependencies.controlCenterPort,
@@ -264,8 +310,10 @@ export class InstallationLifecycleCoordinator {
       } else if (operation.phasePayload.phase !== 'RESTART_VERIFYING') {
         throw invalid(`install phase ${operation.phasePayload.phase} cannot be resumed`);
       }
+    } catch (error) {
+      failure = { error };
     } finally {
-      if (baton.isHeld()) baton.release();
+      finishArtifactMaterializationScope(failure, () => baton.release());
     }
     if (alreadyCompleted) return;
     const expected = this.dependencies.launcher.renderDefinition(descriptor!);
@@ -305,7 +353,8 @@ export class InstallationLifecycleCoordinator {
       throw invalid('retained reinstall requires an absent Core service');
     }
     const baton = acquireInstallationLifecycleLock(this.layout.controlRoot, 'INSTALLER', nativeLockDurability);
-    let transition: ReturnType<InstallationLifecycleInstallPreparation['beginRetained']>;
+    let transition: Awaited<ReturnType<InstallationLifecycleInstallPreparation['beginRetained']>>;
+    let failure: { readonly error: unknown } | null = null;
     try {
       const initial = this.store.read();
       if (
@@ -334,7 +383,7 @@ export class InstallationLifecycleCoordinator {
       } finally {
         database.close();
       }
-      transition = new InstallationLifecycleInstallPreparation(this.layout, {
+      transition = await new InstallationLifecycleInstallPreparation(this.layout, {
         launcher: this.dependencies.launcher,
         materializer: this.dependencies.materializer,
         controlCenterPort: this.dependencies.controlCenterPort,
@@ -344,8 +393,10 @@ export class InstallationLifecycleCoordinator {
         ...transition,
         removeDataOnRollback: false,
       });
+    } catch (error) {
+      failure = { error };
     } finally {
-      if (baton.isHeld()) baton.release();
+      finishArtifactMaterializationScope(failure, () => baton.release());
     }
     await this.dependencies.launcher.install(transition!.descriptor);
     await waitForLifecycleActivation({
@@ -361,7 +412,8 @@ export class InstallationLifecycleCoordinator {
       throw invalid('fresh reinstall requires an absent Core service');
     }
     const baton = acquireInstallationLifecycleLock(this.layout.controlRoot, 'INSTALLER', nativeLockDurability);
-    let transition: ReturnType<InstallationLifecycleInstallPreparation['beginFreshReinstall']>;
+    let transition: Awaited<ReturnType<InstallationLifecycleInstallPreparation['beginFreshReinstall']>>;
+    let failure: { readonly error: unknown } | null = null;
     try {
       const initial = this.store.read();
       if (
@@ -377,14 +429,16 @@ export class InstallationLifecycleCoordinator {
       ) {
         throw invalid('fresh reinstall requires one clean deleted-data state');
       }
-      transition = new InstallationLifecycleInstallPreparation(this.layout, {
+      transition = await new InstallationLifecycleInstallPreparation(this.layout, {
         launcher: this.dependencies.launcher,
         materializer: this.dependencies.materializer,
         controlCenterPort: this.dependencies.controlCenterPort,
       }).beginFreshReinstall(baton, initial);
       await this.prepareInstallActivation({ baton, ...transition, removeDataOnRollback: true });
+    } catch (error) {
+      failure = { error };
     } finally {
-      if (baton.isHeld()) baton.release();
+      finishArtifactMaterializationScope(failure, () => baton.release());
     }
     await this.dependencies.launcher.install(transition!.descriptor);
     await waitForLifecycleActivation({
@@ -401,11 +455,13 @@ export class InstallationLifecycleCoordinator {
     readonly installMode: 'FRESH' | 'RETAINED_REINSTALL' | 'FRESH_REINSTALL';
     readonly sourceStateRef: { readonly storeRevision: number; readonly stateSha256: string } | null;
     readonly sourceInstallationState: InstallationLifecyclePayload['launcherControl']['installationState'] | null;
-    readonly prepared: ReturnType<InstallationArtifactMaterializer['prepare']>;
+    readonly prepared: Awaited<ReturnType<InstallationArtifactMaterializer['prepare']>>;
     readonly definitionBytes: Buffer;
     readonly definitionDigest: string;
     readonly credentialRefs: readonly { service: string; account: string }[];
     readonly removeDataOnRollback: boolean;
+    readonly ownedPreparation: InstallOwnedPreparation | undefined;
+    readonly preparedParents: InstallMaterializationParents;
   }): Promise<void> {
     const context = { installationId: this.store.read()!.launcherControl.installationId };
     const plannedEffects = await this.dependencies.externalEffects.plan(context);
@@ -427,6 +483,8 @@ export class InstallationLifecycleCoordinator {
       credentialRefs: input.credentialRefs,
       effectApplyPlan,
       removeDataOnRollback: input.removeDataOnRollback,
+      ownedPreparation: input.ownedPreparation,
+      preparedParents: input.preparedParents,
     });
     const materialized = this.store.read();
     if (materialized === null) throw invalid('materialized install store disappeared');
@@ -440,6 +498,14 @@ export class InstallationLifecycleCoordinator {
       ) {
         throw invalid('install operation changed before artifact binding');
       }
+      if (
+        (operation.phasePayload.ownedPreparation === undefined) !== (input.ownedPreparation === undefined) ||
+        (input.ownedPreparation !== undefined &&
+          canonicalJsonScj1(operation.phasePayload.ownedPreparation, invalid) !== canonicalJsonScj1(input.ownedPreparation, invalid))
+      ) {
+        throw invalid('install ownership changed before artifact binding');
+      }
+      const { ownedPreparation: _ownedPreparation, ...boundPhase } = operation.phasePayload;
       return {
         ...current,
         launcherControl: { ...current.launcherControl, storeRevision: current.launcherControl.storeRevision + 1 },
@@ -447,7 +513,7 @@ export class InstallationLifecycleCoordinator {
           ...current.coordinatorPayload,
           currentOperation: {
             ...operation,
-            phasePayload: { ...operation.phasePayload, phase: 'QUARANTINE_READY', operationArtifact: artifact },
+            phasePayload: { ...boundPhase, phase: 'QUARANTINE_READY', operationArtifact: artifact },
           },
         },
       };

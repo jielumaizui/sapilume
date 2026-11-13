@@ -32,7 +32,7 @@ export function checkPlatformRuntimeContract(context) {
   requireText(developmentInstallArtifacts, 'currentDigest !== input.existing.digest', 'retained reinstall no longer rejects a foreign stable launcher');
   requireText(
     developmentInstallArtifacts,
-    'removeUtf8RegularFileIfExact(input.path, current.content)',
+    'removeUtf8RegularFileIfExact(input.path, current.content, input.expectedParent)',
     'retained reinstall overwrites the stable launcher outside its exact owner',
   );
   if ((lifecycleInstallPreparation.match(/existingStableLauncher: current\.launcherControl\.stableLauncher/gmu) ?? []).length !== 2) {

@@ -1,6 +1,13 @@
 import type { OwnerWorkClaim, OwnerWorkLane } from '../../support/durable-work/owner-work-contract.js';
 import type { ProblemSourceRef, ProblemThread } from '../cognition/problem-thread.js';
 import type { ActionExecution } from './action-execution-contract.js';
+import type {
+  ApplicabilityGuardCheck,
+  ApplicabilityGuardScope,
+  ComputationReservation,
+  ComputationReservationPhase,
+  GuardSettlement,
+} from './applicability-guard-receipt.js';
 import type { ActionModelSnapshot, ProblemAnalysisResult } from './problem-analysis-model.js';
 
 export interface FrozenInputCut {
@@ -44,18 +51,44 @@ export interface FrozenActionExecution extends ActionExecution {
 export interface ActionWorkStore {
   frozen(executionId: string): FrozenActionExecution | null;
   recoverExpired(nowMs: number): number;
+  hasExpiredClaims(nowMs: number): boolean;
+  markMethodBody(claim: OwnerWorkClaim): void;
+  deferGuard(claim: OwnerWorkClaim, nowMs: number): void;
+  hasPendingGuard(executionId: string): boolean;
+  guardEntryCut(execution: FrozenActionExecution, offset: number): { digest: string; refCount: number } | null;
   claimDue(lane: OwnerWorkLane, nowMs: number, limit: number, leaseMs: number): readonly OwnerWorkClaim[];
   renew(claim: OwnerWorkClaim, leaseUntilMs: number): boolean;
   owns(claim: OwnerWorkClaim): boolean;
   sentForClaim(claim: OwnerWorkClaim): boolean;
   parkModel(claim: OwnerWorkClaim, reasonCode: string, nowMs: number): void;
-  reserveComputation(claim: OwnerWorkClaim, nodeId: number, attemptNo: number, maxMs: number, nowMs: number): number;
-  settleComputation(claim: OwnerWorkClaim, nodeId: number, attemptNo: number, elapsedMs: number): void;
+  guardState(
+    executionId: string,
+    nodeId: number,
+    attemptNo: number,
+    check: ApplicabilityGuardCheck,
+  ): { generation: number; pending: boolean; scope: ApplicabilityGuardScope | null };
+  recoverGuardComputation(executionId: string, nowMs: number): void;
+  reserveComputation(
+    claim: OwnerWorkClaim,
+    nodeId: number,
+    attemptNo: number,
+    maxMs: number,
+    nowMs: number,
+    phase: ComputationReservationPhase,
+  ): { status: 'RESERVED' | 'ALREADY_RESERVED'; reservation: ComputationReservation };
+  settleComputation(
+    claim: OwnerWorkClaim,
+    nodeId: number,
+    attemptNo: number,
+    elapsedMs: number | null,
+    phase: { readonly phase: 'BODY' } | GuardSettlement,
+  ): void;
   computationElapsedMs(executionId: string): number;
   settleTerminal(claim: OwnerWorkClaim, state: 'FAILED' | 'INVALIDATED' | 'INTERRUPTED_UNKNOWN', code: string): void;
   advance(claim: OwnerWorkClaim, next: number, resultRef: string | null): void;
   modelResult(executionId: string, nodeId: number): ProblemAnalysisResult | null;
   stepRef(executionId: string, nodeId: number): string | null;
+  committedMethodStep(executionId: string, nodeId: number): CommittedMethodStep | null;
   waitForObservation(claim: OwnerWorkClaim, requestRef: string, next?: number): void;
   enterDependency(claim: OwnerWorkClaim, next: number): void;
   observationAnswered(executionId: string, nodeId: number): boolean;
@@ -71,6 +104,14 @@ export interface ActionWorkStore {
   sent(claim: OwnerWorkClaim, attemptId: string): void;
   recordUsage(attemptId: string, usage: unknown): void;
   commitModel(claim: OwnerWorkClaim, attemptId: string, result: ProblemAnalysisResult): void;
+}
+
+export interface CommittedMethodStep {
+  readonly ref: string | null;
+  readonly attemptNo: number;
+  readonly inputDigest: string | null;
+  readonly computeElapsedMs: number | null;
+  readonly inferenceCommitted: boolean;
 }
 
 export interface ProblemExecutionPort {

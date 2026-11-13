@@ -1,19 +1,25 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
-import { afterEach, describe, expect, it } from 'vitest';
+import * as resetSafeFiles from '@sapilume/agent-connector-bridge/safe-files';
+import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
+import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { runAllCleanups } from '../support/resource-cleanup.js';
-import { CONNECTOR_BOOTSTRAP_SERVICE, CONTROL_CENTER_BOOTSTRAP_SERVICE } from './control-center-credential.js';
-import { resolveInstallLayout } from './install-layout.js';
-import { executeInstallationReset, planInstallationReset, type InstallationResetOwners } from './installation-reset.js';
-import { legacyBootstrapCredentialAccount } from './legacy-credential-account.js';
-import { installationLifecycleStoreCodec } from './installation-lifecycle-store.js';
-import { LifecycleExternalEffectRegistry, type LifecycleExternalEffect, type LifecycleExternalEffectNativeOwner } from './lifecycle-external-effects.js';
 import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
+import { CONNECTOR_BOOTSTRAP_SERVICE, CONTROL_CENTER_BOOTSTRAP_SERVICE } from './control-center-credential.js';
+import { acquireCoreInstanceLock } from './core-instance-lock.js';
+import { resolveInstallLayout } from './install-layout.js';
+import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
+import { installationLifecycleStoreCodec } from './installation-lifecycle-store.js';
+import { executeInstallationReset, type InstallationResetOwners, planInstallationReset } from './installation-reset.js';
+import { legacyBootstrapCredentialAccount } from './legacy-credential-account.js';
+import { type LifecycleExternalEffect, type LifecycleExternalEffectNativeOwner, LifecycleExternalEffectRegistry } from './lifecycle-external-effects.js';
+import { nativeLockDurability } from './native-lock-durability.js';
 
 const directories: string[] = [];
 
@@ -122,6 +128,18 @@ class FakeLauncher implements CoreServiceController {
     }
     this.loaded = true;
     return Promise.resolve();
+  }
+
+  async restoreAfterReset(descriptor: CoreServiceDescriptor, wasLoaded: boolean): Promise<void> {
+    const expected = this.renderDefinition(descriptor);
+    if (
+      (this.installedDefinition !== null && this.installedDefinition !== expected) ||
+      (this.loaded && (!wasLoaded || this.installedDefinition !== expected))
+    ) {
+      throw new Error('service changed during rollback');
+    }
+    this.installedDefinition = expected;
+    if (wasLoaded && !this.loaded) await this.install(descriptor);
   }
 
   kickstart(): Promise<void> {
@@ -285,6 +303,149 @@ function createRetiredProjectFixture(parent: string): {
 }
 
 describe('installation reset', () => {
+  it('persists the irreversible native intent before removal and resumes forward without reinstalling', async () => {
+    const fixture = createRetiredProjectFixture(temporaryParent());
+    const plan = await planInstallationReset(fixture.owners);
+    const apply = vi.spyOn(fixture.effect, 'apply');
+    const remove = fixture.effect.removeRetired.bind(fixture.effect);
+    vi.spyOn(fixture.effect, 'removeRetired').mockImplementationOnce(async () => {
+      const progress = JSON.parse(readFileSync(join(plan.recoveryDirectory, 'reset-progress.json'), 'utf8'));
+      expect(progress.planDigest).toBe(plan.planDigest);
+      expect(progress.pending).toEqual({ kind: 'EFFECT', index: 0 });
+      await remove();
+      throw new Error('synthetic native result unknown after removal');
+    });
+    await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).rejects.toMatchObject({
+      code: 'INSTALLATION_RESET_CLEANUP_INCOMPLETE',
+    });
+    expect(apply).not.toHaveBeenCalled();
+    expect(fixture.effect.current).toBeNull();
+    expect(readdirSync(plan.dataDir)).toEqual([]);
+    expect(statSync(join(plan.recoveryDirectory, 'installation-root'), { bigint: true }).ino.toString()).toBe(plan.rootIdentity.ino);
+    expect(fixture.credentials.deleted).toEqual([]);
+    await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).resolves.toMatchObject({ state: 'READY_FOR_FRESH_INSTALL' });
+    expect(apply).not.toHaveBeenCalled();
+    expect(fixture.credentials.deleted).toEqual(fixture.refs);
+  });
+
+  it('keeps forward-only recovery after an intent replacement reports failure after publication', async () => {
+    const fixture = createRetiredProjectFixture(temporaryParent());
+    const plan = await planInstallationReset(fixture.owners);
+    const apply = vi.spyOn(fixture.effect, 'apply');
+    const remove = vi.spyOn(fixture.effect, 'removeRetired');
+    const replace = resetSafeFiles.replaceUtf8RegularFileIfExact;
+    const write = vi.spyOn(resetSafeFiles, 'replaceUtf8RegularFileIfExact').mockImplementation((path, before, after) => {
+      const result = replace(path, before, after);
+      if (path === join(plan.recoveryDirectory, 'reset-progress.json') && JSON.parse(after).pending?.kind === 'EFFECT')
+        throw new Error('synthetic durability failure after intent publication');
+      return result;
+    });
+    try {
+      await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).rejects.toMatchObject({
+        code: 'INSTALLATION_RESET_CLEANUP_INCOMPLETE',
+      });
+      expect(apply).not.toHaveBeenCalled();
+      expect(remove).not.toHaveBeenCalled();
+      expect(readdirSync(plan.dataDir)).toEqual([]);
+      expect(fixture.credentials.deleted).toEqual([]);
+    } finally {
+      write.mockRestore();
+    }
+    await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).rejects.toThrow('native mutation retirement is unconfirmed');
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('retains both reset root locks until the native mutation process actually retires', async () => {
+    const fixture = createRetiredProjectFixture(temporaryParent());
+    const plan = await planInstallationReset(fixture.owners);
+    let retire!: () => void;
+    const settlement = new Promise<void>((resolve) => {
+      retire = resolve;
+    });
+    vi.spyOn(fixture.effect, 'removeRetired').mockImplementationOnce(async () => {
+      fixture.effect.current = null;
+      throw Object.assign(new Error('synthetic native mutation remains alive'), { processSettlement: settlement });
+    });
+    const archive = join(plan.recoveryDirectory, 'installation-root');
+    const enter = (path: string) => acquireCoreInstanceLock(path).release();
+    try {
+      await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).rejects.toMatchObject({
+        code: 'INSTALLATION_RESET_CLEANUP_INCOMPLETE',
+      });
+      expect(() => enter(plan.dataDir)).toThrow();
+      expect(() => enter(archive)).toThrow();
+      expect(fixture.credentials.deleted).toEqual([]);
+    } finally {
+      retire();
+      await settlement;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    enter(plan.dataDir);
+    enter(archive);
+    await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).resolves.toMatchObject({ state: 'READY_FOR_FRESH_INSTALL' });
+  });
+
+  it('refuses a completed native registration that reappears instead of deleting it on reset retry', async () => {
+    const fixture = createRetiredProjectFixture(temporaryParent());
+    const plan = await planInstallationReset(fixture.owners);
+    const original = fixture.effect.current;
+    fixture.credentials.failNextDelete = true;
+    await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).rejects.toMatchObject({
+      code: 'INSTALLATION_RESET_CLEANUP_INCOMPLETE',
+    });
+    fixture.effect.current = original;
+    const remove = vi.spyOn(fixture.effect, 'removeRetired');
+    const deleted = [...fixture.credentials.deleted];
+    await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).rejects.toThrow(/reappeared/);
+    expect(remove).not.toHaveBeenCalled();
+    expect(fixture.effect.current).toEqual(original);
+    expect(fixture.credentials.deleted).toEqual(deleted);
+  });
+
+  it.each(['managed', 'unmanaged'])('keeps the isolated authorized root intact while its %s child fence is occupied', async (kind) => {
+    const fixture = createRetiredProjectFixture(temporaryParent());
+    const owner = kind === 'managed' ? join(fixture.owners.layout.controlRoot, 'runtime') : fixture.owners.layout.dataDir;
+    mkdirSync(owner, { recursive: true });
+    const fd = secureNativeFiles.acquireProcessFence(join(realpathSync.native(owner), 'capability-runtime.fence'))!;
+    try {
+      const planned = await planInstallationReset(fixture.owners);
+      await expect(executeInstallationReset({ ...fixture.owners, planDigest: planned.planDigest })).rejects.toThrow('CAPABILITY_CHILD_TERMINATION_UNCONFIRMED');
+      expect(existsSync(planned.recoveryDirectory)).toBe(false);
+      expect(existsSync(planned.stagingDirectory)).toBe(false);
+      expect((await planInstallationReset(fixture.owners)).files).toEqual(planned.files);
+      expect(fixture.effect.current).not.toBeNull();
+    } finally {
+      closeSync(fd);
+    }
+  });
+  it('keeps the original root while a managed installer holds the inner lifecycle lock', async () => {
+    const fixture = createRetiredProjectFixture(temporaryParent());
+    const { layout } = fixture.owners;
+    const baton = acquireInstallationLifecycleLock(layout.controlRoot, 'INSTALLER', nativeLockDurability);
+    try {
+      const plan = await planInstallationReset(fixture.owners);
+      try {
+        await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).rejects.toMatchObject({
+          code: 'INSTALLATION_LIFECYCLE_IN_PROGRESS',
+        });
+        expect(fixture.credentials.deleted).toEqual([]);
+        expect(statSync(plan.dataDir, { bigint: true }).ino.toString()).toBe(plan.rootIdentity.ino);
+        expect(baton.isHeld()).toBe(true);
+        expect(existsSync(plan.recoveryDirectory)).toBe(false);
+      } finally {
+        // A regressed writer can move this test's live lock. Restore its exact
+        // directory before releasing it so a failed assertion cannot leak the fd.
+        const archive = join(plan.recoveryDirectory, 'installation-root');
+        if (existsSync(archive)) {
+          renameSync(plan.dataDir, plan.stagingDirectory);
+          renameSync(archive, plan.dataDir);
+        }
+      }
+    } finally {
+      baton.release();
+    }
+  });
+
   it('plans the exact default installation, native-owner cleanup denominator, and recovery path without reading secrets', async () => {
     const fixture = createRetiredProjectFixture(temporaryParent());
 
@@ -351,6 +512,139 @@ describe('installation reset', () => {
     expect(fixture.credentials.deleted).toEqual(fixture.refs);
   });
 
+  it.each(['recoveryDirectory', 'stagingDirectory'] as const)('preserves a foreign %s appearing after preflight', async (key) => {
+    const fixture = createRetiredProjectFixture(temporaryParent());
+    const plan = await planInstallationReset(fixture.owners);
+    const original = fixture.launcher.unload.bind(fixture.launcher);
+    vi.spyOn(fixture.launcher, 'unload').mockImplementationOnce(async (descriptor) => {
+      await original(descriptor);
+      if (!existsSync(plan[key])) mkdirSync(plan[key], { mode: 0o700 });
+      writeFileSync(join(plan[key], 'sentinel'), 'foreign bytes');
+    });
+    await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).rejects.toThrow();
+    expect(readFileSync(join(plan[key], 'sentinel'), 'utf8')).toBe('foreign bytes');
+    expect(existsSync(join(plan.dataDir, 'sapilume.db'))).toBe(true);
+    expect(fixture.credentials.deleted).toEqual([]);
+    expect(fixture.launcher.loaded).toBe(true);
+  });
+
+  it.each(['populated', 'replaced'] as const)('keeps a %s fresh root and the archive on first-run effect failure', async (change) => {
+    const fixture = createRetiredProjectFixture(temporaryParent());
+    const plan = await planInstallationReset(fixture.owners);
+    let replacement: ReturnType<typeof statSync> | undefined;
+    vi.spyOn(fixture.effect, 'removeRetired').mockImplementationOnce(async () => {
+      if (change === 'populated') writeFileSync(join(plan.dataDir, 'foreign'), 'new bytes');
+      else {
+        renameSync(plan.dataDir, plan.stagingDirectory);
+        mkdirSync(plan.dataDir, { mode: 0o700 });
+      }
+      replacement = statSync(plan.dataDir);
+      throw new Error('synthetic effect failed after publication');
+    });
+    await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).rejects.toThrow('synthetic effect failed after publication');
+    expect(statSync(plan.dataDir).ino).toBe(replacement?.ino);
+    if (change === 'populated') expect(readFileSync(join(plan.dataDir, 'foreign'), 'utf8')).toBe('new bytes');
+    else expect(readdirSync(plan.dataDir)).toEqual([]);
+    expect(statSync(join(plan.recoveryDirectory, 'installation-root'), { bigint: true }).ino.toString()).toBe(plan.rootIdentity.ino);
+    expect(fixture.launcher.loaded).toBe(false);
+    expect(fixture.credentials.deleted).toEqual([]);
+  });
+
+  it('stops credential deletion when a new file appears during successful service removal', async () => {
+    const fixture = createRetiredProjectFixture(temporaryParent());
+    const plan = await planInstallationReset(fixture.owners);
+    const original = fixture.launcher.uninstall.bind(fixture.launcher);
+    vi.spyOn(fixture.launcher, 'uninstall').mockImplementationOnce(async (descriptor) => {
+      await original(descriptor);
+      writeFileSync(join(plan.dataDir, 'foreign'), 'new bytes');
+    });
+    await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).rejects.toThrow();
+    expect(readFileSync(join(plan.dataDir, 'foreign'), 'utf8')).toBe('new bytes');
+    expect(fixture.credentials.deleted).toEqual([]);
+    expect(existsSync(join(plan.recoveryDirectory, 'installation-root', 'sapilume.db'))).toBe(true);
+  });
+
+  it.each(['unload', 'uninstall', 'retry', 'orphaned registration'] as const)('refuses a loaded service without a PID after %s', async (phase) => {
+    const fixture = createRetiredProjectFixture(temporaryParent());
+    if (phase === 'orphaned registration') fixture.launcher.installedDefinition = null;
+    const plan = await planInstallationReset(fixture.owners);
+    if (phase === 'retry') {
+      fixture.credentials.failNextDelete = true;
+      await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).rejects.toMatchObject({
+        code: 'INSTALLATION_RESET_CLEANUP_INCOMPLETE',
+      });
+      fixture.launcher.loaded = true;
+    } else if (phase !== 'orphaned registration') {
+      const original = fixture.launcher[phase].bind(fixture.launcher);
+      vi.spyOn(fixture.launcher, phase).mockImplementationOnce(async (descriptor) => {
+        await original(descriptor);
+        fixture.launcher.loaded = true;
+      });
+    }
+    vi.spyOn(fixture.launcher, 'loadedPid').mockResolvedValue(null);
+    const before = [...fixture.credentials.deleted];
+    await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).rejects.toThrow(/service/);
+    expect(fixture.credentials.deleted).toEqual(before);
+    if (phase === 'retry' || phase === 'uninstall') {
+      expect(existsSync(join(plan.recoveryDirectory, 'installation-root', 'sapilume.db'))).toBe(true);
+      expect(readdirSync(plan.dataDir)).toEqual([]);
+    } else expect(existsSync(join(plan.dataDir, 'sapilume.db'))).toBe(true);
+  });
+
+  it('excludes a new Core at both names until first-run credential cleanup settles', async () => {
+    const fixture = createRetiredProjectFixture(temporaryParent());
+    const plan = await planInstallationReset(fixture.owners);
+    const archive = join(plan.recoveryDirectory, 'installation-root');
+    const enter = (path: string) => acquireCoreInstanceLock(path).release();
+    const original = fixture.credentials.delete.bind(fixture.credentials);
+    vi.spyOn(fixture.credentials, 'delete').mockImplementation(async (service, account) => {
+      expect(() => enter(plan.dataDir)).toThrow();
+      expect(() => enter(archive)).toThrow();
+      await original(service, account);
+    });
+    await executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest });
+    expect(fixture.credentials.deleted).toEqual(fixture.refs);
+    expect(readdirSync(plan.dataDir)).toEqual([]);
+    enter(plan.dataDir);
+    enter(archive);
+  });
+
+  it('resumes an authorized saved inventory between one and eight MiB', { timeout: 30_000 }, async () => {
+    const fixture = createRetiredProjectFixture(temporaryParent());
+    const directory = join(fixture.owners.layout.dataDir, 'inventory-' + 'd'.repeat(150));
+    mkdirSync(directory);
+    for (let index = 0; index < 2_800; index++) writeFileSync(join(directory, 'f'.repeat(130) + index), '');
+    const plan = await planInstallationReset(fixture.owners);
+    fixture.credentials.failNextDelete = true;
+    await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).rejects.toMatchObject({
+      code: 'INSTALLATION_RESET_CLEANUP_INCOMPLETE',
+    });
+    const bytes = statSync(join(plan.recoveryDirectory, 'reset-plan.json')).size;
+    expect(bytes).toBeGreaterThan(1024 * 1024);
+    expect(bytes).toBeLessThan(8 * 1024 * 1024);
+    await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).resolves.toMatchObject({ state: 'READY_FOR_FRESH_INSTALL' });
+    expect(fixture.credentials.deleted).toEqual([fixture.refs[0], ...fixture.refs]);
+  });
+
+  it('rejects damaged saved-plan bytes even when lossy decoding reproduces the authorized digest', async () => {
+    const fixture = createRetiredProjectFixture(temporaryParent());
+    writeFileSync(join(fixture.owners.layout.dataDir, 'valid-\uFFFD'), '');
+    const plan = await planInstallationReset(fixture.owners);
+    fixture.credentials.failNextDelete = true;
+    await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).rejects.toMatchObject({
+      code: 'INSTALLATION_RESET_CLEANUP_INCOMPLETE',
+    });
+    const path = join(plan.recoveryDirectory, 'reset-plan.json');
+    const bytes = readFileSync(path);
+    const replacement = Buffer.from('\uFFFD');
+    const offset = bytes.indexOf(replacement);
+    expect(offset).toBeGreaterThan(0);
+    writeFileSync(path, Buffer.concat([bytes.subarray(0, offset), Buffer.from([0xff]), bytes.subarray(offset + replacement.length)]));
+    await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).rejects.toThrow(/UTF-8/);
+    expect(fixture.credentials.deleted).toEqual([fixture.refs[0]]);
+    expect(readdirSync(plan.dataDir)).toEqual([]);
+  });
+
   it('retries cleanup from the immutable saved plan after the irreversible credential boundary', async () => {
     const fixture = createRetiredProjectFixture(temporaryParent());
     const plan = await planInstallationReset(fixture.owners);
@@ -370,22 +664,178 @@ describe('installation reset', () => {
     expect(fixture.credentials.deleted).toEqual([fixture.refs[0], ...fixture.refs]);
   });
 
-  it('restores the old root, service and partially removed effects before any credential deletion', async () => {
+  it.each(['retired-project-family', 'sapilume-global-v1'] as const)(
+    'keeps the %s observation owner on saved-plan retry and stops before credentials when observation fails',
+    async (family) => {
+      const fixture = createRetiredProjectFixture(temporaryParent());
+      let owners = fixture.owners;
+      if (family === 'sapilume-global-v1') {
+        rmSync(owners.layout.dataDir, { recursive: true });
+        mkdirSync(owners.layout.controlRoot, { recursive: true, mode: 0o700 });
+        const payload = lifecyclePayloadFixture(owners.layout.installationRoot, 'ACTIVE');
+        writeFileSync(
+          owners.layout.lifecycleStorePath,
+          installationLifecycleStoreCodec.encode({
+            ...payload,
+            coordinatorPayload: { ...payload.coordinatorPayload, credentialRefs: [...fixture.refs], externalEffects: [fixture.effect.current!] },
+          }),
+          { mode: 0o600 },
+        );
+        fixture.launcher.installedDefinition = null;
+        fixture.launcher.loaded = false;
+        owners = { ...owners, managedExternalEffects: new LifecycleExternalEffectRegistry([fixture.effect]) };
+      }
+      const registry = family === 'retired-project-family' ? owners.legacyExternalEffects : owners.managedExternalEffects;
+      const cleanup = vi.spyOn(registry, family === 'retired-project-family' ? 'removeRetired' : 'remove');
+      const wrongCleanup = vi.spyOn(registry, family === 'retired-project-family' ? 'remove' : 'removeRetired');
+      const plan = await planInstallationReset(owners);
+      expect(plan.sourceFamily).toBe(family);
+      fixture.credentials.failNextDelete = true;
+      await expect(executeInstallationReset({ ...owners, planDigest: plan.planDigest })).rejects.toMatchObject({
+        code: 'INSTALLATION_RESET_CLEANUP_INCOMPLETE',
+      });
+      const savedPlan = readFileSync(join(plan.recoveryDirectory, 'reset-plan.json'));
+      const archivedRoot = join(plan.recoveryDirectory, 'installation-root');
+      const archivedIdentity = statSync(archivedRoot, { bigint: true });
+      const deleted = [...fixture.credentials.deleted];
+      const nativeFailure = new Error('injected canonical cleanup failure on retry');
+      const observation = vi.spyOn(registry, 'queryAbsent').mockRejectedValueOnce(nativeFailure);
+      await expect(executeInstallationReset({ ...owners, planDigest: plan.planDigest })).rejects.toThrow(nativeFailure.message);
+      expect(fixture.credentials.deleted).toEqual(deleted);
+      expect(readdirSync(plan.dataDir)).toEqual([]);
+      expect(statSync(archivedRoot, { bigint: true })).toMatchObject({ dev: archivedIdentity.dev, ino: archivedIdentity.ino });
+      expect(readFileSync(join(plan.recoveryDirectory, 'reset-plan.json'))).toEqual(savedPlan);
+
+      await expect(executeInstallationReset({ ...owners, planDigest: plan.planDigest })).resolves.toMatchObject({ state: 'READY_FOR_FRESH_INSTALL' });
+      expect(cleanup).toHaveBeenCalledTimes(1);
+      expect(observation).toHaveBeenCalled();
+      expect(cleanup).toHaveBeenLastCalledWith(plan.externalEffects, { installationId: plan.installationId });
+      expect(wrongCleanup).not.toHaveBeenCalled();
+      expect(fixture.credentials.deleted).toEqual([...deleted, ...fixture.refs]);
+      expect(fixture.effect.current).toBeNull();
+      expect(readFileSync(join(plan.recoveryDirectory, 'reset-plan.json'))).toEqual(savedPlan);
+    },
+  );
+
+  it.each(['managed', 'unmanaged'])('blocks saved-plan cleanup until the archived %s child has terminated', async (kind) => {
+    const fixture = createRetiredProjectFixture(temporaryParent());
+    const suffix = kind === 'managed' ? join('control', 'runtime') : '';
+    const owner = join(fixture.owners.layout.dataDir, suffix);
+    mkdirSync(owner, { recursive: true, mode: 0o700 });
+    closeSync(secureNativeFiles.acquireProcessFence(join(realpathSync.native(owner), 'capability-runtime.fence'))!);
+    const plan = await planInstallationReset(fixture.owners);
+    fixture.credentials.failNextDelete = true;
+    await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).rejects.toMatchObject({
+      code: 'INSTALLATION_RESET_CLEANUP_INCOMPLETE',
+    });
+    const archivedRoot = join(plan.recoveryDirectory, 'installation-root');
+    const fd = secureNativeFiles.acquireProcessFence(join(archivedRoot, suffix, 'capability-runtime.fence'))!;
+    const deleted = [...fixture.credentials.deleted];
+    try {
+      await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).rejects.toThrow('CAPABILITY_CHILD_TERMINATION_UNCONFIRMED');
+      expect(fixture.credentials.deleted).toEqual(deleted);
+      expect(readdirSync(plan.dataDir)).toEqual([]);
+      expect(existsSync(join(archivedRoot, '.sapilume-core.lock'))).toBe(false);
+    } finally {
+      closeSync(fd);
+    }
+    const originalDelete = fixture.credentials.delete.bind(fixture.credentials);
+    const deletion = vi.spyOn(fixture.credentials, 'delete').mockImplementation(async (service, account) => {
+      expect(() => acquireCoreInstanceLock(plan.dataDir)).toThrow();
+      expect(() => acquireCoreInstanceLock(archivedRoot)).toThrow();
+      await originalDelete(service, account);
+    });
+    try {
+      await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).resolves.toMatchObject({ state: 'READY_FOR_FRESH_INSTALL' });
+      expect(deletion).toHaveBeenCalledTimes(fixture.refs.length);
+      expect(readdirSync(plan.dataDir)).toEqual([]);
+      acquireCoreInstanceLock(plan.dataDir).release();
+      acquireCoreInstanceLock(archivedRoot).release();
+    } finally {
+      deletion.mockRestore();
+    }
+  });
+
+  it.each([
+    ['first', 1, 'registered'],
+    ['first', 2, 'definition'],
+    ['retry', 1, 'definition'],
+    ['retry', 2, 'registered'],
+  ] as const)('detects a reappearing service on %s cleanup after credential %i (%s)', async (attempt, after, state) => {
+    const fixture = createRetiredProjectFixture(temporaryParent());
+    const plan = await planInstallationReset(fixture.owners);
+    const run = () => executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest });
+    if (attempt === 'retry') {
+      fixture.credentials.failNextDelete = true;
+      await expect(run()).rejects.toMatchObject({ code: 'INSTALLATION_RESET_CLEANUP_INCOMPLETE' });
+    }
+    const before = fixture.credentials.deleted.length;
+    const remove = fixture.credentials.delete.bind(fixture.credentials);
+    vi.spyOn(fixture.credentials, 'delete').mockImplementation(async (service, account) => {
+      await remove(service, account);
+      if (fixture.credentials.deleted.length - before === after) {
+        if (state === 'registered') fixture.launcher.loaded = true;
+        else fixture.launcher.installedDefinition = 'foreign definition';
+      }
+    });
+    await expect(run()).rejects.toThrow(/service/);
+    expect(fixture.credentials.deleted.slice(before)).toEqual(fixture.refs.slice(0, after));
+    expect(fixture.launcher.loaded).toBe(state === 'registered');
+    expect(fixture.launcher.installedDefinition).toBe(state === 'definition' ? 'foreign definition' : null);
+    expect(statSync(join(plan.recoveryDirectory, 'installation-root'), { bigint: true }).ino.toString()).toBe(plan.rootIdentity.ino);
+    expect(readdirSync(plan.dataDir)).toEqual([]);
+  });
+
+  it('retains the archive and never restores removed registrations after their durable intent', async () => {
     const fixture = createRetiredProjectFixture(temporaryParent());
     const plan = await planInstallationReset(fixture.owners);
     fixture.effect.failNextRemove = true;
 
     await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).rejects.toThrow('injected external-effect removal failure');
 
-    expect(existsSync(join(plan.dataDir, 'sapilume.db'))).toBe(true);
-    expect(existsSync(plan.recoveryDirectory)).toBe(false);
-    expect(fixture.effect.current).toEqual(plan.externalEffects[0]);
+    expect(existsSync(join(plan.recoveryDirectory, 'installation-root', 'sapilume.db'))).toBe(true);
+    expect(readdirSync(plan.dataDir)).toEqual([]);
+    expect(fixture.effect.current).toBeNull();
     expect(fixture.launcher.installedDefinition).not.toBeNull();
-    expect(fixture.launcher.loaded).toBe(true);
+    expect(fixture.launcher.loaded).toBe(false);
     expect(fixture.credentials.deleted).toEqual([]);
   });
 
-  it('restores the exact old root and preserves causal errors when effect removal and service rollback both fail', async () => {
+  it.each(['effect failure', 'uninstall outcome unknown'] as const)('keeps an originally unloaded definition inactive after %s', async (phase) => {
+    const fixture = createRetiredProjectFixture(temporaryParent());
+    fixture.launcher.loaded = false;
+    const definition = fixture.launcher.installedDefinition;
+    const plan = await planInstallationReset(fixture.owners);
+    if (phase === 'effect failure') fixture.effect.failNextRemove = true;
+    else {
+      const uninstall = fixture.launcher.uninstall.bind(fixture.launcher);
+      vi.spyOn(fixture.launcher, 'uninstall').mockImplementationOnce(async (descriptor) => {
+        await uninstall(descriptor);
+        throw new Error('injected uninstall failure after removal');
+      });
+    }
+    await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).rejects.toThrow(/injected/);
+    expect(fixture.launcher.installedDefinition).toBe(phase === 'effect failure' ? definition : null);
+    expect(fixture.launcher.loaded).toBe(false);
+    expect(statSync(join(plan.recoveryDirectory, 'installation-root'), { bigint: true }).ino.toString()).toBe(plan.rootIdentity.ino);
+    expect(fixture.credentials.deleted).toEqual([]);
+  });
+
+  it('preserves the archive and a foreign service definition appearing during native cleanup', async () => {
+    const fixture = createRetiredProjectFixture(temporaryParent());
+    const plan = await planInstallationReset(fixture.owners);
+    vi.spyOn(fixture.effect, 'removeRetired').mockImplementationOnce(async () => {
+      fixture.launcher.installedDefinition = 'foreign definition';
+      throw new Error('synthetic effect cleanup conflict');
+    });
+    await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).rejects.toThrow('synthetic effect cleanup conflict');
+    expect(fixture.launcher.installedDefinition).toBe('foreign definition');
+    expect(statSync(join(plan.recoveryDirectory, 'installation-root'), { bigint: true }).ino.toString()).toBe(plan.rootIdentity.ino);
+    expect(readdirSync(plan.dataDir)).toEqual([]);
+    expect(fixture.credentials.deleted).toEqual([]);
+  });
+
+  it('preserves exact archived bytes and the primary error without service rollback after native intent', async () => {
     const fixture = createRetiredProjectFixture(temporaryParent());
     const artifactPath = join(fixture.owners.layout.dataDir, 'codex-marketplace', 'plugin.json');
     mkdirSync(dirname(artifactPath), { recursive: true });
@@ -404,14 +854,72 @@ describe('installation reset', () => {
       failure = error;
     }
 
-    expect(failure).toMatchObject({ code: 'INSTALLATION_RESET_EXECUTION_FAILED' });
+    expect(failure).toMatchObject({ code: 'INSTALLATION_RESET_CLEANUP_INCOMPLETE' });
     expect(String(failure)).toContain('injected external-effect removal failure');
-    expect(String(failure)).toContain('injected disabled launchd bootstrap failure');
-    expect(readFileSync(artifactPath, 'utf8')).toBe('retired marketplace bytes');
-    expect(statSync(fixture.owners.layout.dataDir, { bigint: true })).toMatchObject({ dev: rootIdentity.dev, ino: rootIdentity.ino });
-    expect(existsSync(plan.recoveryDirectory)).toBe(false);
+    expect(fixture.launcher.failNextInstall).toBe(true);
+    const archivedRoot = join(plan.recoveryDirectory, 'installation-root');
+    expect(readFileSync(join(archivedRoot, 'codex-marketplace', 'plugin.json'), 'utf8')).toBe('retired marketplace bytes');
+    expect(statSync(archivedRoot, { bigint: true })).toMatchObject({ dev: rootIdentity.dev, ino: rootIdentity.ino });
+    expect(readdirSync(plan.dataDir)).toEqual([]);
     expect(fixture.launcher.installedDefinition).not.toBeNull();
     expect(fixture.launcher.loaded).toBe(false);
+    expect(fixture.credentials.deleted).toEqual([]);
+  });
+
+  it.each([
+    'empty stage',
+    'absent stage',
+    'foreign content',
+    'changed archive',
+    'digest mismatch',
+    'plan written',
+    'plan written foreign file',
+    'native before missing',
+  ] as const)('handles the archived-only cut with %s without creating an unverified default root', async (variant) => {
+    const fixture = createRetiredProjectFixture(temporaryParent());
+    const { layout } = fixture.owners;
+    rmSync(layout.dataDir, { recursive: true });
+    mkdirSync(layout.controlRoot, { recursive: true, mode: 0o700 });
+    const payload = lifecyclePayloadFixture(layout.installationRoot, variant === 'native before missing' ? 'ACTIVE' : 'RETAINED');
+    if (variant === 'native before missing') payload.coordinatorPayload.credentialRefs.push(...fixture.refs);
+    writeFileSync(layout.lifecycleStorePath, installationLifecycleStoreCodec.encode(payload), {
+      mode: 0o600,
+    });
+    fixture.launcher.installedDefinition = null;
+    fixture.launcher.loaded = false;
+    const plan = await planInstallationReset(fixture.owners);
+    expect(plan.externalEffects).toEqual([]);
+    expect(plan.credentialRefs).toEqual(variant === 'native before missing' ? fixture.refs : []);
+    mkdirSync(plan.recoveryDirectory, { mode: 0o700 });
+    writeFileSync(join(plan.recoveryDirectory, 'reset-plan.json'), canonicalJsonScj1(plan), { mode: 0o600 });
+    const archive = join(plan.recoveryDirectory, 'installation-root');
+    if (variant !== 'absent stage') mkdirSync(plan.stagingDirectory, { mode: 0o700 });
+    const planWritten = variant === 'plan written' || variant === 'plan written foreign file';
+    if (!planWritten) renameSync(plan.dataDir, archive);
+    if (variant === 'plan written foreign file') writeFileSync(join(plan.recoveryDirectory, 'foreign'), 'preserve');
+    if (variant === 'foreign content') writeFileSync(join(plan.stagingDirectory, 'foreign'), 'preserve');
+    if (variant === 'changed archive') writeFileSync(join(archive, 'new-file'), 'preserve');
+    const blocked =
+      variant === 'foreign content' ||
+      variant === 'changed archive' ||
+      variant === 'digest mismatch' ||
+      variant === 'plan written foreign file' ||
+      variant === 'native before missing';
+    const digest = variant === 'digest mismatch' ? 'sha256:' + '0'.repeat(64) : plan.planDigest;
+    const execute = () => executeInstallationReset({ ...fixture.owners, planDigest: digest });
+    if (blocked) {
+      await expect(execute()).rejects.toThrow();
+      expect(existsSync(plan.dataDir)).toBe(planWritten);
+      if (variant === 'plan written foreign file') expect(readFileSync(join(plan.recoveryDirectory, 'foreign'), 'utf8')).toBe('preserve');
+      if (variant === 'foreign content') expect(readFileSync(join(plan.stagingDirectory, 'foreign'), 'utf8')).toBe('preserve');
+      if (variant === 'changed archive') expect(readFileSync(join(archive, 'new-file'), 'utf8')).toBe('preserve');
+    } else {
+      await expect(execute()).resolves.toMatchObject({ state: 'READY_FOR_FRESH_INSTALL' });
+      expect(readdirSync(plan.dataDir)).toEqual([]);
+      expect(existsSync(plan.stagingDirectory)).toBe(false);
+      await expect(execute()).resolves.toMatchObject({ state: 'READY_FOR_FRESH_INSTALL' });
+    }
+    expect(statSync(blocked && planWritten ? plan.dataDir : archive, { bigint: true }).ino.toString()).toBe(plan.rootIdentity.ino);
     expect(fixture.credentials.deleted).toEqual([]);
   });
 

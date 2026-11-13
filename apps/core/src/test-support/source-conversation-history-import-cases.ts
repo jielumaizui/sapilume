@@ -80,12 +80,13 @@ describe('conversation history import', () => {
       payload: 'live prompt',
     });
     expect(live.drained).toBe('committed');
-    const liveSourceId = sourceEvidence.connectorCapture.findConversationSourceId({
+    const liveSourceId = sourceEvidence.connectorCapture.conversationScope({
       userId: 'user-1',
       agentRegistrationId: 'agent-1',
       connectorInstallationId: 'installation-1',
       nativeSessionId: 'session-1',
-    });
+      nativeTurnId: 'turn-1',
+    }).sourceId;
     expect(liveSourceId).not.toBeNull();
 
     const reader = new SyntheticHistoryReader();
@@ -133,6 +134,7 @@ describe('conversation history import', () => {
     // A redundant re-acceptance of an imported event is the same NO_CHANGE replay.
     const replay = sourceEvidence.connectorCapture.accept(
       {
+        userId: 'user-1',
         agentRegistrationId: 'agent-1',
         connectorInstallationId: 'installation-1',
         nativeSessionId: 'session-1',
@@ -231,12 +233,13 @@ describe('conversation history import', () => {
       payload: 'live prompt',
     });
     expect(live.drained).toBe('committed');
-    const sourceId = sourceEvidence.connectorCapture.findConversationSourceId({
+    const sourceId = sourceEvidence.connectorCapture.conversationScope({
       userId: 'user-1',
       agentRegistrationId: 'agent-1',
       connectorInstallationId: 'installation-1',
       nativeSessionId: 'session-1',
-    })!;
+      nativeTurnId: 'turn-1',
+    }).sourceId!;
     barriers.set(sourceId, { generation: 1, sourceGeneration: 1 });
 
     const reader = new SyntheticHistoryReader();
@@ -258,18 +261,126 @@ describe('conversation history import', () => {
     await driveHistoryImport(history);
 
     expect(history.historyImportOperation(operation.operationId)?.state).toBe('COMPLETED');
-    // The barrier discarded the event at drain time: no revision, no Evidence.
+    // The exact Source barrier rejects acceptance: no new turn, inbox, revision or Evidence.
     expect(revisionFacts(database)).toHaveLength(1);
     expect(history.listHistoryRanges(stream.historyStreamId)[0]).toMatchObject({
       importState: 'IMPORTED',
       importedEventCount: 0,
     });
-    const discarded = database.get<{ status: string; last_error_code: string }>(
-      `SELECT inbox.status, inbox.last_error_code
-       FROM se_connector_inbox AS inbox
-       JOIN se_connector_turns AS turn USING (connector_turn_id)
-       WHERE turn.origin = 'HISTORY_BACKFILL'`,
-    );
-    expect(discarded).toEqual({ status: 'discarded', last_error_code: 'DELETED_GENERATION' });
+    // Scope rejects this not-yet-accepted event; the pre-existing live fact is unchanged.
+    expect(database.get("SELECT count(*) AS n FROM se_connector_turns WHERE origin='HISTORY_BACKFILL'")).toEqual({ n: 0 });
+    expect(
+      database.get(
+        "SELECT count(*) AS n FROM se_connector_inbox AS inbox JOIN se_connector_turns AS turn USING(connector_turn_id) WHERE turn.origin='HISTORY_BACKFILL'",
+      ),
+    ).toEqual({ n: 0 });
+    expect(history.historyImportOperation(operation.operationId)).toMatchObject({
+      state: 'COMPLETED',
+      importedEventCount: 0,
+      lastErrorCode: 'HISTORY_IMPORT_COUNT_DRIFT',
+    });
   });
+});
+
+it.each([
+  ['committed', false],
+  ['committed', true],
+  ['failed', false],
+  ['failed', true],
+  ['corrupt-committed', false],
+  ['deleted-committed', false],
+  ['deleted-committed', true],
+  ['deleted-discarded', false],
+  ['deleted-discarded', true],
+] as const)('reconciles %s history after terminal purge=%s without recreating identity', async (state, purged) => {
+  const { database, history, sourceEvidence, drainer, readers } = harness();
+  const capture = sourceEvidence.connectorCapture;
+  const event = historyEvent('terminal-turn', 'USER_PROMPT_SUBMITTED', 'accepted exact text');
+  const identity = {
+    agentRegistrationId: 'agent-1',
+    connectorInstallationId: 'installation-1',
+    nativeSessionId: 'session-1',
+    nativeTurnId: event.nativeTurnId,
+    eventKind: event.eventKind,
+  };
+  const accepted = capture.accept(
+    {
+      ...identity,
+      userId: 'user-1',
+      origin: 'LIVE',
+      bridgeRequestId: 'terminal-history-test',
+      agentSessionGeneration: 1,
+      permissionGeneration: 1,
+      deletionGenerationObserved: 0,
+      stopCycle: null,
+      stopHookActive: null,
+      payloadSha256: sha256(event.payload),
+      payload: event.payload,
+      cwdHint: null,
+      occurredAtMs: 1,
+      capturedAtMs: Date.now(),
+    },
+    { maxPendingEvents: 100, maxPendingPayloadBytes: 1_000_000 },
+  );
+  const inboxId = accepted.inboxId!;
+  const sourceId = capture.inbox(inboxId)!.captureSourceId;
+  if (state === 'corrupt-committed') {
+    database.run("UPDATE se_connector_inbox SET status='committed',payload=NULL,processed_at_ms=? WHERE inbox_id=?", Date.now(), inboxId);
+  } else if (state === 'failed') {
+    const claim = capture.claim(inboxId, 30_000)!;
+    capture.fail(inboxId, claim.claimToken, 'FIXTURE_RETRY_EXHAUSTED');
+  } else if (state !== 'deleted-discarded') {
+    expect(drainer.drainInboxEvent(inboxId)).toBe('committed');
+  }
+  if (state.startsWith('deleted-')) {
+    const target = sourceEvidence.findSourceDeletionTarget(sourceId)!;
+    const pending = sourceEvidence.markSourceDeletePending(sourceId, target.sourceGeneration);
+    sourceEvidence.removeSourceContent(sourceId, pending.sourceGeneration);
+    if (state === 'deleted-discarded') expect(drainer.drainInboxEvent(inboxId)).toBe('discarded');
+  }
+  const before = capture.findEvent(identity)!;
+  const revisionsBefore = revisionFacts(database);
+  if (purged) expect(capture.purgeTerminal(Date.now() + 1, 100)).toBe(1);
+
+  const reader = new SyntheticHistoryReader();
+  readers.set(`${reader.readerId}@${reader.readerVersion}`, reader);
+  const stream = registerSyntheticStream(history, reader);
+  reader.setEvents('terminal-range', [event]);
+  reader.pushPage({ ranges: [rangeReport('terminal-range', 'ORIGINAL_COMPLETE', 1)], nextCursor: null, complete: true });
+  await history.discoverHistoryRanges({ historyStreamId: stream.historyStreamId, restart: false });
+  const [range] = history.listHistoryRanges(stream.historyStreamId);
+  const operation = history.requestHistoryImport({
+    userId: 'user-1',
+    historyStreamId: stream.historyStreamId,
+    historyRangeIds: [range!.historyRangeId],
+  });
+  await driveHistoryImport(history);
+  if (state === 'corrupt-committed') {
+    expect(history.historyImportOperation(operation.operationId)).toMatchObject({
+      state: 'FAILED',
+      importedEventCount: 0,
+      lastErrorCode: 'SOURCE_EVIDENCE_STATE_CORRUPT',
+    });
+    expect(history.listHistoryRanges(stream.historyStreamId)[0]).toMatchObject({ importState: 'PENDING', importedEventCount: 0 });
+    expect(revisionFacts(database)).toEqual([]);
+    return;
+  }
+  const imported = state === 'committed' ? 1 : 0;
+  expect(history.historyImportOperation(operation.operationId)).toMatchObject({
+    state: 'COMPLETED',
+    plannedEventCount: 1,
+    importedEventCount: imported,
+    lastErrorCode: imported === 1 ? null : 'HISTORY_IMPORT_COUNT_DRIFT',
+  });
+  expect(history.listHistoryRanges(stream.historyStreamId)[0]).toMatchObject({ importState: 'IMPORTED', importedEventCount: imported });
+  expect(reader.readCalls).toHaveLength(1); // terminal skip must not become deferred/retry exhaustion.
+  expect(revisionFacts(database)).toEqual(revisionsBefore);
+  expect(capture.findEvent(identity)).toMatchObject({
+    connectorTurnId: before.connectorTurnId,
+    captureSourceId: sourceId,
+    sourceRevisionId: before.sourceRevisionId,
+    inboxId: purged ? null : inboxId,
+  });
+  expect(database.get('SELECT count(*) AS n FROM se_connector_turns')).toEqual({ n: 1 });
+  expect(database.get('SELECT count(*) AS n FROM se_connector_inbox')).toEqual({ n: purged ? 0 : 1 });
 });

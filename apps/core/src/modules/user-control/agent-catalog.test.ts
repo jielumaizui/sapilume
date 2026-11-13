@@ -4,7 +4,15 @@ import { type AgentProvider, AgentProviderRegistry } from '../../gateway/local-a
 import { createSupportedAgentCatalog, SUPPORTED_AGENT_CATALOG } from './agent-catalog.js';
 import { AgentTypeIdSchema, agentTypeId } from './user-control-contract.js';
 
-const CURRENT_SUPPORTED_AGENT_TYPES = ['claude-code', 'codex', 'openclaw', 'hermes', 'opencode', 'cline'] as const;
+const CURRENT_SUPPORTED_AGENT_TYPES = [
+  ...(process.platform === 'darwin' ? ['workbuddy'] : []),
+  'claude-code',
+  'codex',
+  'openclaw',
+  'hermes',
+  'opencode',
+  'cline',
+] as const;
 
 function provider(id: string, surfaceId = 'tui', contractVersion = id === 'codex' ? String(AGENT_CONNECTOR_CONTRACT_VERSION) : 'test-v1'): AgentProvider {
   const observation = {
@@ -74,6 +82,7 @@ describe('open AgentTypeId and build-time catalog', () => {
         ]),
       ]),
     ).toEqual([
+      ...(process.platform === 'darwin' ? [['workbuddy', 'WorkBuddy', [['desktop', 'DESKTOP', ['5.9.3']]]]] : []),
       ['claude-code', 'Claude Code', [['tui', 'TUI', ['2.1.231']]]],
       ['codex', 'Codex', [['tui', 'TUI', ['0.147.0', '0.146.0']]]],
       ['openclaw', 'OpenClaw', [['im-gateway', 'IM_GATEWAY', ['2026.9.9']]]],
@@ -143,7 +152,7 @@ describe('open AgentTypeId and build-time catalog', () => {
     expect(() => new AgentProviderRegistry([provider('codex', 'ide')])).toThrow('AGENT_PROVIDER_SURFACE_NOT_IN_CATALOG');
     expect(() => new AgentProviderRegistry([provider('codex', 'tui', 'future-v1')])).toThrow('AGENT_PROVIDER_CONTRACT_NOT_EVIDENCED');
 
-    const futureBase = SUPPORTED_AGENT_CATALOG.list()[0]!;
+    const futureBase = SUPPORTED_AGENT_CATALOG.descriptor(agentTypeId('claude-code'))!;
     const futureCatalog = createSupportedAgentCatalog([
       ...SUPPORTED_AGENT_CATALOG.list(),
       {

@@ -266,6 +266,7 @@ class OpenClawPluginBridge {
         const acceptance = await prepared.client.event(
           {
             schemaVersion: 2,
+            nativeEvent: null,
             ...OPENCLAW_CONNECTOR_IDENTITY,
             connectorInstallationId: prepared.connectorInstallationId,
             nativeSessionId,
@@ -373,6 +374,7 @@ class OpenClawPluginBridge {
     const acceptance = await prepared.client.event(
       {
         schemaVersion: 2,
+        nativeEvent: null,
         ...OPENCLAW_CONNECTOR_IDENTITY,
         connectorInstallationId: prepared.connectorInstallationId,
         nativeSessionId,

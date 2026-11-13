@@ -1,9 +1,8 @@
-import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
 import { createHash, randomUUID } from 'node:crypto';
+import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
 
 import { SqliteCognitionPortableExportRepository } from '../adapters/sqlite/cognition-portable-export-repository.js';
 import { SqliteDataLifecyclePortableExportRepository } from '../adapters/sqlite/data-lifecycle-portable-export-repository.js';
-import { openReadonlyDatabase } from './database-platform-policy.js';
 import { SqlitePortableArchiveRelationshipIndex } from '../adapters/sqlite/portable-archive-relationship-index.js';
 import { SqliteSourceEvidencePortableExportRepository } from '../adapters/sqlite/source-evidence-portable-export-repository.js';
 import { SqliteUserControlPortableExportRepository } from '../adapters/sqlite/user-control-portable-export-repository.js';
@@ -14,6 +13,7 @@ import {
 } from '../modules/data-lifecycle/portable-archive-cut.js';
 import { PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS } from '../modules/data-lifecycle/portable-archive-limits.js';
 import type { PortableArchiveOperationView, PortableContentPin } from '../modules/data-lifecycle/portable-archive-operation-contract.js';
+import { openReadonlyDatabase } from './readonly-database-platform-policy.js';
 import {
   createManagedDestination,
   createOwnerOnlyRegularFileWriter,
@@ -27,15 +27,14 @@ import {
   unlinkPublishedStagingRegularFileNoFollow,
   unlinkRegularFileNoFollow,
 } from './fs-target-discipline.js';
-import { PortableArchiveExportError } from './portable-archive-errors.js';
 import { cancelPortableArchiveOperation } from './portable-archive-cancellation.js';
 import { runPortableCutMutationExclusive } from './portable-archive-cut-admission.js';
 import { PortableArchiveDeferredSnapshotCleanupOwner } from './portable-archive-deferred-snapshot-cleanup.js';
+import { PortableArchiveExportError } from './portable-archive-errors.js';
 import { settlePortableArchiveExportFailure } from './portable-archive-export-failure.js';
 import { PortableArchiveFileInventoryJournal } from './portable-archive-files.js';
 import { baselinePortableArchiveCryptoPolicy, isPortableArchivePassphrase, type PortableArchiveCryptoPolicy } from './portable-archive-format.js';
 import { PortableArchiveOperationActivity } from './portable-archive-operation-activity.js';
-import { baselinePortableArchivePlatformPolicy, type PortableArchivePlatformPolicy } from './portable-archive-platform-policy.js';
 import {
   discardPortableArchiveRelationshipIndex as discardPortableRelationshipIndex,
   portableArchiveFileIdentityScj1 as identityScj1,
@@ -44,6 +43,7 @@ import {
   PORTABLE_ARCHIVE_SNAPSHOT_SIDECARS as SNAPSHOT_SIDECARS,
   portableArchiveFileSha256 as sha256File,
 } from './portable-archive-operation-files.js';
+import { baselinePortableArchivePlatformPolicy, type PortableArchivePlatformPolicy } from './portable-archive-platform-policy.js';
 import { readPortableArchive } from './portable-archive-reader.js';
 import { PortableArchiveRecovery } from './portable-archive-recovery.js';
 import type { PortableArchiveLogicalItem } from './portable-archive-semantic.js';
@@ -668,6 +668,11 @@ export class PortableArchiveExportCoordinator {
         failAndCleanup: () => this.recovery.failAndCleanup(input.operationId, this.nowMs(), scratch),
       });
     }
+  }
+
+  current(userId: string): PortableArchiveOperationStatus | null {
+    const operation = this.dependencies.operationStore.findCurrent(userId);
+    return operation === null ? null : operationStatus(operation);
   }
 
   status(input: { readonly userId: string; readonly operationId: string }): PortableArchiveOperationStatus | null {

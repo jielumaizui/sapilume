@@ -37,6 +37,35 @@ const BASIS_REFERENCE_ASSERTION_POINTS = new Set([99, 100, BASIS_REFERENCE_BOUND
 const BASIS_REFERENCE_TEST_OPTIONS = process.platform === 'win32' ? { timeout: BASIS_REFERENCE_BOUNDARY * 150 } : {};
 
 describe('global Cognition owner', () => {
+  it('reads the frozen operation digest without loading mutable execution payloads', () => {
+    const { database, repository } = setup();
+    const operation = repository.getOperation('operation-1')!;
+    expect(repository.getOperationInputDigest('unknown')).toBeNull();
+    expect(repository.getOperationInputDigest(operation.operationId)).toBe(operation.inputDigest);
+    database.run("UPDATE cg_operations SET input_digest = 'changed-digest' WHERE operation_id = ?", operation.operationId);
+    expect(repository.getOperationInputDigest(operation.operationId)).toBe('changed-digest');
+    const read = vi.spyOn(database, 'get');
+    for (const input_digest of [null, '', 123, Buffer.from('digest')]) {
+      read.mockReturnValueOnce({ input_digest });
+      expect(() => repository.getOperationInputDigest(operation.operationId)).toThrow(CognitionStateCorrupt);
+    }
+    read.mockRestore();
+  });
+
+  it('reads the complete current head at one SQLite cut and preserves its original validation', () => {
+    const { database, repository } = setup();
+    insertFinalRevision(repository, 'single-cut-cognition', 'single-cut-revision', 'WorldClaim');
+    const expected = repository.getRevisionHead('single-cut-revision');
+    expect(expected).not.toBeNull();
+    const read = vi.spyOn(database, 'get');
+    expect(repository.getCurrentHead('single-cut-cognition')).toEqual(expected);
+    expect(read).toHaveBeenCalledTimes(1);
+    read.mockRestore();
+    expect(repository.getCurrentHead('missing')).toBeNull();
+    database.run("UPDATE cg_revisions SET applicability_json = '{}' WHERE cognitive_revision_id = 'single-cut-revision'");
+    expect(() => repository.getCurrentHead('single-cut-cognition')).toThrow(CognitionStateCorrupt);
+  });
+
   it('reads the current operation state without decoding its model input and still rejects invalid states', () => {
     const { database, repository } = setup();
     const operation = repository.getOperation('operation-1')!;
@@ -100,7 +129,7 @@ describe('global Cognition owner', () => {
     const relations = new CognitionRelationPolicy(dependencies, owner, provenance);
     const admission = new CognitionAdmissionPolicy(dependencies, owner, provenance);
     const reader = new CognitionContextReadFacade({ repository, sourceEvidence });
-    const packager = new ContextEvidencePackager({ cognition: reader, sourceEvidence });
+    const packager = new ContextEvidencePackager({ cognition: reader });
     const operation = repository.getOperation('operation-1')!;
 
     for (let index = 1; index <= BASIS_REFERENCE_BOUNDARY; index += 1) {

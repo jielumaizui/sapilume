@@ -2,6 +2,9 @@ import { OWNER_WORK_LANES, type OwnerWorkClaim, type OwnerWorkLane, type OwnerWo
 import type { OwnerWorkRegistry } from './owner-work-registry.js';
 import type { ApplicationAdmissionGate, ApplicationExclusiveAdmission } from '../request-quiescence.js';
 
+// Bound synchronous CAPTURE bursts without paying an event-loop turn per short claim.
+const CAPTURE_YIELD_INTERVAL_MS = 4;
+
 export interface OwnerWorkLaneConfig {
   /** Max claims per participant per pass; MAINTENANCE claims them one at a time. */
   readonly claimLimit: number;
@@ -323,6 +326,7 @@ export class DurableWorkRunner {
     let attempted = 0;
     let index = 0;
     const workers = Array.from({ length: Math.min(concurrency, claims.length) }, async () => {
+      let captureYieldAtMs = participant.lane === 'CAPTURE' ? performance.now() + CAPTURE_YIELD_INTERVAL_MS : 0;
       while (index < claims.length && !signal.aborted) {
         const claim = claims[index] as OwnerWorkClaim;
         index += 1;
@@ -350,6 +354,13 @@ export class DurableWorkRunner {
           }
         } finally {
           if (admitted) this.dependencies.admissionGate.leave(leaseId);
+        }
+        // CAPTURE owners can finish synchronously. Resolved promises alone
+        // keep the whole batch in microtasks, starving HTTP and stop callbacks.
+        // Yield only after the owner has settled and released its writer lease.
+        if (participant.lane === 'CAPTURE' && index < claims.length && !signal.aborted && performance.now() >= captureYieldAtMs) {
+          await new Promise<void>((resolveYield) => setImmediate(resolveYield));
+          captureYieldAtMs = performance.now() + CAPTURE_YIELD_INTERVAL_MS;
         }
       }
     });

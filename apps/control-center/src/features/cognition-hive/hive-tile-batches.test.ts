@@ -49,6 +49,33 @@ function denseResponse(window: HiveTileWindow): HiveTileResponse {
 }
 
 describe('Hive tile batching', () => {
+  it('rejects differing schema versions at the merge boundary', () => {
+    const first = denseResponse({ minTileQ: 0, maxTileQ: 0, minTileR: 0, maxTileR: 0 });
+    const changed = structuredClone(first);
+    Reflect.set(changed.readModel, 'schemaVersion', 2);
+    expect(() => mergeHiveTileBatches([first, changed])).toThrowError('HIVE_TILE_BATCH_CUT_DRIFT');
+  });
+  it.each([
+    { displayCacheGeneration: 2 },
+    { ownerWatermark: 2 },
+    { latestWrittenOwnerWatermark: 2 },
+    { permissionGeneration: 2 },
+    { deletionGeneration: 1 },
+    { readiness: 'UPDATING' as const },
+    { backlogCount: 1 },
+    { lastErrorCode: 'PROJECTION_RETRY' },
+  ])('rejects a distinct read cut without labeling old cells with a later status: %j', (change) => {
+    const first = denseResponse({ minTileQ: 0, maxTileQ: 0, minTileR: 0, maxTileR: 0 });
+    const later = { ...first, cells: [], readModel: { ...readModel, ...change } };
+    expect(() => mergeHiveTileBatches([first, later])).toThrowError('HIVE_TILE_BATCH_CUT_DRIFT');
+  });
+
+  it('accepts identical CURRENT cuts with future scheduled work beyond the applied watermark', () => {
+    const first = denseResponse({ minTileQ: 0, maxTileQ: 0, minTileR: 0, maxTileR: 0 });
+    const scheduled = { ...first, readModel: { ...readModel, latestWrittenOwnerWatermark: 2 } };
+    expect(mergeHiveTileBatches([scheduled, scheduled]).readModel).toEqual(scheduled.readModel);
+  });
+
   it('covers a dense 21-tile viewport without overlap and keeps every request below the cell cap', () => {
     const requested = { minTileQ: -3, maxTileQ: 3, minTileR: -1, maxTileR: 1 };
     const batches = hiveTileBatches(requested);

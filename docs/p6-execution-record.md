@@ -4,10 +4,10 @@
 >
 > 近期结果入口：[Mac 完整复验](#2026-10-13-macos-complete-revalidation-result)、[依赖整改本地分段证据](#2026-10-13-dependency-security-remediation)、[依赖候选 Mac 原生验证](#2026-10-13-dependency-candidate-macos-native-validation)、[历史 Windows D 盘 R3 补录](#2026-10-13-补录2026-10-11-d-盘-windows-r3-结果)。不同候选与平台分别阅读，不能拼成当前全平台 PASS。
 
-> 当前执行投影：`P6_LOCAL_IMPLEMENTED / P6_EXTERNAL_EVIDENCE_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0063 / CONNECTOR_V16`
+> 当前执行投影：`P6_LOCAL_IMPLEMENTED / P6_EXTERNAL_EVIDENCE_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0072 / CONNECTOR_V17`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_LOCAL_IMPLEMENTED","nextSlice":"P6_EXTERNAL_EVIDENCE_IN_PROGRESS","migrationRange":"0001-0063","connectorContract":"CONNECTOR_V16","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"IMPLEMENTED","02B":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED"}}
+{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_LOCAL_IMPLEMENTED","nextSlice":"P6_EXTERNAL_EVIDENCE_IN_PROGRESS","migrationRange":"0001-0072","connectorContract":"CONNECTOR_V17","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"IMPLEMENTED","02B":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
 状态：`P6_LOCAL_IMPLEMENTED / P6_EXTERNAL_EVIDENCE_IN_PROGRESS`。本文件记录产品施工事实；跨仓当前状态以蓝图 `manifest.json` 为准。P5-09 的各证据轨保持原身份，本记录不继承其平台回执。
@@ -1983,3 +1983,353 @@ S08/S10/S12原样本每请求143次内容SQL、568MiB BLOB，~98% Context均值�
 在fda46f6d采用的同一观察器口径下，独立worktree实际实施§44精确worker解释校验候选；A仍为原worker，B仅两文件差异。先审核/锁定构建，再真实子进程错误恢复/撤权/close和Core配置隔离；关联94通过、11平台条件跳过，类型及源码质量通过。无诊断探针的一次固定L03→S08 ABBA共144正式样本，全部原业务oracle、正文、读取和资源断言保持。L03四项原门通过；S08 Context/selection/请求到提交仍INCONCLUSIVE，原差值CI分别[-4.453666,8.861750]/[-0.369625,1.609959]/[-4.425918,9.699458]ms。按事前规则S07和完整校准/正式验收NOT_RUN，不补组重跑、不采用worker候选。原统计器逐值重放7项一致。
 
 唯一新采用项仍为fda46f6d观察器；原15项、P01排除、W01/相位/P02/SQLite及133ms UNKNOWN不改。未采用候选源码/关键编译输出/回执另存context-validation-v14，工作区收尾归档。桌面§49记录全部结果；没有主目录合并、push、release或外部平台验证。
+
+### 2026-10-26 优化修复：R07 恢复文件提交与资源退休责任链
+
+本次为用户明确授权的本地维护，产品基线为 aa17d8e8e17c2cbe37566039ab5d859dd4b36d26，全部源码仍未提交；不改写既有 P6 standing 或历史回执。维护范围与全部 61 项处置记录在桌面《Sapilume优化修复施工进度与验收记录-2026-10-26.md》；本片精确候选、逐文件摘要、命令与历史失败保存在 `/Users/zhuwei/Documents/Codex/sapilume-optimization-repair-2026-10-26/evidence/batch-02/`。本段只记录实现与验收分母，不宣称该目录中尚未产生的最终回执已通过。
+
+R07 直接修改现 backup/restore 文件 owner，以 `.pre-restore` 和 `.pre-restore-committed` 区分提交前恢复与提交后旧文件清理；按各平台原成员集合 main-last 移动，保留目录持久性屏障。删除预删旧库、提交后清理错误进入回滚、部分 undo 首错停止，以及 cleanupPending 被转成普通恢复失败的路径。离线/在线、Windows 分支、启动恢复、CLI/HTTP/UI 和大库 runner 同步消费提交事实及有限清理结果。无旧库不制造清理任务；冲突或不能确定完整代时保留文件。具体持久化合同及合法残留边界以蓝图 P1 §13.2 的 2026-10-26 维护补充为准。
+
+同一链的 snapshot/staging 活句柄与未确认退出的完整性 reader 交还原 runtime/offline 退休 owner；有限 close 失败保留首因和原句柄，不先删文件或释放原锁。CLI 和大库 runner 从操作开始接入取消；操作可按原期限报告失败，reader 实际 close 前保持父进程及所持序列化资源，迟到 close 只触发原退休路径有限重试。没有新增 job、数据库或通用恢复状态机；不承诺父进程被强杀、断电后的进程容器保证。
+
+本片验收分母包括真实 SAPBK02/current-schema 离线与在线、每阶段文件集故障与重启、实际子进程取消/迟到退出/锁、Source 删除与权限/tombstone/epoch、runtime 退休、严格 HTTP 与中英 UI、原 portable/restore 正式入口与真实变异，以及原 2/8 GiB backup-large 规模/样本/阈值。最终本地回执须绑定完整同候选；Windows x64 原生文件共享/锁/句柄/终止及平台全量分母仍未运行，不能用本机共享测试代签。未使用真实用户数据、当前 Keychain/launchd、实际 reset、付费模型、远程 CI；未提交、推送或发布。
+
+### 2026-10-26 优化修复：R05 包 Connector 合同收敛
+
+SAPKG01 reader 与现役测试 writer 改为共同消费 contracts 的 AGENT_CONNECTOR_CONTRACT_VERSION；删除独立 literal15。旧15公共签名向量原字节与摘要保留为拒绝反例，当前16向量由不导入产品代码的独立构造器核对。修改版本字节并重算非认证 content hash 仍不能通过原签名。portable 的历史14/15恢复格式继续支持。
+
+aa17d8e8 基线上的源码候选 diff SHA256 为 70ae20f961b08ad2327872ba16486ae348c5555604f3f4ed7ab714651380fc5a；锁定构建后，包格式/信任/升级/崩溃/Store/激活/launcher/permission/attestation/portable semantic 共10套件61通过、6原平台条件跳过，严格类型、源码质量、构建合同及跨仓 standing 通过。合法当前包沿原隔离升级成功链，旧包在 materialize/barrier 前拒绝。此源码回执不转签后续文档或其他批次；完整最终候选和文档检查保存在外部 evidence/batch-03-r05。
+
+本机为 macOS ARM64；测试覆盖 darwin arm64/x64 与 Windows x64 包身份元数据，未执行 Windows 原生 package upgrade，不能宣称全平台采用。R07 原功能回执与性能失败继续保留，安装恢复前置闭合后再处理其备份性能责任链。全部源码未提交，无外部发布或真实凭证操作。
+
+### 2026-10-26 优化修复：IL-O2 retained provenance 消费者一致性
+
+安装 provenance 两个现役值由纯合同 installation-provenance.ts 统一定义，完整 Store 的 ACTIVE/retained schema 与窄 launcher reader 共同消费；删除四处独立值域及 materializer 的单值 retained 参数副本。生产重装 materializer 直接引用原接口参数合同，原数据 generation/binding/root/restoreEpoch/provenance 保留，不新增状态、fallback 或 launcher 业务依赖。
+
+源码候选为 aa17d8e8 + 未提交 diff 5cb74cf9be524ad59c6eb1b3d7a3614a7fdb04872b630cbf15dfe4b30507e6c6。锁定构建后12套件146通过、12原平台条件跳过；正式 lifecycle 门10套件143通过、5原跳过；类型、源码质量、构建合同、standing、平台可靠性门通过，1310个现役声明按原matcher唯一定位（不是1310个变异已杀死）。独立v2只读复核无阻断项。前轮4个测试夹具前置失败及一次额外mutation入口前置失败均保留，不覆盖为绿色。精确命令、日志、逐文件摘要、候选及回退补丁在外部 evidence/batch-03-ilo2。
+
+新增矩阵覆盖真实retained卸载→完整编码→窄读取→同平台layout→CLI安装/修复/规划删除/执行删除；CLI状态分派与coordinator执行真实代码，native服务/凭证/materializer工厂依赖隔离。生产materializer另有两值实际材料化、DB原字节保留验证。未知provenance、malformed根、实际错误根hash/inode、runtime平台/架构/路径仍拒绝；future coordinator保持opaque exact bytes。以上不代签Windows x64 native或真实服务/凭证全链，也不替代最终整合全门。未提交或推送。
+
+### 2026-10-26 优化修复 IL-01：固定容器、初始日志与安装恢复
+
+在原 process-directory-lock、INSTALL preparation/action-plan/rollback 与 main 首次TARGET入口修复。固定7种容器、macOS两路初始日志先持久intent，再原native独占创建并绑定实际创建身份；原创建fd保持至CAS后。所有INSTALL材料化消费者显式接收父身份，exact-file原native create/remove也在同父句柄校验身份。prepare事实仅经原artifact绑定CAS单向移交；旧已publish未bind的MATERIALIZED artifact保持原字节和删除权。回滚保留未知对象，逆序清已拥有空容器，operations父在artifact后、Store前清；原行政control/仲裁保留，同根可再次正常安装。
+
+新增真实coordinator故障矩阵覆盖同根重装、7个容器实际删除后恢复、创建前后及identity CAS中断、目录替换、未确认空日志拒绝、A/后生B轮转、旧artifact同字节恢复、错误action与父替换。首次TARGET使用built main、真实继承fd1/fd2的隔离子进程；Core后续入口与平台副作用只在测试中截断，不冒充launchd证明。原消费者、基线采用、retained/fresh reinstall、库存删除和新schema的关联验收须绑定最终未提交文件摘要，不能拼接中间候选。
+
+此记录的施工验证仍在进行；中间25项协议、60项原Core消费者及23项bridge用例通过，平台跳过独立记录，原质量门曾因artifact文件805行超过800失败，现将原字节校验函数归入已有validation模块，算法和门槛不变。最终回执以桌面施工记录及本任务batch-04-il01证据为准。没有提交、push、当前用户数据/Keychain/launchd、实际reset、模型、远程CI或发布操作；Windows x64仍NOT_RUN。
+
+### 2026-10-27 优化修复 IF-01：同operation数据材料化与资源交接
+
+原BASELINE/PREPARING Store增加可选的source/stage/writer事实，沿原三锁协调materializer、Windows BACKUP/CHECKPOINT READY/START、真实child/DB退休、legacy Core锁后guard与main完整退休等待。删除旧无归属递归stage清理、无锁延迟清理和child未获START即开DB路径。Mac用原native writer预留0600主文件；原Windows目标预留owner保持。新旧意图只在同operation/generation/binding中转换，不复制业务状态owner。
+
+原实际coordinator反例显示：普通失败补偿后源有合法新row，旧已publish/no-intent目标仍会被直接采用而丢行。当前对新意图先DISCARD精确退役再恢复旧service；历史unbound目标先原完整DB验证并复核root/DB身份，仅登记DISCARD专用发布身份后同IDs重建当前源。已采用pair及旧same-binding兼容分支不误删；未知历史非空stage仍保留拒绝。
+
+v7中间候选构建、类型、质量通过，13文件118PASS/35原平台SKIP；覆盖原baseline正常/硬崩溃/退役、正常失败后同IDs新写重试、历史unbound新写保真、stage部分/完整/sidecar/外来成员/link/身份替换、DISCARD CAS与unlink故障、三锁/DB清理、actual Core guard和actual main invocation。Windows进程身份四态仅mock；真实Windows x64及当前用户服务/凭证未运行。原v1/v2/v4/v5/v6失败与v3证据runner未启动错误均保留，未拼接绿色。
+
+为保持原验收分母，原coordinator中的三个baseline测试按责任链移入installation-lifecycle-baseline.test.ts，并同步lifecycle、Windows Core及adverse入口；新材料化/握手/CLI测试进入对应生命周期入口。完整候选关联验收、性能对照与最终复核仍在进行，以桌面61项施工记录和外部evidence/batch-05-if01精确摘要为准；未提交、推送或发布。
+
+### 2026-10-27 优化修复 IL-02：共享根仲裁与 reset 方案复核
+
+原 process-directory-lock 的 OS 仲裁能力与可移动 token 分离；Core、fresh install 和所有 lifecycle baton 获取在创建受保护根/control 前使用同一原默认根 sibling key。现有 token、精确 owner/residue 回收与边界不变。BASELINE 在源/child 退役、fence 和 RESTART_VERIFYING 已持久后，仅让出 OS gate 给实际 stable launcher，保留 live Core token；target 退役后只重获原 parent/file 身份，丢失或替换不得重建。旧 reset 的 relocated release 消费同一物理 token 迁移能力，不新增通用 journal 或第二状态 owner。
+
+普通测试将 sibling 仲裁包在各自隔离容器内；性能 fixture 保留原路径深度、1000 次分母与阈值，仅在所有子进程/锁退役后精确清理本次 gate。真实子进程覆盖 moved-root 的 Core/INSTALL 拒绝且不重建根、managed handoff、原 gate 丢失/替换拒绝。新增 actual built launcher 的 imported Core 失败/锁退休断言，保留原成功、attestation、activation rollback 断言并人工复审 critical owner 绑定。
+
+共享锁责任链尚待最终同候选关联验收；中间失败与精确命令/摘要保存在外部 evidence/batch-06-il02，不能拼接为整项绿色。reset 主体尚未改写：现 OpenClaw 公开接口不能精确恢复已删的 machine-managed install record 原 provenance，原 capture/restore 也不是 remove 的逆；原定 credential 前回滚合同因此仍缺可执行闭环。不得私写外部 SQLite、丢弃原字段或擅改不可逆边界。Codex public config inverse 可施工但尚未实现，native CLI 跨父进程退休、持久 before 容量与断点恢复也仍开放。IL-02 保持未完成，Windows x64 原生 NOT_RUN，reset 的 Windows unsupported 范围不变。未执行真实用户数据、服务、凭证或 actual reset；未提交、推送或发布。
+
+IL-02 关联验收 v1 的完整 coverage 暴露 3 组生产 import 环和 4 项恢复用例超时；原始失败保留。将 reserved-backup-target / PreparedFreshInstall 类型归入原窄合同、布局路径函数归回 install-layout，并原子更新所有现役导入，删除旧定义且不回导出。真实原 runner 诊断确认 3387392 字节 Buffer 深比较单条耗时 4864ms；两处改用完整 Buffer.equals，保留原5秒、源字节与恢复断言。修后构建、类型、质量及6文件99 PASS/11 SKIP通过；无环断言保持原分母。最终同候选关联验收仍待执行；此处不把局部通过写成采用或 Windows 原生证明。
+
+### 2026-10-27 优化修复 AP-01：profile 凭据回滚与清理反馈
+
+ExternalSearchProfileCommand 在任何 native create 前准备并校验完整纯 profile（含全部 keep、allowlist 组合和连续槽位）。本次新随机账号只进入局部 attempted refs，明确 AlreadyExists 排除；创建后验证拒绝同样结算该尝试。提交仍由原 generation CAS、restoreEpoch 重查、profile 保存、未发送搜索取消及旧凭据清理入队组成一个 SQLite 事务。成功 profile 的旧凭据清理语义保持。
+
+失败时逐项即时删除，删除失败独立尝试现 UserControl cleanup queue；入队失败也继续余项，结束后保留原保存首因和全部清理失败。删除原首错退出循环和仅 create fulfilled 才追踪的路径。没有新增预登记、状态机或跨 store 原子承诺。HTTP 仅返回 profile 未保存与最多三个非秘密 ref 的 RECORDED/NOT_RECORDED 投影；设置页中英反馈明确区分持久记录是否保存，去重成功不虚称 worker 必然重试。普通未知命令的反馈合同不变。
+
+中间 v2 构建/类型通过，真实 SQLite、HTTP 和现有 worker 70 项通过，客户端/设置页21项通过；v1 测试 Promise.withResolvers 类型失败原样保留。v5 补充合法 allowlist/未知 keep 及有实际搜索任务的事务矩阵，8套件166项Core、4套件46项UI/客户端、原5个错误分类行为变异、质量/standing全部通过。随后等待凭据的时间戳反例v6实证前移校验导致提交时间提前，已恢复create完成后一次取得时间并用于profile/cancel/旧ref记录；v7同候选完整验收待结算。最终结果以桌面施工记录和外部 evidence/batch-08-ap01 精确候选回执为准。所有 credentials 为内存合成，SQLite/profile 隔离；macOS native Keychain 未授权未运行，Windows x64 环境缺失未运行。本片不把断电前尚未入队的 ref 描述为已持久接管；未提交或推送。
+
+
+### 2026-10-27 优化修复 MG-01：query-plan 删除与原发送事实责任链
+
+在原attempt表/trigger、codec、transport、work、claim、budget及共享CG accepted-cut guard修复，新增0065 forward migration；原0049/0064及受支持旧归档保留。严格live/REDACTED/UNKNOWN union替代清NULL与空对象fallback；删除同步清私人input/result/目的地URL，所有终态也清理，独立WEB Source与receipt引用保留。全部现役TS与JS transport消费者原子升级，费用先记、内容后验原claim/delete/restore边界；可信响应才确认发送，确认未发送保留durable intent但不计网络消费，未知沿原runner结算。迟到费用不退款、不恢复payload、不重开circuit；零费用只补attempt。原取消/撤权清claim方法归入已有claim store，发送snapshot校验归入已有领域合同，无新状态或owner。
+
+施工中间结果保留在本任务evidence/batch-10-mg01：v42构建/类型及100关联用例通过；v43原M06/M07/M08/M09/M18-intent五项真实mutation均KILLED；v49构建/类型及75关联用例通过，含真实Core Source preview-confirm、deferred SEARCH晚回执和旧64 SAPBK02 staging。v47零费用晚回执推进预算版本的失败证据保留，原预算owner已修。不能将中间结果拼成后续候选验收。每项仅运行关联检查，全量门禁依用户要求留最终整合；macOS隔离合成范围，不代签Windows x64原生、付费服务、实际reset或发布。未提交/推送，当前提交standing仍0001—0063；完整未提交文件摘要、回退前像和全部61项状态以桌面施工记录为准。
+
+
+### 2026-10-27 优化修复 EV-S02：初始预算估计与当前资源恢复
+
+在原 LearningMethodEvaluation/SQLite EV work、CapabilityLearning revise 和激活消费者修复。删除冻结 availability 的执行早退与激活SQL资格条件；初始协议字节、效果范围、硬预算、种子/留出/初始库和截止不变。按当前有效日额度、UTC实际账、未建root与合法剩余重试计算有限等待，仍使用同work PENDING/原因及原配置唤醒；实际调用/计算/槽分配保留原owner。原revise共用资格并以successor savepoint保留已结算失败/费用，只对L3精确evaluation容量不足延期，不重放旧效果。激活核真实已知usage及硬限，完整终点不要求新资源。UI标明初始估计并显示预算/容量等待；旧历史终态解码保留。依赖类型归入已有capability-learning contract，容量异常类归入已有EV persistence contract，旧定义/导入删除，无新migration或状态机。
+
+原4→20反例v53已在当前真实HTTP/SQLite/worker复现；v57构建、类型、28项预算/生命周期测试及关联UI通过，包括四条失败入口容量故障、真实Core重启与到期跨界runner。v53–v56失败记录保留在本任务evidence/batch-11-evs02。完整6+24/激活回退、M10、关联E2E与性能尚待稳定候选验收，不拼接中间绿色；合成评分不代签真实模型收益或长期自然日结果。仅隔离本地验证，Windows x64原生NOT_RUN，全量最终整合；未提交、推送或发布。
+
+
+### 2026-10-27 优化修复 CG-03：接受时固定原会话目标
+
+原 SE 接受事务在 durable turn 保存无正文 HookConversationCut；命令前固定 Source 的相邻 USER/ASSISTANT 与 gap/未知顺序守卫决定唯一目标或无目标。HISTORY 首次 LIVE 观察复用原分配器，保持原 acceptance/origin/revision；重放不改变顺序。0066 forward migration、当前 schema/restore、drainer/nativeTurnId、composition/CG 合同/codec/reader/resolver 同步升级；普通 claim/replay 不再解析 cut，实际意图才在原提交事务内窄读。原 accept 事务承担分配与事实原子性，删除重复内层事务/点读并合并有界分配器校验查询。删除全局 findLatestRoleSpan/findLatestSpanJoinByRole fallback 全链，明确 refs/quote/原 coverage 和真实历史范围入口保留。
+
+原真实 Core A/B 反例 v62 证实错误跨会话冻结，显式 refs 对照成功且模型发送为零；v63 真实历史导入→LIVE 对照否决仅 origin=LIVE 的收缩方案。v70 两个真实恢复反例暴露同 scope 旧目标替换与过低未知上界，已由原校验 owner 复用纯资格规则修正；authenticated 损坏归档真实 stage 在启用前拒绝，旧合法归档保留。v74 构建/类型/局部质量与 41 项 Core、SQLite、迁移及恢复测试通过，含重放/回滚/删除/有限等待/重启和安全整数边界。中间失败原样保存，不能拼接为最终候选验收。
+
+最终关联验收、性能与平台缺口由本任务 evidence/batch-12-cg03 的精确未提交候选回执及桌面 61 项记录结算。v69/v72/v73 性能未获采用资格；DS 前置性能失败仍单列。只用临时合成数据和本地服务，不使用真实用户或付费模型；Windows x64 与六个原生 Agent 完整现场范围 NOT_RUN，不把公共测试代签。原历史 migration、旧完整恢复格式与既有权限/delete/model 边界保留。全量门禁最终整合执行，未提交、推送或发布。
+
+
+### 2026-10-28 优化修复 DS-02、SE-01 与 SUR-R1 的证据边界
+
+DS-02 在原目录 reconcile 统一格式/大小准入，reader 在真实 FD body 分配前验证冻结 maxBytes、精确 BigInt size、取消与 deadline，保留 64 KiB 分段、post-close identity 与 Windows 同 FD 第二遍。删除重复准入分支，所有现役 reader consumer 同步。v85 原本地构建/类型/质量、136 Core 测试、6 native directory 测试、6 原 mutation、1 原目录 E2E 通过（另两处 Windows 专属跳过），真实 DB 重启与边界/取消/故障覆盖已记录。性能对照混合，不能据此声明性能不回退；Windows 原生未运行。完整精确候选和回退见本任务 batch-13-ds02；不是当前整合候选的全量绿色。
+
+SE-01 v86 仅复现原问题：真实 native page 后跨父目录移动导致仍存在的 Source 进入 CONTENT_REMOVED；未实现或采用 SE 修复。Windows pending OVERLAPPED 的真实终结与有界取消/restore 等待、原支持文件系统与 O(D) 句柄门未闭合。反例测试原样归档到本任务 batch-14-se01，不混入成功验收；不通过永久 gap、文件系统白名单或后台遗留资源规避要求。
+
+SUR-R1 原 Windows socket owner 推广为共享 verifiedLoopbackJson，原 raw parser 更名为 loopback-connection。Mac fetch、重复 launcher health/ticket 连接、private transport platform 与旧别名退出；platform 仍用于原目录和凭据选择。每次 health 与一个业务请求同 socket，敏感组装和 launcher credential read 在 health 后；单调绝对 deadline 补齐同步 prepare 过期窗口；error observer 保留到实际 close，主错误和 close 错误独立保留。原 6 条静态 mutation 等价迁移，原 2 条实际 socket mutation 提升到共享平台，完整入口继续消费同一集合；Windows preflight 增补实际共享边界回归，原平台分母不减少。
+
+v87 构建通过、两原反例按预期失败；v88 构建/类型通过、原反例转绿，新增 Context 夹具的缺失 detailCode 按现合同修正。v89–v91 的测试类型和 validation-source 行长失败保留，未放宽原阈值。T01–T13 完整关联验收、性能与平台状态以本任务 batch-15-surr1 和桌面 61 项记录的最终精确未提交候选为准，不拼接中间绿色。真实回压返回 false 与 close 事件抑制的测试是原 socket 故障 seam，不伪称自然发生的内核资源故障。未访问当前 Keychain/launchd/profile、付费服务或真实用户数据；Windows 原生/真实 Agent 宿主未运行，不提交或推送；全量门禁留最终整合。
+
+
+### 2026-10-28 优化修复 CG-02 / SUR-03 的直接命令责任链
+
+本轮按已定案合同修正 Cognition.submit/direct coordinator：显式 expected 原样冻结，首次缺省仅捕获一次，幂等重放只为省略输入复用已接受目标；typed ReplayConflict 由 Browser/Codex 映射409，Windows batch 保持单项隔离。合法不存在目标原先触发 target_cognition_id 外键500，本片复用原 nullable 绑定形成持久 NEEDS_TARGET，不清空显式 hint、不自动升级后来出现的目标。旧摘要和0005迁移保持；不可达 withdrawn 分支删除，历史回执 reader 保留。
+
+浏览器首发与404重投采用同一冻结 payload；旧用途缺省false，true/false不丢。CAS conflict 刷新详情、保留草稿和 opt-in；409只读取原回执、不把被拒 FORGET 套到旧 CORRECT 结果。原会话恢复与60秒观察合同保持；迟到响应不能更新卸载页面，排队发送在实际 dispatch 前检查取消。结构化执行保护新增专用 NEEDS_TARGET reason，并升级原应用提示及工坊双语说明。 真实 focus→session→detail 回归还确认普通 Hive 更新原先会销毁已保留草稿；现于原 Inspector 区分内容刷新与交互身份，保留 installation/user/session/permission/delete/schema 清理，并取消失效 Context 解释请求。v119 的34项关联UI检查及10项真实浏览器流程通过；最终关联候选另行冻结，不将该中间结果拼接为验收。
+
+原反例、测试夹具类型/时序失败均保留。关联小范围验证和局部性能比较仍按同候选进行，精确未提交 diff、逐文件摘要、删除路径、命令及最终结果由桌面61项施工记录与 batch-16-cg02-sur03 证据保存。没有提交、推送、真实用户/Keychain/launchd/付费模型操作；Windows x64原生未提供，全量验收留最终整合，当前不声称全平台可采用。
+
+
+### 2026-10-28 优化修复 UI-R1：完整 Hive cut 与真实缓存取消
+
+原 ReadModelStore.completeBatch 在 Hive apply/receipt/watermark 同一事务推进现有 display epoch；原 read-model stack 同步读取 tile/status，全部 Core/HTTP 接线同步升级。组合输出采用 CoreStack 现役同名字段，删除重复属性改名。原 merge 删除最大水位选择，只接纳完整同 cut viewport；tile、列表、MOC 各自保持原责任边界。原 hook 每轮一个 timer/group，mismatch 250/500/1000/2000ms 饱和退避、成功归零；连续20轮后仍可自动恢复，CURRENT/DEGRADED/FAILED停止，不引入手动降级。
+
+三个缓存页面消费当轮确认的 protection；原缓存异步链将 signal 传至实际 IndexedDB owner，提交与回滚只按 oncomplete/onabort。删除忽略确认失败、用取消覆盖首个底层错误、旧页面共用 tile/list 状态及手工两文件测试加载路径。Sources 的目录读附原请求 protection 和 controller；观察保护变化即清理/取消旧读和命令UI寿命，同 identity 自动重读一次，普通轮询不反复重载。Sources/Workshop 按当前显示响应比较 protection，避免旧 Provider 造成合法新行闪退。目录响应没有服务器 generation，不宣称全页原子快照；已经发出的目录命令不因 UI 取消而被伪称撤销。
+
+v142 中间候选通过实际 Core/HTTP 在批次之间撤回认知的浏览器反例：真实缩放/pan 打开多批 viewport，自动恢复后原生缓存拥有完整新组，未绘制撤回 cell；此为显示合同验证，不是 DataLifecycle 删除泄漏证明。v145 中间候选构建/类型/局部质量、Hive27/Core44、原30项行为变异及原生缓存取消12项通过；配额1项仍因无法触发原生 quota 而 NOT_RUN。v146 修后 Sources/Workshop 62项通过，未提交 diff为0fe2d7dce13fa8958106053ab4e15cbc35a2bd7e77d9fc53edceefaebdcd1c4a；各中间候选不拼接为最终验收。
+
+全部原失败保留，quota触发失败不改写为通过；Windows x64原生、固定前后性能及本项稳定候选关联验收仍待独立回执。P1/P5浏览器性能消费者按真实tile与列表区域更新定位，原1000 corpus、warmup/30 samples、tile+list及阈值均保留。最终结果、候选摘要、删除归零与回退前像由桌面61项施工记录及本任务 batch-17-uir1保存。SUR-O1仍后置；全量门禁留最终整合；未提交、推送、使用真实用户或付费服务。
+
+
+### UI-R1 v147—v151：关联验收与取消回调复核（未采用）
+
+v147—v149 产品未提交 diff `ba14be22e450ae0e6da43449c30c1c7f27a33bd48bab7386d21a25e62653c5d4` 的构建、类型、局部质量门、Core 91 / UI 214 测试通过；v148 补齐原 `build:stable-runtime` 后，浏览器 37 PASS / 原生 quota 1 NOT_RUN，30 个原行为变异全部 KILLED。v147 缺少稳定 runtime 的 14 个失败保留，不计功能验收。Windows x64 仅静态锚点，原生未运行。
+
+v149 固定修复前快照与该候选的对应性能对照：两侧 30×64 增量与 5 项浏览器场景通过；20 万条冷收敛两侧失败。候选 cold p95 5239.71 ms、bind max 1910.76 ms、lag p99 83.72 ms，分别超原 5000/1000/50 ms 门；基线 cold p95 5028.71 ms、bind max 1671.76 ms。原阈值未改，不据此猜测原因或宣布性能通过。
+
+最终 diff 复核发现原 `deleteIndexedRecord` 与 `advanceIndexedCondition` 的嵌套回调未继续检查 signal。v151 真实 Chromium 在 put/reconcile/evict 的维护请求 success 与原回调之间取消，4 个反例全部 RED：三条出现已终止事务访问异常，一条仍尝试 condition 写入。现原 helper 透传已有 signal，入口及回调均停止已取消路径，原 transaction 终态 owner、CAS 与提交后 retention 语义不变；修后证据另记，不能沿用 v149 为新候选签 PASS。
+
+完整日志、固定采样计划和候选补丁位于外部施工证据 `evidence/batch-17-uir1`；本段保持各历史候选事实，最终整合、原生 quota 与 Windows 缺口仍独立。
+
+v152 原位补齐维护 helper 的取消信号后，构建、UI/E2E 类型及 cache/SessionProvider 62 个测试通过；真实 Chromium 原有与新增取消分母 16 PASS，原生 quota 1 NOT_RUN。四个 v151 反例均转绿，完整 records/latest 快照回滚、零取消后写尝试、零 pageerror 断言保留。此后仍需固定候选的关联收口；v149 冷启动性能红门未定位，不能据这次取消修复宣称消失。
+
+
+### 2026-10-28 SUR-O1：两 store 元数据维护候选（尚未采用）
+
+原 v4 IndexedDB put/reconcile/purge/evict/stats 的全正文 getAll 改为 v5 原 records store 的16字段非唯一索引和 openKeyCursor；latest仍是同一个指针与condition owner，没有第三store或计数器。只有持久layoutVersion以0编码null，公共key及none编码不变。原policy共享metadata校验；count与有效索引行数不符或metadata非法时，在原事务清可重建records/latest指针，保留原snapshot并推进version；put返回false、reconcile返回null，stats返回0。condition非法或耗尽仍报原错误，不能重置制造ABA。
+
+backend.records及全部维护getAll、三个旧索引同片删除；memory backend、stats、实际页面故障夹具、Windows更高版本测试和Core保护锚点原子升级。精确get/touch/delete仍是点操作。原TTL、容量、Unicode LRU、跨session descriptor清理、指针CAS、事务边界、quota恢复和两次有界写规则保持。v4升级丢弃可重建cache；blocked/250ms timeout关闭迟到连接并走现网络，旧客户端遇更高版本不降级。
+
+同owner复核还发现过期刷新时，旧指针清理回调会排到新指针写入之后；当前在原body put成功回调中排入新指针，仍只由oncomplete/onabort结算。原取消、完整回滚及新过期刷新反例保留。get与touch间出现脏record时不对非法key编码，交给原facade清理。新增索引编解码/游标函数按职责拆成无状态内部文件，保留原800行质量门。
+
+v156浏览器打包夹具缺resolveDir而未运行；v157一项新测试误判原VERSION_EXHAUSTED错误；v159原质量门888>800失败；这些历史均保留。v161真实浏览器过期刷新反例失败，同时原reporter因仅做UI构建而拒绝全候选绑定，属于诊断证据、不作正式验收。v162真实页面发现两处v4夹具残留（持久0转none、期望DB版本），已同步且保留合法记录/自动恢复断言。v163原根构建和stable-runtime、类型、局部质量、Core39/UI151/浏览器68通过，1原生quota及9 Windows用例NOT_RUN；关联变异尚未运行。
+
+固定性能只允许post-UI v4 v155对照：0/64/96条522254-byte record另加19-byte sentinel，2warmup、10pairs、5AB/5BA与原阈值。当前未执行性能、未签署采用。后续精确候选及最终关联/性能结果维护于桌面61项施工记录和外部本批回执，不能把本段历史绿色拼接为新候选PASS。Windows x64原生、实际quota触发和最终整合门仍开放；本批无提交、推送或真实profile操作。
+
+
+### 2026-10-28 AC-01：learned 输出 producer 与历史解释候选（未采用）
+
+原 Action emit_result 不再把全部 learned 输出硬编码为 COMPUTED，也不再构造缺少 attempt 的 execution:node 引用。现沿冻结 TASK_METHOD revision、exact dependency digest 和原 RESULT_COMMITTED step 元数据追溯实际 emit.input；infer为HYPOTHESIS/null，真实compute绑定实际execution/node/成功attempt，来源不足为UNKNOWN/null。遍历限156个现有地址，禁止循环、第三层依赖和不匹配回执；不读已清理中间正文、不执行额外程序/模型、不新增表或第二状态owner。
+
+推断输入经compute处理时，conditions及limits保留未验证限定；未采用的infer不污染输出，Context和observation重读按实际数据依赖处理。原直接output/ref/schema/view校验、预算、权限/撤销/删除、TRAIN/EVALUATE隔离及最终Source事务不变。历史Source正文/hash不重写，readStatus使用同一类型解释供HTTP、UI和native消费；旧格式不能重建来源则UNKNOWN，必要限定放不下也不伪称计算事实。
+
+v171实际生成/训练/工程资格/激活/TASK四个反例RED保留；v172测试spy缺this类型、v173四例未接失败settling runner、v174新测试长行均记录原失败并修正，未降断言/阈值。v175构建、局部原质量门、Action49、native协议23、UI15通过；native含baseline/infer/compute隔离实际stdio MCP，未证明真实Agent应用。历史portable、关联变异与固定P6性能仍待稳定候选验收，Windows x64原生NOT_RUN。完整分母和候选diff/回退前像维护于外部batch-19-ac01及桌面61项记录；无提交、推送、真实用户数据、Keychain/launchd或付费模型操作，全量整合门仍留最后。
+
+v176稳定关联构建/类型/质量、Core158通过（Windows专用1跳过）、Codex转发/UI/真实浏览器及10个行为变异全部通过；旧错误COMPUTED格式经真实加密portable导出/恢复后正文与hash不变且不恢复ac执行/step/权限。性能入口复核发现原Core计时读取1000条baseline执行，故在保留create/accept/read/cancel原四项、1000语料、3warmup/30samples及全部阈值的前提下补充learned readStatus计时（同200ms读取上限），冻结基线与候选使用同一测量代码。性能与包含此测量补充的最终关联回执仍待执行，不能沿用v176签新候选PASS。
+
+
+v177关联验收（含补充性能入口类型检查）通过。v178首轮固定性能基线/候选四个绝对门均通过，但learned读取p95为0.297958→0.367458ms（+23.33%）、cancel为0.207125→0.251541ms（+21.44%），超过预先冻结的相对10%界限，故该候选性能未合格，原记录保留。实际SQL诊断v179证明readStatus已经读取有界step列表后又按输出依赖读取两次回执；v180在原SQLite step owner内复用同次列表返回的元数据，emit仍使用原单点读取，不新增持久缓存、状态或额外执行。原312条上限、尝试顺序、权限/输出门和公共steps结构不变。构建、Core测试类型与44项关联测试通过；取消耗时变化尚未归因，未改取消代码。新候选仍须同分母关联验收及预先冻结的独立性能对照，不能继承v177/v178结果标记采用。
+
+
+### 2026-10-28 PA-02：便携递归 provenance 单值容量候选（未采用）
+
+原临时 SQLite relationship index 的 capability-sources 单值上限与现役 provenance 合同不一致，合法两层 Action 输出在 preview 后导出失败。现有纯 provenance owner 推导 17267 bytes（refs JSON 16384 + methodVersion 128 UTF-16 单元各最多6 bytes + digest64 +结构51），原 index 的 put/replace/get/entries 均按 kind 共用此界限；其他 kind 仍4096，500000条、4GiB、key/kind和关闭清理边界不变。删除无 kind 的 parse 和全 kind 固定4KiB路径；仍是单值SCJ1，没有新关系表、持久schema迁移、兼容双读或业务owner。
+
+v189 原代码在最大合法值及两层真实 Action 导出上失败；v190 再导出夹具目标误放受保护目录，原路径保护正确拒绝，失败保留。该次命令还含一个不存在的测试路径，实际只执行3文件，已外部更正，未计为通过。v191 构建、Core测试类型和5个实际关联文件51项通过，覆盖最大值读写替换、17268拒绝、其他kind4097拒绝、500000行、实际SQLITE_FULL及关闭，三类输出的真实加密导出/独立verify/实际SQLite恢复/再导出，错误来源/revision/span、缺祖先、重复、自引用、环仍拒绝且清理完成。4GiB仅验证实际SQLite页上限并在缩小的测试页预算下注入SQLITE_FULL，不宣称写满4GiB。
+
+两个现役portable/restore入口同步纳入原Action portable测试，restore补入实际索引测试；新增四个行为变异保护kind容量及两个读取消费者。PA-01和PA-02共享关联门及原固定性能将在稳定候选统一结算，当前不签采用。Windows x64原生NOT_RUN；未运行跨平台归档互换、真实用户数据或Keychain/launchd。候选摘要、历史失败、前后像与回退记录保存在外部batch-20-pa01/batch-21-pa02及桌面61项记录。完整整合门留最后，未提交或推送。
+
+v192导出专项：Core37文件339通过/36平台条件跳过、bridge13通过/10平台条件跳过、UI20和真实浏览器5通过；13个变异中10杀死、3不确定，故门失败。三个新容量变异在预期索引拒绝处抛领域异常，原严格runner不把未包装异常判为行为断言。v193只将合法最大值的原put/get/entries成功段包入显式not.toThrow断言，保留逐项值比较和全部反例；不改runner分类、不把历史不确定标PASS。恢复门及后续toolchain段在v192未运行。
+
+
+### 2026-10-28 CT-01：冻结 Context 解释按 consumer 分派（候选未采用）
+
+原 SqliteContextExplanationReader 将合法 Workshop frame 一律送入 Agent candidates parser，导致成功 Action 的认证 GET 返回500。现直接在原 reader 显式校验 pack 排他身份、frame/pack kind，按 Workshop 原 metadata/queryBinding/预算/水位/renderer 合同解释；Agent 原 selected 覆盖、投递/QA及P5 render确认不变。删除所有非Agent默认当Workshop和统一要求candidates的路径；不新增表、兼容双读、历史回写、活动execution查询或渲染。旧版本字符串只检查冻结一致性，Workshop delivery 保持合同已有null。
+
+v195原真实Action→HTTP反例RED；v196构建/类型与三文件32项通过。v197新非空Agent测试误认为所有usedForQa均false，改为精确比较原冻结事实；v198/v199新增测试类型错误、v200空Agent错误期待PREPARED均保留失败。合法空包明确EMPTY，非空PREPARED，不放宽成任意结果。v201构建/类型、原局部质量门及三文件36项通过，含真实Source→Cognition→Workshop/Agent、空/非空/损坏/历史/过期/缺失frame以及Core关闭重开只读对照；正式关联门与性能仍待精确稳定候选验收。
+
+当前UI实际解释入口为Run和Hive的Agent pack；未发现Workshop页面解释按钮，不新增UI或宣称已验证此按钮。macOS本地合成验证不代签Windows x64、真实Agent应用或真实模型；未运行用户profile、Keychain/launchd、实际reset或发布。原完整分母、候选diff、失败日志、前后像与最短补测范围维护于外部batch-22-ct01及桌面61项记录。无提交推送，完整整合门留最后。
+
+
+### 2026-10-28 CR-01：完整限定语降级候选（关联验收中）
+
+原2200-byte反例通过真实Context→SQLite→AgentRuntime交付重现：v216原30测试和current对照通过，stale仍丢完整适用范围、时间、assertion、uncertainty、provenance、conflict与ref。现prepare持有完整revision时沿规范renderer冻结现有P5/ordinary两个预算分支的evidence-only输出，commit只选择对应结果；finalRecheck、persist和committer仍同事务。删除手写短模板、旧正文P5范围切片和递归ordinaryFallback身份复制；Prepared合同按职责归档，原800行门不变。renderer v6复用原缓存失效机制，历史正文/解释不改写。
+
+v217同32项转绿；v218原质量门809>800、v219/v221新夹具与实际owner语义不符、v220使用不存在的公开测试端口、v222低置信合成Cognition未达原准入门均保留失败。修正为真实编译QA窄port及合法可准入输入，不改生产阈值。v223构建/类型/局部质量、62项测试和原Context关联不变量通过：包含中英文emoji UTF-8 exact/minus-one、EXPIRES_AT/EFFECTIVE_DURING端点、protected/optional、P5首/次QA检查与政策/标准/预算交错、grant/delete/deadline/事务回滚、旧renderer失效，以及实际compiled Core/worker交付、取消准入、撤权、deadline和Core重启重放。
+
+仍须稳定候选的完整关联测试、原真实变异runner、固定前后性能和八准则diff收口；Windows x64 native NOT_RUN。原Source/权限/Run/受控render事实边界不变，没有新增wire或持久schema。外部batch-23-cr01及桌面61项清单记录每个精确未提交候选、原失败、删除路径和回退前像。无提交、推送、真实用户profile、付费服务或当前Keychain/launchd操作；全量整合门留最后。
+
+
+### 2026-10-28 关联验证入口补齐（M-GATE-01 / DS-01 / CR-01，未提交）
+
+CR-01 固定 v228 性能对照的 P5 两组均在原 RSS 子进程失败：旧 JS 探针遗漏现役 Context 请求的 conversationCaptureGeneration，存储授权为整数而输入未定义，被原授权比较正确拒绝。直接在 scripts/p5-core-rss-probe.mjs 从 SourceEvidence connectorCapture.conversationScope 获取同 session/turn 的实际 generation，保留不可用即失败；不修改生产准入或断言。原 3 warmup、300 ordinary Context、1 decision、30 RSS、启用/禁用对照与全部阈值保持。v228 原失败和 P3 相对退化样本保留；此入口修复不能抹去或代签 CR-01 性能资格。Windows x64 原生仍 NOT_RUN，完整整合门留到最后。
+
+
+### 2026-10-28 CR-02：同revision有界纯guard候选（未采用）
+
+原builder/learner同一次模型wire生成TASK_METHOD及LEARNING_METHOD guard，由Core独立摘要；原Action在root、真实child映射及新观察cut运行原QuickJS，APPLICABLE后才执行BODY，NOT/UNKNOWN明确停止。候选筛选不再冒充实际适用；gap合入原step的exact-cut真实结果，HTTP/native/UI接受态不宣称已使用方法。不新增模型purpose、免费预计算、第二runtime或pending状态机，原质量门和任务成功断言保留。
+
+原step七字段承担GUARD与BODY累计费用、有限重试、跨日及恢复，失效后费用仍结算且不放行。实际native fence贯穿child继承/最后close及Core/安装/恢复退休边界，未纳管分类仅接受合法空私有文件。业务256KiB/4程序/12节点不缩小；guard独立32KiB增量；0067按原SQL264KiB加32KiB为296KiB，learner提交同步，临时B沿原完整版本256KiB增至288KiB。旧body原文/digest保留，历史读取消费者单独兼容，现役执行不回落旧合同。
+
+v252原learner比较完整分母通过；v254未纳管采用/锁边界37测试，v255历史展示29测试，v257当前失效与真实child恢复25测试通过。v258完整容量与迁移28测试通过，但恢复分类精确对象数319与新增索引后的320冲突而失败；v259同步原分类消费者后构建、类型、5文件33测试及分类门通过，含满容量真实入库/训练和learner驱动8个训练children。各轮仅是对应候选中间证据，不拼接为最终PASS；原失败及精确diff/命令/日志保存在外部batch-24-cr02及桌面61项台账。
+
+当前仍待稳定关联验收、原变异保护、性能与最终整合；Windows x64原生及真实模型/用户收益NOT_RUN。产品HEAD/tree保持aa17d8e8/20392992，变更未提交；既有standing门要求真实有序提交链，故README/AGENTS及manifest已提交standing仍0063，工作树0067单列说明，不伪写repair commit或降低门禁。无提交、push、用户profile、Keychain/launchd、实际reset或付费模型操作。
+
+
+### 2026-10-28 CG-01 引文评价解释维护（未提交）
+
+原Cognition解释器排除唯一目标的原文引用区间，并保留完整不加引号的第一人称表态。现有Run反馈事务仅在明确重投时按解释版本纠正原DIRECT目标，旧事实保留；current/as-of/反馈时序及EV/复盘消费者同步。v283四关联套件50项通过，后续补充边界与稳定验收另由施工总账记录；固定性能、Windows x64原生与最终整合未结算，未标采用。设计真值见蓝图P5§4.6.1，完整候选/历史失败/回退见外部施工记录batch-25-cg01。
+
+## 2026-10-28 EV-S01 Context proposal 维护（未提交候选）
+
+原 EvolutionDiscovery 的 vector failure 不再复位 weight；needed-missing 按 route、weight 分次调整，原settle前复用完整bundle changesOnlyTarget。非法/无变化沿原NO_CANDIDATE且candidate/work零写；独立质量/激活单叶/CAS及旧成绩保留。当前v295构建、Core测试类型、局部质量和4文件34用例通过，含18组合与原真实两代Core/SQLite/USER盲评、真实PASS后的非法历史bundle拒绝、TIE拒绝及重启。v294两处新增测试fixture失败独立保留；不将此轮局部证据当最终关联或全平台验收。后续稳定候选关联、性能、Windows原生及最终整合仍待记录于桌面61项处置账。
+
+### 2026-10-28 SQ-01：恢复 Web 用户读取维护候选
+
+SourceEvidence 将 Web 详情和 exact spans 统一到按 revision 的正文/digest、expiry、lifecycle、deletion barrier 校验，并区分 LIVE_RECEIPT/PORTABLE_UNTRUSTED。用户可查看有效导入原文；portable 自动 cognition/Context 资格保持 false，原 live commit/provenance 与 grant 不变。HTTP/来源面板显示导入来源与原期限，旧归档没有携带的许可声明如实标缺失。删除旧 live-only expiry 和详情 helper；原 source-only 列表仍不读取正文。
+
+真实加密恢复原用例扩展 live/portable 边界矩阵；原空安装浏览器恢复链增加导入 Web 详情与重启断言，保留 FILE/cognition、旧 session、activation 保护。构建及关联验收待运行；Windows x64 原生、最终全量门与性能分别结算，未提交/推送，无采用结论。完整前像和候选回执见外部 batch-28-sq01 及桌面61项处置记录。
+
+
+### 2026-10-29 SUR-02：OpenCode 终止元数据维护候选
+
+原prepare已拥有START边界，现将已验证assistant完成metadata在同一发送位置报告TERMINAL，随后才依capture许可读取公开正文；删除captureAssistantTurn旧terminal发送。START资格、稳定eventId、同session队列与Core的Run/固定capture Source/删除屏障均保持。边界传输失败记录RUN_BOUNDARY无正文诊断；无新状态/迁移/重试。
+
+新增真实plugin→HTTP→编译Core的权限四组合与生命周期对照，原四个groundedContext/pendingInvalidation用例保留。构建与关联验收待运行；Mac/Windows原生OpenCode、性能和最终all61门另行结算。未提交、未采用；完整前像与失败回执见外部batch-29-sur02及桌面施工总账。
+
+### 2026-10-29 SUR-04：既有 POSIX 文件准入维护候选
+
+- 关联 P2 源码门发现 SUR-02 新增终止恢复 fixture 后，OpenCode 已有两个显式隔离的 `startCore` 入口，而门禁和原 probe 变异仍按单入口匹配。同步原门的固定入口数及对应隔离 spread 数，并将原变异收紧到唯一的原 capture 入口；没有删减真实测试或放宽 probe 隔离要求。最终候选仍需执行关联验收。
+
+在secure_files_posix_base/owner原12处read-only已有leaf打开上加入O_NONBLOCK；同FD regular、owner/link/identity/size、flock、exact parent/bytes、fsync/publish/delete及资源回收均原位保留。不改Windows分支、原process fence/O_DIRECTORY/独占新建，不增public API或JS watchdog实现。新测试只在隔离child保护700ms原反例，并对published reopen做真实link后的FIFO替换；生产无测试开关。
+
+v316原始13条FIFO阻塞反例及一个夹具错误保留；v317新增测试返回类型错误保留。v318构建/bridge与Core类型、120native场景、12真实Cline/Claude历史读取场景通过；最终稳定关联、正常文件性能、Windows原生与全61整合尚待记录。回退由本批精确差异及前像保护其他未提交修改；无提交/推送。
+
+前批SUR02 v314完整关联功能通过、v315三项相对性能未过；SQ01 v309功能通过、v311两项相对性能未过。两批均未取得采用资格，历史原始回执不改写；完整证据见桌面61项总账及外部batch-29-sur02、batch-28-sq01。
+
+### 2026-10-29 UI-01 A：现有操作观察维护候选
+
+原 durable observer 与 human-readable export、当前展开目录绑定、选中历史范围接通 mount/visible/手动续查。先读现有 receipt，运行中接原有界轮询，终态展示，IDLE 不自动启动；隐藏取消本地读，60秒到期保留手动续查。对象/operation 与 App 原 installation/user/session 隔离共同丢弃晚响应；目录/历史终态的关联列表和条目读取沿同一 signal 取消。扫描响应不确定时只读原请求 binding；当前绑定位于后页时保留其已读状态，后续分页不重复追加或覆盖。原启动后才观察及忽略 PAUSED 的路径删除；Core wire/schema 和后台 owner 不变。
+
+原正常成功/取消及压缩确认保护保留。v348 构建、UI/浏览器类型、136关联UI测试、88 API/会话测试、15真实编译Core/browser用例通过；原源码质量检查器在13个本批文件通过。保留v332原始反例、v334/v338类型失败、v339夹具失败和v342—v346关联反例/测试前提错误。v345多绑定测试曾把新授权引起的全局代次变化误当成授权固定；现分别验证固定授权双扫描完成，以及代次变化时原receipt REVOKED，Core规则与阈值未修改。
+
+人类可读导出的 current 是进程内状态，重启后的 IDLE 不证明先前发布成败；目录/history服从原持久receipt。Portable/backup当前入口及新绑定创建响应丢失后的精确目标恢复仍需后续UI-01 owner合同切片，整个ID尚未关闭。完整关联、打包原路径、修前runner重放、性能与回退证据继续由外部batch-31-ui01和桌面61项总账维护；Windows原生NOT_RUN、最终all61门未运行、未采用。无提交/推送、真实用户/模型、Keychain/launchd或实际reset。
+
+### 2026-10-29 UI-01 B1：未知绑定响应的当前对象恢复
+
+SourceDirectorySync复用既有按用户/canonical root的部分唯一索引读，typed HTTP/client提供认证及CSRF保护的只读lookup。DirectorySyncPanel单一选择保存binding ID或刚预览的根路径；未知命令结果先定位当前对象，再接原detail/latestScan。删除未知结果无条件恢复旧binding的路径；无匹配保留未确认与手动续查，不重发bind/scan、不重走preview、不猜命令成功。根路径只作既有binding定位，不替代Source identity。原分页/授权、隐藏与迟到响应隔离保持，路径表单和绑定摘要为同组件文件内的纯视图。
+
+v354原组件两条目标恢复反例失败，v355新增测试因虚构用户外键失败，均保留。v356构建、UI/Core/浏览器类型、79 UI/API用例、4 Core HTTP用例和真实编译Core/browser反例通过：101个已有绑定、丢失新建成功响应后恢复后页目标，仅一次bind、零显式rescan。v357原源码质量检查在10个文件通过，函数上限未放宽。最终稳定关联、开工前真实runner反证及固定101绑定性能对照分别由外部batch-31-ui01记录。便携归档/backup仍待施工，UI-01未关闭；Windows原生与最终全量未运行，未采用/提交/推送。
+
+
+### UI-01 B2：便携归档当前回执观察（未提交、施工中）
+
+原DataLifecycle operation新增同用户/创建时间/ID的单行current读取及0068索引；HTTP/浏览器合同和原面板同步，复用60秒观察、隐藏取消和只读续查，替换无限轮询及三次紧密重试。持久回执只展示已有总量/cut digest/期限，保留首次完整预览、显式开始/取消与结果未知时不重发口令。原v364构建通过，3组挂载恢复反例按预期失败、20项按过滤未运行；修后、性能和Windows尚未验收。B1 v362/v363通过只适用于此前候选，不拼为B2通过。证据及全61项处置仍见外部batch-31-ui01/progress.json；未提交、未推送，不推进已提交standing。
+
+### 2026-10-30 UI-01 B3：备份观察与恢复跨页（未提交）
+
+原BackupRestorePanel接入已有有界观察：mount/visible/手动读取当前进度，正常250ms、临时错误退避、60秒耗尽手动续查。删除busy-only无限轮询、读错误吞掉和无条件清进度；同步保护重复提交、取消迟到读并隔离已卸载view。RUNNING/IDLE无持久终态，创建/恢复完成仍只来自原命令响应与SystemClient session adoption。恢复成功的全局reload保留，不因离页遗漏；未知结果不重发命令。
+
+真实跨页反例进一步暴露R06静态owner错归属：懒加载文件等待数据库ALL并占住浏览器连接，独立status仍能200。server按真实root/fallback路由元数据识别纯文件GET/HEAD，原transport保留请求期限、取消及handler/transport双终止跟踪，仅真正DB请求取得lease。原Host/Origin、reserved/路径边界、合法GET/HEAD body、API认证和恢复窗口保留。无会话缓存或新gate。
+
+v405/v406进度缺失、v407恢复200后完成提示缺失均保留；v402新增“离页后不reload”的单测前提明确纠正为“不更新旧view且恢复全局刷新”，原挂载不读/重复命令两条反例仍有效。v408构建、77关联UI/API与4条真实Core/browser通过；v409构建、限定格式/原质量、Core类型及5文件53项Core关联通过，包含静态ALL、原60秒真实socket、64MiB合法上传、鉴权/rollback/断线排空。各自绑定原候选，不拼为最终PASS。
+
+最终稳定关联、修前对照、正常备份恢复性能与回退见外部batch-33-ui01-b3及桌面61项总账。R06历史规模性能失败保留，Windows原生和最终all61根门尚未运行；整个UI-01未签署全平台采用，无提交/推送、真实数据/模型、Keychain/launchd或实际reset。
+
+B3双平台夹具复核：既有portable与本批backup两处显式策略选择将Node `win32`映射为领域`windows`，保持macOS及原断言；旧原样参数会误选baseline，不能用于Windows采用证明。v410原26条操作恢复browser通过，两条原备份/session回归因未构建stable-runtime在启动前失败，保存前置失败并补跑原构建owner，不降低测试断言。
+
+### 2026-10-30 UI-02：文字纠正保留当前 revision 时间边界（未提交）
+
+原 JudgmentStandardEditor 的 commandBody 仅在新建时默认 STANDING；已有标准从 current revision 原样带回完整 temporalValidity，后续已保存 revision 与重载同样使用此映射。删除纠正路径的无条件 STANDING，不新增时间控件、草稿时间 owner 或 Core 忽略时间的分支；原 fingerprint/commandId、expectedRevisionId、P5/formation revision、restoreEpoch 与 SQLite CAS 不变。Workshop 创建和 Hive 纠正继续消费同一编辑器。
+
+v412 原构建通过，组件与真实 built UI→production HTTP 各四类型均为 STANDING 通过、其余三种按原反例失败。v413 一行 owner 修复后，65项 UI/API、47项 Core 关联通过；四类型真实 UI/HTTP/SQLite、重载再次纠正、实际 Context selector 的 UTC 毫秒半开区间、显式时间修改/CAS/新建默认共7项 browser通过。响应丢失用例等错了文案，实际正确显示结果未知；另两项原P5用例缺 stable-runtime 在启动前失败，均保留，修正测试预期并补原构建 owner 后重新验收。
+
+稳定候选关联、原反例、限定源码质量、真实流程性能和回退证据由外部 batch-34-ui02 与桌面全61项账本结算；不以本条代替最终验收。macOS与Windows共用该编辑器、合同及原Core/打包UI入口，无平台分叉或路径/句柄变更；Windows x64原生 NOT_RUN，仍须在同候选原生构建和执行本批browser/Core关联。全61项完整根门留到整合候选，原历史失败不覆盖，无提交/推送或外部模型调用。
+
+### 2026-10-30 UI-03：双语外部授权告知（未提交）
+
+仅更新权威messages的search/fetch描述和共同hint三组双语值：公开query发给已配置指定provider，结果正文需要独立fetch grant且受安全/retention约束，profile配置不等于用途授权，沿现有入口管理/撤销。删除两种语言的“当前阶段不会联网”承诺，不新增grant、按钮、隐式发送、配置owner或逐次弹窗/零保留承诺。DataUsePanel原消费者与全部权限、generation、公开query确认、发送/抓取owner不变。
+
+v416原构建及browser类型通过；真实built UI/Core/HTTP的zh/en×search/fetch×未配置/未授权/已授权/撤权共16格均运行。8个browser测试共48处失败全部位于错误phase promise/目标文案断言；合成provider确证已授权每侧search1/fetch1，其他状态0/0，原mutation/只读访问不新增外发，320px/200%文本布局断言通过。该反例是告知错误，不是未授权外发；每格使用独立Core与合成数据、显式transport，未调用真实provider/model。
+
+修后稳定关联、原P5授权与外部证据browser链、启动bundle对照、A1—A8及回退见外部batch-35-ui03和桌面全61项总账。Windows x64 native及全61最终整合仍分别记NOT_RUN；不以mock/本地浏览器代签原生或全平台采用，不提交/推送。
+
+
+## 2026-10-30：R04 robots 匹配器根因修复（第36批，未提交）
+
+原动态回溯正则在当前 MG-01 transport 合同下仍复现阻塞：68B robots、301字符路径使100ms取消计时无法执行，1秒父进程截止终止；旧回执未覆盖。修复在 GuardedPublicWebFetchAdapter 原 robotsAllows owner 内使用 Unicode code point 字面段与 KMP；星号不跨四种行终止符，末尾锚定、UTF16规则优先级（含尾$）、Allow同长优先及原解析语义不变。删除动态用户规则 RegExp、全匹配列表及排序，抓取权限、SSRF、redirect、许可、字节和取消 owner 未改。
+
+v419首轮原9条保护测试与新增38条测试通过，其中29,526组有界短输入经真实 fetch 与旧语义逐例对照，四个隔离 child 导入编译后的 owner 验证原反例、长公共前缀和12,001/16,002/16,001字符路径；最密16,382B规则集约26ms。它们不是最终关联验收或 Windows native 证据。随后使用现有隔离安装/Core child/浏览器及 SourceEvidence 工作链验证响应、正文在途取消、Source入库与无入库；所有最终结果只以本批精确候选回执为准。
+
+证据：`/Users/zhuwei/Documents/Codex/sapilume-optimization-repair-2026-10-26/evidence/batch-36-r04`。仅本地合成 transport/model，不触及真实站点、用户 profile、Keychain、launchd、远程CI或提交。Windows x64 native与61项最终整合根门尚未运行；本批可按 before-v418 精确文件/模式回退，不回退已有其他修复。
+
+
+## 2026-10-30 全61项维护：SUR-N1 原JSON-RPC解码和终态
+
+原POSIX逐chunk toString路径删除；每session reader在相同原始字节预算内严格流式解码并于stdout end flush，半行EOF与非法/截断UTF-8作为协议错误。POSIX原失败/成功混合标志改为terminal error与关闭期，当前及后续waiter均受同一session准入；共用reader升级Windows消费者，平台process-group/process-tree与原deadline、结果后排空分路不变。实际client→native history→fidelity覆盖原文、不触发损坏fallback、合法替换字符及会话隔离；真实进程测试只用隔离合成Node server。
+
+本批仅未提交实现，验证事实与所有失败保存于 `/Users/zhuwei/Documents/Codex/sapilume-optimization-repair-2026-10-26/evidence/batch-37-sur-n1`；不以方案或中间局部通过代签最终候选、Windows x64 native或全61整合。回退按before-v422精确文件/模式，只撤本批差异并保留其他修复。
+
+
+### CR-02 启动责任链维护候选（B330，未提交）
+
+在原 Action root guard 删除同一同步调用内的重复输入读取后，外部 B329 试验在原 1000 项、3 warmup/30 次完整调用下得到 p95 比值 1.08253482636（原门槛 1.10），全部输出、费用与 99 个 child 退出断言通过。这只决定继续实施，不替代产品验收。
+
+本候选将可信库初始化及固定 WASM 字节纳入原构建 owner 的 Node snapshot；每次 guard/body 仍创建独立 child 和 guest。guest 释放与 IPC 发送确认后由 child-only native success-exit 结束自身，父进程保留真实 exit/close、fence、RSS、取消和预算要求。同步原 paths、构建回执、开发/性能包、源码映射及离线搬移消费者，删除旧独立 ESM child 与单独 WASM 运行加载路径。具体设计见蓝图 P6 §6.2。
+
+候选绑定、原反例、回退前像与关联验收记录维护在桌面施工台账指向的 `batch-330-cr02-production-startup`；本条不预签尚未执行的构建、八项性能分母或 Windows x64 原生验收。全量整合门留到剩余修复稳定后。
+
+
+### CR-02 运行准备与方法校验责任链（B333—B337，最终关联验收前）
+
+正式 snapshot 候选 v612 的原八项性能只有 4/8 合格，完整调用 p95 337.54 ms，不能用先前外部试验覆盖。实际调用追踪确认每次调用重复计算指纹 52 次，读取和 hash 中位合计约 189 ms。原指纹 owner 现以固定上限保留一份当前字节集，每次仍完整读取、逐字节和 EOF 比对，相同才复用原 SHA256；内容、长度或路径变化重新计算，文件缺失仍抛错。保留缓存上限 16 MiB、比对缓冲 64 KiB，更大的合法产物仍按原完整算法计算；同大小改写、恢复时间戳、截断、追加、缺失、大文件均经实际 owner 验证，真实旧字节复用 mutant 被杀。
+
+Action.current 已拥有 TASK 方法绑定检查，composition 的 Action 输入 port 不再重复该检查；命令与原生 continuation 保留完整有效性检查。刚验证的 revision 交给同步执行准备，TEMPORARY 也只读取一次；所有跨 await 的新检查及 TRAIN/EVALUATE、取消、撤权、删除、预算和恢复保护保留。真实 HTTP/EUR 七种语义首个 guard 前方法读取由 9 次降至 4 次，恢复重复 callback 的 compiled mutant 被杀。
+
+v615 关联 128 PASS / 1 Windows SKIP，构建、types、质量和平台静态通过；B337 使用正式产物的原 1000 项、3 warmup/30 次、六 quantum 完整调用 p95 为基线 127.233375 ms / 候选 129.748292 ms，比值 1.01976617 ≤ 原 1.10，原输出与费用断言通过。此结果仅是完整调用门，最终同候选的八项性能及全部关联消费者/变异由 B338 后续记录判定，不预签整项或全平台采用。Windows x64 原生仍 NOT_RUN，补测步骤见桌面台账关联的 B330 Windows 清单；全量根门留到所有剩余项稳定后。
+
+## 2026-11-13 WorkBuddy 隔离候选补充（未合并）
+
+WorkBuddy 增加原生多 assistant 消息身份、子任务委派输入/回复采集与父 Run 归属、MCP 原生 session/request 绑定的 Context 刷新。共享 wire 原子升级至 V17；0072 保留旧原文、不可变 cut 与序列高水位。Mac/Windows 代码共用协议与严格 UTF-8 读取，Windows 原生验证延后。范围、owner 与限制见 [WorkBuddy 适配器](workbuddy-macos-adapter.md)。
+
+本片在冻结主树输入的独立工作树实现，未修改主树。Mac 定向验证为 814 PASS、51 SKIP（全部 Connector 543/44、Core 含 P5 对话 cut 271/7），构建、全工作区类型检查、Source quality 与 restore schema classification 通过。历史失败日志保留；这些是本片局部门，不是 P6 完整根门或发布证明。
+
+最终构建在本机 WorkBuddy 5.9.3 完成一轮新合成桌面请求与一个子任务，新增 9 条原文逐条哈希一致；该范围历史回填前后仍为 24 条（含前候选已有 15 条）。两次链式 MCP 刷新、跨轮拒绝和重复调用幂等取得本候选原生证据。先前三轮及桌面/Core 重启证据单独保留，不拼接成最终候选的完整分母。历史枚举后子文件消失必须报错，不能冒报 ORIGINAL_COMPLETE；新增回归通过。Context 返回 EMPTY，不代签非空知识交付；子任务独立 Context、完整安装/升级/repair/卸载矩阵与 Windows x64 实测仍待验收。没有精确 WorkBuddy 版本锁定或版本上限。
+
+本轮临时配置按原字节/不存在状态恢复，三个独立 Keychain 项核验不存在，未使用 launchd。桌面验证使用合成范围 guard，原生字节原样交给正式 bridge；guard 不是产品适配路径。完整候选 digest、构建身份、失败与通过日志、原文比对和恢复回执保存在本轮外部 `full-admission-20261113` 证据目录；未提交、未集成、未发布。
+
+### WorkBuddy Context 与生命周期补充（独立工作树，未合并）
+
+新增 Core 侧子原生身份委派校验：Context 授权通过后，按父公开 session 下的委派记录核对 child session/request 与 rootRequestId。子任务可实际发起自己的查询，CT/AR 产生新 pack/exposure；仍共用父 Run 的权限、预算与最新 exposure 链，不形成新的 USER/episode，不自动分叉 Run。幂等请求指纹纳入 child 身份。SubagentStart additionalContext 在观察版本未被消费，不能声称自动注入；真实子任务使用原生 MCP。
+
+安装 owner 补齐缺失 Hook 事件/重复组的修复快照、Windows 需要的持久修复前像与并发变化拒绝；MCP 定义增加旧 receipt 约束的刷新入口。生产 registry 的安装、重复执行、定义升级、缺项修复、卸载与回滚由合成 profile 验证；不扩展为签名包、launchd 或 Windows 服务实机证据。
+
+本轮证据独立保存在 `context-lifecycle-20261113` 外部目录，原 `full-admission-20261113` 回执不改写。合成知识通过既有 Source/Cognition fixture 和真实词法索引准备，非空 pack 由生产 CT/AR 交付；不使用远程 Sapilume 模型，也不将 fixture 称为模型抽取证明。Mac 桌面已观察到子任务和父任务两次 PREPARED，以及新 beta 知识的首次 Hook 注入。最终候选、完整定向分母、生命周期与撤场结果以本轮独立回执为准；Windows x64 实机仍 NOT_RUN，未提交、未集成或发布。
+
+
+### WorkBuddy 主树受控集成（B783）
+
+主树在保留 v831、DS-02 及此前修复的冻结输入上应用 WorkBuddy 完整 delta：143 个产品文件，Connector V17、schema 0072 与现役 producer/consumer 同步接入。两处 E2E 只读数据库 import 使用现役 composition policy。独立蓝图同步消息身份增补、manifest 与当前状态投影；不改写历史平台回执。
+
+应用前逐项核对前像并保存完整源文件恢复归档；应用后核验交接候选 2930 个文件。产品文件应用方式为逐项 hash 验证后的后像写入，交接 patch 的新增文件头不被 git apply 接受的诊断另存。v831 未涉及本片的文件保持原字节；交叠文件保留冻结输入中的既有修复。
+
+新主树候选的构建、类型、源码质量、全部 Connector、Core Context/采集/历史/迁移/P5 cut/生命周期及两 E2E 关联验证单独结算，实际结果以桌面施工记录所指 `batch-783-workbuddy-main-integration` 的命令回执和最终报告为准；旧隔离候选的 Mac 桌面证据不转签。整套性能验收继续暂缓，Windows x64 实机延后；本片不执行真实 profile、Keychain、launchd、远程模型、提交、push、cutover 或发布。
+
+主树扩大关联验证发现 0072 的便携恢复采用遗漏：空目标注册表/迁移种子与 staging schema、归档上限仍停在 71，导致真实加密导出后恢复报 `PORTABLE_STAGING_SCHEMA_INVALID`。本片在原恢复 owner 同步精确 72 校验，并补齐遗漏的完整迁移与包候选/导出测试期望；不绕过空目标、归档兼容、权限和 proposal-only 断言。原失败及中止的首轮保留，最终稳定候选重新构建和验证。
+
+
+## 2026-11-13 WorkBuddy Mac 剩余验收施工
+
+从 B783 精确工作候选 `ec23faf2066cb3aa71f515905b98a1fa0d6f098c8e4bdb878dec9d9be97889d9` 在隔离树继续；主树保持冻结。当前修改只扩展原 P6 repair receipt 的单调 `connector_version`，使维护候选可在真实 Git 身份校验下采用 V17，历史切片矩阵和回执不改写。原回归可复现固定 V16 失败；修复后 standing 工具单测 49 PASS / 1 Windows 条件 SKIP。恢复分类补齐 0064 `se_conversation_heads` 的既有 BLOCK_IF_NONEMPTY 设计说明，当前分类版本为 72。
+
+真实维护提交与分类摘要尚待候选冻结后登记；不以这条施工记录声称 standing 或根门通过。完整覆盖率、非性能根门和最终主候选 Mac 桌面复验分别执行；整套性能验收按协调继续暂停，Windows x64 实机延后。仅合成数据，不访问真实聊天或现有运行状态。

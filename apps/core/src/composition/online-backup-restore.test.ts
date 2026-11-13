@@ -13,9 +13,17 @@ type WindowsRestoreHarness = ReturnType<typeof createWindowsRestoreHarness>;
 
 const restore = (harness: WindowsRestoreHarness) => harness.routes.restore({ path: 'restore.sapbk' }, runRestoreExclusive);
 
+async function expectExactRetirementTransfer(harness: WindowsRestoreHarness, stack: CoreStack) {
+  const index = harness.restoreSwitch.retireStackDatabase.mock.calls.reduce((last, [target], current) => (target === stack ? current : last), -1);
+  expect(index).toBeGreaterThanOrEqual(0);
+  const receipt = await harness.restoreSwitch.retireStackDatabase.mock.results[index]!.value;
+  expect(harness.retainRetirementTarget).toHaveBeenCalledWith(stack, receipt);
+}
+
 function baselineInput(stack: CoreStack) {
   return {
     backupDeps: {} as never,
+    statusAdmission: { openBackupStatusWindow: vi.fn(), closeBackupStatusWindow: vi.fn(async () => {}) },
     live: { stack },
     buildStack: vi.fn(),
     sessionBootstrap: {} as never,
@@ -25,6 +33,7 @@ function baselineInput(stack: CoreStack) {
     durableWorkPollIntervalMs: 321,
     scheduleFailClosedShutdown: vi.fn(),
     retainRetirementTarget: vi.fn(),
+    retainDatabaseChild: vi.fn(),
   };
 }
 
@@ -146,10 +155,11 @@ it.each([
 it.each(['OWNER_CLEANUP_PENDING'] as const)('fails closed without booting fallback when old-stack retirement stops at %s', async (phase) => {
   const harness = createWindowsRestoreHarness();
   const failure = new Error(phase);
-  harness.restoreSwitch.retireStackDatabase.mockResolvedValueOnce(failedRetirement(phase, failure));
+  const receipt = failedRetirement(phase, failure);
+  harness.restoreSwitch.retireStackDatabase.mockResolvedValueOnce(receipt);
 
   await expect(restore(harness)).rejects.toMatchObject({ code: 'RESTORE_SWITCH_FAILED' });
-  expect(harness.retainRetirementTarget).toHaveBeenCalledWith(harness.old.stack);
+  expect(harness.retainRetirementTarget).toHaveBeenCalledWith(harness.old.stack, receipt);
   expect(harness.scheduleFailClosedShutdown).toHaveBeenCalledOnce();
   expect(harness.restoreSwitch.open).not.toHaveBeenCalled();
   expect(harness.publishLiveStack).not.toHaveBeenCalled();
@@ -246,7 +256,7 @@ it('publishes the committed candidate before starting owners and fails closed if
     throw new Error('CANDIDATE_START_FAILED');
   });
 
-  await expect(restore(harness)).rejects.toMatchObject({ code: 'RESTORE_SWITCH_FAILED' });
+  await expect(restore(harness)).rejects.toMatchObject({ code: 'RESTORE_COMMITTED_COMPLETION_FAILED', committed: true });
   expect(harness.publishLiveStack).toHaveBeenCalledOnce();
   expect(harness.publishLiveStack).toHaveBeenCalledWith(harness.candidate.stack);
   expect(harness.retainRetirementTarget).toHaveBeenCalledWith(harness.candidate.stack);
@@ -254,26 +264,24 @@ it('publishes the committed candidate before starting owners and fails closed if
   expect(harness.fallback.start).not.toHaveBeenCalled();
 });
 
-it('aggregates staging close and cleanup failures before resuming the unchanged stack', async () => {
+it('retains a live staging handle and refuses file cleanup or owner resume after close fails', async () => {
   const harness = createWindowsRestoreHarness();
   const primary = new Error('RECONCILIATION_FAILED');
   const closeFailure = new Error('STAGING_CLOSE_FAILED');
-  const cleanupFailure = new Error('STAGING_CLEANUP_FAILED');
   harness.restoreSwitch.reconcile.mockImplementationOnce(() => {
     throw primary;
   });
   harness.stagedDatabase.close.mockImplementationOnce(() => {
     throw closeFailure;
   });
-  harness.cleanupStaged.mockImplementationOnce(() => {
-    throw cleanupFailure;
-  });
-
   await expect(restore(harness)).rejects.toMatchObject({
-    message: 'restore failed and staging cleanup was incomplete',
-    errors: [primary, closeFailure, cleanupFailure],
+    code: 'RESTORE_SWITCH_FAILED',
+    cause: { errors: [primary, closeFailure] },
   });
-  expect(harness.old.start).toHaveBeenCalledWith(321);
+  expect(harness.retainUnattachedDatabase).toHaveBeenCalledWith(harness.stagedDatabase.database);
+  expect(harness.cleanupStaged).not.toHaveBeenCalled();
+  expect(harness.old.start).not.toHaveBeenCalled();
+  expect(harness.scheduleFailClosedShutdown).toHaveBeenCalledOnce();
   expect(harness.publishLiveStack).not.toHaveBeenCalled();
 });
 
@@ -302,7 +310,7 @@ it('transfers an unsafe candidate to root retirement and never reopens a fallbac
     .mockResolvedValueOnce(unsafeRetirement(retirementFailure));
 
   await expect(restore(harness)).rejects.toMatchObject({ code: 'RESTORE_SWITCH_FAILED' });
-  expect(harness.retainRetirementTarget).toHaveBeenCalledWith(harness.candidate.stack);
+  await expectExactRetirementTransfer(harness, harness.candidate.stack);
   expect(harness.scheduleFailClosedShutdown).toHaveBeenCalledOnce();
   expect(harness.restoreSwitch.open).toHaveBeenCalledOnce();
   expect(harness.publishLiveStack).not.toHaveBeenCalled();
@@ -324,7 +332,7 @@ it.each([false, true])('retires a partially started candidate before rollback (u
   expect(harness.restoreSwitch.retireStackDatabase).toHaveBeenCalledWith(harness.candidate.stack, harness.candidateDatabase.database);
   expect(harness.candidate.beginEpoch).not.toHaveBeenCalled();
   if (unsettled) {
-    expect(harness.retainRetirementTarget).toHaveBeenCalledWith(harness.candidate.stack);
+    await expectExactRetirementTransfer(harness, harness.candidate.stack);
     expect(harness.scheduleFailClosedShutdown).toHaveBeenCalledOnce();
     expect(harness.restoreSwitch.open).toHaveBeenCalledOnce();
     expect(harness.candidateDatabase.database.isOpen).toBe(true);
@@ -349,7 +357,7 @@ it('retains a partially started fallback whose Context children cannot retire', 
 
   await expect(restore(harness)).rejects.toMatchObject({ code: 'RESTORE_SWITCH_FAILED' });
   expect(harness.restoreSwitch.retireStackDatabase).toHaveBeenCalledWith(harness.fallback.stack, harness.fallbackDatabase.database);
-  expect(harness.retainRetirementTarget).toHaveBeenCalledWith(harness.fallback.stack);
+  await expectExactRetirementTransfer(harness, harness.fallback.stack);
   expect(harness.scheduleFailClosedShutdown).toHaveBeenCalledOnce();
   expect(harness.fallbackDatabase.database.isOpen).toBe(true);
   expect(harness.publishLiveStack).not.toHaveBeenCalled();
@@ -370,7 +378,7 @@ it('refuses file rollback when a closed candidate has no closed-WAL receipt', as
     }));
 
   await expect(restore(harness)).rejects.toMatchObject({ code: 'RESTORE_SWITCH_FAILED' });
-  expect(harness.retainRetirementTarget).toHaveBeenCalledWith(harness.candidate.stack);
+  await expectExactRetirementTransfer(harness, harness.candidate.stack);
   expect(harness.scheduleFailClosedShutdown).toHaveBeenCalledOnce();
   expect(harness.publishLiveStack).not.toHaveBeenCalled();
 });
@@ -446,7 +454,8 @@ it.each([
 
   await expect(restore(harness)).rejects.toMatchObject({ code: 'RESTORE_SWITCH_FAILED' });
   expect(harness.scheduleFailClosedShutdown).toHaveBeenCalledOnce();
-  expect(harness.retainRetirementTarget).not.toHaveBeenCalled();
+  await expectExactRetirementTransfer(harness, harness.old.stack);
+  expect(harness.retainRetirementTarget).toHaveBeenCalledOnce();
   expect(harness.publishLiveStack).not.toHaveBeenCalled();
 });
 
@@ -476,7 +485,7 @@ it('transfers an unsafe fallback to root retirement', async () => {
     .mockResolvedValueOnce(unsafeRetirement(new Error('FALLBACK_CHILD_UNSETTLED')));
 
   await expect(restore(harness)).rejects.toMatchObject({ code: 'RESTORE_SWITCH_FAILED' });
-  expect(harness.retainRetirementTarget).toHaveBeenCalledWith(harness.fallback.stack);
+  await expectExactRetirementTransfer(harness, harness.fallback.stack);
   expect(harness.scheduleFailClosedShutdown).toHaveBeenCalledOnce();
   expect(harness.publishLiveStack).not.toHaveBeenCalled();
 });
@@ -500,7 +509,7 @@ it('publishes a validated candidate exactly once and registers committed cleanup
   const cleanup = { path: 'live.db.pre-restore-committed', error: new Error('CLEANUP_BUSY') };
   harness.restoreSwitch.adopt.mockImplementationOnce(async (_dbPath, _stagingPath, validate) => {
     await validate('live.db');
-    return { cleanupPending: cleanup };
+    return { committed: true, cleanupPending: cleanup };
   });
 
   await expect(restore(harness)).resolves.toMatchObject({ restored: true });
@@ -562,4 +571,39 @@ it('releases the restore operation owner after failure so a clean retry can succ
   await expect(restore(harness)).resolves.toMatchObject({ restored: true });
   expect(harness.publishLiveStack).toHaveBeenCalledOnce();
   expect(harness.routes.status()).toEqual({ state: 'IDLE' });
+});
+
+it('holds Windows physical retirement until the original status window has drained', async () => {
+  const harness = createWindowsRestoreHarness();
+  let closing!: () => void;
+  const reached = new Promise<void>((resolve) => {
+    closing = resolve;
+  });
+  let release!: () => void;
+  const drained = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  harness.statusAdmission.closeBackupStatusWindow.mockImplementationOnce(async () => {
+    closing();
+    await drained;
+  });
+  const operation = restore(harness);
+  void operation.catch(() => undefined);
+  try {
+    await reached;
+    expect(harness.statusAdmission.openBackupStatusWindow).toHaveBeenCalledOnce();
+    expect(harness.statusAdmission.openBackupStatusWindow.mock.invocationCallOrder[0]).toBeLessThan(harness.restoreSwitch.stage.mock.invocationCallOrder[0]!);
+    expect(harness.old.prepare).toHaveBeenCalledOnce();
+    expect(harness.old.prepare.mock.invocationCallOrder[0]).toBeLessThan(harness.statusAdmission.closeBackupStatusWindow.mock.invocationCallOrder[0]!);
+    expect(harness.restoreSwitch.retireStackDatabase).not.toHaveBeenCalled();
+    expect(harness.oldDatabase.database.isOpen).toBe(true);
+    release();
+    await operation;
+    expect(harness.statusAdmission.closeBackupStatusWindow.mock.invocationCallOrder[0]).toBeLessThan(
+      harness.restoreSwitch.retireStackDatabase.mock.invocationCallOrder[0]!,
+    );
+  } finally {
+    release();
+    await operation.catch(() => undefined);
+  }
 });

@@ -1,6 +1,3 @@
-import { registerProblemAssociationRoutes } from './problem-association-routes.js';
-import { registerCapabilityLearningRoutes } from './capability-learning-routes.js';
-import { registerAutonomyRoutes } from './autonomy-routes.js';
 import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
 import fastifyMultipart from '@fastify/multipart';
@@ -13,7 +10,10 @@ import { registerCodexExtensionRoutes } from '../codex/codex-extension-routes.js
 import { registerAgentConnectorRoutes } from './agent-connector-routes.js';
 import { registerAgentRuntimeRoutes } from './agent-runtime-routes.js';
 import { installApplicationAdmissionTransport } from './application-admission.js';
+import { registerAutonomyRoutes } from './autonomy-routes.js';
 import { dataUseOverviews } from './browser-view-mappers.js';
+import { registerCapabilityLearningRoutes } from './capability-learning-routes.js';
+import { registerCapabilityRoutes } from './capability-routes.js';
 import { registerContextRoutes } from './context-routes.js';
 import { ControlCenterSessionSchema, WEB_SESSION_HEADER } from './contracts/system.js';
 import { registerConversationHistoryRoutes } from './conversation-history-routes.js';
@@ -21,19 +21,19 @@ import { registerDataLifecycleRoutes } from './data-lifecycle-routes.js';
 import { registerDiagnosticsRoutes } from './diagnostics-routes.js';
 import { registerDirectoryBindingRoutes } from './directory-bindings-routes.js';
 import { registerDiscoveryRoutes } from './discovery-routes.js';
-import { registerExportRoutes } from './export-routes.js';
 import { registerEvolutionRoutes } from './evolution-routes.js';
+import { registerExportRoutes } from './export-routes.js';
 import { registerHiveRoutes } from './hive-routes.js';
 import { registerJudgmentRoutes } from './judgment-routes.js';
 import { registerPortableArchiveRoutes } from './portable-archive-routes.js';
 import { registerPortableRestoreRoutes } from './portable-restore-routes.js';
+import { registerProblemAssociationRoutes } from './problem-association-routes.js';
 import type { ControlCenterRouteContext } from './route-context.js';
 import type { ControlCenterServerOptions } from './server-dependencies.js';
 import { registerSourcesRoutes } from './sources-routes.js';
 import { registerSystemRoutes } from './system-routes.js';
 import { registerUserControlRoutes } from './user-control-routes.js';
 import { registerWorkshopRoutes } from './workshop-routes.js';
-import { registerCapabilityRoutes } from './capability-routes.js';
 
 export type { BackupRestoreRoutes, ControlCenterServerOptions } from './server-dependencies.js';
 
@@ -129,7 +129,14 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     const path = requestPath(request);
     const directControlPath = path === '/health/live' || path === '/api/v1/session/open-ticket' || path.startsWith('/internal/v2/');
     if (!host || (host !== canonicalHost && !(directControlPath && directLoopbackHosts.has(host)))) {
+      reply.header('connection', 'close');
       sendError(reply, 403, 'HOST_NOT_ALLOWED');
+      return;
+    }
+    const rejection = requestHeaderRejection(app, request, path, canonicalOrigin);
+    if (rejection !== null) {
+      reply.header('connection', 'close');
+      sendError(reply, rejection.statusCode, rejection.code);
       return;
     }
     done();
@@ -138,9 +145,11 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   const admissionTransport = installApplicationAdmissionTransport({
     app,
     admissionGate,
-    // Progress is in-memory composition state and must remain observable while
-    // restore has quiesced every database-backed request.
-    bypass: (request) => requestPath(request) === '/api/v1/backup/status',
+    isBackupStatusRead: (request) => request.routeOptions.url === '/api/v1/backup/status' && (request.method === 'GET' || request.method === 'HEAD'),
+    // The root and this server's fallback only serve files; they retain the
+    // request lifetime without waiting for a database that they never access.
+    isStaticRead: (request) =>
+      (request.method === 'GET' || request.method === 'HEAD') && (request.routeOptions.url === '/' || request.routeOptions.url === undefined),
   });
   const requestSignal = admissionTransport.requestSignal;
 
@@ -154,7 +163,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     return payload;
   });
 
-  // Write guard: valid web session + per-session CSRF token + Origin check.
+  // Database-backed session and CSRF checks run inside the admitted lease.
   app.addHook('preHandler', (request, reply, done) => {
     if (request.method === 'GET' || request.method === 'HEAD' || request.method === 'OPTIONS') {
       done();
@@ -163,28 +172,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     const path = requestPath(request);
     // Internal connector routes carry their own credential checks and never
     // accept browser session headers; they bypass the web write guard entirely.
-    if (path.startsWith('/internal/v2/')) {
-      done();
-      return;
-    }
-    if (!path.startsWith('/api/')) {
-      sendError(reply, 404, 'NOT_FOUND');
-      return;
-    }
-    const origin = request.headers.origin;
-    if (path === '/api/v1/session/open-ticket') {
-      if (origin !== undefined) {
-        sendError(reply, 403, 'ORIGIN_NOT_ALLOWED');
-        return;
-      }
-      done();
-      return;
-    }
-    if (origin === undefined || origin.toLowerCase() !== canonicalOrigin) {
-      sendError(reply, 403, 'ORIGIN_NOT_ALLOWED');
-      return;
-    }
-    if (path === '/api/v1/session/bootstrap') {
+    if (path.startsWith('/internal/v2/') || path === '/api/v1/session/open-ticket' || path === '/api/v1/session/bootstrap') {
       done();
       return;
     }
@@ -254,6 +242,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     sessionPayload,
     requireWebSession,
     requestSignal,
+    requestBodyReceived: admissionTransport.requestBodyReceived,
     runMutationExclusive: (requestId, operation) => admissionGate.runExclusive(requestId, 'MUTATION', operation),
     runRestoreExclusive: (requestId, operation) => admissionGate.runExclusive(requestId, 'ALL', operation),
     sendError,
@@ -281,36 +270,74 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   registerHiveRoutes(controlCenterRoutes);
   registerContextRoutes(controlCenterRoutes);
 
-  app.setNotFoundHandler((request, reply) => {
-    if (request.method !== 'GET' && request.method !== 'HEAD') {
-      sendError(reply, 404, 'NOT_FOUND');
-      return;
-    }
+  app.setNotFoundHandler(
+    admissionTransport.trackHandler((request, reply) => {
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        sendError(reply, 404, 'NOT_FOUND');
+        return;
+      }
 
-    const pathname = decodeRequestPathname(new URL(request.url, 'http://localhost').pathname);
-    if (pathname === null) {
-      sendError(reply, 404, 'NOT_FOUND');
-      return;
-    }
-    if (isInReservedNamespace(pathname, NON_STATIC_CONTROL_CENTER_PATHS)) {
-      sendError(reply, 404, 'NOT_FOUND');
-      return;
-    }
-    const staticFile = resolveStaticFile(uiRoot, pathname);
-    if (staticFile !== null) {
-      return serveStaticFile(staticFile, reply, pathname.startsWith('/assets/'));
-    }
+      const pathname = decodeRequestPathname(new URL(request.url, 'http://localhost').pathname);
+      if (pathname === null) {
+        sendError(reply, 404, 'NOT_FOUND');
+        return;
+      }
+      if (isInReservedNamespace(pathname, NON_STATIC_CONTROL_CENTER_PATHS)) {
+        sendError(reply, 404, 'NOT_FOUND');
+        return;
+      }
+      const staticFile = resolveStaticFile(uiRoot, pathname);
+      if (staticFile !== null) {
+        return serveStaticFile(staticFile, reply, pathname.startsWith('/assets/'));
+      }
 
-    if (!isBrowserNavigation(request, pathname)) {
-      sendError(reply, 404, 'NOT_FOUND');
-      return;
-    }
-    return serveUiEntry(uiRoot, reply);
-  });
+      if (!isBrowserNavigation(request, pathname)) {
+        sendError(reply, 404, 'NOT_FOUND');
+        return;
+      }
+      return serveUiEntry(uiRoot, reply);
+    }),
+  );
 
   app.get('/', (_request, reply) => serveUiEntry(uiRoot, reply));
 
   return app;
+}
+
+/** Header/route facts only: no session, configuration or other database reads. */
+function requestHeaderRejection(
+  app: FastifyInstance,
+  request: FastifyRequest,
+  path: string,
+  canonicalOrigin: string,
+): { statusCode: number; code: string } | null {
+  const read = request.method === 'GET' || request.method === 'HEAD';
+  if (request.routeOptions.url === undefined) {
+    const pathname = decodeRequestPathname(new URL(request.url, 'http://localhost').pathname);
+    if (!read || pathname === null || isInReservedNamespace(pathname, NON_STATIC_CONTROL_CENTER_PATHS)) {
+      return { statusCode: 404, code: 'NOT_FOUND' };
+    }
+  }
+  if (!read && request.method !== 'OPTIONS' && !path.startsWith('/internal/v2/')) {
+    if (!path.startsWith('/api/')) return { statusCode: 404, code: 'NOT_FOUND' };
+    const origin = request.headers.origin;
+    const allowed = path === '/api/v1/session/open-ticket' ? origin === undefined : origin?.toLowerCase() === canonicalOrigin;
+    if (!allowed) return { statusCode: 403, code: 'ORIGIN_NOT_ALLOWED' };
+  }
+  if (read) return null;
+  const contentType = request.headers['content-type'];
+  const mediaType = contentType?.split(';', 1)[0]?.trim().toLowerCase();
+  const length = request.headers['content-length'];
+  const hasBody = request.headers['transfer-encoding'] !== undefined || (length !== undefined && Number(length) > 0);
+  if (hasBody && (mediaType === undefined || !app.hasContentTypeParser(mediaType))) {
+    return { statusCode: 415, code: 'FST_ERR_CTP_INVALID_MEDIA_TYPE' };
+  }
+  // Multipart has its own existing file/field/part limits, including files
+  // larger than the JSON wire budget. Never apply that budget to an upload.
+  if (mediaType !== 'multipart/form-data' && length !== undefined && Number(length) > request.routeOptions.bodyLimit) {
+    return { statusCode: 413, code: 'FST_ERR_CTP_BODY_TOO_LARGE' };
+  }
+  return null;
 }
 
 function resolveStaticFile(uiRoot: string, pathname: string): string | null {

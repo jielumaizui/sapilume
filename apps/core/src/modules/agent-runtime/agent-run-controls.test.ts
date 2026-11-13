@@ -15,6 +15,7 @@ const run = (overrides: Partial<RunCoordinationRecord> = {}): RunCoordinationRec
   nativeSessionId: 'session-1',
   nativeTurnId: 'native-turn-1',
   initialContextEligible: true,
+  conversationCaptureGeneration: 0,
   contextPermissionGeneration: 1,
   deletionGenerationObserved: 0,
   refreshLimit: 2,

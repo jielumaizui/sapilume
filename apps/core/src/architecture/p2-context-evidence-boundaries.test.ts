@@ -18,10 +18,11 @@ describe('P2-04C exact Context evidence ownership boundaries', () => {
 
     expect(context).toContain('this.dependencies.evidencePackager.package(candidateRefs)');
     expect(discovery).toContain('this.evidencePackager.package(selection.candidateRefs)');
-    expect(packager).toContain("'CONTEXT_PACKAGING',");
-    expect(cognition).toContain("'CONTEXT_ELIGIBILITY',");
-    expect(packager).toContain('this.dependencies.sourceEvidence.read({');
-    expect(cognition).toContain('this.dependencies.sourceEvidence.read({');
+    expect(packager).toContain('this.dependencies.cognition.readCurrentWithEvidence(uniqueRevisionIds)');
+    expect(cognition).toContain("this.readCurrentEvidence(revisionIds, 'CONTEXT_PACKAGING')");
+    expect(cognition).toContain("this.readCurrentEvidence(revisionIds, 'CONTEXT_ELIGIBILITY').revisions");
+    expect(packager).not.toContain('this.dependencies.sourceEvidence');
+    expect(cognition).toMatch(/this\.dependencies\.sourceEvidence\.read\(\{\s*mode: 'EXACT_SPANS',\s*purpose,\s*evidenceSpanIds: allSpanIds,/u);
     expect(sourceEvidence).toContain('this.repository.transact(() => {');
     expect(sourceEvidence).toContain('offset += EVIDENCE_READ_MAX_SPANS');
     expect(wire).toContain('z.array(ContextEvidenceSpanResponseSchema).min(1)');
@@ -40,8 +41,11 @@ describe('P2-04C exact Context evidence ownership boundaries', () => {
     const route = read('apps/core/src/adapters/loopback-http/sources-routes.ts');
     const oracle = read('apps/core/src/adapters/sqlite/global-data-lifecycle.test.ts');
 
-    expect(sourceEvidence).toContain("import { evidenceSpanView, evidenceSpanViewFromQuote } from './source-evidence-span-view.js';");
-    expect(sourceEvidence).toContain("join.sourceKind === 'WEB' && this.repository.webSourceExpired(join.sourceId, Date.now())");
+    expect(sourceEvidence).toContain("import { evidenceSpanView, evidenceSpanViews, readableWebSource, webSpanView } from './source-evidence-span-view.js';");
+    expect(spanView).toContain('repository.findWebSourceReadMetadata(sourceId, Date.now(), sourceRevisionId)');
+    expect(spanView).toContain("(live || purpose === 'USER_INSPECTION')");
+    expect(spanView).toContain('eligibleForCognition: live && view.eligibleForCognition');
+    expect(spanView).toContain('eligibleForContext: live && view.eligibleForContext');
     expect(spanView).toContain("const readable = join.lifecycleState === 'ACTIVE' && content !== null && barrier === null;");
     expect(spanView).toContain('if (readable) {');
     expect(sourceEvidence.match(/source\?\.lifecycleState !== 'ACTIVE'/gu)).toHaveLength(2);

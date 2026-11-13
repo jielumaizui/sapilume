@@ -1,14 +1,10 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
+import type { z } from 'zod';
+import type { RootIdentityV1Schema } from './root-identity-v1-schema.js';
 
-export type RootIdentityV1 = Readonly<{
-  schema: 'ROOT_IDENTITY_V1';
-  platform: 'darwin' | 'win32';
-  canonicalPathSha256: string;
-  deviceIdDecimal: string;
-  inodeDecimal: string;
-}>;
+export type RootIdentityV1 = z.infer<typeof RootIdentityV1Schema>;
 
 const SHA256_LOWERCASE = /^[0-9a-f]{64}$/u;
 const UNSIGNED_DECIMAL = /^(?:0|[1-9][0-9]*)$/u;

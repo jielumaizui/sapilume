@@ -1,3 +1,4 @@
+import { AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH } from './agent-connector-limits.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { AGENT_CONNECTOR_CONTRACT_VERSION } from './agent-connector-version.js';
@@ -13,12 +14,12 @@ export { AGENT_CONNECTOR_CONTRACT_VERSION } from './agent-connector-version.js';
 export const AGENT_CONNECTOR_WIRE_MAX_BYTES = 8 * 1024 * 1024;
 /** Reserves envelope fields so an accepted Hook payload always fits the wire budget. */
 export const AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES = AGENT_CONNECTOR_WIRE_MAX_BYTES - 64 * 1024;
-/** Native session, turn, and installation identities are bounded metadata, never content. */
-export const AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH = 4_096;
 
 /** Shared secure-store namespaces; credentials never enter any wire payload. */
 export const CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE = 'com.sapilume.connector.bootstrap';
 export const AGENT_BINDING_CREDENTIAL_SERVICE = 'com.sapilume.agent-binding';
+
+export { AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH } from './agent-connector-limits.js';
 
 const NonEmptyTextSchema = z.string().min(1).max(AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH);
 const AgentTypeSchema = z
@@ -158,8 +159,39 @@ export type AgentConnectorPreflightResponse = z.infer<typeof AgentConnectorPrefl
  * The shared durable content envelope. `cursor` and `gap` preserve an
  * adapter's continuity claim without manufacturing a timestamp sequence.
  */
+/** Exact native message provenance within one user-owned Run. Delegations are agent generated. */
+export const AgentConnectorNativeEventSchema = z
+  .object({
+    messageId: NonEmptyTextSchema,
+    sessionId: NonEmptyTextSchema,
+    turnId: NonEmptyTextSchema,
+    parentSessionId: NonEmptyTextSchema.nullable(),
+    parentTurnId: NonEmptyTextSchema.nullable(),
+    role: z.enum(['ASSISTANT', 'DELEGATED_INPUT']),
+  })
+  .strict();
+export type AgentConnectorNativeEvent = z.infer<typeof AgentConnectorNativeEventSchema>;
+export function agentConnectorNativeEventKey(event: AgentConnectorNativeEvent | null | undefined): string {
+  return event == null ? '' : JSON.stringify([event.sessionId, event.turnId, event.messageId]);
+}
+
+export function agentConnectorNativeEventMatchesTurn(
+  event: AgentConnectorNativeEvent | null | undefined,
+  owner: { nativeSessionId: string; nativeTurnId: string; eventKind: string },
+): boolean {
+  if (event == null) return true;
+  const root = event.parentSessionId === null && event.parentTurnId === null;
+  return (
+    owner.eventKind === 'ASSISTANT_STOP_OBSERVED' &&
+    (root
+      ? event.sessionId === owner.nativeSessionId && event.turnId === owner.nativeTurnId && event.role === 'ASSISTANT'
+      : event.parentSessionId === owner.nativeSessionId && event.parentTurnId === owner.nativeTurnId)
+  );
+}
+
 export const AgentConnectorEventEnvelopeSchema = AgentConnectorEventIdentitySchema.extend({
   schemaVersion: z.literal(2),
+  nativeEvent: AgentConnectorNativeEventSchema.nullable(),
   eventKind: AgentConnectorEventKindSchema,
   role: AgentConnectorRoleSchema,
   finality: AgentConnectorFinalitySchema.nullable(),
@@ -179,6 +211,9 @@ export const AgentConnectorEventEnvelopeSchema = AgentConnectorEventIdentitySche
 })
   .strict()
   .superRefine((event, context) => {
+    if (!agentConnectorNativeEventMatchesTurn(event.nativeEvent, event)) {
+      context.addIssue({ code: 'custom', path: ['nativeEvent'], message: 'native event provenance does not match its owning turn' });
+    }
     const expectedRole = event.eventKind === 'USER_PROMPT_SUBMITTED' ? 'USER' : 'ASSISTANT';
     if (event.role !== expectedRole) {
       context.addIssue({
@@ -265,6 +300,7 @@ function unicodeScalarLength(value: string): number | null {
 }
 
 export const AgentConnectorRunContextRequestSchema = AgentConnectorIdentitySchema.extend({
+  nativeBinding: z.object({ nativeSessionId: NonEmptyTextSchema, nativeTurnId: NonEmptyTextSchema }).strict().optional(),
   runId: NonEmptyTextSchema,
   baseExposureId: NonEmptyTextSchema,
   requestId: z.string().uuid(),

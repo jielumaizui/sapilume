@@ -1,12 +1,12 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AGENT_BINDING_CREDENTIAL_SERVICE, agentConnectorCapabilityFingerprint } from '@sapilume/contracts/agent-connector-contract';
 import { OPENCODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/opencode-connector-extension-contract';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SqliteCognitionRepository } from '../../core/dist/adapters/sqlite/cognition-repository.js';
 import { openControlCenter } from '../../core/dist/composition/control-center-launcher.js';
-import { startCore, type RunningCore } from '../../core/dist/composition/root.js';
+import { type RunningCore, startCore } from '../../core/dist/composition/root.js';
 import { exactDataUseScope } from '../../core/dist/modules/data-lifecycle/data-lifecycle-contract.js';
 import { OPENCODE_AGENT_TYPE } from '../../core/dist/modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter, InMemorySecureCredentialStore } from '../../core/dist/platform/platform-adapter.js';
@@ -305,12 +305,13 @@ describe('OpenCode plugin with the real isolated Core', () => {
         },
       );
       await core.stack.durableWorkRunner.runDueNow({ lanes: ['CAPTURE'] });
-      const sourceId = core.stack.sourceEvidence.connectorCapture.findConversationSourceId({
+      const sourceId = core.stack.sourceEvidence.connectorCapture.conversationScope({
         userId: core.stack.userControl.getState().userId,
         agentRegistrationId: connection.agentRegistrationId,
         connectorInstallationId: INSTALLATION_ID,
         nativeSessionId: 'native-session-2',
-      });
+        nativeTurnId: 'user-message-2',
+      }).sourceId;
       expect(sourceId).toEqual(expect.any(String));
 
       const canonical = new URL(core.url);
@@ -385,4 +386,308 @@ describe('OpenCode plugin with the real isolated Core', () => {
       expect(core.stack.dataLifecycle.dataUseGrant(captureGrant.permissionId)?.state).toBe('granted');
     },
   );
+});
+
+async function terminalFixture(options: {
+  capture: boolean;
+  context: boolean;
+  body?: 'text' | 'empty' | 'throw';
+  beforeBody?: (core: RunningCore) => void | Promise<void>;
+}) {
+  const root = mkdtempSync(join(tmpdir(), 'sapilume-opencode-terminal-'));
+  roots.push(root);
+  const dataDir = join(root, 'data');
+  const pluginDir = join(root, 'opencode', 'plugins');
+  mkdirSync(pluginDir, { recursive: true });
+  const installationIdPath = join(pluginDir, OPENCODE_INSTALLATION_ID_FILENAME);
+  writeFileSync(installationIdPath, `${INSTALLATION_ID}\n`);
+  const credentials = new InMemorySecureCredentialStore();
+  const platform = new FakePlatformAdapter(dataDir, credentials);
+  const launch = async () =>
+    startCore({
+      dataDir,
+      port: await freePort(),
+      autoOpen: false,
+      platform,
+      ...ISOLATED_AGENT_PROBES,
+      openCodeProbe: OPENCODE_DETECTED,
+      openCodePluginProbe: OPENCODE_PLUGIN_CONFIGURED,
+    });
+  let core = await launch();
+  running.push(core);
+  const connection = core.stack.userControl.getPrimaryAgentConnection(OPENCODE_AGENT_TYPE);
+  if (connection === null) throw new Error('Isolated OpenCode registration missing');
+  await core.stack.agentGateway.rebindAgent(connection.agentRegistrationId);
+  const grant = (useKind: 'NEW_CONVERSATION_CAPTURE' | 'CONTEXT_DELIVERY') =>
+    core.stack.dataLifecycle.grantUse({
+      useKind,
+      userId: core.stack.userControl.getState().userId,
+      scope: exactDataUseScope({ agent: connection.agentRegistrationId }),
+    });
+  const captureGrant = options.capture ? grant('NEW_CONVERSATION_CAPTURE') : null;
+  const contextGrant = options.context ? grant('CONTEXT_DELIVERY') : null;
+  let reads = 0;
+  const runs = () => core.stack.agentRuntime.listRuns({ agentRegistrationId: connection.agentRegistrationId, state: null, after: null, limit: 10 }).runs;
+  const info = (turn = 1, sessionID = 'terminal-session') => ({
+    id: `assistant-${turn}`,
+    sessionID,
+    parentID: `user-${turn}`,
+    role: 'assistant' as const,
+    time: { created: 1_000, completed: 2_000 },
+  });
+  const plugin = await createSapilumeOpenCodePlugin({
+    bridgeEnvironment: {
+      dataDir,
+      installationIdPath,
+      coreServiceDefinitionPath: join(root, 'absent.plist'),
+      credentialReader: (service, account) => credentials.read(service, account),
+      bridgeRequestId: () => 'terminal-bridge-request',
+    },
+  })({
+    directory: '/isolated-terminal-workspace',
+    client: {
+      session: {
+        message: async ({ path }) => {
+          reads += 1;
+          const turn = Number(path.messageID.slice('assistant-'.length));
+          expect(runs().find((run) => run.nativeTurnId === `user-${turn}`)?.state).toBe('ENDED');
+          await options.beforeBody?.(core);
+          if (options.body === 'throw') throw new Error('synthetic SDK body failure');
+          return { data: { info: info(turn, path.id), parts: options.body === 'empty' ? [] : [{ type: 'text', text: `isolated assistant ${turn}` }] } };
+        },
+      },
+      tui: { showToast: async () => undefined },
+    },
+  });
+  const accepted = (eventKind: 'USER_PROMPT_SUBMITTED' | 'ASSISTANT_STOP_OBSERVED', turn = 1) =>
+    core.stack.sourceEvidence.connectorCapture.findEvent({
+      agentRegistrationId: connection.agentRegistrationId,
+      connectorInstallationId: INSTALLATION_ID,
+      nativeSessionId: 'terminal-session',
+      nativeTurnId: `user-${turn}`,
+      eventKind,
+    });
+  return {
+    get core() {
+      return core;
+    },
+    get reads() {
+      return reads;
+    },
+    plugin,
+    connection,
+    captureGrant,
+    contextGrant,
+    runs,
+    accepted,
+    user: async (turn = 1) => {
+      await plugin['chat.message'](
+        { sessionID: 'terminal-session', messageID: `user-${turn}` },
+        {
+          message: { id: `user-${turn}`, sessionID: 'terminal-session', role: 'user', time: { created: 1_000 } },
+          parts: [{ type: 'text', text: `isolated user ${turn}` }],
+        },
+      );
+      await plugin['experimental.chat.system.transform']({ sessionID: 'terminal-session' }, { system: [] });
+    },
+    complete: async (turn = 1, sessionID = 'terminal-session') =>
+      plugin.event({ event: { type: 'message.updated', properties: { info: info(turn, sessionID) } } }),
+    drain: async () =>
+      vi.waitFor(async () => {
+        await core.stack.durableWorkRunner.runDueNow({ lanes: ['CAPTURE'] });
+        expect(core.stack.db.get("SELECT count(*) AS count FROM se_connector_inbox WHERE status IN ('accepted', 'running', 'retry_wait')")).toEqual({
+          count: 0,
+        });
+      }),
+    deleteSource: (sourceId: string) => {
+      const target = core.stack.sourceEvidence.findSourceDeletionTarget(sourceId);
+      if (target === null) throw new Error('Captured source missing');
+      core.stack.db.transaction(() => {
+        const pending = core.stack.sourceEvidence.markSourceDeletePending(sourceId, target.sourceGeneration);
+        core.stack.dataLifecycle.beginSourceDeletion(sourceId, pending.sourceGeneration);
+      });
+    },
+    restart: async () => {
+      await core.close();
+      running.splice(running.indexOf(core), 1);
+      core = await launch();
+      running.push(core);
+    },
+  };
+}
+
+describe('OpenCode terminal metadata with the real isolated Core', () => {
+  it.each([
+    [false, false],
+    [false, true],
+    [true, false],
+    [true, true],
+  ])('closes only an existing Run without borrowing capture permission (capture %s, Context %s)', async (capture, context) => {
+    const f = await terminalFixture({ capture, context });
+    await f.user();
+    expect(f.runs()).toHaveLength(capture || context ? 1 : 0);
+    if (capture || context) expect(f.runs()[0]?.state).toBe('OPEN');
+    await f.complete();
+    expect(f.reads).toBe(capture ? 1 : 0);
+    await f.drain();
+    expect(f.runs()).toHaveLength(capture || context ? 1 : 0);
+    if (capture || context) expect(f.runs()[0]).toMatchObject({ state: 'ENDED', closeReason: 'NATIVE_TURN_END' });
+    const user = f.accepted('USER_PROMPT_SUBMITTED');
+    const assistant = f.accepted('ASSISTANT_STOP_OBSERVED');
+    if (capture) {
+      expect(assistant).toMatchObject({ captureSourceId: user?.captureSourceId, sourceRevisionId: expect.any(String) });
+      expect(f.core.stack.agentRuntime.inspectRun(f.runs()[0]!.runId)?.facts).toEqual(
+        expect.arrayContaining([expect.objectContaining({ kind: 'SOURCE_RESULT', sourceId: user?.captureSourceId })]),
+      );
+    } else {
+      expect(user).toBeNull();
+      expect(assistant).toBeNull();
+      expect(f.core.stack.db.get('SELECT count(*) AS count FROM se_connector_turns')).toEqual({ count: 0 });
+    }
+    const ended = f.runs()[0]?.closedAtMs;
+    await f.complete();
+    expect(f.runs()[0]?.closedAtMs).toBe(ended);
+    expect(f.accepted('ASSISTANT_STOP_OBSERVED')).toEqual(assistant);
+    await f.restart();
+    expect(f.runs()).toHaveLength(capture || context ? 1 : 0);
+    if (capture || context) expect(f.runs()[0]).toMatchObject({ state: 'ENDED', closedAtMs: ended });
+    expect(f.accepted('ASSISTANT_STOP_OBSERVED')).toEqual(assistant);
+  });
+
+  it.each(['empty', 'throw'] as const)('preserves a completed Run when its body is %s', async (body) => {
+    const f = await terminalFixture({ capture: true, context: true, body });
+    await f.user();
+    await f.complete();
+    expect(f.runs()[0]).toMatchObject({ state: 'ENDED', closeReason: 'NATIVE_TURN_END' });
+    expect(f.reads).toBe(1);
+    expect(f.accepted('ASSISTANT_STOP_OBSERVED')).toBeNull();
+    await f.drain();
+    await f.restart();
+    expect(f.runs()[0]?.state).toBe('ENDED');
+  });
+
+  it('rejects wrong session or parent metadata without ending or creating a Run or reading a body', async () => {
+    const f = await terminalFixture({ capture: true, context: true });
+    await f.user();
+    await f.complete(1, 'other-session');
+    await f.complete(404);
+    expect(f.runs()).toHaveLength(1);
+    expect(f.runs()[0]?.state).toBe('OPEN');
+    expect(f.reads).toBe(0);
+    await f.complete();
+    expect(f.runs()[0]?.state).toBe('ENDED');
+  });
+
+  it('drains an already accepted parent after terminal, revocation and an unsupported RunStop', async () => {
+    const f = await terminalFixture({
+      capture: true,
+      context: true,
+      beforeBody: (core) => {
+        core.stack.dataLifecycle.revokeGrant(f.captureGrant!.permissionId);
+        core.stack.dataLifecycle.revokeGrant(f.contextGrant!.permissionId);
+      },
+    });
+    await f.user();
+    const user = f.accepted('USER_PROMPT_SUBMITTED');
+    expect(f.core.stack.agentRuntime.requestRunStop(f.runs()[0]!.runId).outcome).toBe('UNSUPPORTED_BY_CONNECTOR');
+    expect(f.runs()[0]?.state).toBe('OPEN');
+    await f.complete();
+    await f.drain();
+    expect(f.accepted('ASSISTANT_STOP_OBSERVED')).toMatchObject({
+      captureSourceId: user?.captureSourceId,
+      permissionGeneration: user?.permissionGeneration,
+      sourceRevisionId: expect.any(String),
+    });
+    expect(f.runs()[0]?.state).toBe('ENDED');
+  });
+
+  it('keeps a deleted old family separate from a new generation in the same native session', async () => {
+    const f = await terminalFixture({ capture: true, context: true });
+    await f.user();
+    await f.drain();
+    const old = f.accepted('USER_PROMPT_SUBMITTED')!;
+    f.deleteSource(old.captureSourceId);
+    await f.complete();
+    expect(f.reads).toBe(0);
+    expect(f.accepted('ASSISTANT_STOP_OBSERVED')).toBeNull();
+    await f.user(2);
+    const current = f.accepted('USER_PROMPT_SUBMITTED', 2)!;
+    expect(current.captureSourceId).not.toBe(old.captureSourceId);
+    await f.complete();
+    expect(f.reads).toBe(0);
+    await f.complete(2);
+    await f.drain();
+    expect(f.reads).toBe(1);
+    expect(f.accepted('ASSISTANT_STOP_OBSERVED', 2)).toMatchObject({ captureSourceId: current.captureSourceId, sourceRevisionId: expect.any(String) });
+    expect(f.accepted('ASSISTANT_STOP_OBSERVED')).toBeNull();
+  });
+
+  it('discards accepted old content deleted before drain instead of binding it to the new head', async () => {
+    const f = await terminalFixture({ capture: true, context: false });
+    await f.user();
+    await f.drain();
+    const old = f.accepted('USER_PROMPT_SUBMITTED')!;
+    await f.core.stack.durableWorkRunner.withClaimsSuspended(async () => {
+      await f.complete();
+      expect(f.accepted('ASSISTANT_STOP_OBSERVED')?.sourceRevisionId).toBeNull();
+      f.deleteSource(old.captureSourceId);
+      await f.user(2);
+    });
+    await f.drain();
+    expect(f.accepted('ASSISTANT_STOP_OBSERVED')).toMatchObject({ captureSourceId: old.captureSourceId, sourceRevisionId: null });
+    expect(f.accepted('USER_PROMPT_SUBMITTED', 2)?.captureSourceId).not.toBe(old.captureSourceId);
+  });
+
+  it('does not submit the prepared assistant body through a binding replaced after terminal', async () => {
+    const f = await terminalFixture({
+      capture: true,
+      context: true,
+      beforeBody: (core) => core.stack.agentGateway.rebindAgent(f.connection.agentRegistrationId).then(() => undefined),
+    });
+    await f.user();
+    await f.complete();
+    expect(f.runs()[0]?.state).toBe('ENDED');
+    expect(f.accepted('ASSISTANT_STOP_OBSERVED')).toBeNull();
+  });
+
+  it.each(['dispose', 'session.deleted'] as const)('serializes %s after a terminal whose body is still in flight', async (action) => {
+    let release!: () => void;
+    let started!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const entered = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const f = await terminalFixture({
+      capture: true,
+      context: true,
+      beforeBody: async () => {
+        started();
+        await gate;
+      },
+    });
+    await f.user();
+    const complete = f.complete();
+    void complete.catch(() => undefined);
+    await entered;
+    expect(f.runs()[0]?.state).toBe('ENDED');
+    let settled = false;
+    const ending = (
+      action === 'dispose' ? f.plugin.dispose() : f.plugin.event({ event: { type: 'session.deleted', properties: { info: { id: 'terminal-session' } } } })
+    ).then(() => {
+      settled = true;
+    });
+    try {
+      await Promise.resolve();
+      expect(settled).toBe(false);
+    } finally {
+      release();
+      await Promise.all([complete, ending]);
+    }
+    await f.drain();
+    expect(f.runs()).toHaveLength(1);
+    expect(f.runs()[0]?.state).toBe('ENDED');
+    expect(f.accepted('ASSISTANT_STOP_OBSERVED')?.sourceRevisionId).toEqual(expect.any(String));
+  });
 });

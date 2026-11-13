@@ -11,6 +11,8 @@ import { dataUseOverviews } from './browser-view-mappers.js';
 import {
   CreateDirectoryBindingCommandSchema,
   DirectoryBindingDetailResponseSchema,
+  DirectoryBindingLookupCommandSchema,
+  DirectoryBindingLookupResponseSchema,
   DirectoryBindingMutationResponseSchema,
   DirectoryBindingPreviewCommandSchema,
   DirectoryBindingPreviewResponseSchema,
@@ -101,6 +103,15 @@ export function registerDirectoryBindingRoutes(context: DirectoryRouteContext): 
       latestScan: latest === null ? null : scanView(latest),
     });
   };
+
+  // A bounded point read: canonical paths stay in the authenticated body rather than an encoded URL.
+  app.post('/api/v1/directory-bindings/lookup', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const parsed = DirectoryBindingLookupCommandSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'DIRECTORY_BINDING_COMMAND_INVALID');
+    const binding = options.sourceEvidence.directorySync.directoryBindingByRoot(options.userControl.getState().userId, parsed.data.rootPath);
+    return DirectoryBindingLookupResponseSchema.parse({ bindingId: binding?.bindingId ?? null });
+  });
 
   app.post('/api/v1/directory-bindings/preview', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;

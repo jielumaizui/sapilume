@@ -1,14 +1,65 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { TextDecoder } from 'node:util';
+import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
+import { realpathSync } from 'node:fs';
+import { isAbsolute, join, resolve } from 'node:path';
+import { isDeepStrictEqual, TextDecoder } from 'node:util';
 import { z } from 'zod';
-import { CodexThreadReadUnavailable, type CodexThreadReadClient } from './codex-native-history-source.js';
-import { codexProcessInvocation } from './codex-cli-process.js';
 import type { CodexAppServerProcessLifecycle } from './codex-app-server-process-lifecycle.js';
-import { CODEX_PLUGIN_ID } from './codex-plugin-identity.js';
+import { codexProcessInvocation } from './codex-cli-process.js';
+import { type CodexMarketplaceConfiguration, codexMarketplaceConfigurationSchema } from './codex-marketplace-configuration.js';
+import { type CodexThreadReadClient, CodexThreadReadUnavailable } from './codex-native-history-source.js';
+import { CODEX_MARKETPLACE_NAME, CODEX_PLUGIN_ID } from './codex-plugin-identity.js';
 
 const JSONRPC_STDOUT_MAX_BYTES = 64 * 1024 * 1024;
 const JSONRPC_STDERR_MAX_BYTES = 64 * 1024;
-const WINDOWS_SESSION_CLEANUP_FAILURE_MAX = 4;
+const SESSION_CLEANUP_FAILURE_MAX = 4;
+
+function sameUserConfigFile(file: string, codexHome: string): boolean {
+  if (!isAbsolute(file)) return false;
+  const expected = join(codexHome, 'config.toml');
+  if (resolve(file) === resolve(expected)) return true;
+  try {
+    return realpathSync.native(file) === realpathSync.native(expected);
+  } catch {
+    return false;
+  }
+}
+
+function marketplaceUserLayer(raw: unknown, codexHome: string): { file: string; version: string; configuration: unknown } {
+  const parsed = z
+    .object({
+      layers: z.array(
+        z.object({
+          name: z.object({ type: z.string(), file: z.string().optional(), profile: z.string().nullable().optional() }).passthrough(),
+          version: z.string().min(1),
+          config: z.unknown(),
+          disabledReason: z.string().nullable().optional(),
+        }),
+      ),
+    })
+    .safeParse(raw);
+  if (!parsed.success) throw new Error('CODEX_MARKETPLACE_CONFIG_READ_INVALID');
+  const users = parsed.data.layers.filter((layer) => layer.name.type === 'user');
+  const user = users[0];
+  if (
+    users.length !== 1 ||
+    user === undefined ||
+    user.name.profile != null ||
+    user.disabledReason != null ||
+    user.name.file === undefined ||
+    !sameUserConfigFile(user.name.file, codexHome)
+  )
+    throw new Error('CODEX_MARKETPLACE_USER_LAYER_UNAVAILABLE');
+  const document = z.record(z.string(), z.unknown()).safeParse(user.config);
+  if (!document.success) throw new Error('CODEX_MARKETPLACE_CONFIG_READ_INVALID');
+  let configuration: unknown = null;
+  if (Object.hasOwn(document.data, 'marketplaces')) {
+    const group = z.record(z.string(), z.unknown()).safeParse(document.data['marketplaces']);
+    if (!group.success) throw new Error('CODEX_MARKETPLACE_CONFIG_READ_INVALID');
+    if (Object.hasOwn(group.data, CODEX_MARKETPLACE_NAME)) configuration = group.data[CODEX_MARKETPLACE_NAME];
+    if (configuration === null && Object.hasOwn(group.data, CODEX_MARKETPLACE_NAME)) throw new Error('CODEX_MARKETPLACE_CONFIG_READ_INVALID');
+  }
+  return { file: user.name.file, version: user.version, configuration };
+}
 
 const responseSchema = z
   .object({
@@ -31,11 +82,7 @@ interface JsonRpcSession {
   assertAvailable(): void;
 }
 
-function createJsonRpcOutputReader(input: {
-  readonly resolve: (response: JsonRpcResponse) => void;
-  readonly fail: (error: Error) => void;
-  readonly decoder?: TextDecoder;
-}): {
+function createJsonRpcOutputReader(input: { readonly resolve: (response: JsonRpcResponse) => void; readonly fail: (error: Error) => void }): {
   readonly stdoutData: (chunk: Buffer) => void;
   readonly stderrData: (chunk: Buffer) => void;
   readonly stdoutEnd: () => void;
@@ -43,6 +90,7 @@ function createJsonRpcOutputReader(input: {
   let stdoutBytes = 0;
   let stderrBytes = 0;
   let buffer = '';
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   return {
     stdoutData: (chunk) => {
       stdoutBytes += chunk.byteLength;
@@ -51,7 +99,7 @@ function createJsonRpcOutputReader(input: {
         return;
       }
       try {
-        buffer += input.decoder === undefined ? chunk.toString('utf8') : input.decoder.decode(chunk, { stream: true });
+        buffer += decoder.decode(chunk, { stream: true });
       } catch {
         input.fail(new Error('CODEX_APP_SERVER_PROTOCOL_INVALID'));
         return;
@@ -79,10 +127,28 @@ function createJsonRpcOutputReader(input: {
     },
     stdoutEnd: () => {
       try {
-        input.decoder?.decode();
+        buffer += decoder.decode();
+        if (buffer.trim().length > 0) input.fail(new Error('CODEX_APP_SERVER_PROTOCOL_INVALID'));
       } catch {
         input.fail(new Error('CODEX_APP_SERVER_PROTOCOL_INVALID'));
       }
+    },
+  };
+}
+
+function createSessionCleanupFailures(): { readonly failures: unknown[]; readonly record: (failure: unknown) => void } {
+  const failures: unknown[] = [];
+  const keys = new Set<string>();
+  return {
+    failures,
+    record: (failure) => {
+      const key =
+        failure instanceof Error
+          ? `${failure.name}\u0000${failure.message}\u0000${String((failure as NodeJS.ErrnoException).code ?? '')}`
+          : `${typeof failure}\u0000${String(failure)}`;
+      if (keys.has(key) || failures.length >= SESSION_CLEANUP_FAILURE_MAX) return;
+      keys.add(key);
+      failures.push(failure);
     },
   };
 }
@@ -155,20 +221,34 @@ async function runBaselineSession<T>(input: {
   readonly execute: (request: (method: string, params: unknown) => Promise<unknown>) => Promise<T>;
 }): Promise<T> {
   const { child } = input;
-  let requestSettled = false;
-  let requestError: unknown = null;
+  let closing = false;
+  let stdoutEnded = false;
+  let terminalError: Error | null = null;
+  const cleanup = createSessionCleanupFailures();
   const pending = new Map<string, PendingResponse>();
-  const closed = new Promise<void>((resolve) => child.once('close', () => resolve()));
 
   const fail = (error: Error): void => {
-    if (requestSettled) return;
-    requestSettled = true;
-    for (const waiter of pending.values()) waiter.reject(error);
+    if (closing) {
+      cleanup.record(error);
+      return;
+    }
+    terminalError ??= error;
+    for (const waiter of pending.values()) waiter.reject(terminalError);
     pending.clear();
   };
+  let resolveClosed = (): void => undefined;
+  const closed = new Promise<void>((resolve) => {
+    resolveClosed = resolve;
+  });
+  const childClose = (): void => {
+    resolveClosed();
+    if (!closing) fail(new CodexThreadReadUnavailable('app-server closed'));
+  };
+  child.once('close', childClose);
   const reader = createJsonRpcOutputReader({
     fail,
     resolve: (response) => {
+      if (terminalError !== null || closing) return;
       const waiter = pending.get(String(response.id));
       if (waiter !== undefined) {
         pending.delete(String(response.id));
@@ -176,50 +256,94 @@ async function runBaselineSession<T>(input: {
       }
     },
   });
-  child.stdout.on('data', reader.stdoutData);
-  child.stderr.on('data', reader.stderrData);
-  child.stdin.on('error', (error) => fail(new CodexThreadReadUnavailable(error.message)));
-  child.once('error', (error) => fail(new CodexThreadReadUnavailable(error.message)));
-  child.once('exit', (code, signal) => {
-    if (!requestSettled) {
-      fail(new CodexThreadReadUnavailable(`app-server exited: ${code ?? signal ?? 'unknown'}`));
-    }
-  });
+  const stdoutData = (chunk: Buffer): void => {
+    if (!closing && !stdoutEnded && terminalError === null) reader.stdoutData(chunk);
+  };
+  const stderrData = (chunk: Buffer): void => {
+    if (!closing && terminalError === null) reader.stderrData(chunk);
+  };
+  const stdoutEnd = (): void => {
+    if (closing || stdoutEnded || terminalError !== null) return;
+    stdoutEnded = true;
+    reader.stdoutEnd();
+  };
+  const childError = (error: Error): void => fail(new CodexThreadReadUnavailable(error.message));
+  const childExit = (code: number | null, signal: NodeJS.Signals | null): void => {
+    if (!closing) fail(new CodexThreadReadUnavailable(`app-server exited: ${code ?? signal ?? 'unknown'}`));
+  };
+  child.stdout.on('data', stdoutData);
+  child.stdout.on('end', stdoutEnd);
+  child.stderr.on('data', stderrData);
+  child.stdin.on('error', childError);
+  child.on('error', childError);
+  child.on('exit', childExit);
 
-  const waitFor = (id: number): Promise<JsonRpcResponse> => new Promise((resolve, reject) => pending.set(String(id), { resolve, reject }));
+  const assertAvailable = (): void => {
+    if (terminalError !== null) throw terminalError;
+    if (closing) throw new Error('CODEX_APP_SERVER_REQUEST_ABORTED');
+    if (stdoutEnded) throw new CodexThreadReadUnavailable('app-server stdout ended');
+  };
+  const waitFor = (id: number): Promise<JsonRpcResponse> => {
+    assertAvailable();
+    const key = String(id);
+    if (pending.has(key)) throw new Error('CODEX_APP_SERVER_REQUEST_ID_DUPLICATE');
+    const response = new Promise<JsonRpcResponse>((resolve, reject) => pending.set(key, { resolve, reject }));
+    // A synchronous write failure can reject this waiter before the request awaits it.
+    void response.catch(() => undefined);
+    return response;
+  };
   const timer = setTimeout(() => fail(new Error('CODEX_THREAD_READ_DEADLINE')), input.remaining);
   const abort = (): void => fail(new Error('CODEX_THREAD_READ_CANCELLED'));
   input.signal.addEventListener('abort', abort, { once: true });
+  if (input.signal.aborted) abort();
+  let primaryFailed = false;
+  let primaryError: unknown;
+  let result: T | undefined;
   try {
-    const result = await executeJsonRpcRequests(
+    result = await executeJsonRpcRequests(
       {
         waitFor,
         write: (message) => {
+          assertAvailable();
           writeBaselineMessage(child, message);
           return undefined;
         },
-        assertAvailable: () => undefined,
+        assertAvailable,
       },
       input.execute,
     );
-    requestSettled = true;
-    return result;
+    if (terminalError !== null) throw terminalError;
   } catch (error) {
-    requestError = error;
-    throw error;
-  } finally {
-    clearTimeout(timer);
-    input.signal.removeEventListener('abort', abort);
-    if (!requestSettled) fail(new Error('CODEX_APP_SERVER_REQUEST_ABORTED'));
-    try {
-      await input.processLifecycle.terminate(child, closed);
-    } catch (cleanupError) {
-      if (requestError !== null) {
-        throw new AggregateError([requestError, cleanupError], 'Codex app-server request and child cleanup both failed');
-      }
-      throw cleanupError;
-    }
+    primaryFailed = true;
+    primaryError = terminalError ?? error;
   }
+  if (pending.size > 0) fail(new Error('CODEX_APP_SERVER_REQUEST_ABORTED'));
+  closing = true;
+  clearTimeout(timer);
+  input.signal.removeEventListener('abort', abort);
+  try {
+    await input.processLifecycle.terminate(child, closed);
+  } catch (error) {
+    cleanup.record(error);
+  } finally {
+    child.stdout.off('data', stdoutData);
+    child.stdout.off('end', stdoutEnd);
+    child.stderr.off('data', stderrData);
+    child.stdin.off('error', childError);
+    child.off('error', childError);
+    child.off('exit', childExit);
+    child.off('close', childClose);
+  }
+  if (cleanup.failures.length > 0) {
+    const cleanupError =
+      cleanup.failures.length === 1 ? cleanup.failures[0] : new AggregateError(cleanup.failures, 'Codex app-server child cleanup failed more than once');
+    if (primaryFailed) {
+      throw new AggregateError([primaryError, cleanupError], 'Codex app-server request and child cleanup both failed');
+    }
+    throw cleanupError;
+  }
+  if (primaryFailed) throw primaryError;
+  return result as T;
 }
 
 async function runBoundedWindowsSession<T>(input: {
@@ -231,10 +355,10 @@ async function runBoundedWindowsSession<T>(input: {
 }): Promise<T> {
   const { child } = input;
   let phase: 'running' | 'closing' = 'running';
+  let stdoutEnded = false;
   let terminalError: Error | null = null;
   const pending = new Map<string, PendingResponse>();
-  const cleanupFailures: unknown[] = [];
-  const cleanupFailureKeys = new Set<string>();
+  const { failures: cleanupFailures, record: recordCleanupFailure } = createSessionCleanupFailures();
   let resolveClosed = (): void => undefined;
   const closed = new Promise<void>((resolve) => {
     resolveClosed = resolve;
@@ -245,15 +369,6 @@ async function runBoundedWindowsSession<T>(input: {
   });
   void terminalFailure.catch(() => undefined);
 
-  const recordCleanupFailure = (failure: unknown): void => {
-    const key =
-      failure instanceof Error
-        ? `${failure.name}\u0000${failure.message}\u0000${String((failure as NodeJS.ErrnoException).code ?? '')}`
-        : `${typeof failure}\u0000${String(failure)}`;
-    if (cleanupFailureKeys.has(key) || cleanupFailures.length >= WINDOWS_SESSION_CLEANUP_FAILURE_MAX) return;
-    cleanupFailureKeys.add(key);
-    cleanupFailures.push(failure);
-  };
   const enterTerminal = (error: Error): void => {
     if (terminalError === null) {
       terminalError = error;
@@ -268,7 +383,6 @@ async function runBoundedWindowsSession<T>(input: {
   };
   const reader = createJsonRpcOutputReader({
     fail,
-    decoder: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }),
     resolve: (response) => {
       const waiter = pending.get(String(response.id));
       if (waiter !== undefined) {
@@ -278,10 +392,12 @@ async function runBoundedWindowsSession<T>(input: {
     },
   });
   const stdoutData = (chunk: Buffer): void => {
-    if (phase === 'running' && terminalError === null) reader.stdoutData(chunk);
+    if (phase === 'running' && !stdoutEnded && terminalError === null) reader.stdoutData(chunk);
   };
   const stdoutEnd = (): void => {
-    if (phase === 'running' && terminalError === null) reader.stdoutEnd();
+    if (phase !== 'running' || stdoutEnded || terminalError !== null) return;
+    stdoutEnded = true;
+    reader.stdoutEnd();
   };
   const stderrData = (chunk: Buffer): void => {
     if (phase === 'running' && terminalError === null) reader.stderrData(chunk);
@@ -315,6 +431,7 @@ async function runBoundedWindowsSession<T>(input: {
   const assertRunning = (): void => {
     if (terminalError !== null) throw terminalError;
     if (phase !== 'running') throw new Error('CODEX_APP_SERVER_REQUEST_ABORTED');
+    if (stdoutEnded) throw new CodexThreadReadUnavailable('app-server stdout ended');
   };
   const waitFor = (id: number): Promise<JsonRpcResponse> => {
     assertRunning();
@@ -406,6 +523,28 @@ export class CodexAppServerClient implements CodexThreadReadClient {
     z.object({ status: z.enum(['ok', 'okOverridden']), version: z.string(), filePath: z.string() })
       .passthrough()
       .parse(result);
+  }
+
+  async restoreMarketplaceConfiguration(input: { value: CodexMarketplaceConfiguration; signal: AbortSignal; deadlineAtMs: number }): Promise<void> {
+    const value = codexMarketplaceConfigurationSchema.extend({ source: z.string() }).parse(input.value);
+    await this.run(input, async (request) => {
+      const read = async () => marketplaceUserLayer(await request('config/read', { includeLayers: true }), this.options.codexHome);
+      const before = await read();
+      input.signal.throwIfAborted();
+      if (Date.now() >= input.deadlineAtMs) throw new Error('CODEX_MARKETPLACE_RESTORE_DEADLINE');
+      if (isDeepStrictEqual(before.configuration, value)) return;
+      if (before.configuration !== null) throw new Error('CODEX_MARKETPLACE_CONFIGURATION_CONFLICT');
+      const result = await request('config/value/write', {
+        keyPath: `marketplaces.${JSON.stringify(CODEX_MARKETPLACE_NAME)}`,
+        value,
+        mergeStrategy: 'replace',
+        filePath: before.file,
+        expectedVersion: before.version,
+      });
+      const written = z.object({ status: z.enum(['ok', 'okOverridden']), version: z.string().min(1), filePath: z.string() }).safeParse(result);
+      if (!written.success || !sameUserConfigFile(written.data.filePath, this.options.codexHome)) throw new Error('CODEX_MARKETPLACE_CONFIG_WRITE_INVALID');
+      if (!isDeepStrictEqual((await read()).configuration, value)) throw new Error('CODEX_MARKETPLACE_CONFIGURATION_NOT_RESTORED');
+    });
   }
 
   async read(input: { nativeSessionId: string; signal: AbortSignal; deadlineAtMs: number }): Promise<unknown> {

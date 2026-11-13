@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import type { ControlCenterServerOptions } from './server-dependencies.js';
 import type { ApplicationExclusiveAdmission } from '../../support/request-quiescence.js';
+import type { ControlCenterServerOptions } from './server-dependencies.js';
 
 export type SendError = (reply: FastifyReply, statusCode: number, code: string, details?: Record<string, unknown>) => FastifyReply;
 
@@ -13,6 +13,7 @@ export interface ControlCenterRouteContext {
   sessionPayload(session: { sessionId: string; csrfToken: string }): unknown;
   requireWebSession(request: FastifyRequest, reply: FastifyReply): boolean;
   requestSignal(request: FastifyRequest): AbortSignal;
+  requestBodyReceived(request: FastifyRequest): void;
   runMutationExclusive(requestId: string, operation: () => Promise<void>): Promise<void>;
   runRestoreExclusive<T>(requestId: string, operation: (admission: ApplicationExclusiveAdmission) => Promise<T>): Promise<T>;
   sendError: SendError;

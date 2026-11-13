@@ -1,41 +1,11 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { DirectoryEntryRow, RetireConfirmDialog } from './DirectorySyncPanel';
-import {
-  bindingRootPathById,
-  formatScopeBinding,
-  SCAN_OBSERVATION_ENTRY_LIMIT,
-  scanReceiptIsTerminal,
-  shouldCloseRetireDialog,
-  shouldReloadEntries,
-} from './directory-sync-model';
-
-const scan = (state: string, operationId = 'op-1') => ({
-  operationId,
-  scanGeneration: 1,
-  state,
-  counts: { new: 0, changed: 0, moved: 0, missing: 0, unsupported: 0, gap: 0 },
-  lastErrorCode: null,
-  startedAtMs: 1,
-  finishedAtMs: null,
-});
+import { bindingRootPathById, formatScopeBinding, SCAN_OBSERVATION_ENTRY_LIMIT, shouldCloseRetireDialog } from './directory-sync-model';
 
 describe('directory sync panel model', () => {
-  it('polls scan completion with a one-entry page and a terminal-only final', () => {
+  it('keeps one-entry observation reads and closes the retire dialog only on Escape', () => {
     expect(SCAN_OBSERVATION_ENTRY_LIMIT).toBe(1);
-    expect(scanReceiptIsTerminal(scan('PENDING') as never, 'op-1')).toBe(false);
-    expect(scanReceiptIsTerminal(scan('RUNNING') as never, 'op-1')).toBe(false);
-    expect(scanReceiptIsTerminal(scan('COMPLETED', 'op-2') as never, 'op-1')).toBe(false);
-    expect(scanReceiptIsTerminal(null, 'op-1')).toBe(false);
-    expect(scanReceiptIsTerminal(scan('COMPLETED') as never, 'op-1')).toBe(true);
-    expect(scanReceiptIsTerminal(scan('COMPLETED_WITH_GAPS') as never, 'op-1')).toBe(true);
-    expect(scanReceiptIsTerminal(scan('REVOKED') as never, 'op-1')).toBe(true);
-  });
-
-  it('reloads entries only for the live expansion and closes the retire dialog on Escape', () => {
-    expect(shouldReloadEntries('binding-1', 'binding-1')).toBe(true);
-    expect(shouldReloadEntries('binding-2', 'binding-1')).toBe(false);
-    expect(shouldReloadEntries(null, 'binding-1')).toBe(false);
     expect(shouldCloseRetireDialog('Escape')).toBe(true);
     expect(shouldCloseRetireDialog('Enter')).toBe(false);
   });

@@ -5,6 +5,14 @@ export const PORTABLE_ARCHIVE_STRINGS = {
     zh: '创建一份跨平台、单文件、口令加密的逻辑归档。它不包含本机凭据、Agent 连接或设备状态。',
     en: 'Create a cross-platform, single-file logical archive protected by a passphrase. It excludes device credentials, Agent connections and local state.',
   },
+  portableArchiveRecovered: {
+    zh: '已载入这份归档的状态与汇总。首次预览的分项明细不可用。',
+    en: "This archive's saved status and totals have been loaded. Its original itemized preview is unavailable.",
+  },
+  portableArchiveObservationPaused: {
+    zh: '已暂停自动查询；归档操作仍由 Core 管理。可手动查询最新状态。',
+    en: 'Automatic status checks are paused. Core still manages the archive; you can check its latest status.',
+  },
   portableArchiveDestination: { zh: '归档目标路径', en: 'Archive destination path' },
   portableArchiveDestinationPlaceholder: {
     zh: '例如 /安全位置/sapilume.sappa',
@@ -69,11 +77,10 @@ export const PORTABLE_ARCHIVE_STRINGS = {
     en: 'Local cleanup needs repair and will be retried safely at startup.',
   },
   portableArchiveStatusUncertain: {
-    zh: '创建请求超时，结果可能已提交。请先查询此归档操作的状态，不要重复创建。',
-    en: 'The create request timed out and may have committed. Check this archive operation before creating again.',
+    zh: '请求结果未知，操作可能已提交。请先查询此归档操作的状态，不要重复创建。',
+    en: 'The request outcome is unknown and may have committed. Check this archive operation before creating again.',
   },
   portableArchiveCheckStatus: { zh: '查询归档状态', en: 'Check archive status' },
-  portableArchiveCheckingStatus: { zh: '正在查询归档状态…', en: 'Checking archive status…' },
   portableArchiveAgain: { zh: '创建另一份归档', en: 'Create another archive' },
   portableArchiveStateRequested: { zh: '归档请求已接受', en: 'Archive request accepted' },
   portableArchiveStatePreparingCut: { zh: '正在准备冻结切点', en: 'Preparing the frozen cut' },

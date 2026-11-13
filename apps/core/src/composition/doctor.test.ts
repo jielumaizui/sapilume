@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -6,6 +6,7 @@ import { executeDoctorCommand } from '../main.js';
 import { FakePlatformAdapter } from '../platform/platform-adapter.js';
 import { MAXIMUM_RENDERABLE_UTC_EPOCH_MS, RenderableUtcEpochMillisecondsSchema } from '../support/diagnostic-facts.js';
 import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
+import { createInstallationFixtureRoot } from '../test-support/temporary-installation-root.js';
 import { runDoctor } from './doctor.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
@@ -23,13 +24,14 @@ async function readOfflineReport(...args: Parameters<typeof runDoctor>) {
 
 describe('sapilume doctor', () => {
   let dir: string;
+  const cleanupRoots: string[] = [];
 
   beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), 'sapilume-doctor-'));
+    dir = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-doctor-'), cleanupRoots);
   });
 
   afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
+    for (const root of cleanupRoots.splice(0)) rmSync(root, { recursive: true, force: true });
   });
 
   it('reports a stopped core and no gaps on a fresh data dir', async () => {

@@ -1,8 +1,12 @@
 import { z } from 'zod';
-import { ModelInputPermissionSchema } from '../../modules/data-lifecycle/model-input-permission.js';
-import { ContextStateCorrupt } from '../../modules/context/context-errors.js';
 import type { ContextPackExplanation, ContextPackItem, RetrievalTrace } from '../../modules/context/context-contract.js';
 import { retrievalExecutionReceiptsAreConsistent } from '../../modules/context/context-contract.js';
+import { ContextStateCorrupt } from '../../modules/context/context-errors.js';
+import {
+  type DecisionSupportExplanation,
+  DecisionSupportExplanationSchema,
+  DecisionSupportFrameSchema,
+} from '../../modules/context/decision-support-receipt.js';
 import {
   type EvidenceAnswer,
   EvidenceAnswerReasonCodeSchema,
@@ -12,12 +16,106 @@ import {
 } from '../../modules/context/evidence-answer-contract.js';
 import { parseRetrievalRerankReceiptJson } from '../../modules/context/retrieval-rerank-receipt.js';
 import { parseRetrievalVectorReceiptJson } from '../../modules/context/retrieval-vector-receipt.js';
+import { ModelInputPermissionSchema } from '../../modules/data-lifecycle/model-input-permission.js';
 import type { SqliteDatabase } from './database.js';
-import {
-  DecisionSupportExplanationSchema,
-  DecisionSupportFrameSchema,
-  type DecisionSupportExplanation,
-} from '../../modules/context/decision-support-receipt.js';
+
+const AgentFrameDeliverySchema = z
+  .object({
+    candidates: z
+      .array(
+        z
+          .object({
+            revisionId: z.string().min(1),
+            selected: z.boolean(),
+            renderedLine: z.boolean(),
+            usedForQa: z.boolean(),
+          })
+          .passthrough(),
+      )
+      .max(80),
+  })
+  .passthrough();
+
+const WorkshopFrameSchema = z
+  .object({
+    maxItems: z.number().min(1).max(20),
+    outputBudgetChars: z.number().min(256).max(2200),
+    evaluatedAtMs: z.number(),
+    cognitionWatermark: z.string().min(1),
+    contextWatermark: z.number(),
+    rendererVersion: z.string().min(1),
+  })
+  .strict();
+const WorkshopQueryBindingSchema = z
+  .object({
+    kind: z.literal('WORKSHOP_EXACT_SOURCE'),
+    commandId: z.string().min(1),
+    problemId: z.string().min(1),
+    executionId: z.string().min(1),
+    sourceRevisionId: z.string().min(1),
+    evidenceSpanId: z.string().min(1),
+    inputCutDigest: z.string().regex(/^[a-f0-9]{64}$/u),
+    queryTruncated: z.boolean(),
+    termsVersion: z.string().min(1),
+  })
+  .strict();
+
+function frameJson(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new ContextStateCorrupt();
+  }
+}
+
+function hasIdentity(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0;
+}
+
+function readConsumer(pack: {
+  readonly consumer_kind: string;
+  readonly run_id: string | null;
+  readonly native_turn_id: string | null;
+  readonly command_id: string | null;
+  readonly problem_id: string | null;
+  readonly execution_id: string | null;
+}) {
+  if (
+    pack.consumer_kind === 'AGENT_RUN' &&
+    hasIdentity(pack.run_id) &&
+    hasIdentity(pack.native_turn_id) &&
+    pack.command_id === null &&
+    pack.problem_id === null &&
+    pack.execution_id === null
+  ) {
+    return {
+      consumerKind: 'AGENT_RUN' as const,
+      runId: pack.run_id,
+      nativeTurnId: pack.native_turn_id,
+      commandId: null,
+      problemId: null,
+      executionId: null,
+    };
+  }
+  if (
+    pack.consumer_kind === 'WORKSHOP_ANALYSIS' &&
+    pack.run_id === null &&
+    pack.native_turn_id === null &&
+    hasIdentity(pack.command_id) &&
+    hasIdentity(pack.problem_id) &&
+    hasIdentity(pack.execution_id)
+  ) {
+    return {
+      consumerKind: 'WORKSHOP_ANALYSIS' as const,
+      runId: null,
+      nativeTurnId: null,
+      commandId: pack.command_id,
+      problemId: pack.problem_id,
+      executionId: pack.execution_id,
+    };
+  }
+  throw new ContextStateCorrupt();
+}
 
 export function evidenceReceiptShapeIsValid(state: ContextPackItem['evidenceState'], spans: ContextPackItem['evidenceSpans']): boolean {
   return state === 'PACKAGED' ? spans.length >= 1 : spans.length === 0;
@@ -51,7 +149,7 @@ export class SqliteContextExplanationReader {
     const pack = this.db.get<{
       pack_id: string;
       pack_identity: string;
-      consumer_kind: 'AGENT_RUN' | 'WORKSHOP_ANALYSIS';
+      consumer_kind: string;
       run_id: string | null;
       native_turn_id: string | null;
       command_id: string | null;
@@ -59,6 +157,8 @@ export class SqliteContextExplanationReader {
       execution_id: string | null;
       truncated: number;
       evaluated_at_ms: number;
+      cognition_watermark: number;
+      renderer_version: string;
       trace_evaluated_at_ms: number;
       trace_cognition_watermark: number;
       trace_context_watermark: number;
@@ -87,7 +187,7 @@ export class SqliteContextExplanationReader {
       rendered_content: string;
     }>(
       `SELECT pack.pack_id, pack.pack_identity, pack.consumer_kind, pack.command_id, pack.problem_id, pack.execution_id, pack.run_id, pack.native_turn_id,
-              pack.truncated, pack.evaluated_at_ms,
+              pack.truncated, pack.evaluated_at_ms, pack.cognition_watermark, pack.renderer_version,
               trace.evaluated_at_ms AS trace_evaluated_at_ms,
               trace.cognition_watermark AS trace_cognition_watermark,
               trace.context_watermark AS trace_context_watermark,
@@ -108,6 +208,7 @@ export class SqliteContextExplanationReader {
       Date.now(),
     );
     if (pack === undefined) return null;
+    const consumer = readConsumer(pack);
     const itemRows = this.db.all<{
       ordinal: number;
       cognition_id: string;
@@ -199,38 +300,45 @@ export class SqliteContextExplanationReader {
         },
       ]),
     );
-    const frameRow = this.db.get<{ metadata_json: string }>(
-      `SELECT metadata_json FROM ct_context_selection_frames
+    const frameRow = this.db.get<{ consumer_kind: string; metadata_json: string; query_binding_json: string }>(
+      `SELECT consumer_kind, metadata_json, query_binding_json FROM ct_context_selection_frames
        WHERE pack_id = ? AND expires_at_ms > ?`,
       pack.pack_id,
       Date.now(),
     );
     let frameDelivery = new Map<string, { renderedLine: boolean; usedForQa: boolean }>();
     if (frameRow !== undefined) {
-      const parsed = z
-        .object({
-          candidates: z
-            .array(
-              z
-                .object({
-                  revisionId: z.string().min(1),
-                  selected: z.boolean(),
-                  renderedLine: z.boolean(),
-                  usedForQa: z.boolean(),
-                })
-                .passthrough(),
-            )
-            .max(80),
-        })
-        .passthrough()
-        .safeParse(JSON.parse(frameRow.metadata_json));
-      if (!parsed.success) throw new ContextStateCorrupt();
-      frameDelivery = new Map(
-        parsed.data.candidates
-          .filter((candidate) => candidate.selected)
-          .map((candidate) => [candidate.revisionId, { renderedLine: candidate.renderedLine, usedForQa: candidate.usedForQa }]),
-      );
-      if (frameDelivery.size !== items.size || [...items.keys()].some((revisionId) => !frameDelivery.has(revisionId))) throw new ContextStateCorrupt();
+      if (frameRow.consumer_kind !== consumer.consumerKind) throw new ContextStateCorrupt();
+      if (consumer.consumerKind === 'WORKSHOP_ANALYSIS') {
+        const frame = WorkshopFrameSchema.safeParse(frameJson(frameRow.metadata_json));
+        const binding = WorkshopQueryBindingSchema.safeParse(frameJson(frameRow.query_binding_json));
+        if (
+          !frame.success ||
+          !binding.success ||
+          frame.data.evaluatedAtMs !== pack.evaluated_at_ms ||
+          frame.data.evaluatedAtMs !== pack.trace_evaluated_at_ms ||
+          frame.data.cognitionWatermark !== String(pack.cognition_watermark) ||
+          frame.data.cognitionWatermark !== String(pack.trace_cognition_watermark) ||
+          frame.data.contextWatermark !== pack.trace_context_watermark ||
+          frame.data.rendererVersion !== pack.renderer_version ||
+          items.size > Math.ceil(frame.data.maxItems) ||
+          Buffer.byteLength(pack.rendered_content, 'utf8') > frame.data.outputBudgetChars ||
+          binding.data.commandId !== consumer.commandId ||
+          binding.data.problemId !== consumer.problemId ||
+          binding.data.executionId !== consumer.executionId
+        ) {
+          throw new ContextStateCorrupt();
+        }
+      } else {
+        const parsed = AgentFrameDeliverySchema.safeParse(frameJson(frameRow.metadata_json));
+        if (!parsed.success) throw new ContextStateCorrupt();
+        frameDelivery = new Map(
+          parsed.data.candidates
+            .filter((candidate) => candidate.selected)
+            .map((candidate) => [candidate.revisionId, { renderedLine: candidate.renderedLine, usedForQa: candidate.usedForQa }]),
+        );
+        if (frameDelivery.size !== items.size || [...items.keys()].some((revisionId) => !frameDelivery.has(revisionId))) throw new ContextStateCorrupt();
+      }
     }
     const decisions = this.db
       .all<{
@@ -279,17 +387,6 @@ export class SqliteContextExplanationReader {
       throw new ContextStateCorrupt();
     }
     const evidenceAnswer = historical ? storedEvidenceAnswer : validateEvidenceAnswer(storedEvidenceAnswer, retrievalTrace, [...items.values()]);
-    const consumer =
-      pack.consumer_kind === 'AGENT_RUN'
-        ? { consumerKind: 'AGENT_RUN' as const, runId: pack.run_id!, nativeTurnId: pack.native_turn_id!, commandId: null, problemId: null, executionId: null }
-        : {
-            consumerKind: 'WORKSHOP_ANALYSIS' as const,
-            runId: null,
-            nativeTurnId: null,
-            commandId: pack.command_id!,
-            problemId: pack.problem_id!,
-            executionId: pack.execution_id!,
-          };
     const decisionSupport = consumer.consumerKind === 'AGENT_RUN' ? this.readDecisionSupport({ ...pack, run_id: consumer.runId }) : undefined;
     return {
       packId: pack.pack_id,

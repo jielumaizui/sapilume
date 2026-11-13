@@ -2,8 +2,8 @@ export const mutations = [
   {
     name: 'DisplayCache current response abandons a stale-condition recovery',
     target: 'apps/control-center/src/display-cache/read-model-cache.ts',
-    search: '  if (await displayCache.write(key, response, await displayCache.version())) return;',
-    replacement: '  if (!(await displayCache.write(key, response, await displayCache.version()))) return;',
+    search: '  if (await displayCache.write(key, response, initialVersion, signal)) return;',
+    replacement: '  if (!(await displayCache.write(key, response, initialVersion, signal))) return;',
     package: '@sapilume/control-center',
     suite: 'src/display-cache/read-model-cache.test.ts',
     testNamePattern: 'reconciles a stale condition once before storing the still-current response',
@@ -20,8 +20,8 @@ export const mutations = [
   {
     name: 'DisplayCache stale-condition recovery crosses confirmed session identity',
     target: 'apps/control-center/src/display-cache/read-model-cache.ts',
-    search: '    sessionIdentity(confirmed) !== sessionIdentity(session) ||',
-    replacement: '    false ||',
+    search: 'sessionIdentity(confirmed) !== sessionIdentity(session) ||',
+    replacement: 'false ||',
     package: '@sapilume/control-center',
     suite: 'src/display-cache/read-model-cache.test.ts',
     testNamePattern: 'does not retry after the confirmed (installation|user) changes|does not write across a confirmed session rotation',
@@ -30,9 +30,9 @@ export const mutations = [
     name: 'DisplayCache confirmation replaces the pre-request token with a later version',
     target: 'apps/control-center/src/display-cache/read-model-cache.ts',
     search:
-      '  const version = await displayCache.version();\n  const confirmed = await systemClient.loadSession();\n  const adoptedVersion = await reconcileSessionCache(confirmed, version);\n  if (adoptedVersion === null) return null;',
+      '  const version = await displayCache.version(signal).catch(() => null);\n  signal?.throwIfAborted();\n  const confirmed = await systemClient.loadSession();',
     replacement:
-      '  const confirmed = await systemClient.loadSession();\n  const version = await displayCache.version();\n  const adoptedVersion = await reconcileSessionCache(confirmed, version);\n  if (adoptedVersion === null) return null;',
+      '  const confirmed = await systemClient.loadSession();\n  signal?.throwIfAborted();\n  const version = await displayCache.version(signal).catch(() => null);',
     package: '@sapilume/control-center',
     suite: 'src/display-cache/read-model-cache.test.ts',
     testNamePattern: 'captures the confirmation version before the read network request',
@@ -41,16 +41,19 @@ export const mutations = [
     name: 'DisplayCache read resurrects a record deleted before its access touch',
     target: 'apps/control-center/src/display-cache/indexed-display-cache.ts',
     search:
-      '    const touched = await this.backend.touch<T>(cacheKey, nowMs);\n' +
+      '    const touched = await this.backend.touch<T>(cacheKey, nowMs, signal);\n' +
+      '    signal?.throwIfAborted();\n' +
       '    if (touched === null) return null;\n' +
       '    if (!isDisplayCacheRecord(touched) || touched.expiresAtMs <= nowMs || displayCacheKey(touched.key) !== cacheKey) {\n' +
-      '      await this.backend.delete([cacheKey]);\n' +
+      '      await this.backend.delete([cacheKey], signal);\n' +
+      '      signal?.throwIfAborted();\n' +
       '      return null;\n' +
       '    }\n' +
       '    return touched;',
     replacement:
       '    const accessed = { ...record, lastAccessedAtMs: nowMs };\n' +
-      '    await this.backend.put(accessed, await this.backend.version());\n' +
+      '    await this.backend.put(accessed, await this.backend.version(signal), signal);\n' +
+      '    signal?.throwIfAborted();\n' +
       '    return accessed;',
     package: '@sapilume/control-center',
     suite: 'src/display-cache/indexed-display-cache.test.ts',
@@ -77,7 +80,7 @@ export const mutations = [
   {
     name: 'DisplayCache reconcile does not publish the adopted generation to storage',
     target: 'apps/control-center/src/display-cache/indexed-display-cache.ts',
-    search: '    const adoptedVersion = await this.backend.reconcile(installation, userId, sessionId, descriptors, nowMs, expectedVersion);',
+    search: '    const adoptedVersion = await this.backend.reconcile(installation, userId, sessionId, descriptors, nowMs, expectedVersion, signal);',
     replacement: '    const adoptedVersion = expectedVersion;',
     package: '@sapilume/core',
     suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',

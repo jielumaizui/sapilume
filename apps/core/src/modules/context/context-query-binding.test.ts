@@ -126,6 +126,30 @@ function fixture() {
 }
 
 describe('Context live query binding', () => {
+  it.each([
+    { label: 'complete', text: '请比较两个方法，保留原文否定约束。', truncated: false },
+    { label: 'bounded', text: '必须保留原始约束，不要改变用户意图。'.repeat(400), truncated: true },
+  ])('reconstructs $label query and rejects a changed truncation proof or Source hash', ({ text, truncated }) => {
+    const { database, repository, bind, addTurn, addPack } = fixture();
+    addTurn('one', text, '/workspace');
+    const binding = bind(text, '/workspace');
+    expect(binding).toMatchObject({ kind: 'EXACT_SOURCE', queryTruncated: truncated });
+    addPack(binding);
+    const query = repository.readEvaluationQuery('pack-1', 100);
+    expect(query).toMatchObject({ taskText: text, taskQuery: { truncated } });
+    expect(query!.taskQuery!.text.length).toBeLessThanOrEqual(4096);
+    database.run(
+      'UPDATE ct_context_selection_frames SET query_binding_json = ? WHERE pack_id = ?',
+      JSON.stringify({ ...binding, queryTruncated: !truncated }),
+      'pack-1',
+    );
+    expect(repository.readEvaluationQuery('pack-1', 100)).toBeNull();
+    database.run('UPDATE ct_context_selection_frames SET query_binding_json = ? WHERE pack_id = ?', JSON.stringify(binding), 'pack-1');
+    expect(repository.readEvaluationQuery('pack-1', 100)).toEqual(query);
+    database.run('UPDATE se_evidence_spans SET quote_sha256 = ? WHERE evidence_span_id = ?', '0'.repeat(64), 'span-one');
+    expect(repository.readEvaluationQuery('pack-1', 100)).toBeNull();
+  });
+
   it('reads a controlled Source span with its saved cwd and rejects altered or deleted refs', () => {
     const { database, repository, addTurn } = fixture();
     addTurn('one', 'Controlled task', '/saved/workspace');

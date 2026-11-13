@@ -3,10 +3,39 @@ import { sessionFixture } from '../test-support/session-fixture';
 import { MemoryStorage, makeClients, RecordingTransport, stalledJsonResponse } from '../test-support/vertical-client-fixture';
 import { DataLifecycleClient } from './data-lifecycle-client';
 import { DirectoryBindingsClient } from './directory-bindings-client';
+import { PortableArchiveClient } from './portable-archive-client';
 import { ApiCommandOutcomeUnknown, type ApiPath, ApiRequestTimeout, BrowserSessionTransport, classifySessionLoadFailure, SessionLoadError } from './transport';
 import { UserControlClient } from './user-control-client';
 
 describe('vertical clients session authentication', () => {
+  it.each([null, '123e4567-e89b-42d3-a456-426614174000'])('cancels a portable archive status body without a mutation (operation %s)', async (operationId) => {
+    const stalled = stalledJsonResponse();
+    const request = vi.fn().mockResolvedValue(stalled.response);
+    vi.stubGlobal('fetch', request);
+    const controller = new AbortController();
+    const client = new PortableArchiveClient();
+    const pending = operationId === null ? client.current(controller.signal) : client.status(operationId, controller.signal);
+    const settled = pending.catch((error: unknown) => error);
+    try {
+      await Promise.resolve();
+      await Promise.resolve();
+      controller.abort();
+      await expect(settled).resolves.toMatchObject({ name: 'AbortError' });
+      expect(stalled.cancel).toHaveBeenCalledOnce();
+      expect(request).toHaveBeenCalledExactlyOnceWith(
+        `/api/v1/portable-archives/${operationId ?? 'current'}`,
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
+      const init = request.mock.calls[0]?.[1] as RequestInit;
+      expect(init.method ?? 'GET').toBe('GET');
+      expect(init.body).toBeUndefined();
+    } finally {
+      controller.abort();
+      stalled.dispose();
+      await settled;
+    }
+  });
+
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -672,7 +701,7 @@ describe('vertical clients session authentication', () => {
     expect(makeClients().system.consumeRestoreCompleted()).toBe('none');
   });
 
-  it('adopts the regenerated post-restore session before recording local completion', async () => {
+  it.each([false, true])('adopts the regenerated post-restore session before recording completion (cleanup pending: %s)', async (cleanupPending) => {
     const localStorage = new MemoryStorage();
     const sessionStorage = new MemoryStorage();
     vi.stubGlobal('window', {
@@ -685,6 +714,7 @@ describe('vertical clients session authentication', () => {
       new Response(
         JSON.stringify({
           restored: true,
+          cleanupPending,
           backup: {
             createdAtMs: 1_760_000_000_000,
             schemaFamily: 'sapilume-global-v1',
@@ -714,8 +744,8 @@ describe('vertical clients session authentication', () => {
 
     await client.restoreBackup('/tmp/a.sapbk');
     expect(localStorage.getItem('sapilume.web-session.v1')).toContain('restored-session-token');
-    expect(sessionStorage.getItem('sapilume.restore-completed.v2')).toBe('1');
-    expect(client.consumeRestoreCompleted()).toBe('verified');
+    expect(sessionStorage.getItem('sapilume.restore-completed.v2')).toBe(cleanupPending ? 'cleanup-pending' : '1');
+    expect(client.consumeRestoreCompleted()).toBe(cleanupPending ? 'cleanup-pending' : 'verified');
     expect(sessionStorage.getItem('sapilume.restore-completed.v2')).toBeNull();
     expect(client.consumeRestoreCompleted()).toBe('none');
     expect(request).toHaveBeenCalledTimes(1);
@@ -787,6 +817,35 @@ describe('vertical clients F1-09 reads', () => {
     } finally {
       controller.abort();
       await settled;
+    }
+  });
+  it('keeps a canonical root in an authenticated request body and cancels its stalled lookup response', async () => {
+    const stalled = stalledJsonResponse();
+    const request = vi.fn().mockResolvedValue(stalled.response);
+    vi.stubGlobal('fetch', request);
+    const controller = new AbortController();
+    const rootPath = `C:\\${'目录'.repeat(4_096)}`;
+    const pending = new DirectoryBindingsClient().directoryBindingByRoot(rootPath, controller.signal);
+    const failure = pending.catch((error: unknown) => error);
+    try {
+      await Promise.resolve();
+      await Promise.resolve();
+      controller.abort();
+      await expect(failure).resolves.toMatchObject({ name: 'AbortError' });
+      expect(stalled.cancel).toHaveBeenCalledOnce();
+      expect(request).toHaveBeenCalledExactlyOnceWith(
+        '/api/v1/directory-bindings/lookup',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({ rootPath }),
+          signal: expect.any(AbortSignal),
+          headers: expect.objectContaining({ 'content-type': 'application/json', 'x-sapilume-csrf': expect.any(String) }),
+        }),
+      );
+    } finally {
+      controller.abort();
+      stalled.dispose();
+      await failure;
     }
   });
 });

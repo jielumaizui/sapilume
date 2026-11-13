@@ -16,11 +16,13 @@ import {
 } from '../modules/action/action-contract.js';
 import { readActionEvidence } from '../modules/action/action-evidence.js';
 import { CAPABILITY_COMPUTATION_BUDGET, TASK_METHOD_MODEL_CALL_LIMIT } from '../modules/action/action-method-port.js';
-import { readAnalysisResult } from '../modules/action/analysis-result.js';
+import { interpretMethodAnalysis, readAnalysisResult } from '../modules/action/analysis-result.js';
+import { methodOutputProvenance } from '../modules/action/method-output-provenance.js';
 import { explicitProblemOutcome } from '../modules/cognition/explicit-problem-outcome.js';
 import { type CreateProblem, CreateProblemSchema, type ProblemSourceRef } from '../modules/cognition/problem-thread.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { dataUseGrantCovers, exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
+import type { CapabilityLearningRepository } from '../modules/evolution/capability-learning-contract.js';
 import { type CapabilityRevision, capabilityDigest } from '../modules/evolution/capability-revision.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
@@ -39,7 +41,7 @@ export class CapabilityCommands {
       readonly userId: () => string;
       readonly executionCurrent: (execution: import('../modules/action/action-persistence-port.js').FrozenActionExecution) => boolean;
       readonly deliveryCurrent: (execution: import('../modules/action/action-persistence-port.js').FrozenActionExecution) => boolean;
-      readonly selectTaskCapability: (
+      readonly selectTaskCapabilityCandidate: (
         frame: unknown,
         capabilityId?: string,
         problemClass?: import('../modules/cognition/problem-thread.js').ProblemClass,
@@ -49,6 +51,7 @@ export class CapabilityCommands {
         readonly binding: NonNullable<import('../modules/action/action-persistence-port.js').FrozenInputCut['capabilityUse']>;
       } | null;
       readonly storedCapabilityRevision: (revisionId: string) => CapabilityRevision | null;
+      readonly historicalCapabilityRevision: CapabilityLearningRepository['historicalRevision'];
       readonly modelSnapshot: () => import('../modules/action/problem-analysis-model.js').ActionModelSnapshot | null;
     },
   ) {
@@ -115,7 +118,7 @@ export class CapabilityCommands {
         const sourceId = sourceEvidence.runFeedback.allocateSourceId();
         const scope = exactDataUseScope({ source: sourceId, operation: commandId });
         const grant = dataLifecycle.grantUse({ useKind: 'USER_COMMAND_CAPTURE', userId, scope });
-        const eligibility = dataLifecycle.checkEligibility({ useKind: 'USER_COMMAND_CAPTURE', userId, scope });
+        const eligibility = dataLifecycle.checkGrantEligibility(grant.permissionId, { useKind: 'USER_COMMAND_CAPTURE', userId, scope });
         const current = dataLifecycle.dataUseGrant(grant.permissionId);
         if (
           current?.state !== 'granted' ||
@@ -235,7 +238,7 @@ export class CapabilityCommands {
       const selected =
         input.method === 'BASELINE'
           ? null
-          : this.dependencies.selectTaskCapability(
+          : this.dependencies.selectTaskCapabilityCandidate(
               { evidence: readActionEvidence(sourceEvidence, { userId, currentRefs: frozenRefs }) },
               input.method === 'AUTO' ? undefined : input.method,
               problem.problemClass,
@@ -257,7 +260,7 @@ export class CapabilityCommands {
       const executionId = randomUUID();
       const scope = exactDataUseScope({ operation: executionId, source: inputCutDigest });
       const grant = dataLifecycle.grantUse({ useKind: 'CAPABILITY_EXECUTION', userId, scope });
-      const eligibility = dataLifecycle.checkEligibility({ useKind: 'CAPABILITY_EXECUTION', userId, scope });
+      const eligibility = dataLifecycle.checkGrantEligibility(grant.permissionId, { useKind: 'CAPABILITY_EXECUTION', userId, scope });
       const current = dataLifecycle.dataUseGrant(grant.permissionId);
       if (
         current?.state !== 'granted' ||
@@ -370,7 +373,7 @@ export class CapabilityCommands {
         .digest('hex');
       const scope = exactDataUseScope({ operation: executionId, source: cutDigest });
       const grant = dataLifecycle.grantUse({ useKind: 'CAPABILITY_EXECUTION', userId, scope });
-      const eligible = dataLifecycle.checkEligibility({ useKind: 'CAPABILITY_EXECUTION', userId, scope });
+      const eligible = dataLifecycle.checkGrantEligibility(grant.permissionId, { useKind: 'CAPABILITY_EXECUTION', userId, scope });
       if (!eligible.matchedGrants.some((candidate) => candidate.permissionId === grant.permissionId && candidate.generation === grant.generation)) {
         throw new Error('CAPABILITY_EXECUTION_DENIED');
       }
@@ -469,7 +472,7 @@ export class CapabilityCommands {
     const sourceId = sourceEvidence.runFeedback.allocateSourceId();
     const scope = exactDataUseScope({ operation: commandId, source: sourceId });
     const grant = dataLifecycle.grantUse({ useKind: 'USER_COMMAND_CAPTURE', userId, scope });
-    const eligibility = dataLifecycle.checkEligibility({ useKind: 'USER_COMMAND_CAPTURE', userId, scope });
+    const eligibility = dataLifecycle.checkGrantEligibility(grant.permissionId, { useKind: 'USER_COMMAND_CAPTURE', userId, scope });
     if (
       !eligibility.matchedGrants.some((candidate) => candidate.permissionId === grant.permissionId && candidate.generation === grant.generation) ||
       dataLifecycle.deletionBarrierFor('source', sourceId) !== null
@@ -492,11 +495,11 @@ export class CapabilityCommands {
 
   readStatus(callerKey: string, executionId: string) {
     const userId = this.dependencies.userId();
-    const execution = this.dependencies.actions.find(executionId, userId, callerKey === 'WORKSHOP' ? undefined : `${userId}:${callerKey}`);
-    if (execution === null) return null;
-    const frozen = this.dependencies.actions.frozen(executionId)!;
-    const view = this.dependencies.actions.presentation(executionId);
+    const read = this.dependencies.actions.findForStatus(executionId, userId, callerKey === 'WORKSHOP' ? undefined : `${userId}:${callerKey}`);
+    if (read === null) return null;
+    const { execution, frozen } = read;
     const deliver = this.dependencies.deliveryCurrent(frozen);
+    const view = this.dependencies.actions.presentation(executionId, deliver && frozen.methodKind === 'LEARNED' && execution.state === 'SUCCEEDED');
     const generated = (ref: ProblemSourceRef | null) => {
       if (ref === null || !deliver) return null;
       const span = this.dependencies.sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'EXPLICIT_COMMAND', evidenceSpanIds: [ref.evidenceSpanId] }).spans[0];
@@ -505,7 +508,8 @@ export class CapabilityCommands {
       return { ...ref, text: span.quote, role: 'AGENT_GENERATED' as const };
     };
     const output = execution.state === 'SUCCEEDED' ? generated(view.output) : null;
-    const revision = frozen.capabilityRevisionId === null ? null : this.dependencies.storedCapabilityRevision(frozen.capabilityRevisionId);
+    const historical = frozen.capabilityRevisionId === null ? null : this.dependencies.historicalCapabilityRevision(frozen.capabilityRevisionId);
+    const revision = historical?.revision ?? null;
     const parsed = output === null ? null : readAnalysisResult(output.text);
     const analysisResult =
       parsed !== null &&
@@ -513,14 +517,27 @@ export class CapabilityCommands {
       parsed.problemId === execution.problemId &&
       (parsed.methodRef.kind === 'BUILTIN_BASELINE'
         ? frozen.methodKind === 'BUILTIN_BASELINE' && parsed.methodRef.digest === frozen.methodDigest
-        : revision !== null && capabilityDigest(revision) === frozen.methodDigest && parsed.methodRef.capabilityRevisionId === frozen.capabilityRevisionId)
-        ? parsed
+        : frozen.methodKind === 'LEARNED' &&
+          (historical === null || historical.digest === frozen.methodDigest) &&
+          parsed.methodRef.capabilityRevisionId === frozen.capabilityRevisionId)
+        ? interpretMethodAnalysis(
+            parsed,
+            historical === null
+              ? null
+              : methodOutputProvenance(
+                  frozen,
+                  historical,
+                  (nodeId) => view.methodSteps.get(nodeId) ?? null,
+                  (ref) => this.dependencies.historicalCapabilityRevision(ref.revisionId),
+                ),
+          )
         : null;
     const stepKind = (nodeId: number) => {
       if (frozen.methodKind === 'BUILTIN_BASELINE') return BASELINE_GRAPH[nodeId - 1]!.kind.toLowerCase();
       if (nodeId <= 12) return revision?.specification.workflow[nodeId - 1]?.kind ?? 'unavailable';
       const parentNode = revision?.specification.workflow[Math.floor((nodeId - 13) / 12)];
-      const child = parentNode?.kind === 'invoke_capability' ? this.dependencies.storedCapabilityRevision(parentNode.dependencyRevisionId) : null;
+      const child =
+        parentNode?.kind === 'invoke_capability' ? (this.dependencies.historicalCapabilityRevision(parentNode.dependencyRevisionId)?.revision ?? null) : null;
       return child?.specification.workflow[(nodeId - 13) % 12]?.kind ?? 'unavailable';
     };
     const episode = this.dependencies.problems.episodeForExecution(executionId);

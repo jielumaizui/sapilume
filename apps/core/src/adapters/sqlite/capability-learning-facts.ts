@@ -1,4 +1,5 @@
-import { LearningMethodFactSchema, type LearningMethodFact } from '../../modules/evolution/learning-method-facts.js';
+import { type LearningMethodFact, LearningMethodFactSchema } from '../../modules/evolution/learning-method-facts.js';
+import { actionStepComputeChargeSql } from './action-computation-sql.js';
 import { SqliteCapabilityLearningExecutions } from './capability-learning-executions.js';
 
 /** Summaries come from settled learning, Action and model owners, once per independent root. */
@@ -95,7 +96,7 @@ export abstract class SqliteCapabilityLearningFacts extends SqliteCapabilityLear
       rootId,
     )!;
     const compute = this.db.get<{ elapsedMs: number }>(
-      `SELECT COALESCE(SUM(COALESCE(step.compute_elapsed_ms,step.reserved_compute_ms,0)),0) AS elapsedMs
+      `SELECT COALESCE(SUM(${actionStepComputeChargeSql('step')}),0) AS elapsedMs
       FROM ac_execution_steps AS step WHERE step.execution_id IN (
         SELECT permit.execution_id FROM ev_training_permits AS permit JOIN ev_learning_attempts AS learning
           ON learning.learning_attempt_id = permit.learning_attempt_id WHERE learning.root_learning_attempt_id = ?

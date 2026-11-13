@@ -15,43 +15,44 @@ const coreScripts = JSON.parse(readFileSync(new URL('../apps/core/package.json',
 const coreVitestConfig = readFileSync(new URL('../apps/core/vitest.config.ts', import.meta.url), 'utf8');
 const webPerformanceConfig = readFileSync(new URL('../playwright.performance.config.ts', import.meta.url), 'utf8');
 
-test('performance native build does not resolve or execute a Darwin tool on other platforms', () => {
-  for (const platform of ['win32', 'linux']) {
+test('performance native build does not resolve or execute the native tool on unsupported platforms', () => {
+  for (const platform of ['linux', 'freebsd']) {
     buildPerformanceNative({
       platform,
-      resolveTool: () => assert.fail('non-Darwin must not resolve node-gyp'),
-      run: () => assert.fail('non-Darwin must not start a compiler'),
+      resolveTool: () => assert.fail('unsupported platforms must not resolve node-gyp'),
+      run: () => assert.fail('unsupported platforms must not start a compiler'),
     });
   }
 });
 
-test('performance native build uses the Core tool owner and the existing build environment exactly once', () => {
-  const corePackage = JSON.parse(readFileSync(new URL('../apps/core/package.json', import.meta.url), 'utf8'));
-  assert.equal(corePackage.devDependencies['node-gyp'], '^13.1.0');
-  assert.equal(coreScripts.build.split(' && ').at(-1), 'node ../../scripts/build-performance-native.mjs');
-  const root = dirname(fileURLToPath(new URL('../package.json', import.meta.url)));
-  const tool = join(root, 'apps/core/node_modules/node-gyp/bin/node-gyp.js');
-  let resolutions = 0;
-  let calls = 0;
-  buildPerformanceNative({
-    platform: 'darwin',
-    resolveTool: () => {
-      resolutions += 1;
-      return tool;
-    },
-    run: (command, args, options) => {
-      calls += 1;
-      assert.equal(command, process.execPath);
-      assert.deepEqual(args, [tool, 'rebuild', '--directory', join(root, 'apps/core/performance/native')]);
-      assert.equal(options.cwd, root);
-      assert.equal(options.env, process.env);
-      assert.equal(options.stdio, 'inherit');
-      return { status: 0 };
-    },
+for (const platform of ['darwin', 'win32'])
+  test('performance native build uses the Core tool owner and the existing build environment exactly once', () => {
+    const corePackage = JSON.parse(readFileSync(new URL('../apps/core/package.json', import.meta.url), 'utf8'));
+    assert.equal(corePackage.devDependencies['node-gyp'], '^13.1.0');
+    assert.equal(coreScripts.build.split(' && ').at(-1), 'node ../../scripts/build-performance-native.mjs');
+    const root = dirname(fileURLToPath(new URL('../package.json', import.meta.url)));
+    const tool = join(root, 'apps/core/node_modules/node-gyp/bin/node-gyp.js');
+    let resolutions = 0;
+    let calls = 0;
+    buildPerformanceNative({
+      platform,
+      resolveTool: () => {
+        resolutions += 1;
+        return tool;
+      },
+      run: (command, args, options) => {
+        calls += 1;
+        assert.equal(command, process.execPath);
+        assert.deepEqual(args, [tool, 'rebuild', '--directory', join(root, 'apps/core/performance/native')]);
+        assert.equal(options.cwd, root);
+        assert.equal(options.env, process.env);
+        assert.equal(options.stdio, 'inherit');
+        return { status: 0 };
+      },
+    });
+    assert.equal(resolutions, 1);
+    assert.equal(calls, 1);
   });
-  assert.equal(resolutions, 1);
-  assert.equal(calls, 1);
-});
 
 test('performance native build preserves startup errors and rejects failed or signalled compiler results without retry', () => {
   const original = new Error('compiler could not start');

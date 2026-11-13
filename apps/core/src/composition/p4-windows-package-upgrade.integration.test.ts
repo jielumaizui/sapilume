@@ -1,20 +1,21 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, it } from 'vitest';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
+import { expect, it } from 'vitest';
 import { openDatabase } from '../adapters/sqlite/database.js';
+import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { isolatedPackageUpgradeToken, runIsolatedPackageUpgrade } from '../test-support/isolated-package-upgrade-harness.js';
 import { createPackageUpgradeScenario } from '../test-support/package-upgrade-scenario.js';
 import { readSapkgTestFiles, type SapkgTestFile } from '../test-support/sapkg-test-package.js';
-import { canonicalJsonScj1 } from '../support/canonical-json.js';
-import { defaultMigrationsDir } from './paths.js';
-import type { SapkgManifestV1 } from './package-format.js';
+import { createInstallationFixtureRoot } from '../test-support/temporary-installation-root.js';
 import { attestStableCoreActivation } from './lifecycle-activation.js';
-import { applyStableLauncherTransition } from './stable-launcher-store.js';
+import type { SapkgManifestV1 } from './package-format.js';
+import { defaultMigrationsDir } from './paths.js';
 import { readStableLauncherStoreFile, writeStableLauncherStoreFile } from './stable-launcher-files.js';
+import { applyStableLauncherTransition } from './stable-launcher-store.js';
 
 function version36To42Package(): { readonly files: readonly SapkgTestFile[]; readonly plan: SapkgManifestV1['migrationPlan'] } {
   const repositoryRoot = resolve(fileURLToPath(new URL('../../../..', import.meta.url)));
@@ -59,7 +60,8 @@ function version36To42Package(): { readonly files: readonly SapkgTestFile[]; rea
 it.skipIf(process.platform !== 'win32')(
   'upgrades 0036 to test-signed 0042 and rolls a failed launch back to 0036',
   async () => {
-    const root = mkdtempSync(join(tmpdir(), 'sapilume-p4-win-upgrade-'));
+    const cleanupRoots: string[] = [];
+    const root = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-p4-win-upgrade-'), cleanupRoots);
     let scenario: ReturnType<typeof createPackageUpgradeScenario> | undefined;
     let migratedDatabase: ReturnType<typeof openDatabase> | undefined;
     try {
@@ -168,7 +170,7 @@ it.skipIf(process.platform !== 'win32')(
       migratedDatabase?.close();
       if (scenario?.liveDatabase.isOpen) scenario.liveDatabase.close();
       if (scenario?.baton.isHeld()) scenario.baton.release();
-      rmSync(root, { recursive: true, force: true });
+      for (const path of cleanupRoots) rmSync(path, { recursive: true, force: true });
     }
   },
   120_000,

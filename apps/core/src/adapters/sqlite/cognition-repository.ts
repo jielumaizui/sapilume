@@ -510,11 +510,12 @@ export class SqliteCognitionRepository extends CognitionReadinessStore implement
   }
 
   getCurrentHead(cognitionId: string): CognitionRevisionHeadRecord | null {
-    const row = this.db.get<{ current_revision_id: string }>('SELECT current_revision_id FROM cg_cognitions WHERE cognition_id = ?', cognitionId);
-    if (row === undefined) {
-      return null;
-    }
-    return this.getRevisionHead(row.current_revision_id);
+    const row = this.db.get<CognitionRevisionHeadRow>(
+      `${REVISION_HEAD_SELECT} WHERE revision.cognitive_revision_id =
+         (SELECT current_revision_id FROM cg_cognitions WHERE cognition_id = ?)`,
+      cognitionId,
+    );
+    return row === undefined ? null : this.toRevisionHead(row);
   }
 
   hasJudgmentStandardPayload(revisionId: string): boolean {

@@ -1,10 +1,12 @@
-import { observeNativeFileDefinition, replaceNativeFileDefinition } from '../support/native-definition-files.js';
+import { WorkBuddyInstaller } from '../adapters/workbuddy/workbuddy-installation.js';
+import { defaultWorkBuddyBridgeMainPath } from './paths.js';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { ClaudeCodeHookInstaller } from '../adapters/claude-code/claude-code-hook-installer.js';
 import { clineInstallationIdForDataDir } from '../adapters/cline/cline-plugin-definition.js';
 import { ClinePluginInstaller } from '../adapters/cline/cline-plugin-installer.js';
 import type { CodexCliRunner } from '../adapters/codex/codex-cli-process.js';
+import type { CodexMarketplaceConfigurationRestorer } from '../adapters/codex/codex-marketplace-configuration.js';
 import { createCodexPlatformPolicy } from '../adapters/codex/codex-platform-policy.js';
 import { type CodexPluginConfigurationRestorer, CodexPluginInstaller } from '../adapters/codex/codex-plugin-installer.js';
 import type { HermesCliRunner } from '../adapters/hermes/hermes-cli.js';
@@ -17,6 +19,7 @@ import { openClawInstallationIdForDataDir } from '../adapters/openclaw/openclaw-
 import { openCodeInstallationIdForDataDir } from '../adapters/opencode/opencode-plugin-definition.js';
 import { OpenCodePluginInstaller } from '../adapters/opencode/opencode-plugin-installer.js';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
+import { observeNativeFileDefinition, replaceNativeFileDefinition } from '../support/native-definition-files.js';
 import { type InstallLayout, managedAgentPaths } from './install-layout.js';
 import {
   type LifecycleExternalEffect,
@@ -124,11 +127,12 @@ function owner(
   });
 }
 
-/** The one production registry for all 14 Agent-owned native effects. */
+/** The one production registry for Agent-owned native effects. */
 export function createProductionLifecycleExternalEffects(input: {
   readonly layout: InstallLayout;
   readonly codexRunner: CodexCliRunner;
   readonly codexPluginConfigurationRestorer?: CodexPluginConfigurationRestorer | undefined;
+  readonly codexMarketplaceConfigurationRestorer?: CodexMarketplaceConfigurationRestorer | undefined;
   readonly hermesRunner?: HermesCliRunner | undefined;
   readonly openClawRunner?: OpenClawCommandRunner | undefined;
   readonly cliTimeoutMs: number;
@@ -140,6 +144,7 @@ export function createProductionLifecycleExternalEffects(input: {
     'codex-marketplace': input.layout.templatesDir,
     'codex-connector/main.js': input.layout.bridgeMainPath,
     'claude-code-connector/main.js': input.layout.claudeCodeBridgeMainPath,
+    'workbuddy-connector/main.js': defaultWorkBuddyBridgeMainPath,
     'opencode-connector/plugin.js': input.layout.openCodeBridgePluginPath,
     'hermes-connector/main.js': input.layout.hermesBridgeMainPath,
     'cline-connector/plugin.js': input.layout.clineBridgePluginPath,
@@ -161,7 +166,15 @@ export function createProductionLifecycleExternalEffects(input: {
       input.codexRunner,
       createCodexPlatformPolicy(),
       input.codexPluginConfigurationRestorer,
+      input.codexMarketplaceConfigurationRestorer,
     );
+  const workBuddy = (context: LifecycleExternalEffectContext) =>
+    new WorkBuddyInstaller({
+      profileRoot: join(input.layout.homeDir, '.workbuddy'),
+      nodePath,
+      bridgeMainPath: asset('workbuddy-connector/main.js'),
+      dataDir: effectDataDir(context),
+    });
   const claude = () =>
     new ClaudeCodeHookInstaller(input.layout.claudeCodeHome, {
       nodePath,
@@ -299,6 +312,57 @@ export function createProductionLifecycleExternalEffects(input: {
         remove: () => adapter.removeInstallationIdentity(context.installationId),
       };
     }),
+    ...(process.platform === 'darwin' || process.platform === 'win32'
+      ? [
+          owner(
+            'workbuddy-hooks',
+            (context) => {
+              const adapter = workBuddy(context);
+              const definition = adapter.hookDefinition();
+              return {
+                effect: effect('workbuddy-hooks', definition.path, definition),
+                apply: () => adapter.applyHooks(),
+                query: () => adapter.queryHooks(),
+                remove: () => adapter.removeHooks(),
+                captureState: () => adapter.captureHooksState(),
+                restoreState: (beforeState: string) => adapter.restoreHooksState(beforeState),
+                refresh: { observe: () => adapter.observeHookRefresh(), apply: ({ state }) => adapter.applyHookRefresh(state) },
+              };
+            },
+            false,
+            true,
+          ),
+          owner('workbuddy-installation-identity', (context) => {
+            const adapter = workBuddy(context);
+            const definition = adapter.installationIdentityDefinition(context.installationId);
+            return {
+              effect: effect('workbuddy-installation-identity', definition.path, definition),
+              apply: () => adapter.applyInstallationIdentity(context.installationId),
+              query: () => adapter.queryInstallationIdentity(context.installationId),
+              remove: () => adapter.removeInstallationIdentity(context.installationId),
+            };
+          }),
+          owner(
+            'workbuddy-mcp',
+            (context) => {
+              const adapter = workBuddy(context);
+              const definition = adapter.mcpDefinition();
+              return {
+                effect: effect('workbuddy-mcp', definition.path, definition),
+                apply: () => adapter.applyMcp(),
+                query: () => adapter.queryMcp(),
+                queryCleanupState: () => adapter.queryMcp(),
+                remove: () => adapter.removeMcp(),
+                captureState: () => adapter.captureMcpState(),
+                restoreState: (beforeState: string) => adapter.restoreMcpState(beforeState),
+                refresh: { observe: () => adapter.observeMcpRefresh(), apply: ({ state }) => adapter.applyMcpRefresh(state) },
+              };
+            },
+            false,
+            true,
+          ),
+        ]
+      : []),
     owner('opencode-plugin', (context) => {
       const adapter = openCode(context);
       const definition = adapter.pluginDefinition();

@@ -1,7 +1,10 @@
+import { CACHE_METADATA_INDEX, CACHE_METADATA_FIELDS, encodeIndexedRecord, decodeIndexedRecord, readIndexedMetadata } from './indexed-display-cache-metadata';
+import { settleIndexedTransaction } from './display-cache-transaction';
 import type {
   DisplayCacheBackend,
   DisplayCacheDescriptors,
   DisplayCacheKey,
+  DisplayCacheMetadata,
   DisplayCachePurgeInput,
   DisplayCacheRecord,
   DisplayCacheSpace,
@@ -24,6 +27,7 @@ import {
   encodedBytes,
   INITIAL_CACHE_CONDITION,
   isDisplayCacheRecord,
+  isDisplayCacheMetadata,
   isQuotaExceeded,
   latestPointerMismatches,
   purgeMatches,
@@ -33,7 +37,7 @@ import {
 export { displayCacheKey } from './display-cache-policy';
 
 const CACHE_DATABASE = 'sapilume-display-cache';
-const CACHE_DATABASE_VERSION = 4;
+const CACHE_DATABASE_VERSION = 5;
 const CACHE_OPEN_TIMEOUT_MS = 250;
 const CACHE_STORE = 'records';
 const CACHE_LATEST_STORE = 'latest';
@@ -52,15 +56,18 @@ export class InMemoryDisplayCacheBackend implements DisplayCacheBackend {
   private readonly latestEntries = new Map<string, string>();
   private condition: DisplayCacheCondition = INITIAL_CACHE_CONDITION;
 
-  async version(): Promise<number> {
+  async version(signal?: AbortSignal): Promise<number> {
+    signal?.throwIfAborted();
     return conditionVersion(this.condition);
   }
 
-  async get<T>(key: string): Promise<DisplayCacheRecord<T> | null> {
+  async get<T>(key: string, signal?: AbortSignal): Promise<DisplayCacheRecord<T> | null> {
+    signal?.throwIfAborted();
     return (this.entries.get(key) as DisplayCacheRecord<T> | undefined) ?? null;
   }
 
-  async latest<T>(lookupKey: string): Promise<DisplayCacheRecord<T> | null> {
+  async latest<T>(lookupKey: string, signal?: AbortSignal): Promise<DisplayCacheRecord<T> | null> {
+    signal?.throwIfAborted();
     const cacheKey = this.latestEntries.get(lookupKey);
     if (cacheKey === undefined) return null;
     const record = this.entries.get(cacheKey);
@@ -71,7 +78,8 @@ export class InMemoryDisplayCacheBackend implements DisplayCacheBackend {
     return record as DisplayCacheRecord<T>;
   }
 
-  async touch<T>(key: string, lastAccessedAtMs: number): Promise<DisplayCacheRecord<T> | null> {
+  async touch<T>(key: string, lastAccessedAtMs: number, signal?: AbortSignal): Promise<DisplayCacheRecord<T> | null> {
+    signal?.throwIfAborted();
     const current = this.entries.get(key) as DisplayCacheRecord<T> | undefined;
     if (current === undefined) return null;
     const touched = { ...current, lastAccessedAtMs };
@@ -79,7 +87,8 @@ export class InMemoryDisplayCacheBackend implements DisplayCacheBackend {
     return touched;
   }
 
-  async put<T>(record: DisplayCacheRecord<T>, expectedVersion: number): Promise<boolean> {
+  async put<T>(record: DisplayCacheRecord<T>, expectedVersion: number, signal?: AbortSignal): Promise<boolean> {
+    signal?.throwIfAborted();
     if (conditionVersion(this.condition) !== expectedVersion || !conditionAccepts(this.condition, record.key)) return false;
     for (const entry of this.entries.values()) {
       if (
@@ -97,8 +106,16 @@ export class InMemoryDisplayCacheBackend implements DisplayCacheBackend {
     return true;
   }
 
-  async records(): Promise<DisplayCacheRecord<unknown>[]> {
-    return [...this.entries.values()];
+  async metadata(): Promise<DisplayCacheMetadata[]> {
+    return [...this.entries.values()].map(({ cacheKey, lookupKey, key, byteSize, storedAtMs, lastAccessedAtMs, expiresAtMs }) => ({
+      cacheKey,
+      lookupKey,
+      key,
+      byteSize,
+      storedAtMs,
+      lastAccessedAtMs,
+      expiresAtMs,
+    }));
   }
 
   async reconcile(
@@ -108,7 +125,9 @@ export class InMemoryDisplayCacheBackend implements DisplayCacheBackend {
     descriptors: DisplayCacheDescriptors,
     nowMs: number,
     expectedVersion: number,
+    signal?: AbortSignal,
   ): Promise<number | null> {
+    signal?.throwIfAborted();
     if (conditionVersion(this.condition) !== expectedVersion) return null;
     const condition = displayCacheCondition(installation, userId, sessionId, descriptors, advanceCondition(this.condition).version);
     this.condition = condition;
@@ -125,7 +144,8 @@ export class InMemoryDisplayCacheBackend implements DisplayCacheBackend {
     }
   }
 
-  async evict(force: boolean): Promise<void> {
+  async evict(force: boolean, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     const records = [...this.entries.values()].filter(isDisplayCacheRecord);
     let bytes = records.reduce((total, record) => total + record.byteSize, 0);
     if (!force && records.length <= CACHE_HIGH_RECORDS && bytes <= CACHE_HIGH_BYTES) return;
@@ -142,14 +162,16 @@ export class InMemoryDisplayCacheBackend implements DisplayCacheBackend {
     }
   }
 
-  async delete(keys: readonly string[]): Promise<void> {
+  async delete(keys: readonly string[], signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     for (const key of keys) {
       const record = this.entries.get(key);
       if (record !== undefined) this.deleteEntry(record);
     }
   }
 
-  async clear(): Promise<void> {
+  async clear(signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     this.condition = advanceCondition(this.condition);
     this.entries.clear();
     this.latestEntries.clear();
@@ -161,22 +183,30 @@ export class InMemoryDisplayCacheBackend implements DisplayCacheBackend {
   }
 }
 
-function deleteIndexedRecord(store: IDBObjectStore, latest: IDBObjectStore, record: Pick<DisplayCacheRecord<unknown>, 'cacheKey' | 'lookupKey'>): void {
+function deleteIndexedRecord(
+  store: IDBObjectStore,
+  latest: IDBObjectStore,
+  record: Pick<DisplayCacheRecord<unknown>, 'cacheKey' | 'lookupKey'>,
+  signal?: AbortSignal,
+): void {
+  if (signal?.aborted) return;
   store.delete(record.cacheKey);
   const pointer = latest.get(record.lookupKey);
   pointer.onsuccess = () => {
+    if (signal?.aborted) return;
     if ((pointer.result as { cacheKey?: unknown } | undefined)?.cacheKey === record.cacheKey) latest.delete(record.lookupKey);
   };
 }
 
-function advanceIndexedCondition(latest: IDBObjectStore, transaction: IDBTransaction, reject: (error: unknown) => void): void {
+function advanceIndexedCondition(latest: IDBObjectStore, fail: (error: unknown) => void, signal?: AbortSignal): void {
+  if (signal?.aborted) return;
   const request = latest.get(CACHE_CONDITION_KEY);
   request.onsuccess = () => {
+    if (signal?.aborted) return;
     try {
       latest.put(advanceCondition(request.result));
     } catch (error) {
-      reject(error);
-      transaction.abort();
+      fail(error);
     }
   };
 }
@@ -184,137 +214,155 @@ function advanceIndexedCondition(latest: IDBObjectStore, transaction: IDBTransac
 export class IndexedDbDisplayCacheBackend implements DisplayCacheBackend {
   private dbPromise: Promise<IDBDatabase> | null = null;
 
-  async version(): Promise<number> {
+  async version(signal?: AbortSignal): Promise<number> {
+    signal?.throwIfAborted();
     const db = await this.open();
+    signal?.throwIfAborted();
     return new Promise((resolve, reject) => {
-      const request = db.transaction(CACHE_LATEST_STORE, 'readonly').objectStore(CACHE_LATEST_STORE).get(CACHE_CONDITION_KEY);
+      const transaction = db.transaction(CACHE_LATEST_STORE, 'readonly');
+      let version = 0;
+      const fail = settleIndexedTransaction(transaction, signal, resolve, reject, () => version);
+      const request = transaction.objectStore(CACHE_LATEST_STORE).get(CACHE_CONDITION_KEY);
       request.onsuccess = () => {
+        if (signal?.aborted) return;
         try {
-          resolve(conditionVersion(request.result));
+          version = conditionVersion(request.result);
         } catch (error) {
-          reject(error);
+          fail(error);
         }
       };
-      request.onerror = () => reject(request.error);
     });
   }
 
-  async get<T>(key: string): Promise<DisplayCacheRecord<T> | null> {
+  async get<T>(key: string, signal?: AbortSignal): Promise<DisplayCacheRecord<T> | null> {
+    signal?.throwIfAborted();
     const db = await this.open();
+    signal?.throwIfAborted();
     return new Promise((resolve, reject) => {
-      const request = db.transaction(CACHE_STORE, 'readonly').objectStore(CACHE_STORE).get(key);
-      request.onsuccess = () => resolve((request.result as DisplayCacheRecord<T> | undefined) ?? null);
-      request.onerror = () => reject(request.error);
+      const transaction = db.transaction(CACHE_STORE, 'readonly');
+      let record: DisplayCacheRecord<T> | null = null;
+      settleIndexedTransaction(transaction, signal, resolve, reject, () => record);
+      const request = transaction.objectStore(CACHE_STORE).get(key);
+      request.onsuccess = () => {
+        if (signal?.aborted) return;
+        record = decodeIndexedRecord<T>(request.result);
+      };
     });
   }
 
-  async latest<T>(lookupKey: string): Promise<DisplayCacheRecord<T> | null> {
+  async latest<T>(lookupKey: string, signal?: AbortSignal): Promise<DisplayCacheRecord<T> | null> {
+    signal?.throwIfAborted();
     const db = await this.open();
+    signal?.throwIfAborted();
     return new Promise((resolve, reject) => {
       const transaction = db.transaction([CACHE_LATEST_STORE, CACHE_STORE], 'readwrite');
       const latest = transaction.objectStore(CACHE_LATEST_STORE);
       const pointer = latest.get(lookupKey);
       let match: DisplayCacheRecord<T> | null = null;
-      pointer.onerror = () => reject(pointer.error);
+      settleIndexedTransaction(transaction, signal, resolve, reject, () => match);
       pointer.onsuccess = () => {
+        if (signal?.aborted) return;
         const cacheKey = (pointer.result as { cacheKey?: unknown } | undefined)?.cacheKey;
         if (typeof cacheKey !== 'string') {
           latest.delete(lookupKey);
           return;
         }
         const record = transaction.objectStore(CACHE_STORE).get(cacheKey);
-        record.onerror = () => reject(record.error);
         record.onsuccess = () => {
-          const candidate = record.result as DisplayCacheRecord<T> | undefined;
-          if (candidate === undefined || latestPointerMismatches(candidate, lookupKey, cacheKey)) {
+          if (signal?.aborted) return;
+          const candidate = decodeIndexedRecord<T>(record.result);
+          if (candidate === null || latestPointerMismatches(candidate, lookupKey, cacheKey)) {
             latest.delete(lookupKey);
             return;
           }
           match = candidate;
         };
       };
-      transaction.oncomplete = () => resolve(match);
-      transaction.onerror = () => reject(transaction.error);
-      transaction.onabort = () => reject(transaction.error);
     });
   }
 
-  async touch<T>(key: string, lastAccessedAtMs: number): Promise<DisplayCacheRecord<T> | null> {
+  async touch<T>(key: string, lastAccessedAtMs: number, signal?: AbortSignal): Promise<DisplayCacheRecord<T> | null> {
+    signal?.throwIfAborted();
     const db = await this.open();
+    signal?.throwIfAborted();
     return new Promise((resolve, reject) => {
       const transaction = db.transaction(CACHE_STORE, 'readwrite');
       const store = transaction.objectStore(CACHE_STORE);
       const request = store.get(key);
       let touched: DisplayCacheRecord<T> | null = null;
+      settleIndexedTransaction(transaction, signal, resolve, reject, () => touched);
       request.onsuccess = () => {
-        const current = request.result as DisplayCacheRecord<T> | undefined;
-        if (current === undefined) return;
+        if (signal?.aborted) return;
+        const current = decodeIndexedRecord<T>(request.result);
+        if (current === null) return;
+        touched = current;
+        if (!isDisplayCacheRecord(current)) return;
         touched = { ...current, lastAccessedAtMs };
-        store.put(touched);
+        store.put(encodeIndexedRecord(touched));
       };
-      transaction.oncomplete = () => resolve(touched);
-      transaction.onerror = () => reject(transaction.error);
-      transaction.onabort = () => reject(transaction.error);
     });
   }
 
-  async put<T>(record: DisplayCacheRecord<T>, expectedVersion: number): Promise<boolean> {
+  async put<T>(record: DisplayCacheRecord<T>, expectedVersion: number, signal?: AbortSignal): Promise<boolean> {
+    signal?.throwIfAborted();
     const db = await this.open();
+    signal?.throwIfAborted();
     return new Promise((resolve, reject) => {
       const transaction = db.transaction([CACHE_STORE, CACHE_LATEST_STORE], 'readwrite');
       const store = transaction.objectStore(CACHE_STORE);
       const latest = transaction.objectStore(CACHE_LATEST_STORE);
       const conditionRequest = latest.get(CACHE_CONDITION_KEY);
       let stored = false;
+      const fail = settleIndexedTransaction(transaction, signal, resolve, reject, () => stored);
       conditionRequest.onsuccess = () => {
+        if (signal?.aborted) return;
         const persistedCondition = conditionRequest.result as unknown;
         try {
           if (conditionVersion(persistedCondition) !== expectedVersion) return;
           if (!conditionAccepts(persistedCondition as DisplayCacheCondition, record.key)) return;
         } catch (error) {
-          reject(error);
-          transaction.abort();
+          fail(error);
           return;
         }
-        const records = store.getAll();
-        records.onsuccess = () => {
-          for (const candidate of records.result as unknown[]) {
-            if (!isDisplayCacheRecord(candidate)) {
-              const invalid = candidate as Partial<DisplayCacheRecord<unknown>>;
-              if (typeof invalid.cacheKey === 'string') {
-                if (typeof invalid.lookupKey === 'string') {
-                  deleteIndexedRecord(store, latest, invalid as Pick<DisplayCacheRecord<unknown>, 'cacheKey' | 'lookupKey'>);
-                } else store.delete(invalid.cacheKey);
-              }
-              continue;
+        readIndexedMetadata(
+          store,
+          latest,
+          fail,
+          (metadata) => {
+            if (metadata === null) return;
+            for (const candidate of metadata) {
+              if (
+                candidate.expiresAtMs <= record.storedAtMs ||
+                (candidate.key.installation === record.key.installation &&
+                  candidate.key.userId === record.key.userId &&
+                  candidate.key.space === record.key.space &&
+                  !descriptorMatches(candidate.key, record.key))
+              )
+                deleteIndexedRecord(store, latest, candidate, signal);
             }
-            if (
-              candidate.expiresAtMs <= record.storedAtMs ||
-              (candidate.key.installation === record.key.installation &&
-                candidate.key.userId === record.key.userId &&
-                candidate.key.space === record.key.space &&
-                !descriptorMatches(candidate.key, record.key))
-            ) {
-              deleteIndexedRecord(store, latest, candidate);
-            }
-          }
-          store.put(record);
-          latest.put({ lookupKey: record.lookupKey, cacheKey: record.cacheKey });
-          stored = true;
-        };
+            const write = store.put(encodeIndexedRecord(record));
+            write.onsuccess = () => {
+              if (signal?.aborted) return;
+              // Queue the new pointer after any expired-record pointer deletions in this transaction.
+              latest.put({ lookupKey: record.lookupKey, cacheKey: record.cacheKey });
+              stored = true;
+            };
+          },
+          signal,
+        );
       };
-      transaction.oncomplete = () => resolve(stored);
-      transaction.onerror = () => reject(transaction.error);
-      transaction.onabort = () => reject(transaction.error);
     });
   }
 
-  async records(): Promise<DisplayCacheRecord<unknown>[]> {
+  async metadata(): Promise<DisplayCacheMetadata[]> {
     const db = await this.open();
     return new Promise((resolve, reject) => {
-      const request = db.transaction(CACHE_STORE, 'readonly').objectStore(CACHE_STORE).getAll();
-      request.onsuccess = () => resolve(request.result as DisplayCacheRecord<unknown>[]);
-      request.onerror = () => reject(request.error);
+      const transaction = db.transaction([CACHE_STORE, CACHE_LATEST_STORE], 'readwrite');
+      let metadata: DisplayCacheMetadata[] = [];
+      const fail = settleIndexedTransaction(transaction, undefined, resolve, reject, () => metadata);
+      readIndexedMetadata(transaction.objectStore(CACHE_STORE), transaction.objectStore(CACHE_LATEST_STORE), fail, (result) => {
+        metadata = result ?? [];
+      });
     });
   }
 
@@ -325,45 +373,43 @@ export class IndexedDbDisplayCacheBackend implements DisplayCacheBackend {
     descriptors: DisplayCacheDescriptors,
     nowMs: number,
     expectedVersion: number,
+    signal?: AbortSignal,
   ): Promise<number | null> {
+    signal?.throwIfAborted();
     const db = await this.open();
+    signal?.throwIfAborted();
     return new Promise<number | null>((resolve, reject) => {
       const transaction = db.transaction([CACHE_STORE, CACHE_LATEST_STORE], 'readwrite');
       const store = transaction.objectStore(CACHE_STORE);
       const latest = transaction.objectStore(CACHE_LATEST_STORE);
       let adoptedVersion: number | null = null;
+      const fail = settleIndexedTransaction(transaction, signal, resolve, reject, () => adoptedVersion);
       const request = latest.get(CACHE_CONDITION_KEY);
       request.onsuccess = () => {
+        if (signal?.aborted) return;
         let condition: DisplayCacheCondition;
         try {
           if (conditionVersion(request.result) !== expectedVersion) return;
           condition = displayCacheCondition(installation, userId, sessionId, descriptors, advanceCondition(request.result).version);
         } catch (error) {
-          reject(error);
-          transaction.abort();
+          fail(error);
           return;
         }
-        latest.put(condition);
-        adoptedVersion = condition.version;
-        const records = store.getAll();
-        records.onsuccess = () => {
-          for (const candidate of records.result as unknown[]) {
-            if (!isDisplayCacheRecord(candidate)) {
-              const invalid = candidate as Partial<DisplayCacheRecord<unknown>>;
-              if (typeof invalid.cacheKey === 'string') {
-                if (typeof invalid.lookupKey === 'string') {
-                  deleteIndexedRecord(store, latest, invalid as Pick<DisplayCacheRecord<unknown>, 'cacheKey' | 'lookupKey'>);
-                } else store.delete(invalid.cacheKey);
-              }
-              continue;
+        readIndexedMetadata(
+          store,
+          latest,
+          fail,
+          (metadata) => {
+            if (metadata === null) return;
+            latest.put(condition);
+            adoptedVersion = condition.version;
+            for (const candidate of metadata) {
+              if (candidate.expiresAtMs <= nowMs || !conditionAccepts(condition, candidate.key)) deleteIndexedRecord(store, latest, candidate, signal);
             }
-            if (candidate.expiresAtMs <= nowMs || !conditionAccepts(condition, candidate.key)) deleteIndexedRecord(store, latest, candidate);
-          }
-        };
+          },
+          signal,
+        );
       };
-      transaction.oncomplete = () => resolve(adoptedVersion);
-      transaction.onerror = () => reject(transaction.error);
-      transaction.onabort = () => reject(transaction.error);
     });
   }
 
@@ -371,71 +417,72 @@ export class IndexedDbDisplayCacheBackend implements DisplayCacheBackend {
     const db = await this.open();
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction([CACHE_STORE, CACHE_LATEST_STORE], 'readwrite');
+      const fail = settleIndexedTransaction(transaction, undefined, resolve, reject, () => undefined);
       const store = transaction.objectStore(CACHE_STORE);
       const latest = transaction.objectStore(CACHE_LATEST_STORE);
-      advanceIndexedCondition(latest, transaction, reject);
-      const records = store.getAll();
-      records.onsuccess = () => {
-        for (const candidate of records.result as unknown[]) {
-          if (!isDisplayCacheRecord(candidate)) {
-            const invalid = candidate as Partial<DisplayCacheRecord<unknown>>;
-            if (typeof invalid.cacheKey === 'string') {
-              if (typeof invalid.lookupKey === 'string') {
-                deleteIndexedRecord(store, latest, invalid as Pick<DisplayCacheRecord<unknown>, 'cacheKey' | 'lookupKey'>);
-              } else store.delete(invalid.cacheKey);
-            }
-          } else if (purgeMatches(candidate, input)) deleteIndexedRecord(store, latest, candidate);
+      readIndexedMetadata(store, latest, fail, (metadata) => {
+        if (metadata === null) return;
+        advanceIndexedCondition(latest, fail);
+        for (const candidate of metadata) {
+          if (purgeMatches(candidate, input)) deleteIndexedRecord(store, latest, candidate);
         }
-      };
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error);
-      transaction.onabort = () => reject(transaction.error);
+      });
     });
   }
 
-  async evict(force: boolean): Promise<void> {
+  async evict(force: boolean, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     const db = await this.open();
+    signal?.throwIfAborted();
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction([CACHE_STORE, CACHE_LATEST_STORE], 'readwrite');
+      const fail = settleIndexedTransaction(transaction, signal, resolve, reject, () => undefined);
       const store = transaction.objectStore(CACHE_STORE);
       const latest = transaction.objectStore(CACHE_LATEST_STORE);
-      const request = store.getAll();
-      request.onsuccess = () => {
-        const records = (request.result as unknown[]).filter(isDisplayCacheRecord);
-        let bytes = records.reduce((total, record) => total + record.byteSize, 0);
-        if (!force && records.length <= CACHE_HIGH_RECORDS && bytes <= CACHE_HIGH_BYTES) return;
-        advanceIndexedCondition(latest, transaction, reject);
-        const ordered = records.slice().sort((left, right) => left.lastAccessedAtMs - right.lastAccessedAtMs || left.cacheKey.localeCompare(right.cacheKey));
-        const targetRecords = force ? Math.floor(records.length / 2) : CACHE_LOW_RECORDS;
-        const targetBytes = force ? Math.floor(bytes / 2) : CACHE_LOW_BYTES;
-        let count = records.length;
-        for (const record of ordered) {
-          if (count <= targetRecords && bytes <= targetBytes) break;
-          deleteIndexedRecord(store, latest, record);
-          count -= 1;
-          bytes -= record.byteSize;
-        }
-      };
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error);
-      transaction.onabort = () => reject(transaction.error);
+      readIndexedMetadata(
+        store,
+        latest,
+        fail,
+        (records) => {
+          if (records === null) return;
+          let bytes = records.reduce((total, record) => total + record.byteSize, 0);
+          if (!force && records.length <= CACHE_HIGH_RECORDS && bytes <= CACHE_HIGH_BYTES) return;
+          advanceIndexedCondition(latest, fail, signal);
+          const ordered = records.slice().sort((left, right) => left.lastAccessedAtMs - right.lastAccessedAtMs || left.cacheKey.localeCompare(right.cacheKey));
+          const targetRecords = force ? Math.floor(records.length / 2) : CACHE_LOW_RECORDS;
+          const targetBytes = force ? Math.floor(bytes / 2) : CACHE_LOW_BYTES;
+          let count = records.length;
+          for (const record of ordered) {
+            if (count <= targetRecords && bytes <= targetBytes) break;
+            deleteIndexedRecord(store, latest, record, signal);
+            count -= 1;
+            bytes -= record.byteSize;
+          }
+        },
+        signal,
+      );
     });
   }
 
-  async delete(keys: readonly string[]): Promise<void> {
+  async delete(keys: readonly string[], signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     if (keys.length === 0) return;
     const db = await this.open();
+    signal?.throwIfAborted();
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction([CACHE_STORE, CACHE_LATEST_STORE], 'readwrite');
+      settleIndexedTransaction(transaction, signal, resolve, reject, () => undefined);
       const store = transaction.objectStore(CACHE_STORE);
       const latest = transaction.objectStore(CACHE_LATEST_STORE);
       for (const key of keys) {
         const request = store.get(key);
         request.onsuccess = () => {
+          if (signal?.aborted) return;
           const record = request.result as DisplayCacheRecord<unknown> | undefined;
           if (record === undefined) return;
           const pointer = latest.get(record.lookupKey);
           pointer.onsuccess = () => {
+            if (signal?.aborted) return;
             if ((pointer.result as { cacheKey?: unknown } | undefined)?.cacheKey === key) {
               latest.delete(record.lookupKey);
             }
@@ -443,32 +490,29 @@ export class IndexedDbDisplayCacheBackend implements DisplayCacheBackend {
         };
         store.delete(key);
       }
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error);
-      transaction.onabort = () => reject(transaction.error);
     });
   }
 
-  async clear(): Promise<void> {
+  async clear(signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     const db = await this.open();
+    signal?.throwIfAborted();
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction([CACHE_STORE, CACHE_LATEST_STORE], 'readwrite');
+      const fail = settleIndexedTransaction(transaction, signal, resolve, reject, () => undefined);
       transaction.objectStore(CACHE_STORE).clear();
       const latest = transaction.objectStore(CACHE_LATEST_STORE);
       const condition = latest.get(CACHE_CONDITION_KEY);
       condition.onsuccess = () => {
+        if (signal?.aborted) return;
         try {
           const next = advanceCondition(condition.result);
           latest.clear();
           latest.put(next);
         } catch (error) {
-          reject(error);
-          transaction.abort();
+          fail(error);
         }
       };
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error);
-      transaction.onabort = () => reject(transaction.error);
     });
   }
 
@@ -502,17 +546,7 @@ export class IndexedDbDisplayCacheBackend implements DisplayCacheBackend {
           database.deleteObjectStore(CACHE_LATEST_STORE);
         }
         const store = database.createObjectStore(CACHE_STORE, { keyPath: 'cacheKey' });
-        store.createIndex('lastAccessedAtMs', 'lastAccessedAtMs');
-        store.createIndex('expiresAtMs', 'expiresAtMs');
-        store.createIndex('generation', [
-          'key.installation',
-          'key.userId',
-          'key.sessionId',
-          'key.space',
-          'key.generation',
-          'key.permissionGeneration',
-          'key.deletionGeneration',
-        ]);
+        store.createIndex(CACHE_METADATA_INDEX, CACHE_METADATA_FIELDS);
         database.createObjectStore(CACHE_LATEST_STORE, { keyPath: 'lookupKey' }).put(INITIAL_CACHE_CONDITION);
       };
       request.onsuccess = () => {
@@ -546,28 +580,35 @@ export class IndexedDisplayCache {
     private readonly nowMs: () => number = () => Date.now(),
   ) {}
 
-  version(): Promise<number> {
-    return this.backend.version();
+  version(signal?: AbortSignal): Promise<number> {
+    signal?.throwIfAborted();
+    return this.backend.version(signal);
   }
 
-  async read<T>(key: DisplayCacheKey): Promise<DisplayCacheRecord<T> | null> {
+  async read<T>(key: DisplayCacheKey, signal?: AbortSignal): Promise<DisplayCacheRecord<T> | null> {
+    signal?.throwIfAborted();
     const cacheKey = displayCacheKey(key);
-    const candidate = await this.backend.get<T>(cacheKey);
+    const candidate = await this.backend.get<T>(cacheKey, signal);
+    signal?.throwIfAborted();
     const nowMs = this.nowMs();
     if (candidate === null) return null;
     if (!isDisplayCacheRecord(candidate)) {
-      await this.backend.delete([cacheKey]);
+      await this.backend.delete([cacheKey], signal);
+      signal?.throwIfAborted();
       return null;
     }
     const record = candidate as DisplayCacheRecord<T>;
     if (record.expiresAtMs <= nowMs || displayCacheKey(record.key) !== cacheKey) {
-      await this.backend.delete([cacheKey]);
+      await this.backend.delete([cacheKey], signal);
+      signal?.throwIfAborted();
       return null;
     }
-    const touched = await this.backend.touch<T>(cacheKey, nowMs);
+    const touched = await this.backend.touch<T>(cacheKey, nowMs, signal);
+    signal?.throwIfAborted();
     if (touched === null) return null;
     if (!isDisplayCacheRecord(touched) || touched.expiresAtMs <= nowMs || displayCacheKey(touched.key) !== cacheKey) {
-      await this.backend.delete([cacheKey]);
+      await this.backend.delete([cacheKey], signal);
+      signal?.throwIfAborted();
       return null;
     }
     return touched;
@@ -587,20 +628,28 @@ export class IndexedDisplayCache {
       readonly watermark: number;
     },
     expectedVersion: number,
+    signal?: AbortSignal,
   ): Promise<DisplayCacheRecord<T> | null> {
-    const match = await this.backend.latest<T>(displayCacheLookupKey(input));
+    signal?.throwIfAborted();
+    const match = await this.backend.latest<T>(displayCacheLookupKey(input), signal);
+    signal?.throwIfAborted();
     if (match === null) return null;
     if (!isDisplayCacheRecord(match)) {
       if (typeof (match as Partial<DisplayCacheRecord<T>>).cacheKey === 'string') {
-        await this.backend.delete([(match as Partial<DisplayCacheRecord<T>>).cacheKey!]);
+        await this.backend.delete([(match as Partial<DisplayCacheRecord<T>>).cacheKey!], signal);
+        signal?.throwIfAborted();
       }
       return null;
     }
-    const record = await this.read<T>(match.key);
-    return (await this.backend.version()) === expectedVersion ? record : null;
+    const record = await this.read<T>(match.key, signal);
+    signal?.throwIfAborted();
+    const version = await this.backend.version(signal);
+    signal?.throwIfAborted();
+    return version === expectedVersion ? record : null;
   }
 
-  async write<T>(key: DisplayCacheKey, value: T, expectedVersion: number): Promise<boolean> {
+  async write<T>(key: DisplayCacheKey, value: T, expectedVersion: number, signal?: AbortSignal): Promise<boolean> {
+    signal?.throwIfAborted();
     const byteSize = encodedBytes(value);
     const limit = CACHE_ENTRY_MAX_BYTES[key.space];
     if (byteSize > limit) throw new DisplayCacheEntryTooLarge(byteSize, limit);
@@ -617,18 +666,24 @@ export class IndexedDisplayCache {
     };
     let stored: boolean;
     try {
-      stored = await this.backend.put(record, expectedVersion);
+      stored = await this.backend.put(record, expectedVersion, signal);
     } catch (error) {
+      if (signal?.aborted) throw error;
       if (!isQuotaExceeded(error)) throw error;
       try {
-        await this.backend.evict(true);
+        await this.backend.evict(true, signal);
+        signal?.throwIfAborted();
       } catch (cleanupError) {
+        if (signal?.aborted) throw cleanupError;
         if (!isQuotaExceeded(cleanupError)) throw cleanupError;
-        await this.backend.clear();
+        await this.backend.clear(signal);
+        signal?.throwIfAborted();
       }
       return false;
     }
+    // A committed body stays committed if cancellation wins after oncomplete.
     if (stored) await this.backend.evict(false);
+    else signal?.throwIfAborted();
     return stored;
   }
 
@@ -638,11 +693,15 @@ export class IndexedDisplayCache {
     sessionId: string,
     descriptors: DisplayCacheDescriptors,
     expectedVersion: number,
+    signal?: AbortSignal,
   ): Promise<number | null> {
+    signal?.throwIfAborted();
     const nowMs = this.nowMs();
-    const adoptedVersion = await this.backend.reconcile(installation, userId, sessionId, descriptors, nowMs, expectedVersion);
+    const adoptedVersion = await this.backend.reconcile(installation, userId, sessionId, descriptors, nowMs, expectedVersion, signal);
+    signal?.throwIfAborted();
     if (adoptedVersion === null) return null;
-    await this.backend.evict(false);
+    await this.backend.evict(false, signal);
+    signal?.throwIfAborted();
     return adoptedVersion;
   }
 
@@ -650,25 +709,29 @@ export class IndexedDisplayCache {
     await this.backend.purge(input);
   }
 
-  async delete(key: DisplayCacheKey): Promise<void> {
-    await this.backend.delete([displayCacheKey(key)]);
+  async delete(key: DisplayCacheKey, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
+    await this.backend.delete([displayCacheKey(key)], signal);
+    signal?.throwIfAborted();
   }
 
-  async clear(): Promise<void> {
-    await this.backend.clear();
+  async clear(signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
+    await this.backend.clear(signal);
+    signal?.throwIfAborted();
   }
 
   async stats(): Promise<{ readonly records: number; readonly bytes: number }> {
-    const records = await this.records();
+    const records = await this.metadata();
     return { records: records.length, bytes: records.reduce((total, record) => total + record.byteSize, 0) };
   }
 
-  private async records(): Promise<DisplayCacheRecord<unknown>[]> {
-    const candidates = (await this.backend.records()) as unknown[];
-    const valid: DisplayCacheRecord<unknown>[] = [];
+  private async metadata(): Promise<DisplayCacheMetadata[]> {
+    const candidates = (await this.backend.metadata()) as unknown[];
+    const valid: DisplayCacheMetadata[] = [];
     const invalidKeys: string[] = [];
     for (const candidate of candidates) {
-      if (isDisplayCacheRecord(candidate)) valid.push(candidate);
+      if (isDisplayCacheMetadata(candidate)) valid.push(candidate);
       else if (typeof candidate === 'object' && candidate !== null && typeof (candidate as { cacheKey?: unknown }).cacheKey === 'string')
         invalidKeys.push((candidate as { cacheKey: string }).cacheKey);
       else {

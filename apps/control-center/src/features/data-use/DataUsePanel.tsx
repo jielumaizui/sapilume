@@ -1,4 +1,3 @@
-import { capabilityText } from '../../i18n/capability';
 import { hasAgentProvider, type ProviderAgentListEntry } from '@sapilume/core/agent-connection-contract';
 import type { DataUseOverview } from '@sapilume/core/control-center/data-lifecycle-contract';
 import type { ControlCenterSession } from '@sapilume/core/control-center/system-contract';
@@ -13,6 +12,7 @@ import primitives from '../../components/primitives.module.css';
 import { StatusBadge } from '../../components/StatusBadge';
 import { purgeSessionCacheSpace } from '../../display-cache/read-model-cache';
 import { translate as t } from '../../i18n';
+import { capabilityText } from '../../i18n/capability';
 import { evolutionText } from '../../i18n/evolution';
 import { useSession } from '../../session/SessionProvider';
 import { bindingRootPathById, formatScopeBinding } from '../directory-sync/directory-sync-model';
@@ -277,7 +277,7 @@ export function DataUsePanel({ dataUses, locale }: { dataUses: ControlCenterSess
 
   return (
     <>
-      <section className={`${management.card} ${styles.permissionSection}`} aria-labelledby="data-uses-heading">
+      <section className={management.card} aria-labelledby="data-uses-heading">
         {cacheError === null ? null : <p role="alert">{t('displayCacheCleanupFailed', locale)}</p>}
         <div className={styles.sectionHeading}>
           <div>
@@ -419,7 +419,7 @@ export function DataUsePanel({ dataUses, locale }: { dataUses: ControlCenterSess
                               : t('dataUseModelProcessingHint', locale)}
                   </p>
                 )}
-                <details className={styles.technicalDetails}>
+                <details>
                   <summary>{t('technicalDetailsTitle', locale)}</summary>
                   <p>
                     {t('dataUseGenerationLabel', locale)} {overview.generation}
@@ -440,7 +440,7 @@ export function DataUsePanel({ dataUses, locale }: { dataUses: ControlCenterSess
         <p className={styles.permissionHint}>{t('dataUseHint', locale)}</p>
       </section>
 
-      <section className={`${management.card} ${styles.permissionSection}`} aria-labelledby="run-stop-heading">
+      <section className={management.card} aria-labelledby="run-stop-heading">
         <div className={styles.sectionHeading}>
           <div>
             <p className={primitives.eyebrow}>F1</p>
@@ -451,7 +451,7 @@ export function DataUsePanel({ dataUses, locale }: { dataUses: ControlCenterSess
         {runs.length === 0 ? (
           <p className={styles.permissionHint}>{t('runStopEmpty', locale)}</p>
         ) : (
-          <ul className={styles.technicalDetails}>
+          <ul>
             {runs.map((run) => (
               <li key={run.runId}>
                 <p>

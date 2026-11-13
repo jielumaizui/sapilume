@@ -205,15 +205,7 @@ function setup(
   });
   return {
     db,
-    discovery: new GlobalDiscoveryReadModel(
-      db,
-      garden,
-      selector,
-      new ContextEvidencePackager({ cognition, sourceEvidence }),
-      evidenceAnswer,
-      () => 'user-1',
-      nowMs,
-    ),
+    discovery: new GlobalDiscoveryReadModel(db, garden, selector, new ContextEvidencePackager({ cognition }), evidenceAnswer, () => 'user-1', nowMs),
   };
 }
 

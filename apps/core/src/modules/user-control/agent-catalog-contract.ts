@@ -8,7 +8,7 @@ export const AgentSurfaceIdSchema = z
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u);
 export type AgentSurfaceId = z.infer<typeof AgentSurfaceIdSchema>;
 
-export const AgentNativeSurfaceSchema = z.enum(['TUI', 'IM_GATEWAY', 'IDE']);
+export const AgentNativeSurfaceSchema = z.enum(['TUI', 'IM_GATEWAY', 'IDE', 'DESKTOP']);
 export type AgentNativeSurface = z.infer<typeof AgentNativeSurfaceSchema>;
 export const AgentOperatingSystemSchema = z.enum(['MACOS', 'WINDOWS', 'LINUX']);
 export const AgentArchitectureSchema = z.enum(['X64', 'ARM64']);
@@ -109,6 +109,8 @@ export const AgentAdapterDescriptorSchema = z
   .object({
     ...AGENT_ADAPTER_IDENTITY_SHAPE,
     contextRefreshSurface: z.enum(['NONE', 'EXPLICIT_MCP_TOOL']),
+    /** Omission retains existing adapters' detected-installation policy. New admissions can require explicit opt-in. */
+    autoEnableOnFirstDeployment: z.boolean().optional(),
     gapIssueObjectKeys: z.array(z.string().min(1)).readonly(),
   })
   .strict()

@@ -29,6 +29,7 @@ export interface StackFixture {
 type RestoreSwitchMocks = { [Key in keyof WindowsOnlineRestoreSwitchPort]: Mock<WindowsOnlineRestoreSwitchPort[Key]> };
 
 interface WindowsRestoreHarness {
+  readonly statusAdmission: { openBackupStatusWindow: ReturnType<typeof vi.fn>; closeBackupStatusWindow: ReturnType<typeof vi.fn<() => Promise<void>>> };
   readonly routes: ReturnType<typeof createWindowsOnlineBackupRestore>;
   readonly restoreSwitch: RestoreSwitchMocks;
   readonly old: StackFixture;
@@ -45,6 +46,8 @@ interface WindowsRestoreHarness {
   readonly publishLiveStack: Mock;
   readonly invalidateTickets: Mock;
   readonly retainRetirementTarget: Mock;
+  readonly retainUnattachedDatabase: Mock;
+  readonly retainDatabaseChild: Mock;
   readonly retainRetiredDatabaseArtifact: Mock;
   readonly scheduleFailClosedShutdown: Mock;
 }
@@ -179,7 +182,7 @@ export function createWindowsRestoreHarness(): WindowsRestoreHarness {
   const retireStackDatabase = vi.fn(retireImplementation);
   const adoptImplementation: WindowsOnlineRestoreSwitchPort['adopt'] = async (_dbPath, _stagingPath, validate) => {
     await validate('live.db');
-    return { cleanupPending: null };
+    return { committed: true, cleanupPending: null };
   };
   const adopt = vi.fn(adoptImplementation);
   const open = vi.fn().mockReturnValueOnce(candidateDatabase.database).mockReturnValue(fallbackDatabase.database);
@@ -204,9 +207,13 @@ export function createWindowsRestoreHarness(): WindowsRestoreHarness {
     invalidateTickets();
   });
   const retainRetirementTarget = vi.fn();
+  const retainUnattachedDatabase = vi.fn();
+  const retainDatabaseChild = vi.fn();
   const retainRetiredDatabaseArtifact = vi.fn();
   const scheduleFailClosedShutdown = vi.fn();
+  const statusAdmission = { openBackupStatusWindow: vi.fn(), closeBackupStatusWindow: vi.fn(async () => {}) };
   const routes = createWindowsOnlineBackupRestore({
+    statusAdmission,
     backupDeps: {
       dbPath: 'live.db',
       sqliteBusyTimeoutMs: 5,
@@ -225,10 +232,15 @@ export function createWindowsRestoreHarness(): WindowsRestoreHarness {
     durableWorkPollIntervalMs: 321,
     restoreSwitch,
     retainRetirementTarget,
+    retainUnattachedDatabase,
+    retainDatabaseChild,
     retainRetiredDatabaseArtifact,
     scheduleFailClosedShutdown,
   });
   return {
+    retainUnattachedDatabase,
+    statusAdmission,
+    retainDatabaseChild,
     routes,
     restoreSwitch,
     old,

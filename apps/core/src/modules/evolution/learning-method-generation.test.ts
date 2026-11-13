@@ -1,12 +1,14 @@
+import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { openDatabase } from '../../adapters/sqlite/database.js';
+import { afterEach, expect, it } from 'vitest';
 import { captureCurrentSecurityState, reconcileRestoredDatabase } from '../../adapters/sqlite/backup-restore-support.js';
-import { randomUUID } from 'node:crypto';
-import { afterEach, it, expect } from 'vitest';
+import { openDatabase } from '../../adapters/sqlite/database.js';
 import type { RunningCore } from '../../composition/root.js';
 import { startCapabilityLearningHttpFixture } from '../../test-support/capability-learning-http-fixture.js';
+import { seedGuardlessHistoricalCapability } from '../../test-support/historical-capability-fixture.js';
 import { syntheticLearningMethodBuild } from '../../test-support/learning-method-fixture.js';
+import { LEARNING_METHOD_BUILD_VERSION } from './learning-method-model.js';
 
 const roots: string[] = [],
   cores: RunningCore[] = [];
@@ -47,7 +49,22 @@ async function prepare(build: () => Promise<unknown> = async () => syntheticLear
   return { f, db, ids, command, id, outer, goal };
 }
 
-it('collects three independent settled owner attempts, generates an executable learner and stops an unavailable L3 honestly', async () => {
+it('reads an old guardless learner title without changing its immutable body or starting new work', async () => {
+  const { f, db, id } = await prepare();
+  await f.generate();
+  const candidate = db.get<{ candidate_id: string }>('SELECT candidate_id FROM ev_learning_attempts WHERE learning_attempt_id=?', id)!.candidate_id;
+  const historical = seedGuardlessHistoricalCapability(db, candidate);
+  const before = db.all('SELECT * FROM ev_work ORDER BY work_id');
+  expect(await f.read(id)).toMatchObject({ learningMethod: { title: historical.revision.specification.title, activation: null } });
+  expect(db.get('SELECT manifest_json,manifest_digest FROM ev_capability_bodies WHERE candidate_id=?', candidate)).toEqual({
+    manifest_json: historical.manifest,
+    manifest_digest: historical.digest,
+  });
+  expect(db.all('SELECT * FROM ev_work ORDER BY work_id')).toEqual(before);
+  expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+});
+
+it('builds a learner from three settled owners and waits without rewriting the initial L3 estimate', async () => {
   const { f, db, ids, command, id, outer } = await prepare();
   expect(JSON.parse((await f.post('/api/v1/improvements/capability-learning-attempts', command)).body)).toMatchObject({ learningAttemptId: id });
   const cases = db.all<{ case_id: string }>("SELECT case_id FROM ev_capability_cases WHERE split = 'CONFIRMATION'");
@@ -56,6 +73,10 @@ it('collects three independent settled owner attempts, generates an executable l
   await f.generate();
   expect(f.learnerRequests).toHaveLength(1);
   const request = f.learnerRequests[0]!;
+  expect(request.promptVersion).toBe(LEARNING_METHOD_BUILD_VERSION);
+  expect(db.get("SELECT producer_version FROM ev_candidates WHERE target = 'LEARNING_METHOD_V1'")).toEqual({
+    producer_version: LEARNING_METHOD_BUILD_VERSION,
+  });
   expect(new Set(request.facts.map((fact) => fact.rootLearningAttemptId))).toEqual(new Set(ids));
   expect(request.facts.every((fact) => fact.modelCalls === 1 && fact.tokens === 140 && fact.costMicrousd === null)).toBe(true);
   for (const hidden of protectedCases) {
@@ -72,16 +93,13 @@ it('collects three independent settled owner attempts, generates an executable l
     claim = work.claimDue(Date.now(), 1)[0]!;
   expect(claim).toBeDefined();
   await work.executeClaim(claim, new AbortController().signal);
-  expect(db.get<{ state: string; result_json: string }>('SELECT state,result_json FROM ev_evaluations WHERE evaluation_id = ?', outer)).toMatchObject({
-    state: 'INSUFFICIENT',
-  });
-  expect(JSON.parse(db.get<{ result_json: string }>('SELECT result_json FROM ev_evaluations WHERE evaluation_id = ?', outer)!.result_json)).toMatchObject({
-    state: 'EVIDENCE_UNAVAILABLE',
-    completedAttempts: 0,
-    requiredAttempts: 24,
+  expect(db.get('SELECT state,result_json FROM ev_evaluations WHERE evaluation_id = ?', outer)).toEqual({ state: 'QUEUED', result_json: null });
+  expect(db.get('SELECT state,wait_reason FROM ev_work WHERE evaluation_id = ?', outer)).toEqual({
+    state: 'PENDING',
+    wait_reason: 'BUDGET_CONFIGURATION_REQUIRED',
   });
   expect(db.get("SELECT state FROM ev_policy_state WHERE slot_kind = 'LEARNING_METHOD'")).toEqual({ state: 'BASELINE' });
-  expect(await f.read(id)).toMatchObject({ state: 'REJECTED', qualification: 'UNQUALIFIED' });
+  expect(await f.read(id)).toMatchObject({ state: 'TRAINING', qualification: 'UNQUALIFIED', learningMethod: { budgetWait: true } });
   expect(db.get('SELECT count(*) AS count FROM ev_learning_attempts WHERE orchestrator_evaluation_id = ?', outer)).toEqual({ count: 0 });
   expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
 }, 20000);

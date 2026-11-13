@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
   assertNonSymlinkDirectory,
@@ -16,6 +16,7 @@ import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../../support/canonic
 import { type NativeFileDefinition, replaceNativeFileDefinition } from '../../support/native-definition-files.js';
 import { cleanupAndRethrow, runAllCleanups } from '../../support/resource-cleanup.js';
 import type { CodexCliRunner } from './codex-cli-process.js';
+import { type CodexMarketplaceConfigurationRestorer, codexMarketplaceConfigurationSchema } from './codex-marketplace-configuration.js';
 import type { CodexPluginStatus } from './codex-observation.js';
 import { CODEX_COMPATIBILITY_POLICY } from './codex-observation.js';
 import { type CodexPlatformPolicy, createCodexPlatformPolicy } from './codex-platform-policy.js';
@@ -72,6 +73,17 @@ const TEMPLATE_DIRECTORIES = [
   ]),
 ];
 
+const marketplaceStateSchema = z
+  .object({
+    schema: z.literal('CODEX_MARKETPLACE_STATE_V2'),
+    configuration: codexMarketplaceConfigurationSchema.nullable(),
+    artifacts: z.array(z.object({ directories: z.number().int().min(0), files: z.number().int().min(0) }).strict()).length(3),
+  })
+  .strict();
+const invalidMarketplaceState = (detail: string): Error => new CodexPluginInstallFailed(detail);
+const legacyMarketplaceState = (registered: boolean, artifacts: readonly { directories: number; files: number }[]): string =>
+  `CODEX_MARKETPLACE_STATE_V1:${registered ? 1 : 0}:${artifacts.map(({ directories, files }) => `${directories},${files}`).join(':')}`;
+
 export type CodexPluginConfigurationRestorer = (codexHome: string, value: { readonly enabled?: boolean } | null) => Promise<void>;
 
 /** Exact render-owned paths of the current atomic publication protocol. */
@@ -93,6 +105,7 @@ export class CodexPluginInstaller {
     private readonly runner: CodexCliRunner,
     private readonly platformPolicy: CodexPlatformPolicy = createCodexPlatformPolicy(),
     private readonly restoreConfiguration?: CodexPluginConfigurationRestorer,
+    private readonly restoreMarketplaceConfiguration?: CodexMarketplaceConfigurationRestorer,
   ) {
     this.pluginVersion = layout.pluginVersion ?? CODEX_COMPATIBILITY_POLICY.expectedPluginVersion;
   }
@@ -455,8 +468,7 @@ export class CodexPluginInstaller {
 
   async captureMarketplaceState(codexHome: string, marketplaceDir: string): Promise<string> {
     if (!this.platformPolicy.verifyMarketplaceTreeOwnership) throw new CodexPluginInstallFailed('marketplace prestate requires Windows ownership policy');
-    const observed = await this.pluginProbe(codexHome).probeCodexPlugin();
-    if (observed.error !== null) throw new CodexPluginInstallFailed(observed.error);
+    const { status: observed, configuration } = this.pluginProbe(codexHome).captureMarketplaceState();
     if (
       observed.marketplaceRegistered &&
       (observed.marketplaceSource === null || canonicalPath(observed.marketplaceSource) !== canonicalPath(marketplaceDir))
@@ -467,16 +479,21 @@ export class CodexPluginInstaller {
       const state = this.assertRenderedMarketplace(root, true);
       const directories = new Set(state.directories.map(({ path }) => path));
       const directoryMask = TEMPLATE_DIRECTORIES.reduce((mask, path, index) => mask | (directories.has(join(root, path)) ? 1 << index : 0), 0);
-      return `${directoryMask},${state.fileMask}`;
+      return { directories: directoryMask, files: state.fileMask };
     });
-    return `CODEX_MARKETPLACE_STATE_V1:${observed.marketplaceRegistered ? 1 : 0}:${artifacts.join(':')}`;
+    return canonicalJsonScj1({ schema: 'CODEX_MARKETPLACE_STATE_V2', configuration, artifacts }, invalidMarketplaceState);
   }
 
   async restoreMarketplaceState(codexHome: string, marketplaceDir: string, beforeState: string): Promise<void> {
+    // V1 receipts lack authored registration fields. Read them without inventing the missing prestate.
+    const modern = beforeState.startsWith('{')
+      ? marketplaceStateSchema.parse(parseCanonicalJsonScj1(beforeState, invalidMarketplaceState, { maximumBytes: 6 * 1024 * 1024 + 4096 }))
+      : null;
     const match = /^CODEX_MARKETPLACE_STATE_V1:([01]):([0-9]{1,3}),([0-9]{1,2}):([0-9]{1,3}),([0-9]{1,2}):([0-9]{1,3}),([0-9]{1,2})$/u.exec(beforeState);
-    if (match === null) throw new CodexPluginInstallFailed('invalid marketplace prestate');
-    const registered = match[1] === '1';
-    const artifacts = Array.from({ length: 3 }, (_, index) => ({ directories: Number(match[2 + index * 2]), files: Number(match[3 + index * 2]) }));
+    if (modern === null && match === null) throw new CodexPluginInstallFailed('invalid marketplace prestate');
+    const registered = modern === null ? match![1] === '1' : modern.configuration !== null;
+    const artifacts =
+      modern?.artifacts ?? Array.from({ length: 3 }, (_, index) => ({ directories: Number(match![2 + index * 2]), files: Number(match![3 + index * 2]) }));
     for (const artifact of artifacts) {
       if (artifact.directories >= 1 << TEMPLATE_DIRECTORIES.length || artifact.files >= 1 << TEMPLATE_OUTPUTS.length)
         throw new CodexPluginInstallFailed('invalid marketplace prestate mask');
@@ -492,19 +509,38 @@ export class CodexPluginInstaller {
       }
     }
     if (
-      `CODEX_MARKETPLACE_STATE_V1:${registered ? 1 : 0}:${artifacts.map(({ directories, files }) => `${directories},${files}`).join(':')}` !== beforeState ||
+      (modern === null ? legacyMarketplaceState(registered, artifacts) : canonicalJsonScj1(modern, invalidMarketplaceState)) !== beforeState ||
       (registered && (artifacts[0]!.directories & 1) === 0)
     )
       throw new CodexPluginInstallFailed('noncanonical marketplace prestate');
-    const current = await this.captureMarketplaceState(codexHome, marketplaceDir);
-    if (current === beforeState) return;
-    const currentlyRegistered = current.split(':')[1] === '1';
-    if (registered && !currentlyRegistered) throw new CodexPluginInstallFailed('original marketplace registration is absent');
-    if (!registered && currentlyRegistered) await this.removeMarketplace(codexHome, marketplaceDir);
+    const currentText = await this.captureMarketplaceState(codexHome, marketplaceDir);
+    const current = marketplaceStateSchema.parse(JSON.parse(currentText));
+    const currentlyRegistered = current.configuration !== null;
+    if ((modern === null ? legacyMarketplaceState(currentlyRegistered, current.artifacts) : currentText) === beforeState) return;
+    const restoreRegistration = registered && !currentlyRegistered;
+    if (restoreRegistration && modern === null) throw new CodexPluginInstallFailed('original marketplace registration is absent');
+    if (restoreRegistration && this.restoreMarketplaceConfiguration === undefined)
+      throw new CodexPluginInstallFailed('public marketplace configuration restoration is unavailable');
+    if (modern !== null && registered && currentlyRegistered && !isDeepStrictEqual(modern.configuration, current.configuration))
+      throw new CodexPluginInstallFailed('marketplace configuration changed outside this restoration');
+    if (modern?.configuration != null && !isAbsolute(modern.configuration.source ?? ''))
+      throw new CodexPluginInstallFailed('marketplace prestate source is not absolute');
+    if (
+      modern?.configuration?.source !== undefined &&
+      existsSync(modern.configuration.source) &&
+      canonicalPath(modern.configuration.source) !== canonicalPath(marketplaceDir)
+    )
+      throw new CodexPluginInstallFailed('marketplace prestate points to another root');
+    const removedAll = !registered && currentlyRegistered;
+    const restoreArtifacts = artifacts.map((artifact, index) => removedAll || !isDeepStrictEqual(artifact, current.artifacts[index]));
+    if (removedAll) await this.removeMarketplace(codexHome, marketplaceDir);
     else {
-      for (const [index, root] of marketplaceRenderArtifactPaths(marketplaceDir).entries()) this.removeRenderedMarketplace(root, registered && index === 0);
+      for (const [index, root] of marketplaceRenderArtifactPaths(marketplaceDir).entries()) {
+        if (restoreArtifacts[index]) this.removeRenderedMarketplace(root, registered && index === 0);
+      }
     }
     for (const [index, root] of marketplaceRenderArtifactPaths(marketplaceDir).entries()) {
+      if (!restoreArtifacts[index]) continue;
       const artifact = artifacts[index]!;
       for (const [directoryIndex, path] of TEMPLATE_DIRECTORIES.entries()) {
         if ((artifact.directories & (1 << directoryIndex)) !== 0) ensureNonSymlinkDirectory(join(root, path));
@@ -513,7 +549,14 @@ export class CodexPluginInstaller {
         if ((artifact.files & (1 << fileIndex)) !== 0) createUtf8RegularFileIfMissingOrExact(file.path, file.content);
       }
     }
-    if ((await this.captureMarketplaceState(codexHome, marketplaceDir)) !== beforeState)
+    if (restoreRegistration) {
+      if (canonicalPath(modern!.configuration!.source!) !== canonicalPath(marketplaceDir))
+        throw new CodexPluginInstallFailed('marketplace prestate points to another root');
+      await this.restoreMarketplaceConfiguration!(codexHome, modern!.configuration!);
+    }
+    const restoredText = await this.captureMarketplaceState(codexHome, marketplaceDir);
+    const restored = marketplaceStateSchema.parse(JSON.parse(restoredText));
+    if ((modern === null ? legacyMarketplaceState(restored.configuration !== null, restored.artifacts) : restoredText) !== beforeState)
       throw new CodexPluginInstallFailed('marketplace prestate was not restored');
   }
 

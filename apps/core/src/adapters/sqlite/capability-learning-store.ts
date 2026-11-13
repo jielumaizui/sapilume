@@ -1,18 +1,18 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { CapabilityLearningRepository, LearningAttempt } from '../../modules/evolution/capability-learning-contract.js';
 import { capabilityLearningFailureCode } from '../../modules/evolution/capability-learning-contract.js';
+import { capabilityDigest } from '../../modules/evolution/capability-revision.js';
 import { evolutionBudgetWaitReason } from '../../modules/evolution/evolution-model-attempt-persistence-contract.js';
 import { LearningMethodRefSchema } from '../../modules/evolution/learning-method-contract.js';
-import { capabilityDigest } from '../../modules/evolution/capability-revision.js';
 import { learningMethodSequence } from '../../modules/evolution/learning-method-protocol.js';
 import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
 import type { SqliteActionExecutionStore } from './action-execution-store.js';
 import { capabilityContentPinnedSql } from './capability-content-pins.js';
 import { clearCapabilityEvaluationContent } from './capability-evaluation-content.js';
+import { SqliteCapabilityLearningFacts } from './capability-learning-facts.js';
 import { type CapabilityLearningRow, decodeCapabilityLearningRow } from './capability-learning-row.js';
 import { SqliteCapabilityProductChanges } from './capability-product-changes.js';
-import { SqliteCapabilityLearningFacts } from './capability-learning-facts.js';
 import type { SqliteDatabase } from './database.js';
 import type { SqliteEvolutionRepository } from './evolution-repository.js';
 
@@ -690,8 +690,8 @@ export class SqliteCapabilityLearningStore extends SqliteCapabilityLearningFacts
   preview(learningAttemptId: string) {
     const attempt = this.find(learningAttemptId);
     if (attempt?.state !== 'PREVIEW_READY' || attempt.executionId === null) return null;
-    const row = this.db.get<{ permit_id: string; output_json: string }>(
-      `SELECT permit.permit_id, artifact.output_json FROM ev_training_permits AS permit
+    const row = this.db.get<{ output_json: string }>(
+      `SELECT artifact.output_json FROM ev_training_permits AS permit
       JOIN ac_executions AS execution ON execution.execution_id = permit.execution_id
       JOIN ev_training_artifacts AS artifact ON artifact.artifact_id = execution.output_artifact_ref
       JOIN ev_candidates AS candidate ON candidate.candidate_id = permit.capability_revision_id
@@ -703,7 +703,7 @@ export class SqliteCapabilityLearningStore extends SqliteCapabilityLearningFacts
       Date.now(),
     );
     if (row === undefined) return null;
-    const revision = this.permit(row.permit_id)?.revision;
+    const revision = this.historicalRevision(attempt.candidateId)?.revision ?? null;
     return revision == null ? null : { revision, outputJson: row.output_json };
   }
 }

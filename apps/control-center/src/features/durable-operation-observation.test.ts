@@ -12,6 +12,69 @@ function clock() {
 }
 
 describe('bounded durable-operation observation', () => {
+  it('preserves the archive polling interval after successful processing receipts', async () => {
+    const time = clock();
+    const waits: number[] = [];
+    let reads = 0;
+    const result = await observeDurableOperation({
+      signal: new AbortController().signal,
+      backoffOnProcessing: false,
+      readReceipt: async () => (++reads < 3 ? { outcome: 'PROCESSING' as const } : { outcome: 'FINAL' as const }),
+      onTransientError: vi.fn(),
+      now: time.now,
+      wait: async (delay) => {
+        waits.push(delay);
+        await time.wait(delay);
+      },
+      pageVisible: () => true,
+    });
+    expect(result.kind).toBe('FINAL');
+    expect(waits).toEqual([250, 250, 250]);
+  });
+
+  it('backs off archive read failures and restores the normal interval after recovery', async () => {
+    const time = clock();
+    const waits: number[] = [];
+    let reads = 0;
+    const onTransientError = vi.fn();
+    const result = await observeDurableOperation({
+      signal: new AbortController().signal,
+      backoffOnProcessing: false,
+      readReceipt: async () => {
+        reads += 1;
+        if (reads <= 3) throw new Error('temporary read failure');
+        return { outcome: reads === 4 ? ('PROCESSING' as const) : ('FINAL' as const) };
+      },
+      onTransientError,
+      now: time.now,
+      wait: async (delay) => {
+        waits.push(delay);
+        await time.wait(delay);
+      },
+      pageVisible: () => true,
+    });
+    expect(result.kind).toBe('FINAL');
+    expect(waits).toEqual([250, 500, 1_000, 2_000, 250]);
+    expect(onTransientError).toHaveBeenCalledTimes(3);
+  });
+
+  it('bounds steady archive reads by the same sixty-second automatic window', async () => {
+    const time = clock();
+    const readReceipt = vi.fn(async () => ({ outcome: 'PROCESSING' as const }));
+    const result = await observeDurableOperation({
+      signal: new AbortController().signal,
+      backoffOnProcessing: false,
+      readReceipt,
+      onTransientError: vi.fn(),
+      now: time.now,
+      wait: time.wait,
+      pageVisible: () => true,
+    });
+    expect(result).toEqual({ kind: 'PAUSED', reason: 'AUTOMATIC_WINDOW_EXHAUSTED' });
+    expect(time.now()).toBe(60_000);
+    expect(readReceipt).toHaveBeenCalledTimes(240);
+  });
+
   it('returns the final Core receipt after long processing', async () => {
     const time = clock();
     let reads = 0;
@@ -82,5 +145,27 @@ describe('bounded durable-operation observation', () => {
       pageVisible: () => true,
     });
     expect(result).toEqual({ kind: 'REJECTED', error: rejection });
+  });
+  it.each(['success', 'failure'])('discards a late %s after aborting an in-flight receipt read', async (outcome) => {
+    const controller = new AbortController();
+    const time = clock();
+    const onTransientError = vi.fn();
+    const rejectWhen = vi.fn(() => true);
+    const result = await observeDurableOperation({
+      signal: controller.signal,
+      readReceipt: async () => {
+        controller.abort();
+        if (outcome === 'failure') throw new Error('late rejection');
+        return { outcome: 'FINAL' as const };
+      },
+      onTransientError,
+      rejectWhen,
+      now: time.now,
+      wait: time.wait,
+      pageVisible: () => true,
+    });
+    expect(result).toEqual({ kind: 'ABORTED' });
+    expect(onTransientError).not.toHaveBeenCalled();
+    expect(rejectWhen).not.toHaveBeenCalled();
   });
 });

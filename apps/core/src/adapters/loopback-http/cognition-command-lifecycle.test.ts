@@ -200,8 +200,8 @@ describe('Cognition HTTP command lifetime', () => {
         expect(signals).toHaveLength(1);
         expect(signals[0]!.aborted).toBe(false);
         const conflict = await post('/api/v1/cognition-commands', { ...command, commandText: 'A different instruction under the same key.' });
-        expect(conflict.status, conflict.body).toBe(400);
-        expect(conflict.body).toContain('COGNITION_COMMAND_INVALID');
+        expect(conflict.status, conflict.body).toBe(409);
+        expect(conflict.body).toContain('COGNITION_COMMAND_IDEMPOTENCY_CONFLICT');
         expect(signals).toHaveLength(1);
         release();
         await vi.waitUntil(

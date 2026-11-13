@@ -70,14 +70,10 @@ export class ConnectorInboxDrainer {
         this.dependencies.sourceEvidence.connectorCapture.fail(inboxId, claimToken, 'CONNECTOR_INBOX_STATE_CORRUPT');
         return 'failed-corrupt' as const;
       }
-      const sourceId = this.dependencies.sourceEvidence.connectorCapture.findConversationSourceId({
-        userId: this.dependencies.userId(),
-        agentRegistrationId: row.agentRegistrationId,
-        connectorInstallationId: row.connectorInstallationId,
-        nativeSessionId: row.nativeSessionId,
-      });
-      const barrier = sourceId === null ? null : this.dependencies.dataLifecycle.deletionBarrierFor('source', sourceId);
-      if (barrier !== null && barrier.generation > row.deletionGenerationObserved) {
+      const source = this.dependencies.sourceEvidence.readSourceRecord(row.captureSourceId);
+      if (source === null || source.userId !== this.dependencies.userId()) throw new SourceEvidenceStateCorrupt();
+      const barrier = this.dependencies.dataLifecycle.deletionBarrierFor('source', row.captureSourceId);
+      if (source.lifecycleState !== 'ACTIVE' || (barrier !== null && barrier.generation > row.deletionGenerationObserved)) {
         this.dependencies.sourceEvidence.connectorCapture.discard(inboxId, claimToken, 'DELETED_GENERATION');
         return 'discarded' as const;
       }
@@ -115,6 +111,7 @@ export class ConnectorInboxDrainer {
           agentRegistrationId: row.agentRegistrationId,
           connectorInstallationId: row.connectorInstallationId,
           nativeSessionId: row.nativeSessionId,
+          nativeTurnId: row.nativeTurnId,
           eventIdentityKey: row.connectorTurnId,
           promptText: row.origin === 'LIVE' && row.eventKind === 'USER_PROMPT_SUBMITTED' ? row.payload : null,
         });

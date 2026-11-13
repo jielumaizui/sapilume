@@ -1,23 +1,24 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
 import { installationBootstrapCredentialAccountV2 } from '@sapilume/contracts/credential-account';
-import { FakePlatformAdapter, InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
+import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
+import { FakePlatformAdapter, InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import { freePort } from '../test-support/core-start-fixture.js';
-import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
 import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
-import { rootIdentityV1 } from './fs-target-discipline.js';
-import { defaultMigrationsDir } from './paths.js';
-import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
-import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
-import { nativeLockDurability } from './native-lock-durability.js';
-import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
-import { startCore, type RunningCore } from './root.js';
+import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
+import { createInstallationFixtureRoot } from '../test-support/temporary-installation-root.js';
 import { CONNECTOR_BOOTSTRAP_SERVICE, CONTROL_CENTER_BOOTSTRAP_SERVICE } from './control-center-credential.js';
 import { openControlCenter } from './control-center-launcher.js';
+import { rootIdentityV1 } from './fs-target-discipline.js';
+import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
+import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
+import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
+import { nativeLockDurability } from './native-lock-durability.js';
+import { defaultMigrationsDir } from './paths.js';
+import { type RunningCore, startCore } from './root.js';
 
 const roots: string[] = [];
 const running: RunningCore[] = [];
@@ -76,8 +77,7 @@ function releaseTrackedBaton(baton: InstallationLifecycleLockBaton): void {
 
 describe('lifecycle-owned Core startup', () => {
   it('opens only the stored data generation and exact SQLite binding under the held control lock', async () => {
-    const installationRoot = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-core-'));
-    roots.push(installationRoot);
+    const installationRoot = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-lifecycle-core-'), roots);
     const controlRoot = join(installationRoot, 'control');
     mkdirSync(controlRoot, { recursive: true, mode: 0o700 });
     const initial = lifecyclePayloadFixture(installationRoot, 'ACTIVE');

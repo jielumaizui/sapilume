@@ -1,9 +1,15 @@
-import { isSupportedNodeVersion } from './node-runtime-policy.js';
+import { LIFECYCLE_EXTERNAL_EFFECT_KINDS as EXTERNAL_EFFECT_KINDS } from './installation-external-effect-kinds.js';
 import { isAbsolute, win32 } from 'node:path';
 import { z } from 'zod';
-import { ActivePackageIdentityV1Schema, PackageHighwaterV1Schema, TrustHighwaterV1Schema } from './package-trust-policy.js';
-import { parsePortableArchiveFileIdentity, type PortableArchiveFileIdentityV1 } from './portable-archive-file-identity.js';
 import { parseArtifactPathV1 } from './artifact-path-v1.js';
+import { InstallContainerStateSchema, InstallOwnedPreparationSchema } from './installation-owned-preparation-contract.js';
+import { INSTALLATION_PROVENANCES } from './installation-provenance.js';
+import { LegacyDataPreparationSchema } from './legacy-data-preparation-contract.js';
+import { isSupportedNodeVersion } from './node-runtime-policy.js';
+import { ActivePackageIdentityV1Schema, PackageHighwaterV1Schema, TrustHighwaterV1Schema } from './package-trust-policy.js';
+import { type PortableArchiveFileIdentityV1, parsePortableArchiveFileIdentity } from './portable-archive-file-identity.js';
+import { RootIdentityV1Schema } from './root-identity-v1-schema.js';
+
 export {
   INSTALLATION_LIFECYCLE_MAX_COORDINATOR_BYTES,
   INSTALLATION_LIFECYCLE_MAX_FILE_BYTES,
@@ -21,19 +27,7 @@ const canonicalAbsolutePath = utf8(8192).refine((value) => isAbsolute(value) || 
 export const sha256 = z.string().regex(/^[0-9a-f]{64}$/u);
 const definitionDigest = z.string().regex(/^sha256:[0-9a-f]{64}$/u);
 const uuid = z.string().uuid();
-const unsignedDecimal = z.string().regex(/^[1-9][0-9]*$/u);
 const nonnegativeInteger = z.number().int().nonnegative().safe();
-
-export const RootIdentityV1Schema = z
-  .object({
-    schema: z.literal('ROOT_IDENTITY_V1'),
-    platform: z.enum(['darwin', 'win32']),
-    canonicalPathSha256: sha256,
-    deviceIdDecimal: unsignedDecimal,
-    inodeDecimal: unsignedDecimal,
-  })
-  .strict()
-  .readonly();
 
 const ApplicationBarrierSchema = z
   .object({
@@ -81,7 +75,7 @@ export const ActivePairSchema = z
     uiRootRelative: boundedString,
     executableInventoryDigest: sha256,
     buildIdentity: boundedString,
-    provenance: z.enum(['DEVELOPMENT_LOCAL', 'TEST_SIGNED_ISOLATED']),
+    provenance: z.enum(INSTALLATION_PROVENANCES),
     platform: z.enum(['darwin', 'win32']),
     arch: z.enum(['x64', 'arm64']),
     schemaFamily: boundedString,
@@ -98,7 +92,7 @@ const RetainedDataGenerationSchema = z
     dataDir: canonicalAbsolutePath,
     dataDirIdentity: RootIdentityV1Schema,
     lastBuildIdentity: boundedString,
-    provenance: z.enum(['DEVELOPMENT_LOCAL', 'TEST_SIGNED_ISOLATED']),
+    provenance: z.enum(INSTALLATION_PROVENANCES),
     platform: z.enum(['darwin', 'win32']),
     arch: z.enum(['x64', 'arm64']),
     schemaFamily: boundedString,
@@ -211,23 +205,6 @@ export const ExternalAssetsSchema = z
   .strict()
   .readonly();
 
-const EXTERNAL_EFFECT_KINDS = [
-  'codex-marketplace',
-  'codex-plugin',
-  'claude-code-hooks',
-  'claude-code-installation-identity',
-  'opencode-plugin',
-  'opencode-installation-identity',
-  'hermes-plugin',
-  'hermes-installation-identity',
-  'cline-plugin',
-  'cline-session-shutdown-hook',
-  'cline-installation-identity',
-  'openclaw-plugin-root',
-  'openclaw-plugin-registration',
-  'openclaw-installation-identity',
-] as const;
-
 export const ExternalEffectSchema = z
   .object({
     kind: z.enum(EXTERNAL_EFFECT_KINDS),
@@ -336,6 +313,8 @@ const InstallPhaseSchema = z
     serviceDefinitionDigest: sha256.nullable(),
     activationReceipt: ActivationReceiptSchema.nullable(),
     artifactDeletionProgress: ArtifactDeletionProgressSchema.optional(),
+    ownedPreparation: InstallOwnedPreparationSchema.optional(),
+    rollbackOperationsParent: InstallContainerStateSchema.nullable().optional(),
     plannedIdentities: z
       .object({
         pairId: uuid,
@@ -386,6 +365,18 @@ const CurrentOperationV1Options = [
   z.object({ operationId: uuid, kind: z.literal('UNINSTALL'), phasePayload: UninstallPhaseSchema }).strict(),
 ] as const;
 const CurrentOperationV1Schema = z.discriminatedUnion('kind', CurrentOperationV1Options).readonly();
+const [BaselineOperationV1Schema, ...OtherCurrentOperationSchemas] = CurrentOperationV1Options;
+const CurrentOperationOptions = [
+  BaselineOperationV1Schema.extend({
+    phasePayload: BaselinePhaseSchema.unwrap()
+      .extend({
+        dataStaging: LegacyDataPreparationSchema.nullable().optional(),
+      })
+      .strict()
+      .readonly(),
+  }).strict(),
+  ...OtherCurrentOperationSchemas,
+] as const;
 
 const PortableArchiveFileIdentitySchema = z
   .custom<PortableArchiveFileIdentityV1>((value) => {
@@ -455,7 +446,7 @@ const PortableRestorePhaseV2Schema = z
 
 export const CurrentOperationV2Schema = z
   .discriminatedUnion('kind', [
-    ...CurrentOperationV1Options,
+    ...CurrentOperationOptions,
     z
       .object({
         operationId: uuid,
@@ -638,7 +629,7 @@ const PackageUpgradePhaseV3Schema = z
 
 export const CurrentOperationV3Schema = z
   .discriminatedUnion('kind', [
-    ...CurrentOperationV1Options,
+    ...CurrentOperationOptions,
     z
       .object({
         operationId: uuid,

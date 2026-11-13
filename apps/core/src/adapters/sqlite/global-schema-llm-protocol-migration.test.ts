@@ -37,7 +37,7 @@ it('upgrades populated profiles without changing identity, activation references
   db.run('INSERT INTO ct_model_route_inflight VALUES (?, ?, ?, ?)', 'pending-exposure', profile.profileId, 7, 1);
   const before = db.all('SELECT * FROM uc_cognition_model_profiles');
   const triggers = db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name");
-  expect(runMigrations(db, defaultMigrationsDir)).toEqual([52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63]);
+  expect(runMigrations(db, defaultMigrationsDir)).toEqual([52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72]);
   expect(repository.findProfileById(profile.profileId)).toEqual(profile);
   expect(db.all('SELECT * FROM uc_cognition_model_profiles')).toEqual(before);
   expect(db.all("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name")).toEqual(
@@ -45,6 +45,15 @@ it('upgrades populated profiles without changing identity, activation references
       ...triggers,
       ...[
         'ct_selection_frame_consumer_matches',
+        'se_connector_native_event_immutable',
+        'se_connector_turn_capture_immutable',
+        'se_connector_turn_capture_insert',
+        'se_connector_turn_revision_binding',
+        'se_conversation_head_generation_update',
+        'se_conversation_head_identity_immutable',
+        'se_conversation_head_source_insert',
+        'se_conversation_head_source_update',
+        'se_source_capture_generation_immutable',
         'ac_experimental_result_owner',
         'ev_capability_bodies_content_immutable',
         'ev_capability_bodies_identity_immutable',

@@ -1,6 +1,6 @@
 import { monitorEventLoopDelay, PerformanceObserver, performance } from 'node:perf_hooks';
-import { openControlCenter, coreRuntimePlatformPolicyFor, startCore, FakePlatformAdapter } from './build/source-runtime.mjs';
 import { ISOLATED_AGENT_PROBES } from '../src/test-support/isolated-agent-probes.mjs';
+import { coreRuntimePlatformPolicyFor, FakePlatformAdapter, openControlCenter, startCore } from './build/source-runtime.mjs';
 
 const dataDir = process.env.SAPILUME_PERFORMANCE_DATA_DIR;
 const port = Number(process.env.SAPILUME_PERFORMANCE_PORT);
@@ -9,7 +9,7 @@ if (!dataDir || !Number.isInteger(port) || port < 1) {
 }
 
 const platform = new FakePlatformAdapter(dataDir);
-process.send?.({ kind: 'startup-phase', phase: 'start-core' });
+process.send?.({ kind: 'startup-phase', phase: 'start-core', childElapsedMs: performance.now() });
 const runtimePlatformPolicy = coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform);
 
 const EVENT_LOOP_DELAY_RESOLUTION_MS = 10;
@@ -30,10 +30,11 @@ gcObserver.observe({ entryTypes: ['gc'] });
 eventLoopLag.enable();
 await new Promise((resolve) => setImmediate(resolve));
 const core = await startCore({ dataDir, port, platform, runtimePlatformPolicy, autoOpen: false, ...ISOLATED_AGENT_PROBES });
-process.send?.({ kind: 'startup-phase', phase: 'open-control-center' });
+process.send?.({ kind: 'startup-phase', phase: 'open-control-center', childElapsedMs: performance.now() });
 const opened = await openControlCenter({ runtimeRoot: dataDir }, platform);
 process.send?.({
   kind: 'ready',
+  childElapsedMs: performance.now(),
   canonicalUrl: opened.canonicalUrl,
   openUrl: opened.openUrl,
 });
@@ -77,10 +78,6 @@ process.on('message', (message) => {
       p99Ms: Math.max(0, eventLoopLag.percentile(99) / 1_000_000 - EVENT_LOOP_DELAY_RESOLUTION_MS),
       diagnostics,
     });
-    return;
-  }
-  if (typeof message === 'object' && message !== null && message.kind === 'read-rss') {
-    process.send?.({ kind: 'rss-result', requestId: message.requestId, rssBytes: process.memoryUsage.rss() });
     return;
   }
   if (message === 'close') void close();

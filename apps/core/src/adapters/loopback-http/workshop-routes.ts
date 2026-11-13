@@ -15,7 +15,12 @@ import {
   WorkshopResponseSchema,
 } from './contracts/workshop.js';
 import type { VerticalRouteContext } from './route-context.js';
-import { CognitionCommandInvalid, CognitionTargetBusy, CognitionOperationStateSchema } from '../../modules/cognition/cognition-contract.js';
+import {
+  CognitionCommandInvalid,
+  CognitionCommandReplayConflict,
+  CognitionTargetBusy,
+  CognitionOperationStateSchema,
+} from '../../modules/cognition/cognition-contract.js';
 import {
   COGNITION_ORGANIZATION_CURSOR_MAX_CHARS,
   COGNITION_ORGANIZATION_PAGE_DEFAULT,
@@ -133,6 +138,7 @@ export function registerWorkshopRoutes(context: WorkshopRouteContext): void {
     } catch (error) {
       if (error instanceof CognitionCommandInvalid) return sendError(reply, 400, error.code);
       if (error instanceof CognitionTargetBusy) return sendError(reply, 409, error.code);
+      if (error instanceof CognitionCommandReplayConflict) return sendError(reply, 409, error.code);
       throw error;
     }
   });

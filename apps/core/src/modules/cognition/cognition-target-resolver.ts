@@ -63,14 +63,14 @@ export class CognitionTargetResolver {
     };
     const hint = command.targetHint;
     if (hint === null) {
-      if (command.channel === 'HOOK') {
-        const recent = this.dependencies.sourceEvidence.findLatestRoleSpan('AGENT_GENERATED');
-        if (recent !== null && recent.eligibleForCognition) {
-          resolveTo([{ evidenceSpanId: recent.evidenceSpanId, sourceRevisionId: recent.sourceRevisionId, sourceId: recent.sourceId }]);
-          return;
-        }
-      }
       terminateAs('needs_target', 'TARGET_HINT_MISSING');
+      return;
+    }
+    if (hint.kind === 'HOOK_CONVERSATION_CUT') {
+      const result = this.dependencies.sourceEvidence.resolveHookConversationCut(hint.cut);
+      if (result.state === 'PENDING') waitOrTimeout('HOOK_TARGET_EVIDENCE_NOT_READY');
+      else if (result.state === 'UNAVAILABLE') terminateAs('needs_target', 'HOOK_TARGET_UNAVAILABLE');
+      else resolveTo(result.spans.map((span) => ({ evidenceSpanId: span.evidenceSpanId, sourceRevisionId: span.sourceRevisionId, sourceId: span.sourceId })));
       return;
     }
     if (hint.kind === 'EVIDENCE_REFS') {

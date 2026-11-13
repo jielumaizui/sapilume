@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess, type Serializable, type SpawnOptions } from 'node:child_process';
+import { type ChildProcess, type Serializable, type SpawnOptions, spawn } from 'node:child_process';
 
 type ChildStreamName = 'stdin' | 'stdout' | 'stderr';
 
@@ -35,7 +35,7 @@ export type BoundedChildProcessResult =
       resources?: ChildResourceMeasurements;
     }>
   | Readonly<{
-      status: 'IPC_FAILED' | 'RESOURCE_LIMIT' | 'RESOURCE_OBSERVATION_FAILED';
+      status: 'IPC_FAILED' | 'PROCESS_FAILED' | 'RESOURCE_LIMIT' | 'RESOURCE_OBSERVATION_FAILED';
       terminationConfirmed: boolean;
       resources?: ChildResourceMeasurements;
     }>
@@ -64,6 +64,8 @@ export type BoundedChildProcessResult =
       status: 'TERMINATION_UNCONFIRMED';
       reason: TerminationReason;
       pid: number;
+      settlement: Promise<void>;
+      terminationRequestFailure?: unknown;
     }>
   | Readonly<{
       status: 'SPAWN_FAILED';
@@ -83,6 +85,10 @@ export interface BoundedChildProcessInput {
   readonly signal?: AbortSignal | undefined;
   readonly transport?: NodeIpcTransport;
   readonly resourceObserver?: ChildResourceObserver;
+  /** Caller retains this descriptor until close/settlement. Spawn duplicates it as fd 4 (IPC) or 3. */
+  readonly inheritedDescriptor?: number;
+  /** File readers must keep their serialization owner alive until actual close. */
+  readonly retainOnUnconfirmedTermination?: boolean;
 }
 
 type StreamTerminationReason = 'STDIN_ERROR' | 'STDOUT_ERROR' | 'STDERR_ERROR';
@@ -92,6 +98,7 @@ type TerminationReason =
   | 'STDERR_LIMIT'
   | 'ABORT'
   | 'IPC_FAILED'
+  | 'PROCESS_FAILED'
   | 'RESOURCE_LIMIT'
   | 'RESOURCE_OBSERVATION_FAILED'
   | StreamTerminationReason;
@@ -122,6 +129,8 @@ export function runBoundedChildProcess(
   if (input.command.length < 1) throw new Error('BOUNDED_CHILD_INVALID: command');
   const ipc = input.transport;
   const observer = input.resourceObserver;
+  if (input.inheritedDescriptor !== undefined && (!Number.isSafeInteger(input.inheritedDescriptor) || input.inheritedDescriptor < 0))
+    throw new Error('BOUNDED_CHILD_INVALID: inheritedDescriptor');
   if (ipc !== undefined) positiveSafe(ipc.cumulativeLimitBytes, 'cumulativeLimitBytes');
   if (observer !== undefined) {
     positiveSafe(observer.sampleIntervalMs, 'sampleIntervalMs');
@@ -138,7 +147,10 @@ export function runBoundedChildProcess(
       shell: false,
       detached: false,
       windowsHide: true,
-      stdio: ipc === undefined ? [input.stdin === null ? 'ignore' : 'pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe', 'ipc'],
+      stdio:
+        ipc === undefined
+          ? [input.stdin === null ? 'ignore' : 'pipe', 'pipe', 'pipe', ...(input.inheritedDescriptor === undefined ? [] : [input.inheritedDescriptor])]
+          : ['ignore', 'pipe', 'pipe', 'ipc', ...(input.inheritedDescriptor === undefined ? [] : [input.inheritedDescriptor])],
       ...(ipc === undefined ? {} : { serialization: 'json' }),
     });
     const childPid = child.pid;
@@ -152,6 +164,10 @@ export function runBoundedChildProcess(
     let streamFailure: Readonly<{ stream: ChildStreamName; reason: string }> | null = null;
     let exitSeen = false;
     let closeSeen = false;
+    let resolveSettlement!: () => void;
+    const settlement = new Promise<void>((resolveClosed) => {
+      resolveSettlement = resolveClosed;
+    });
     let settled = false;
     let exitCode: number | null = null;
     let signal: NodeJS.Signals | null = null;
@@ -187,7 +203,12 @@ export function runBoundedChildProcess(
       if (termination === null || !exitSeen || !closeSeen) return;
       if (termination === 'TIMEOUT') finish({ status: 'TIMEOUT_TERMINATED', terminationConfirmed: true, ...resourceProjection() });
       else if (termination === 'ABORT') finish({ status: 'ABORTED', terminationConfirmed: true, ...resourceProjection() });
-      else if (termination === 'IPC_FAILED' || termination === 'RESOURCE_LIMIT' || termination === 'RESOURCE_OBSERVATION_FAILED') {
+      else if (
+        termination === 'IPC_FAILED' ||
+        termination === 'PROCESS_FAILED' ||
+        termination === 'RESOURCE_LIMIT' ||
+        termination === 'RESOURCE_OBSERVATION_FAILED'
+      ) {
         finish({ status: termination, terminationConfirmed: true, ...resourceProjection() });
       } else if (streamFailure !== null) finish({ status: 'STREAM_FAILED', ...streamFailure, terminationConfirmed: true });
       else
@@ -205,7 +226,7 @@ export function runBoundedChildProcess(
       activeProbe?.abort();
       childStdout.pause();
       childStderr.pause();
-      child.kill('SIGKILL');
+      let terminationRequestFailure: unknown;
       confirmationTimer = setTimeout(() => {
         const pid = childPid;
         if (pid === undefined) {
@@ -213,9 +234,20 @@ export function runBoundedChildProcess(
           return;
         }
         unconfirmedPids.add(pid);
-        finish({ status: 'TERMINATION_UNCONFIRMED', reason, pid });
-        child.unref();
+        finish({
+          status: 'TERMINATION_UNCONFIRMED',
+          reason,
+          pid,
+          settlement,
+          ...(terminationRequestFailure === undefined ? {} : { terminationRequestFailure }),
+        });
+        if (input.retainOnUnconfirmedTermination !== true) child.unref();
       }, input.terminationConfirmationMs);
+      try {
+        child.kill('SIGKILL');
+      } catch (error) {
+        terminationRequestFailure = error;
+      }
       finishTerminationIfConfirmed();
     };
     const onAbort = (): void => terminate('ABORT');
@@ -331,7 +363,9 @@ export function runBoundedChildProcess(
       child.removeListener('message', onIpcMessage);
     }
     function onChildError(error: Error): void {
-      if (termination === null) finish({ status: 'SPAWN_FAILED', reason: error.message });
+      if (termination !== null) return;
+      if (childPid === undefined) finish({ status: 'SPAWN_FAILED', reason: error.message });
+      else terminate('PROCESS_FAILED');
     }
     function onChildExit(code: number | null, foundSignal: NodeJS.Signals | null): void {
       exitSeen = true;
@@ -342,6 +376,7 @@ export function runBoundedChildProcess(
     function onChildClose(): void {
       if (childPid !== undefined) unconfirmedPids.delete(childPid);
       closeSeen = true;
+      resolveSettlement();
       cleanupListeners();
       if (termination !== null) finishTerminationIfConfirmed();
       else if (ipc !== undefined && !responseSeen) finish({ status: 'IPC_FAILED', terminationConfirmed: true, ...resourceProjection() });

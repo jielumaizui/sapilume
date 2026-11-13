@@ -6,7 +6,7 @@ import { PageHeader } from '../components/PageHeader';
 import primitives from '../components/primitives.module.css';
 import { type VirtualLoadToIndexResult, VirtualWindow } from '../components/VirtualWindow';
 import { globalReadState } from '../display-cache/global-read-state';
-import { cacheResponse, readCachedResponse } from '../display-cache/read-model-cache';
+import { cacheProtection, sameCacheIdentity, responseMatchesProtection, cacheResponse, readCachedResponse } from '../display-cache/read-model-cache';
 import { sessionCacheRevision } from '../session/session-state';
 import { useReadModelConvergence } from '../display-cache/use-read-model-convergence';
 import space from '../features/cognition-space/cognition-space.module.css';
@@ -64,18 +64,26 @@ export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: 
       setError(null);
       try {
         if (session !== null) {
-          const cached = await readCachedResponse(WorkshopResponseSchema, 'workshop', queryKey).catch(() => null);
+          const cached = await readCachedResponse(WorkshopResponseSchema, 'workshop', queryKey, signal);
           if (signal.aborted) return;
-          if (cached !== null) setData({ revision: resetKey, value: cached.value });
+          if (!sameCacheIdentity(cached.protection, cacheProtection(session, 'workshop'))) {
+            setData(null);
+            return;
+          }
+          setData((current) => (current !== null && !responseMatchesProtection(current.value, cached.protection) ? null : current));
+          if (cached.value !== null) setData({ revision: resetKey, value: cached.value });
         }
         const next = await workshopClient.cognitionOperations({ states: state || undefined }, signal);
         if (signal.aborted) return;
         if (session !== null) {
-          void cacheResponse(session, 'workshop', queryKey, next).catch(() => undefined);
+          void cacheResponse(session, 'workshop', queryKey, next, signal).catch(() => undefined);
         }
         setData({ revision: resetKey, value: next });
       } catch (failure) {
-        if (!signal.aborted) setError({ revision: resetKey, value: failure });
+        if (!signal.aborted) {
+          setData(null);
+          setError({ revision: resetKey, value: failure });
+        }
       } finally {
         if (!signal.aborted) setBusy(false);
       }

@@ -1,3 +1,4 @@
+import type { AgentConnectorNativeEvent } from '@sapilume/contracts/agent-connector-contract';
 import { z } from 'zod';
 import type { SourceParserId } from './source-import-formats.js';
 import { SourceKindSchema } from './source-kind-contract.js';
@@ -20,6 +21,7 @@ export const SourceRecordSchema = z
     connectorInstallationId: z.string().min(1).nullable(),
     nativeSessionId: z.string().min(1).nullable(),
     sourceGeneration: z.number().int().min(1),
+    conversationCaptureGeneration: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
     lifecycleState: SourceLifecycleStateSchema,
     createdAtMs: z.number().int().nonnegative(),
   })
@@ -198,6 +200,7 @@ export interface RunFeedbackSourceRecord {
 }
 
 export interface ConnectorEventIdentity {
+  readonly nativeEvent?: AgentConnectorNativeEvent | null;
   readonly agentRegistrationId: string;
   readonly connectorInstallationId: string;
   readonly nativeSessionId: string;
@@ -205,7 +208,21 @@ export interface ConnectorEventIdentity {
   readonly eventKind: 'USER_PROMPT_SUBMITTED' | 'ASSISTANT_STOP_OBSERVED';
 }
 
+export interface ConversationCaptureIdentity {
+  readonly userId: string;
+  readonly agentRegistrationId: string;
+  readonly connectorInstallationId: string;
+  readonly nativeSessionId: string;
+}
+
+export interface ConversationCaptureScope {
+  readonly sourceId: string | null;
+  readonly conversationCaptureGeneration: number;
+  readonly available: boolean;
+}
+
 export interface SourceConnectorAcceptanceInput extends ConnectorEventIdentity {
+  readonly userId: string;
   readonly origin: ConversationOrigin;
   readonly historyRangeId?: string | null;
   readonly bridgeRequestId: string;
@@ -224,6 +241,7 @@ export interface SourceConnectorAcceptanceInput extends ConnectorEventIdentity {
 }
 
 export interface SourceConnectorTurnRecord extends ConnectorEventIdentity {
+  readonly captureSourceId: string;
   readonly connectorTurnId: string;
   readonly inboxId: string | null;
   readonly origin: ConversationOrigin;

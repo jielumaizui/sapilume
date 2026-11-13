@@ -95,3 +95,34 @@ it.each(['darwin', 'win32'] as const)('rejects native bytes beyond the common wi
   const client = await fixture(platform, 'x'.repeat(AGENT_CONNECTOR_WIRE_MAX_BYTES + 1));
   await expect(client.exchangeCapability(request, 'isolated-binding')).rejects.toMatchObject({ code: 'CORE_RESPONSE_TOO_LARGE' });
 });
+
+it.each(['darwin', 'win32'] as const)('keeps the exact ordinary and capability byte limits through the %s client', async (platform) => {
+  const status = JSON.stringify({
+    contractVersion: 17,
+    agentType: 'codex',
+    registration: null,
+    state: null,
+    reasonCode: null,
+    binding: 'missing',
+    sessionGeneration: null,
+  });
+  const capability = JSON.stringify({
+    contractVersion: 17,
+    outcome: 'UNSUPPORTED',
+    detailCode: null,
+    requestId: null,
+    executionId: null,
+    problemId: null,
+    revision: null,
+    result: null,
+    renderedText: null,
+  });
+  for (const offset of [-1, 0, 1]) {
+    const ordinary = await fixture(platform, status.padEnd(256 * 1024 + offset, ' '));
+    if (offset > 0) await expect(ordinary.status('codex')).rejects.toMatchObject({ code: 'CORE_RESPONSE_TOO_LARGE' });
+    else expect((await ordinary.status('codex')).binding).toBe('missing');
+    const large = await fixture(platform, capability.padEnd(AGENT_CONNECTOR_WIRE_MAX_BYTES + offset, ' '));
+    if (offset > 0) await expect(large.exchangeCapability(request, 'isolated-binding')).rejects.toMatchObject({ code: 'CORE_RESPONSE_TOO_LARGE' });
+    else expect((await large.exchangeCapability(request, 'isolated-binding')).outcome).toBe('UNSUPPORTED');
+  }
+});

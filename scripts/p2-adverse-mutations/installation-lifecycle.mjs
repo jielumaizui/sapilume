@@ -439,10 +439,14 @@ export const mutations = [
   {
     name: 'lifecycle store authenticates its exact payload bytes',
     target: 'apps/core/src/composition/installation-lifecycle-store.ts',
-    search: "  if (sha256(payloadBytes) !== parsed.data.payloadSha256) throw invalid('payload digest does not match exact SCJ1 bytes');",
+    search: "  if (payloadSha256 !== parsed.data.payloadSha256) throw invalid('payload digest does not match exact SCJ1 bytes');",
     replacement: "  if (false) throw invalid('payload digest does not match exact SCJ1 bytes');",
     suite: 'src/composition/installation-lifecycle-store.test.ts',
-    expectedFailureTestPattern: 'rejects unknown fields, digest drift, noncanonical bytes and skipped revisions',
+    expectedFailureTestPattern: [
+      'rejects unknown fields, digest drift, noncanonical bytes and skipped revisions',
+      'parses each freshly read v2 envelope once while retaining digest and revision checks',
+    ].join('|'),
+    failurePattern: /FAIL\s+[^\n]+ > InstallationLifecycleStore > rejects unknown fields, digest drift, noncanonical bytes and skipped revisions/u,
   },
   {
     name: 'lifecycle store rejects a stale CAS revision',
@@ -526,9 +530,8 @@ export const mutations = [
   {
     name: 'application admission lease survives the complete onSend chain',
     target: 'apps/core/src/adapters/loopback-http/application-admission.ts',
-    search: "  input.app.addHook('onResponse', async (request) => {",
-    replacement:
-      "  input.app.addHook('onSend', async (request, _reply, payload) => {\n    release(request);\n    return payload;\n  });\n  input.app.addHook('onResponse', async (request) => {",
+    search: '    if (this.released || !this.admissionSettled || !this.handlerUnwound || !this.transportTerminal) return;',
+    replacement: '    if (this.released || !this.admissionSettled || !this.handlerUnwound) return;',
     suite: 'src/adapters/loopback-http/application-admission.test.ts',
     expectedFailureTestPattern: 'holds the request lease through every onSend hook and releases it after the response',
   },
@@ -540,6 +543,8 @@ export const mutations = [
     suite: 'src/composition/installation-lifecycle-coordinator.test.ts',
     expectedFailureTestPattern: [
       'runs fresh install through one artifact, target attestation and terminal CAS',
+      '^installation lifecycle coordinator completes fresh installation from verified retained administrative control$',
+      '^installation lifecycle coordinator completes fresh installation from verified retained administrative control-and-arbitration$',
       '^installation lifecycle coordinator rolls a fresh target hard crash back through its exact cleanup artifact$',
       '^installation lifecycle coordinator rolls a retained reinstall hard crash back without deleting retained data or stable control assets$',
       '^installation lifecycle coordinator resumes a retained reinstall from QUARANTINE_READY after the effect prefix$',
@@ -658,8 +663,8 @@ export const mutations = [
   {
     name: 'external effect registry retains an unresolved native CLI settlement',
     target: 'apps/core/src/composition/lifecycle-external-effects.ts',
-    search: '        if (settlement !== null) {',
-    replacement: '        if (false) {',
+    search: 'this.retainProcessSettlement(settlement);',
+    replacement: 'void settlement;',
     suite: 'src/composition/lifecycle-external-effects.test.ts',
     testNamePattern: 'blocks observation and rollback until an unresolved CLI mutation reports its exact late settlement',
   },
@@ -673,6 +678,7 @@ export const mutations = [
         } else if (entry.disposition !== 'PRESERVE') throw invalid('prepared effect disposition is invalid');
       } catch (error) {
         failures.push(error);
+        if (this.retainUnsettledFailure(error)) break;
       }`,
           replacement: `          await owner.restoreState(effect, entry.beforeState, context);
           if ((await owner.captureState(effect, context)) !== entry.beforeState) throw invalid(\`\${effect.kind} prestate was not restored\`);

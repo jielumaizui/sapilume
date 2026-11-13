@@ -9,6 +9,7 @@ import { decodeSession } from './session-decoder';
 
 const WEB_SESSION_STORAGE_KEY = 'sapilume.web-session.v1';
 const RESTORE_COMPLETED_STORAGE_KEY = 'sapilume.restore-completed.v2';
+export type RestoreCompletedNotice = 'none' | 'verified' | 'cleanup-pending';
 
 export type ApiPath = `/api/v1/${string}`;
 
@@ -276,26 +277,26 @@ export class BrowserSessionTransport {
     return this.get(path, query, signal).then((body) => schema.parse(body));
   }
 
-  adoptRestoredSession(input: ControlCenterSessionBootstrap): void {
+  adoptRestoredSession(input: ControlCenterSessionBootstrap, cleanupPending: boolean): void {
     const session = ControlCenterSessionBootstrapSchema.parse(input);
     this.storeWebSessionToken(session.sessionToken);
     this.csrfToken = session.csrfToken;
     if (typeof window === 'undefined') return;
     try {
-      window.sessionStorage?.setItem(RESTORE_COMPLETED_STORAGE_KEY, '1');
+      window.sessionStorage?.setItem(RESTORE_COMPLETED_STORAGE_KEY, cleanupPending ? 'cleanup-pending' : '1');
     } catch {
       // The committed restore and new session remain valid without a notice.
     }
   }
 
-  consumeRestoreCompleted(): boolean {
-    if (typeof window === 'undefined') return false;
+  consumeRestoreCompleted(): RestoreCompletedNotice {
+    if (typeof window === 'undefined') return 'none';
     try {
-      const completed = window.sessionStorage?.getItem(RESTORE_COMPLETED_STORAGE_KEY) === '1';
+      const completed = window.sessionStorage?.getItem(RESTORE_COMPLETED_STORAGE_KEY);
       window.sessionStorage?.removeItem(RESTORE_COMPLETED_STORAGE_KEY);
-      return completed;
+      return completed === '1' ? 'verified' : completed === 'cleanup-pending' ? 'cleanup-pending' : 'none';
     } catch {
-      return false;
+      return 'none';
     }
   }
 

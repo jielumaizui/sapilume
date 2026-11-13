@@ -20,6 +20,7 @@ export const OPERATION_REASON_LABELS = {
   COGNITION_LEXICAL_INDEX_STALE: { zh: '认知词汇索引需要更新', en: 'Cognition lexical index needs updating' },
   COGNITION_HEAD_UNRESOLVED: { zh: '无法确定当前认知版本', en: 'Current cognition revision could not be resolved' },
   COGNITION_TARGET_UNAVAILABLE: { zh: '目标认知不可用', en: 'Target cognition is unavailable' },
+  JUDGMENT_STANDARD_CORRECTION_REQUIRED: { zh: '请使用判断标准编辑器修订', en: 'Use the judgment standard editor to revise this target' },
   COGNITION_HEAD_MOVED: { zh: '目标认知已有新版本', en: 'Target cognition has a newer revision' },
   COGNITION_TARGET_BUSY: { zh: '目标认知正在处理其他操作', en: 'Target cognition is busy' },
   COGNITION_ALREADY_WITHDRAWN: { zh: '目标认知已撤回', en: 'Target cognition was already withdrawn' },

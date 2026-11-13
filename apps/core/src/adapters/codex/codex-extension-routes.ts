@@ -1,5 +1,4 @@
 import { timingSafeEqual } from 'node:crypto';
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION,
   CodexCognitionCommandRequestSchema,
@@ -9,11 +8,13 @@ import {
   CodexSessionEndWatchRequestSchema,
   CodexSessionEndWatchResponseSchema,
 } from '@sapilume/contracts/codex-connector-extension-contract';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ApplicationCommandRouter } from '../../application/application-command-router.js';
-import { CognitionCommandInvalid } from '../../modules/cognition/cognition-contract.js';
 import { AgentBindingInvalid, LocalAgentGatewayNotSynced } from '../../gateway/local-agent-gateway/local-agent-gateway-contract.js';
+import { CognitionCommandInvalid, CognitionCommandReplayConflict, CognitionTargetBusy } from '../../modules/cognition/cognition-contract.js';
+import { requestHeaderGuards } from '../loopback-http/application-admission.js';
 import type { CodexAgentAdapter } from './codex-agent-adapter.js';
-import { SessionEndWatchCapacityExceeded, SessionEndWatcherClosed, type SessionEndWatcher } from './codex-session-end-watcher.js';
+import { SessionEndWatchCapacityExceeded, type SessionEndWatcher, SessionEndWatcherClosed } from './codex-session-end-watcher.js';
 
 interface CodexExtensionRouteContext {
   readonly app: FastifyInstance;
@@ -37,7 +38,7 @@ export function registerCodexExtensionRoutes({ app, options, sendError }: CodexE
     const value = request.headers['x-sapilume-codex-extension-version'];
     const version = Array.isArray(value) ? value[0] : value;
     if (version !== String(CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION)) {
-      sendError(reply, 409, 'CODEX_CONNECTOR_EXTENSION_VERSION_MISMATCH');
+      sendError(reply.header('Connection', 'close'), 409, 'CODEX_CONNECTOR_EXTENSION_VERSION_MISMATCH');
       return false;
     }
     return true;
@@ -47,14 +48,13 @@ export function registerCodexExtensionRoutes({ app, options, sendError }: CodexE
     const provided = Buffer.from(Array.isArray(value) ? (value[0] ?? '') : (value ?? ''), 'utf8');
     const expected = Buffer.from(options.connectorBootstrapCredential, 'utf8');
     if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
-      sendError(reply, 401, 'CONNECTOR_BOOTSTRAP_CREDENTIAL_INVALID');
+      sendError(reply.header('Connection', 'close'), 401, 'CONNECTOR_BOOTSTRAP_CREDENTIAL_INVALID');
       return false;
     }
     return checkVersion(request, reply);
   };
 
-  app.post('/internal/v2/agents/codex/session-end-watch', async (request, reply) => {
-    if (!checkBootstrap(request, reply)) return;
+  app.post('/internal/v2/agents/codex/session-end-watch', requestHeaderGuards(checkBootstrap), async (request, reply) => {
     const parsed = CodexSessionEndWatchRequestSchema.safeParse(request.body);
     if (!parsed.success) return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
     const input = parsed.data;
@@ -99,8 +99,7 @@ export function registerCodexExtensionRoutes({ app, options, sendError }: CodexE
     }
   });
 
-  app.post('/internal/v2/agents/codex/cognition/command', async (request, reply) => {
-    if (!checkVersion(request, reply)) return;
+  app.post('/internal/v2/agents/codex/cognition/command', requestHeaderGuards(checkVersion), async (request, reply) => {
     const parsed = CodexCognitionCommandRequestSchema.safeParse(request.body);
     if (!parsed.success) return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
     try {
@@ -144,13 +143,13 @@ export function registerCodexExtensionRoutes({ app, options, sendError }: CodexE
     } catch (error) {
       if (error instanceof AgentBindingInvalid) return sendError(reply, 401, error.code);
       if (error instanceof CognitionCommandInvalid) return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
+      if (error instanceof CognitionCommandReplayConflict || error instanceof CognitionTargetBusy) return sendError(reply, 409, error.code);
       if (error instanceof LocalAgentGatewayNotSynced) return sendError(reply, 503, error.code);
       throw error;
     }
   });
 
-  app.post('/internal/v2/agents/codex/cognition/status', async (request, reply) => {
-    if (!checkVersion(request, reply)) return;
+  app.post('/internal/v2/agents/codex/cognition/status', requestHeaderGuards(checkVersion), async (request, reply) => {
     const parsed = CodexCognitionCommandStatusRequestSchema.safeParse(request.body);
     if (!parsed.success) return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
     try {

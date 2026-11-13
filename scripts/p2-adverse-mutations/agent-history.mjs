@@ -134,16 +134,16 @@ export const mutations = [
           suite: 'src/adapters/codex/codex-rollout-history-source.test.ts',
           testNamePattern: 'rejects malformed known rollout messages despite adjacent valid text',
         },
-        {
-          name: 'Windows Claude transcript rejects non-adjacent duplicate turns',
-          target: 'apps/core/src/adapters/claude-code/claude-code-native-history-source.ts',
-          search: "    if (ids.has(key)) throw new Error('CLAUDE_CODE_TRANSCRIPT_DUPLICATE_ENTRY_ID');",
-          replacement: "    if (false) throw new Error('CLAUDE_CODE_TRANSCRIPT_DUPLICATE_ENTRY_ID');",
-          suite: 'src/adapters/claude-code/claude-code-native-history-source.test.ts',
-          testNamePattern: 'rejects a repeated turn from position',
-        },
       ]
     : []),
+  {
+    name: 'Claude transcript rejects non-adjacent duplicate turns',
+    target: 'apps/core/src/adapters/claude-code/claude-code-native-history-source.ts',
+    search: "    if (turns.has(parsed.turn.turnId)) throw new Error('CLAUDE_CODE_TRANSCRIPT_DUPLICATE_ENTRY_ID');",
+    replacement: "    if (false) throw new Error('CLAUDE_CODE_TRANSCRIPT_DUPLICATE_ENTRY_ID');",
+    suite: 'src/adapters/claude-code/claude-code-native-history-source.test.ts',
+    testNamePattern: 'rejects a repeated turn from position',
+  },
   {
     name: 'History discovery freezes the exact grant generation',
     target: 'apps/core/src/modules/source-evidence/source-conversation-history.ts',

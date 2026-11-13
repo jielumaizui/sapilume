@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, fchmodSync, fstatSync, fsyncSync, lstatSync, readSync, statfsSync, writeSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
+import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { openRegularFileNoFollowSync } from '../platform/open-regular-file-no-follow.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { baselineResourceCleanupPolicy, productionResourceCleanupPolicy, type ResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { type ArtifactFileV1, walkArtifactFilesV1 } from './artifact-tree.js';
+import { deferArtifactMaterializationRetirement } from './artifact-materialization-retirement.js';
 import {
   type DirectoryIdentity,
   directoryIdentity,
@@ -44,7 +46,9 @@ const invalid = (detail: string): ArtifactMaterializationInvalid => new Artifact
 
 export interface ArtifactCopySecuritySession {
   parentIdentity(parentComponents: readonly string[]): DirectoryIdentity;
-  copyChunk(): Buffer;
+  createdFile(path: string, fd: number): void;
+  assertOwnedTree(): void;
+  copyChunk(fileBytes: number): Buffer;
   finalizeOpenFile(fd: number, modeClass: ArtifactFileV1['modeClass']): void;
   finalizeClosedFile(path: string): void;
   rebindPublishedRoot(root: DirectoryIdentity): void;
@@ -62,24 +66,80 @@ export interface ArtifactCopySecurity {
   begin(input: ArtifactCopySecurityInput): ArtifactCopySecuritySession;
 }
 
-/** Exact non-Windows baseline: fresh copy buffer, POSIX mode, and no DACL work. */
+/** POSIX copy policy with a fresh file-sized buffer capped at 1 MiB. */
 export const baselineArtifactCopySecurity: ArtifactCopySecurity = Object.freeze({
   cleanup: baselineResourceCleanupPolicy,
   cleanupPublishedFailure: false,
-  begin: ({ stagingRoot, invalid: invalidArtifact }: ArtifactCopySecurityInput): ArtifactCopySecuritySession => ({
-    parentIdentity(parentComponents) {
-      const parentPath = join(stagingRoot.path, ...parentComponents);
-      secureNativeFiles.ensureOwnerOnlyDirectory(parentPath);
-      return directoryIdentity(parentPath, invalidArtifact);
-    },
-    copyChunk: () => Buffer.allocUnsafe(1024 * 1024),
-    finalizeOpenFile(fd, modeClass) {
-      fchmodSync(fd, modeClass === 'EXECUTABLE_0755' ? 0o700 : 0o600);
-    },
-    finalizeClosedFile() {},
-    rebindPublishedRoot() {},
-    attestTree() {},
-  }),
+  begin: ({ stagingRoot, invalid: invalidArtifact }: ArtifactCopySecurityInput): ArtifactCopySecuritySession => {
+    let root = stagingRoot;
+    const directories = new Map<string, DirectoryIdentity>([['', root]]);
+    const files = new Map<string, { readonly dev: bigint; readonly ino: bigint }>();
+    const verify = (expected: DirectoryIdentity): DirectoryIdentity => {
+      const current = ownerOnlyDirectoryIdentity(expected.path, invalidArtifact);
+      if (!sameDirectory(current, expected)) throw invalidArtifact('artifact parent identity changed during materialization');
+      return current;
+    };
+    return {
+      parentIdentity(components) {
+        let parent = verify(root);
+        for (let depth = 1; depth <= components.length; depth += 1) {
+          const key = components.slice(0, depth).join('/');
+          const existing = directories.get(key);
+          if (existing !== undefined) {
+            parent = verify(existing);
+          } else {
+            const created = secureNativeFiles.createOwnerOnlyDirectory(parent.path, BigInt(parent.dev), BigInt(parent.ino), components[depth - 1]!);
+            parent = { path: created.path, dev: created.dev, ino: created.ino };
+            directories.set(key, parent);
+          }
+        }
+        return parent;
+      },
+      createdFile(path, fd) {
+        const opened = fstatSync(fd, { bigint: true });
+        files.set(relative(root.path, path).replaceAll('\\', '/'), { dev: opened.dev, ino: opened.ino });
+      },
+      assertOwnedTree() {
+        for (const expected of directories.values()) verify(expected);
+        for (const [key, directory] of directories) {
+          for (const name of secureNativeFiles.ownerOnlyDirectoryEntries(directory.path, 100_000)) {
+            const path = join(directory.path, name);
+            const metadata = lstatSync(path, { bigint: true });
+            const childKey = key.length === 0 ? name : `${key}/${name}`;
+            if (metadata.isSymbolicLink()) throw invalidArtifact('artifact cleanup found an unowned link');
+            if (metadata.isDirectory()) {
+              if (!directories.has(childKey)) throw invalidArtifact('artifact cleanup found an unowned directory');
+            } else {
+              const expected = files.get(childKey);
+              if (expected === undefined || !metadata.isFile() || metadata.dev !== expected.dev || metadata.ino !== expected.ino) {
+                throw invalidArtifact('artifact cleanup found an unowned file');
+              }
+            }
+          }
+        }
+      },
+      copyChunk: (fileBytes) => Buffer.allocUnsafe(Math.min(1024 * 1024, fileBytes)),
+      finalizeOpenFile(fd, modeClass) {
+        fchmodSync(fd, modeClass === 'EXECUTABLE_0755' ? 0o700 : 0o600);
+      },
+      finalizeClosedFile() {},
+      rebindPublishedRoot(publishedRoot) {
+        if (!sameDirectory(verify(publishedRoot), root)) throw invalidArtifact('artifact root identity changed during publication');
+        root = publishedRoot;
+        for (const [key, expected] of directories)
+          directories.set(key, { ...expected, path: key.length === 0 ? root.path : join(root.path, ...key.split('/')) });
+      },
+      attestTree() {
+        for (const expected of directories.values()) verify(expected);
+        for (const [key, expected] of files) {
+          const current = lstatSync(join(root.path, key), { bigint: true });
+          if (!current.isFile() || current.dev !== expected.dev || current.ino !== expected.ino) {
+            throw invalidArtifact('artifact file identity changed during materialization');
+          }
+        }
+      },
+    };
+  },
 });
 
 function sameFiles(left: readonly ArtifactFileV1[], right: readonly ArtifactFileV1[]): boolean {
@@ -127,6 +187,7 @@ function copyVerifiedFile(
     return [...(openedSource === null ? [] : [() => closeSync(openedSource)]), () => closeSync(targetFd)];
   };
   try {
+    security.createdFile(join(parent.path, parsed.components.at(-1)!), targetFd);
     sourceFd = openRegularFileNoFollowSync(source.sourcePath);
     const sourceBefore = lstatSync(source.sourcePath, { bigint: true });
     const sourceOpened = fstatSync(sourceFd, { bigint: true });
@@ -155,7 +216,7 @@ function copyVerifiedFile(
       throw invalid(`source identity is invalid for ${source.path}`);
     }
     const hash = createHash('sha256');
-    const chunk = security.copyChunk();
+    const chunk = security.copyChunk(source.bytes);
     for (let position = 0; position < source.bytes; ) {
       const read = readSync(sourceFd, chunk, 0, Math.min(chunk.length, source.bytes - position), sourceOffset + position);
       if (read <= 0) throw invalid(`source read stalled for ${source.path}`);
@@ -423,8 +484,9 @@ function artifactCleanupRoot(input: {
 }
 
 /** One materializer for stable runtime, executable generations and F packages. */
-export function materializeArtifactRoot(input: {
+export async function materializeArtifactRoot(input: {
   readonly parentRoot: string;
+  readonly expectedParent?: RootIdentityV1 | undefined;
   readonly destinationLeaf: string;
   readonly files: readonly ArtifactMaterializerFile[];
   readonly inventorySchema:
@@ -440,18 +502,19 @@ export function materializeArtifactRoot(input: {
   readonly allowEmpty?: boolean | undefined;
   readonly acceptExisting?: boolean | undefined;
   readonly stagingLeaf?: string | undefined;
-  readonly validateStaging?: ((root: string, files: readonly ArtifactFileV1[]) => void) | undefined;
-}): MaterializedArtifactRoot {
+  readonly validateStaging?: ((root: string, files: readonly ArtifactFileV1[]) => void | Promise<void>) | undefined;
+}): Promise<MaterializedArtifactRoot> {
   if ((input.files.length < 1 && input.allowEmpty !== true) || input.files.length > 100_000) throw invalid('artifact file denominator is empty or oversized');
+  const files = input.files.map((file) => ({ ...file }));
   const destination = parseArtifactPathV1(input.destinationLeaf, invalid);
   if (destination.components.length !== 1) throw invalid('artifact destination must be one canonical leaf');
   const paths = validateArtifactPathSetV1(
-    input.files.map(({ path }) => path),
+    files.map(({ path }) => path),
     invalid,
   );
-  const expectedDirectories = artifactDirectoryDenominator(input.files, input.directories ?? []);
+  const expectedDirectories = artifactDirectoryDenominator(files, input.directories ?? []);
   const expectedFilePaths = paths.map(({ path }) => path);
-  const expected = [...input.files]
+  const expected = [...files]
     .sort((left, right) => {
       const leftKey = parseArtifactPathV1(left.path, invalid).pathComparisonKey;
       const rightKey = parseArtifactPathV1(right.path, invalid).pathComparisonKey;
@@ -465,8 +528,11 @@ export function materializeArtifactRoot(input: {
       throw invalid('artifact source denominator exceeds its aggregate byte bound');
     return next;
   }, 0);
-  secureNativeFiles.ensureOwnerOnlyDirectory(input.parentRoot);
-  const parent = directoryIdentity(input.parentRoot, invalid);
+  if (input.expectedParent === undefined) secureNativeFiles.ensureOwnerOnlyDirectory(input.parentRoot);
+  const parent =
+    input.expectedParent === undefined
+      ? directoryIdentity(input.parentRoot, invalid)
+      : ownerOnlyDirectoryIdentity(input.parentRoot, invalid, input.expectedParent);
   const available = statfsSync(parent.path, { bigint: true });
   if (available.bavail * available.bsize < BigInt(totalBytes + Math.min(totalBytes, 64 * 1024 ** 2))) {
     throw invalid('artifact destination has insufficient available space');
@@ -487,7 +553,16 @@ export function materializeArtifactRoot(input: {
       maximumTotalBytes: input.maximumTotalBytes,
     });
     if (!sameFiles(actual, expected)) throw invalid('existing artifact inventory differs from the authenticated denominator');
-    input.validateStaging?.(existing.path, actual);
+    if (input.validateStaging !== undefined) {
+      await input.validateStaging(existing.path, actual);
+      if (!sameDirectory(parent, ownerOnlyDirectoryIdentity(parent.path, invalid, input.expectedParent))) {
+        throw invalid('existing artifact parent changed during attestation');
+      }
+      const attested = walkArtifactFilesV1({ root: existing.path, invalid, executablePaths, maximumTotalBytes: input.maximumTotalBytes });
+      if (!sameFiles(attested, actual) || !sameDirectory(existing, ownerOnlyDirectoryIdentity(existing.path, invalid))) {
+        throw invalid('existing artifact changed during attestation');
+      }
+    }
     const existingRootIdentity = rootIdentityV1(existing.path, invalid, input.platform);
     existingSecurity.attestTree({ directories: expectedDirectories, files: expectedFilePaths });
     const inventory = { schema: input.inventorySchema, ...input.inventoryFields, files: actual };
@@ -508,10 +583,20 @@ export function materializeArtifactRoot(input: {
   const created = secureNativeFiles.createOwnerOnlyDirectory(parent.path, BigInt(parent.dev), BigInt(parent.ino), stagingLeaf);
   const staging: DirectoryIdentity = { path: created.path, dev: created.dev, ino: created.ino };
   let published: DirectoryIdentity | null = null;
+  let copySecurity: ArtifactCopySecuritySession | null = null;
   try {
-    const copySecurity = input.copySecurity.begin({ stagingRoot: staging, invalid });
+    copySecurity = input.copySecurity.begin({ stagingRoot: staging, invalid });
     for (const directory of input.directories ?? []) copySecurity.parentIdentity(parseArtifactPathV1(directory, invalid).components);
-    for (const file of input.files) copyVerifiedFile(file, staging, copySecurity, input.copySecurity.cleanup);
+    for (const file of files) {
+      copyVerifiedFile(file, staging, copySecurity, input.copySecurity.cleanup);
+      await yieldToEventLoop();
+      if (
+        !sameDirectory(parent, ownerOnlyDirectoryIdentity(parent.path, invalid, input.expectedParent)) ||
+        !sameDirectory(staging, ownerOnlyDirectoryIdentity(staging.path, invalid))
+      ) {
+        throw invalid('artifact parent or staging identity changed between file copies');
+      }
+    }
     const executablePaths = new Set(
       expected.filter(({ modeClass }) => modeClass === 'EXECUTABLE_0755').map(({ path }) => parseArtifactPathV1(path, invalid).pathComparisonKey),
     );
@@ -519,7 +604,7 @@ export function materializeArtifactRoot(input: {
     const stagedFiles = walkArtifactFilesV1({ root: staging.path, invalid, executablePaths, ...inventoryBounds });
     copySecurity.attestTree({ directories: expectedDirectories, files: expectedFilePaths });
     if (!sameFiles(stagedFiles, expected)) throw invalid('staging inventory differs from the authenticated denominator');
-    input.validateStaging?.(staging.path, stagedFiles);
+    if (input.validateStaging !== undefined) await input.validateStaging(staging.path, stagedFiles);
     const attestedFiles = walkArtifactFilesV1({ root: staging.path, invalid, executablePaths, ...inventoryBounds });
     copySecurity.attestTree({ directories: expectedDirectories, files: expectedFilePaths });
     if (!sameFiles(attestedFiles, expected)) throw invalid('staging inventory changed during attestation');
@@ -548,8 +633,13 @@ export function materializeArtifactRoot(input: {
     };
   } catch (error) {
     if (published !== null && !input.copySecurity.cleanupPublishedFailure) throw error;
-    input.copySecurity.cleanup.rethrow(error, 'artifact materialization and identity-pinned cleanup both failed', [
-      () => removeOwnedArtifactTree(artifactCleanupRoot({ staging, published, destinationPath, parent }), parent, input.copySecurity.cleanup),
-    ]);
+    const cleanup = (): void => {
+      const root = artifactCleanupRoot({ staging, published, destinationPath, parent });
+      if (secureNativeFiles.ownerOnlyLeafIsAbsent(root.path, BigInt(parent.dev), BigInt(parent.ino))) return;
+      copySecurity?.assertOwnedTree();
+      removeOwnedArtifactTree(root, parent, input.copySecurity.cleanup);
+    };
+    deferArtifactMaterializationRetirement(error, cleanup);
+    input.copySecurity.cleanup.rethrow(error, 'artifact materialization and identity-pinned cleanup both failed', [cleanup]);
   }
 }

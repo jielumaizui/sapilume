@@ -1,3 +1,4 @@
+import { AgentConnectorNativeEventSchema } from '@sapilume/contracts/agent-connector-contract';
 import type { SourceConnectorCapture } from './source-connector-capture.js';
 import {
   type ConversationHistoryEvent,
@@ -21,26 +22,37 @@ export function importConversationHistoryEvent(input: {
   readonly historyRangeId: string;
   readonly permissionGeneration: number;
   readonly event: ConversationHistoryEvent;
-}): 'imported' | 'skipped-deleted' {
+}): 'imported' | 'skipped-deleted' | 'skipped-terminal' {
   const { capture, ports, stream, operation, permissionGeneration, event } = input;
+  const nativeEvent = event.nativeEvent == null ? null : AgentConnectorNativeEventSchema.parse(event.nativeEvent);
   const identity = {
     agentRegistrationId: stream.agentRegistrationId,
     connectorInstallationId: stream.connectorInstallationId,
     nativeSessionId: stream.nativeSessionId,
     nativeTurnId: event.nativeTurnId,
     eventKind: event.eventKind,
+    nativeEvent,
   };
   const payloadSha256 = `sha256:${sourceDigest(Buffer.from(event.payload, 'utf8'))}`;
   const existing = capture.findEvent(identity);
-  if (existing !== null && existing.payloadSha256 !== payloadSha256) {
+  if (existing !== null && (existing.payloadSha256 !== payloadSha256 || JSON.stringify(existing.nativeEvent ?? null) !== JSON.stringify(nativeEvent))) {
     throw new SourceEvidenceEventConflict();
   }
+  const scope = capture.conversationScope({ userId: stream.userId, ...identity });
+  if (!scope.available) return 'skipped-deleted';
   if (existing?.sourceRevisionId != null) return 'imported';
+  if (existing !== null) {
+    const inbox = existing.inboxId === null ? null : capture.inbox(existing.inboxId);
+    // A committed inbox must have the immutable revision that complete verified.
+    if (inbox?.status === 'committed') throw new SourceEvidenceStateCorrupt();
+    if (existing.inboxId === null || inbox?.status === 'discarded' || inbox?.status === 'failed') return 'skipped-terminal';
+  }
   const inboxId =
     existing?.inboxId ??
     capture.accept(
       {
         ...identity,
+        userId: stream.userId,
         origin: 'HISTORY_BACKFILL',
         historyRangeId: input.historyRangeId,
         bridgeRequestId: `history-import:${operation.operationId}`,

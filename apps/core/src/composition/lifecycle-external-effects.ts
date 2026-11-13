@@ -1,3 +1,5 @@
+import { LIFECYCLE_EXTERNAL_EFFECT_KINDS } from './installation-external-effect-kinds.js';
+export { LIFECYCLE_EXTERNAL_EFFECT_KINDS } from './installation-external-effect-kinds.js';
 import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 
 export type LifecycleExternalEffect = InstallationLifecyclePayload['coordinatorPayload']['externalEffects'][number];
@@ -33,23 +35,6 @@ export class LifecycleExternalEffectApplyFailed extends Error {
   }
 }
 
-export const LIFECYCLE_EXTERNAL_EFFECT_KINDS = Object.freeze([
-  'codex-marketplace',
-  'codex-plugin',
-  'claude-code-hooks',
-  'claude-code-installation-identity',
-  'opencode-plugin',
-  'opencode-installation-identity',
-  'hermes-plugin',
-  'hermes-installation-identity',
-  'cline-plugin',
-  'cline-session-shutdown-hook',
-  'cline-installation-identity',
-  'openclaw-plugin-root',
-  'openclaw-plugin-registration',
-  'openclaw-installation-identity',
-] as const);
-
 export interface LifecycleExternalEffectNativeOwner {
   readonly kind: LifecycleExternalEffect['kind'];
   /** Computes exact expected bytes/ref without mutating the native profile. */
@@ -79,11 +64,32 @@ function validate(effect: LifecycleExternalEffect, expectedKind: LifecycleExtern
     throw invalid(`invalid ${expectedKind} observation`);
 }
 
-function processSettlement(error: unknown, seen = new Set<object>()): Promise<void> | null {
-  if ((typeof error !== 'object' && typeof error !== 'function') || error === null || seen.has(error)) return null;
-  seen.add(error);
-  if ('processSettlement' in error && error.processSettlement instanceof Promise) return error.processSettlement;
-  return 'cause' in error ? processSettlement(error.cause, seen) : null;
+export function lifecycleMutationSettlement(error: unknown): Promise<void> | null {
+  const pending: unknown[] = [error];
+  const seen = new Set<object>();
+  const settlements = new Set<Promise<void>>();
+  // Native failures contain bounded effect owners plus their CLI/cause wrappers.
+  // An uninspectable graph cannot prove retirement and must keep the gate closed.
+  const maxNodes = 256;
+  let visited = 0;
+  while (pending.length > 0 && visited < maxNodes) {
+    visited += 1;
+    const current = pending.pop();
+    if ((typeof current !== 'object' && typeof current !== 'function') || current === null || seen.has(current)) continue;
+    seen.add(current);
+    if ('processSettlement' in current && current.processSettlement instanceof Promise) settlements.add(current.processSettlement);
+    if ('cause' in current) pending.push(current.cause);
+    const failures = current instanceof AggregateError ? current.errors : current instanceof LifecycleExternalEffectApplyFailed ? current.cleanupFailures : [];
+    if (failures.length > maxNodes - visited - pending.length) {
+      settlements.add(Promise.reject(invalid('native failure graph exceeds retirement inspection bound')));
+      break;
+    }
+    pending.push(...failures);
+  }
+  if (pending.length > 0 && visited === maxNodes) settlements.add(Promise.reject(invalid('native failure graph exceeds retirement inspection bound')));
+  if (settlements.size === 0) return null;
+  if (settlements.size === 1) return [...settlements][0]!;
+  return Promise.all(settlements).then(() => undefined);
 }
 
 /** Build-time registry; native adapters remain the only owners of their definitions. */
@@ -104,16 +110,28 @@ export class LifecycleExternalEffectRegistry {
     if (this.unsettledProcess !== null) throw invalid('native CLI mutation has not settled');
   }
 
+  /** Resource retirement only: callers must retain their exclusion while this is pending. */
+  get pendingMutationSettlement(): Promise<void> | null {
+    return this.unsettledProcess;
+  }
+
   private retainProcessSettlement(settlement: Promise<void>): void {
-    this.unsettledProcess = settlement;
-    void settlement.then(
+    const combined = this.unsettledProcess === null ? settlement : Promise.all([this.unsettledProcess, settlement]).then(() => undefined);
+    this.unsettledProcess = combined;
+    void combined.then(
       () => {
-        if (this.unsettledProcess === settlement) this.unsettledProcess = null;
+        if (this.unsettledProcess === combined) this.unsettledProcess = null;
       },
-      () => {
-        if (this.unsettledProcess === settlement) this.unsettledProcess = null;
-      },
+      // A rejected retirement promise is not evidence that the writer closed.
+      () => undefined,
     );
+  }
+
+  private retainUnsettledFailure(error: unknown): boolean {
+    const settlement = lifecycleMutationSettlement(error);
+    if (settlement === null) return false;
+    this.retainProcessSettlement(settlement);
+    return true;
   }
 
   async plan(context: LifecycleExternalEffectContext): Promise<readonly LifecycleExternalEffect[]> {
@@ -234,6 +252,7 @@ export class LifecycleExternalEffectRegistry {
         await this.removeOne(owner, effect, context);
       } catch (error) {
         failures.push(error);
+        if (this.retainUnsettledFailure(error)) break;
       }
     }
     return Object.freeze(failures);
@@ -289,9 +308,7 @@ export class LifecycleExternalEffectRegistry {
         const observed = await owner.query(effect.objectRef, context);
         if (observed === null || !same(observed, effect)) throw invalid(`${owner.kind} did not attest after apply`);
       } catch (error) {
-        const settlement = processSettlement(error);
-        if (settlement !== null) {
-          this.retainProcessSettlement(settlement);
+        if (this.retainUnsettledFailure(error)) {
           throw new LifecycleExternalEffectApplyFailed(error, Object.freeze([...created]), Object.freeze([]));
         }
         const observationFailures: unknown[] = [];
@@ -299,6 +316,9 @@ export class LifecycleExternalEffectRegistry {
           try {
             if ((await this.cleanupState(owner, effect, context)) !== 'ABSENT') created.push(effect);
           } catch (observationError) {
+            if (this.retainUnsettledFailure(observationError)) {
+              throw new LifecycleExternalEffectApplyFailed(error, Object.freeze([...created]), Object.freeze([observationError]));
+            }
             if (process.platform === 'win32') observationFailures.push(observationError);
             else created.push(effect);
           }
@@ -371,8 +391,7 @@ export class LifecycleExternalEffectRegistry {
         const observed = await owner.query(effect.objectRef, context);
         if (observed === null || !same(observed, effect)) throw invalid(`${effect.kind} did not attest after refresh`);
       } catch (error) {
-        const settlement = processSettlement(error);
-        if (settlement !== null) this.retainProcessSettlement(settlement);
+        this.retainUnsettledFailure(error);
         throw error;
       }
     }
@@ -409,6 +428,15 @@ export class LifecycleExternalEffectRegistry {
     return complete;
   }
 
+  async queryAbsent(expected: readonly LifecycleExternalEffect[], context: LifecycleExternalEffectContext): Promise<boolean> {
+    this.requireSettledProcess();
+    let absent = true;
+    for (const { owner, effect } of this.ownersFor(expected, false)) {
+      if ((await this.cleanupState(owner, effect, context)) !== 'ABSENT') absent = false;
+    }
+    return absent;
+  }
+
   async remove(expected: readonly LifecycleExternalEffect[], context: LifecycleExternalEffectContext): Promise<void> {
     this.requireSettledProcess();
     const failures = await this.removeAll(expected, context);
@@ -434,6 +462,7 @@ export class LifecycleExternalEffectRegistry {
         } else if (entry.disposition !== 'PRESERVE') throw invalid('prepared effect disposition is invalid');
       } catch (error) {
         failures.push(error);
+        if (this.retainUnsettledFailure(error)) break;
       }
     }
     return Object.freeze(failures);
@@ -458,8 +487,13 @@ export class LifecycleExternalEffectRegistry {
       if (owner === undefined) throw invalid(`missing native owner for ${effect.kind}`);
       validate(effect, owner.kind);
       if (owner.removeRetired === undefined) throw invalid(`missing retired cleanup owner for ${effect.kind}`);
-      await owner.removeRetired(effect, context);
-      if ((await owner.query(effect.objectRef, context)) !== null) throw invalid(`${effect.kind} remained after retired cleanup`);
+      try {
+        await owner.removeRetired(effect, context);
+        if ((await owner.query(effect.objectRef, context)) !== null) throw invalid(`${effect.kind} remained after retired cleanup`);
+      } catch (error) {
+        this.retainUnsettledFailure(error);
+        throw error;
+      }
     }
   }
 }

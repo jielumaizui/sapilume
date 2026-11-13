@@ -1,6 +1,8 @@
 import type { CoreStack } from './core-stack.js';
+import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import type { DatabaseChildRetirement } from '../adapters/sqlite/database-integrity.js';
 import { requireWindowsSqliteCheckpointPort } from '../adapters/sqlite/windows-sqlite-database.js';
-import { retireWindowsCoreStackDatabase, type WindowsDatabaseRetirementReceipt } from './windows-core-stack-lifecycle.js';
+import { retireUnattachedWindowsDatabase, retireWindowsCoreStackDatabase, type WindowsDatabaseRetirementReceipt } from './windows-core-stack-lifecycle.js';
 
 interface AsyncCloser {
   close(): Promise<void>;
@@ -30,6 +32,8 @@ export class WindowsCoreRuntimeRetirement {
   private readonly retainedTargets = new Set<CoreStack>();
   private readonly retiredDatabaseArtifacts = new Set<string>();
   private readonly targetReceipts = new Map<CoreStack, WindowsDatabaseRetirementReceipt>();
+  private readonly unattachedDatabases = new Map<SqliteDatabase, WindowsDatabaseRetirementReceipt | undefined>();
+  private readonly databaseChildren = new Set<DatabaseChildRetirement>();
 
   constructor(
     private readonly input: {
@@ -42,8 +46,15 @@ export class WindowsCoreRuntimeRetirement {
     },
   ) {}
 
-  retainTarget(stack: CoreStack): void {
+  retainTarget(stack: CoreStack, receipt?: WindowsDatabaseRetirementReceipt): void {
     this.retainedTargets.add(stack);
+    if (receipt !== undefined && this.targetReceipts.get(stack)?.serializationSafe !== true) this.targetReceipts.set(stack, receipt);
+  }
+
+  retainUnattachedDatabase(database: SqliteDatabase, receipt?: WindowsDatabaseRetirementReceipt): void {
+    if (!this.unattachedDatabases.has(database) || (receipt !== undefined && this.unattachedDatabases.get(database)?.serializationSafe !== true)) {
+      this.unattachedDatabases.set(database, receipt);
+    }
   }
 
   retainRetiredDatabaseArtifact(path: string): void {
@@ -51,9 +62,12 @@ export class WindowsCoreRuntimeRetirement {
     this.retiredDatabaseArtifacts.add(path);
   }
 
+  retainDatabaseChild(reader: DatabaseChildRetirement): void {
+    this.databaseChildren.add(reader);
+  }
+
   state(): WindowsCoreRuntimeRetirementState {
-    const targets = this.targets();
-    const ownerTargetsSettled = targets.every((stack) => this.targetReceipts.get(stack)?.serializationSafe === true);
+    const ownerTargetsSettled = this.ownerTargetsSettled();
     const retiredArtifactsClean = this.retiredDatabaseArtifacts.size === 0;
     return {
       runtimeCleared: this.runtimeCleared,
@@ -77,6 +91,14 @@ export class WindowsCoreRuntimeRetirement {
 
   private targets(): CoreStack[] {
     return [...new Set([this.input.currentStack(), ...this.retainedTargets])];
+  }
+
+  private ownerTargetsSettled(): boolean {
+    return (
+      this.targets().every((stack) => this.targetReceipts.get(stack)?.serializationSafe === true) &&
+      [...this.databaseChildren].every((reader) => reader.terminationConfirmed) &&
+      [...this.unattachedDatabases.values()].every((receipt) => receipt?.serializationSafe === true)
+    );
   }
 
   private async retire(): Promise<void> {
@@ -106,6 +128,10 @@ export class WindowsCoreRuntimeRetirement {
       }
     }
 
+    for (const reader of this.databaseChildren) {
+      if (reader.terminationConfirmed) this.databaseChildren.delete(reader);
+      else failures.push(reader);
+    }
     if (this.serverClosed && this.watcherClosed) {
       for (const stack of this.targets()) {
         const previous = this.targetReceipts.get(stack);
@@ -118,7 +144,17 @@ export class WindowsCoreRuntimeRetirement {
         if (receipt.phase !== 'COMPLETE' || !receipt.serializationSafe) failures.push(...receipt.failures);
       }
 
-      const ownerTargetsSettled = this.targets().every((stack) => this.targetReceipts.get(stack)?.serializationSafe === true);
+      for (const [database, previous] of this.unattachedDatabases) {
+        if (previous?.serializationSafe === true) {
+          if (previous.phase !== 'COMPLETE') failures.push(...previous.failures);
+          continue;
+        }
+        const receipt = await retireUnattachedWindowsDatabase(requireWindowsSqliteCheckpointPort(database), previous);
+        this.unattachedDatabases.set(database, receipt);
+        if (receipt.phase !== 'COMPLETE' || !receipt.serializationSafe) failures.push(...receipt.failures);
+      }
+
+      const ownerTargetsSettled = this.ownerTargetsSettled();
       if (ownerTargetsSettled) {
         try {
           this.cleanupRetiredDatabaseArtifacts();

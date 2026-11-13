@@ -1,14 +1,13 @@
-import { readdirSync, readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runMigrations } from '../apps/core/dist/adapters/sqlite/migrations.js';
+import { productionDatabasePlatformPolicy } from '../apps/core/dist/composition/database-platform-policy.js';
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
-const requireFromCore = createRequire(new URL('../apps/core/package.json', import.meta.url));
-const Database = requireFromCore('better-sqlite3');
 const DEFAULT_REGISTRY = join(SCRIPT_DIR, 'p2-restore-schema-classification.v1.json');
 const DEFAULT_MIGRATIONS = resolve(SCRIPT_DIR, '../db/global-migrations');
-const FOREIGN_KEY_REBUILD_DIRECTIVE = '-- SAPILUME_MIGRATION_REQUIRES_FOREIGN_KEYS_OFF\n';
 const CATEGORIES = new Set([
   'SEED_FROM_CURRENT_BUILD',
   'TARGET_EPHEMERAL_BOOTSTRAP_REPLACED_BY_ARCHIVE',
@@ -47,7 +46,7 @@ function argument(args, name, fallback) {
 export function readClassificationRegistry(path) {
   const registry = JSON.parse(readFileSync(path, 'utf8'));
   invariant(registry?.schema === 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1', 'registry schema');
-  invariant(registry?.schemaVersion === 63, 'registry schema version');
+  invariant(registry?.schemaVersion === 72, 'registry schema version');
   invariant(Array.isArray(registry.objects), 'registry objects');
   const names = new Set();
   for (const entry of registry.objects) {
@@ -77,45 +76,13 @@ export function readClassificationRegistry(path) {
   return registry;
 }
 
-function buildCurrentSchema(migrationsDir) {
-  const database = new Database(':memory:');
-  if (process.platform !== 'win32') database.pragma('foreign_keys = ON');
-  try {
-    if (process.platform === 'win32') database.pragma('foreign_keys = ON');
-    const migrations = readdirSync(migrationsDir)
-      .filter((name) => /^\d{4}_[a-z0-9_]+\.sql$/u.test(name))
-      .sort();
-    invariant(migrations.length === 63, `expected 63 migrations, found ${migrations.length}`);
-    migrations.forEach((name, index) => {
-      invariant(Number(name.slice(0, 4)) === index + 1, `migration sequence at ${name}`);
-      const sql = readFileSync(join(migrationsDir, name), 'utf8');
-      const foreignKeyRebuild = sql.startsWith(FOREIGN_KEY_REBUILD_DIRECTIVE);
-      if (foreignKeyRebuild) database.pragma('foreign_keys = OFF');
-      try {
-        database.exec('BEGIN IMMEDIATE');
-        database.exec(sql);
-        database.exec('COMMIT');
-      } catch (error) {
-        if (database.inTransaction) database.exec('ROLLBACK');
-        throw error;
-      } finally {
-        if (foreignKeyRebuild) database.pragma('foreign_keys = ON');
-      }
-    });
-    invariant(database.pragma('foreign_keys', { simple: true }) === 1, 'foreign keys disabled');
-    return database;
-  } catch (error) {
-    if (process.platform === 'win32') {
-      try {
-        database.close();
-      } catch (cleanupError) {
-        throw new AggregateError([error, cleanupError], 'Schema construction and database cleanup failed');
-      }
-      throw error;
-    }
-    database.close();
-    throw error;
-  }
+function buildCurrentSchema(database, migrationsDir) {
+  const migrations = readdirSync(migrationsDir)
+    .filter((name) => /^\d{4}_[a-z0-9_]+\.sql$/u.test(name))
+    .sort();
+  invariant(migrations.length === 72, `expected 72 migrations, found ${migrations.length}`);
+  runMigrations(database, migrationsDir);
+  invariant(database.pragmaValue('foreign_keys') === 1, 'foreign keys disabled');
 }
 
 function actualType(row, registryEntry) {
@@ -127,17 +94,20 @@ function actualType(row, registryEntry) {
 
 export function checkClassification({ registryPath = DEFAULT_REGISTRY, migrationsDir = DEFAULT_MIGRATIONS } = {}) {
   const registry = readClassificationRegistry(registryPath);
-  const database = buildCurrentSchema(migrationsDir);
+  const directory = mkdtempSync(join(tmpdir(), 'sapilume-schema-classification-'));
+  const databasePath = join(directory, 'schema.db');
+  let database;
+  let closeAttempted = false;
   try {
+    database = productionDatabasePlatformPolicy.openDatabase(databasePath, 1_000);
+    buildCurrentSchema(database, migrationsDir);
     const entries = new Map(registry.objects.map((entry) => [entry.objectName, entry]));
-    const objects = database
-      .prepare(`
+    const objects = database.all(`
       SELECT type, name, sql
       FROM sqlite_schema
       WHERE type IN ('table', 'view')
       ORDER BY name
-    `)
-      .all();
+    `);
     invariant(objects.length === entries.size, `registry has ${entries.size} objects but schema has ${objects.length}`);
     for (const object of objects) {
       const entry = entries.get(object.name);
@@ -156,41 +126,35 @@ export function checkClassification({ registryPath = DEFAULT_REGISTRY, migration
       );
     }
 
-    const ownedSchemaObjects = database
-      .prepare(`
+    const ownedSchemaObjects = database.all(`
       SELECT type, name, tbl_name AS parentName
       FROM sqlite_schema
       WHERE type IN ('index', 'trigger') AND name NOT LIKE 'sqlite_autoindex_%'
       ORDER BY type, name
-    `)
-      .all();
+    `);
     for (const object of ownedSchemaObjects) {
       invariant(entries.has(object.parentName), `${object.type} ${object.name} has unclassified parent ${object.parentName}`);
     }
 
-    const metadata = database
-      .prepare(`
+    const metadata = database.get(`
       SELECT schema_family AS schemaFamily, payload_kind AS payloadKind,
              schema_version AS schemaVersion, restore_epoch AS restoreEpoch
       FROM sl_schema_metadata WHERE metadata_id = 1
-    `)
-      .get();
+    `);
     invariant(
       JSON.stringify(metadata) ===
         JSON.stringify({
           schemaFamily: 'sapilume-global-v1',
           payloadKind: 'RUNTIME',
-          schemaVersion: 63,
+          schemaVersion: 72,
           restoreEpoch: 0,
         }),
       'current schema metadata seed',
     );
-    const dataUseSeeds = database
-      .prepare(`
+    const dataUseSeeds = database.all(`
       SELECT use_kind AS useKind, current_generation AS currentGeneration, updated_at_ms AS updatedAtMs
       FROM dl_data_use_generations ORDER BY use_kind
-    `)
-      .all();
+    `);
     invariant(
       JSON.stringify(dataUseSeeds) ===
         JSON.stringify(
@@ -202,10 +166,23 @@ export function checkClassification({ registryPath = DEFAULT_REGISTRY, migration
         ),
       'data-use authority seed',
     );
-    invariant(database.prepare('PRAGMA foreign_key_check').all().length === 0, 'foreign key check');
-    return { objectCount: objects.length, ownedSchemaObjectCount: ownedSchemaObjects.length };
-  } finally {
+    invariant(database.all('PRAGMA foreign_key_check').length === 0, 'foreign key check');
+    const result = { objectCount: objects.length, ownedSchemaObjectCount: ownedSchemaObjects.length };
+    closeAttempted = true;
     database.close();
+    rmSync(directory, { recursive: true, force: true });
+    return result;
+  } catch (primary) {
+    const cleanup = () => rmSync(directory, { recursive: true, force: true });
+    if (database !== undefined)
+      productionDatabasePlatformPolicy.rethrowValidationFailure({
+        database,
+        databasePath,
+        primary,
+        closeAttempted,
+        failureCleanups: [cleanup],
+      });
+    productionDatabasePlatformPolicy.settleOperation({ failed: true, primary, cleanups: [cleanup] });
   }
 }
 

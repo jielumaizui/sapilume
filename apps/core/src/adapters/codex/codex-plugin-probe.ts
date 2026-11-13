@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { assertNonSymlinkDirectory } from '@sapilume/agent-connector-bridge/safe-files';
 import { parse as parseToml } from 'smol-toml';
 import { canonicalJson } from '../../support/canonical-json.js';
+import { type CodexMarketplaceConfiguration, codexMarketplaceConfigurationSchema } from './codex-marketplace-configuration.js';
 import type { CodexPluginProbe, CodexPluginStatus } from './codex-observation.js';
 import { type CodexPlatformPolicy, createCodexPlatformPolicy } from './codex-platform-policy.js';
 import { CODEX_MARKETPLACE_NAME, CODEX_MCP_SERVER_NAME, CODEX_PLUGIN_ID, CODEX_PLUGIN_NAME } from './codex-plugin-identity.js';
@@ -311,8 +312,16 @@ export class FileCodexPluginProbe implements CodexPluginProbe {
     return { configuration: state.configuration, cachePresent: state.status.cachePresent, versions: state.versions };
   }
 
+  captureMarketplaceState(): { status: CodexPluginStatus; configuration: CodexMarketplaceConfiguration | null } {
+    if (!this.platformPolicy.inspectCompletePluginCache) throw new CodexProfileLeafInvalid('WINDOWS_MARKETPLACE_STATE_REQUIRED');
+    const state = this.readState();
+    if (state.status.error !== null) throw new CodexProfileLeafInvalid(state.status.error);
+    return { status: state.status, configuration: state.marketplaceConfiguration };
+  }
+
   private readState(allowMissing = false): {
     status: CodexPluginStatus;
+    marketplaceConfiguration: CodexMarketplaceConfiguration | null;
     configuration: { enabled?: boolean } | null;
     versions: Array<{ version: string; manifest: string | null; hooks: string | null; mcp: string | null }>;
   } {
@@ -341,6 +350,7 @@ export class FileCodexPluginProbe implements CodexPluginProbe {
 
     let marketplaceSection: Map<string, string> | null;
     let pluginSection: Map<string, string> | null;
+    let marketplaceConfiguration: CodexMarketplaceConfiguration | null = null;
     try {
       if (this.platformPolicy.inspectCompletePluginCache) {
         const document = parseToml(configContent, { maxDepth: 64, integersAsBigInt: true });
@@ -354,15 +364,11 @@ export class FileCodexPluginProbe implements CodexPluginProbe {
       throw new CodexProfileLeafInvalid('INVALID_TOML', error);
     }
     if (this.platformPolicy.inspectCompletePluginCache && marketplaceSection !== null) {
-      const sourceType = marketplaceSection.get('source_type');
-      const source = marketplaceSection.get('source');
-      if (
-        [...marketplaceSection.keys()].some((key) => !['source_type', 'source', 'last_updated'].includes(key)) ||
-        (sourceType !== undefined && sourceType !== 'local') ||
-        (source !== undefined && !isAbsolute(source))
-      ) {
+      const configuration = codexMarketplaceConfigurationSchema.safeParse(Object.fromEntries(marketplaceSection));
+      if (!configuration.success || (configuration.data.source !== undefined && !isAbsolute(configuration.data.source))) {
         throw new CodexProfileLeafInvalid('MARKETPLACE_REGISTRATION_CONFLICT');
       }
+      marketplaceConfiguration = configuration.data;
     }
     const cache = readInstalledCacheState(cachePluginDir, this.platformPolicy.inspectCompletePluginCache);
     const cachedVersion = cache.versions.at(-1) ?? null;
@@ -404,6 +410,7 @@ export class FileCodexPluginProbe implements CodexPluginProbe {
     };
     return {
       status,
+      marketplaceConfiguration,
       configuration: pluginSection === null ? null : pluginSection.has('enabled') ? { enabled: pluginSection.get('enabled') === 'true' } : {},
       versions,
     };

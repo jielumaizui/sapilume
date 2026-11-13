@@ -18,6 +18,7 @@ import {
   SourceFolderConflict,
   SourceOrganizationConflict,
 } from '../../modules/source-evidence/source-evidence-values.js';
+import { SourceKindSchema } from '../../modules/source-evidence/source-kind-contract.js';
 import { recordActivityAfterCommit } from '../../support/activity-log-support.js';
 import { dataUseOverviews } from './browser-view-mappers.js';
 import {
@@ -41,9 +42,21 @@ import {
   UpdateSourceFolderCommandSchema,
 } from './contracts/sources.js';
 import type { VerticalRouteContext } from './route-context.js';
-import { SourceKindSchema } from '../../modules/source-evidence/source-kind-contract.js';
 
 const encodeCursor = (value: object): string => Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
+const sourceListQuerySchema = z
+  .object({
+    cursor: z.string().min(1).max(4_096).optional(),
+    limit: z.coerce.number().int().min(1).max(120).default(80),
+    sourceKind: SourceKindSchema.optional(),
+    coverageState: z.enum(['WAITING', 'PROCESSED', 'FAILED']).optional(),
+    folderId: z.string().min(1).optional(),
+    originAgentId: z.string().min(1).optional(),
+    receivedAfterMs: z.coerce.number().int().nonnegative().optional(),
+    receivedBeforeMs: z.coerce.number().int().nonnegative().optional(),
+  })
+  .strict();
+
 const sourceCursorSchema = z
   .object({
     receivedAtMs: z.number().int().nonnegative(),
@@ -119,11 +132,11 @@ type SourcesRouteContext = VerticalRouteContext<
   | 'sourceLibraryReadModel'
   | 'transaction'
   | 'userControl',
-  'requireWebSession'
+  'requireWebSession' | 'requestBodyReceived'
 >;
 
 export function registerSourcesRoutes(context: SourcesRouteContext): void {
-  const { app, options, requireWebSession, sendError } = context;
+  const { app, options, requireWebSession, requestBodyReceived, sendError } = context;
 
   app.post('/api/v1/sources/files', async (request, reply) => {
     const effectiveBytes = options.configurationCatalog.effectiveFileMaxSizeMiB() * 1024 * 1024;
@@ -160,6 +173,7 @@ export function registerSourcesRoutes(context: SourcesRouteContext): void {
           fields.set(part.fieldname, part.value);
         }
       }
+      requestBodyReceived(request);
     } catch (error) {
       if (error instanceof app.multipartErrors.RequestFileTooLargeError) {
         return sendError(reply, 413, 'FILE_TOO_LARGE');
@@ -219,19 +233,7 @@ export function registerSourcesRoutes(context: SourcesRouteContext): void {
 
   app.get('/api/v1/sources', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const parsed = z
-      .object({
-        cursor: z.string().min(1).max(4_096).optional(),
-        limit: z.coerce.number().int().min(1).max(120).default(80),
-        sourceKind: SourceKindSchema.optional(),
-        coverageState: z.enum(['WAITING', 'PROCESSED', 'FAILED']).optional(),
-        folderId: z.string().min(1).optional(),
-        originAgentId: z.string().min(1).optional(),
-        receivedAfterMs: z.coerce.number().int().nonnegative().optional(),
-        receivedBeforeMs: z.coerce.number().int().nonnegative().optional(),
-      })
-      .strict()
-      .safeParse(request.query);
+    const parsed = sourceListQuerySchema.safeParse(request.query);
     if (!parsed.success) return sendError(reply, 400, 'SOURCE_QUERY_INVALID');
     if (parsed.data.receivedAfterMs !== undefined && parsed.data.receivedBeforeMs !== undefined && parsed.data.receivedAfterMs >= parsed.data.receivedBeforeMs)
       return sendError(reply, 400, 'SOURCE_QUERY_INVALID');
@@ -386,7 +388,7 @@ export function registerSourcesRoutes(context: SourcesRouteContext): void {
     if (detail === null) return sendError(reply, 404, 'SOURCE_NOT_FOUND');
     const latest = detail.latestRevision;
     const representation = latest === null ? null : options.sourceEvidence.sourceRepresentation(latest.sourceRevisionId);
-    const web = detail.source.sourceKind === 'WEB' ? options.sourceEvidence.web.sourceForSource(detail.source.sourceId) : null;
+    const web = detail.web;
     return SourceDetailResponseSchema.parse({
       sourceId: detail.source.sourceId,
       sourceKind: detail.source.sourceKind,
@@ -423,6 +425,7 @@ export function registerSourcesRoutes(context: SourcesRouteContext): void {
         web === null
           ? null
           : {
+              provenance: web.provenance,
               canonicalUrl: web.canonicalUrl,
               retrievedAtMs: web.retrievedAtMs,
               publishedAtMs: web.publishedAtMs,

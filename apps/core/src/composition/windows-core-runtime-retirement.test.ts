@@ -2,10 +2,12 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
+import { DatabaseIntegrityChildUnreapedError } from '../adapters/sqlite/database-integrity.js';
+import { requireWindowsSqliteCheckpointPort } from '../adapters/sqlite/windows-sqlite-database.js';
 import { windowsSqliteFileSetPaths } from '../adapters/sqlite/windows-sqlite-physical-files.js';
 import type { CoreStack } from './core-stack.js';
 import { WindowsCoreRuntimeRetirement } from './windows-core-runtime-retirement.js';
-import { WindowsCoreStackRetirementFailure } from './windows-core-stack-lifecycle.js';
+import { retireWindowsCoreStackDatabase, WindowsCoreStackRetirementFailure } from './windows-core-stack-lifecycle.js';
 import { cleanupRetiredWindowsDatabaseArtifact } from './windows-database-switch.js';
 
 function stackOwner(closeForDatabaseReplacement = vi.fn(async () => undefined)): CoreStack {
@@ -41,6 +43,65 @@ function stackOwner(closeForDatabaseReplacement = vi.fn(async () => undefined)):
 function retiredClose(stack: CoreStack): ReturnType<typeof vi.fn> {
   return (stack.db as never as { closeRetiredWriteAheadLog: ReturnType<typeof vi.fn> }).closeRetiredWriteAheadLog;
 }
+
+it('retains reader proof separately from a closed database and never releases serialization early', async () => {
+  const stack = stackOwner();
+  const releaseSerialization = vi.fn();
+  const cleanup = vi.fn();
+  const retirement = new WindowsCoreRuntimeRetirement({
+    clearRuntime: vi.fn(),
+    server: { close: vi.fn(async () => undefined) },
+    watcher: { close: vi.fn(async () => undefined) },
+    currentStack: () => stack,
+    cleanupRetiredDatabaseArtifact: cleanup,
+    releaseSerialization,
+  });
+  let settle!: () => void;
+  const reader = new DatabaseIntegrityChildUnreapedError(
+    'staging.db',
+    7332,
+    new Promise<void>((resolve) => {
+      settle = resolve;
+    }),
+  );
+  retirement.retainDatabaseChild(reader);
+  retirement.retainDatabaseChild(reader);
+  retirement.retainRetiredDatabaseArtifact('live.db.pre-restore-committed');
+  await expect(retirement.close()).rejects.toMatchObject({ errors: [reader] });
+  expect(stack.db.isOpen).toBe(false);
+  expect(retirement.state().terminalSafe).toBe(false);
+  expect(cleanup).not.toHaveBeenCalled();
+  expect(releaseSerialization).not.toHaveBeenCalled();
+  settle();
+  await reader.settlement;
+  await retirement.close();
+  await retirement.close();
+  expect(retiredClose(stack)).toHaveBeenCalledOnce();
+  expect(cleanup).toHaveBeenCalledOnce();
+  expect(releaseSerialization).toHaveBeenCalledOnce();
+});
+
+it('uses the original closed-WAL receipt and retires an unattached staging database before releasing serialization', async () => {
+  const old = stackOwner();
+  const staging = stackOwner();
+  const receipt = await retireWindowsCoreStackDatabase(old, requireWindowsSqliteCheckpointPort(old.db));
+  expect(receipt.serializationSafe).toBe(true);
+  const releaseSerialization = vi.fn();
+  const retirement = new WindowsCoreRuntimeRetirement({
+    clearRuntime: vi.fn(),
+    server: { close: vi.fn(async () => undefined) },
+    watcher: { close: vi.fn(async () => undefined) },
+    currentStack: () => old,
+    cleanupRetiredDatabaseArtifact: vi.fn(),
+    releaseSerialization,
+  });
+  retirement.retainTarget(old, receipt);
+  retirement.retainUnattachedDatabase(staging.db);
+  await retirement.close();
+  expect(retiredClose(old)).toHaveBeenCalledOnce();
+  expect(retiredClose(staging)).toHaveBeenCalledOnce();
+  expect(releaseSerialization).toHaveBeenCalledOnce();
+});
 
 it('never retires a database or releases serialization while ingress is unsettled', async () => {
   const serverFailure = new Error('SERVER_CLOSE_FAILED');

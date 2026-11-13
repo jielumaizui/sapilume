@@ -1,3 +1,5 @@
+import { AgentConnectorNativeEventSchema } from '@sapilume/contracts/agent-connector-contract';
+import { SourceHookConversationCutSchema } from '../../modules/source-evidence/source-hook-conversation-cut-contract.js';
 import {
   ConversationOriginSchema,
   type EvidenceRecord,
@@ -20,6 +22,21 @@ import {
   SourceRevisionRecordSchema,
 } from '../../modules/source-evidence/source-evidence-contract.js';
 import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
+import type { ConnectorLiveTurnFacts } from '../../modules/source-evidence/source-evidence-persistence-contract.js';
+
+export type ConnectorLiveTurnRow = Omit<ConnectorLiveTurnFacts, 'liveObservationHasGap'> & {
+  liveObservationHasGap: number | null;
+  nativeEventJson?: string | null;
+};
+
+export function connectorLiveTurnFromRow(row: ConnectorLiveTurnRow): ConnectorLiveTurnFacts {
+  const { nativeEventJson, ...facts } = row;
+  return {
+    ...facts,
+    nativeEvent: nativeEventJson == null ? null : AgentConnectorNativeEventSchema.parse(JSON.parse(nativeEventJson)),
+    liveObservationHasGap: row.liveObservationHasGap === null ? null : row.liveObservationHasGap === 1,
+  };
+}
 
 export interface SourceRow {
   source_id: string;
@@ -30,6 +47,7 @@ export interface SourceRow {
   connector_installation_id: string | null;
   native_session_id: string | null;
   source_generation: number;
+  conversation_capture_generation: number;
   lifecycle_state: string;
   created_at_ms: number;
 }
@@ -115,6 +133,7 @@ export interface SourceFolderRow {
 }
 
 export interface ConnectorInboxRow {
+  capture_source_id: string;
   live_observed_at_ms: number | null;
   history_range_id: string | null;
   history_range_fidelity: SourceConnectorTurnRecord['historyRangeFidelity'];
@@ -127,6 +146,7 @@ export interface ConnectorInboxRow {
   native_session_id: string;
   native_turn_id: string;
   event_kind: string;
+  native_event_json: string | null;
   agent_session_generation_observed: number;
   permission_generation_observed: number;
   deletion_generation_observed: number;
@@ -153,6 +173,7 @@ export interface ConnectorInboxRow {
 }
 
 export interface ConnectorTurnRow {
+  capture_source_id: string;
   live_observed_at_ms: number | null;
   history_range_id: string | null;
   history_range_fidelity: SourceConnectorTurnRecord['historyRangeFidelity'];
@@ -163,6 +184,7 @@ export interface ConnectorTurnRow {
   native_session_id: string;
   native_turn_id: string;
   event_kind: string;
+  native_event_json: string | null;
   agent_session_generation_observed: number;
   permission_generation_observed: number;
   deletion_generation_observed: number;
@@ -190,6 +212,7 @@ export function sourceFromRow(row: SourceRow | undefined): SourceRecord | null {
     connectorInstallationId: row.connector_installation_id,
     nativeSessionId: row.native_session_id,
     sourceGeneration: row.source_generation,
+    conversationCaptureGeneration: row.conversation_capture_generation,
     lifecycleState: row.lifecycle_state,
     createdAtMs: row.created_at_ms,
   });
@@ -358,12 +381,14 @@ export function connectorInboxFromRow(row: ConnectorInboxRow | undefined): Sourc
     acceptanceSeq: row.acceptance_seq,
     inboxId: row.inbox_id,
     connectorTurnId: row.connector_turn_id,
+    captureSourceId: row.capture_source_id,
     bridgeRequestId: row.bridge_request_id,
     agentRegistrationId: row.agent_registration_id,
     connectorInstallationId: row.connector_installation_id,
     nativeSessionId: row.native_session_id,
     nativeTurnId: row.native_turn_id,
     eventKind,
+    nativeEvent: row.native_event_json == null ? null : AgentConnectorNativeEventSchema.parse(JSON.parse(row.native_event_json)),
     agentSessionGeneration: row.agent_session_generation_observed,
     permissionGeneration: row.permission_generation_observed,
     deletionGenerationObserved: row.deletion_generation_observed,
@@ -400,12 +425,14 @@ export function connectorTurnFromRow(row: ConnectorTurnRow | undefined): SourceC
   }
   return {
     connectorTurnId: row.connector_turn_id,
+    captureSourceId: row.capture_source_id,
     inboxId: row.inbox_id,
     agentRegistrationId: row.agent_registration_id,
     connectorInstallationId: row.connector_installation_id,
     nativeSessionId: row.native_session_id,
     nativeTurnId: row.native_turn_id,
     eventKind,
+    nativeEvent: row.native_event_json == null ? null : AgentConnectorNativeEventSchema.parse(JSON.parse(row.native_event_json)),
     agentSessionGeneration: row.agent_session_generation_observed,
     permissionGeneration: row.permission_generation_observed,
     deletionGenerationObserved: row.deletion_generation_observed,
@@ -423,4 +450,13 @@ export function connectorTurnFromRow(row: ConnectorTurnRow | undefined): SourceC
     capturedAtMs: row.captured_at_ms,
     sourceRevisionId: row.source_revision_id,
   };
+}
+
+export function hookCutFromRow(value: string | null) {
+  if (value === null) return null;
+  try {
+    return SourceHookConversationCutSchema.parse(JSON.parse(value));
+  } catch {
+    throw new SourceEvidenceStateCorrupt();
+  }
 }

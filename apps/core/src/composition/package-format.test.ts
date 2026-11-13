@@ -1,6 +1,7 @@
 import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
-import { appendFileSync, mkdtempSync, openSync, closeSync, rmSync, truncateSync, writeSync } from 'node:fs';
-import { generateKeyPairSync } from 'node:crypto';
+import { appendFileSync, mkdtempSync, openSync, closeSync, readFileSync, rmSync, truncateSync, writeFileSync, writeSync } from 'node:fs';
+import { createHash, generateKeyPairSync } from 'node:crypto';
+import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-version';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -27,16 +28,23 @@ afterEach(() => {
 });
 
 describe('SAPKG01 authenticated package reader', () => {
-  it('authenticates an independently framed package before returning its manifest', () => {
+  it.each([
+    { platform: 'darwin' as const, arch: 'arm64' as const },
+    { platform: 'darwin' as const, arch: 'x64' as const },
+    { platform: 'win32' as const, arch: 'x64' as const },
+  ])('authenticates current Connector package bytes for $platform/$arch', (identity) => {
     const root = mkdtempSync(join(tmpdir(), 'sapilume-package-format-'));
     roots.push(root);
-    const built = writeSapkgTestPackage({ root });
+    const built = writeSapkgTestPackage({ root, manifest: identity });
+    const exactBytes = readFileSync(built.packagePath);
 
     const verified = readVerifiedSapkg01({ packagePath: built.packagePath, signerPublicKey: built.publicKey });
 
     expect(verified.manifest).toEqual(built.manifest);
+    expect(verified.manifest.connectorVersion).toBe(AGENT_CONNECTOR_CONTRACT_VERSION);
     expect(verified.entries.map(({ path }) => path)).toEqual(built.manifest.entries.map(({ path }) => path));
     expect(verified.packageDigest).toMatch(/^[0-9a-f]{64}$/u);
+    expect(readFileSync(built.packagePath).equals(exactBytes)).toBe(true);
   });
 
   it('matches the independent public deterministic SAPKG01 byte vector', () => {
@@ -44,7 +52,44 @@ describe('SAPKG01 authenticated package reader', () => {
     roots.push(root);
     const built = writeSapkgTestPackage({ root, privateKey: sapkgPublicReferencePrivateKey() });
     const verified = readVerifiedSapkg01({ packagePath: built.packagePath, signerPublicKey: built.publicKey });
-    expect(verified.packageDigest).toBe('748378ae537ded8daad44660f0a2743e3655985effbc5059c81b6f4e221ce40f');
+    expect(verified.packageDigest).toBe('1869fe2bc3ee049303d63d0064de087145c171dc79d83f55b2d7d6728d284818');
+    expect(verified.manifestSha256).toBe('ec920bb70ded54e076460b493dfbd299c46298764ba1b3d4d24eda2eeec0d780');
+    expect(verified.contentRoot).toBe('276cadcf45f0b8619a16369c3963eb28350da462f6c11b3ce815fd4709661d02');
+  });
+
+  it('preserves the historical signed Connector 15 vector and rejects it without rewriting', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-package-old-vector-'));
+    roots.push(root);
+    const built = writeSapkgTestPackage({ root, privateKey: sapkgPublicReferencePrivateKey(), manifest: { connectorVersion: 15 } });
+    const bytes = readFileSync(built.packagePath);
+    expect(createHash('sha256').update(bytes).digest('hex')).toBe('748378ae537ded8daad44660f0a2743e3655985effbc5059c81b6f4e221ce40f');
+    expect(() => readVerifiedSapkg01({ packagePath: built.packagePath, signerPublicKey: built.publicKey })).toThrow('manifest contract failed');
+    expect(readFileSync(built.packagePath).equals(bytes)).toBe(true);
+  });
+
+  it.each([14, AGENT_CONNECTOR_CONTRACT_VERSION + 1])('rejects a signed unsupported Connector %i package', (connectorVersion) => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-package-version-'));
+    roots.push(root);
+    const built = writeSapkgTestPackage({ root, manifest: { connectorVersion } });
+    expect(() => readVerifiedSapkg01({ packagePath: built.packagePath, signerPublicKey: built.publicKey })).toThrow('manifest contract failed');
+  });
+
+  it('rejects a version-byte change even when the unauthenticated content hash is recomputed', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-package-version-signature-'));
+    roots.push(root);
+    const built = writeSapkgTestPackage({ root, manifest: { connectorVersion: 15 } });
+    const bytes = readFileSync(built.packagePath);
+    const oldVersion = Buffer.from('"connectorVersion":15');
+    const currentVersion = Buffer.from(`"connectorVersion":${AGENT_CONNECTOR_CONTRACT_VERSION}`);
+    const versionOffset = bytes.indexOf(oldVersion);
+    expect(versionOffset).toBeGreaterThanOrEqual(12);
+    expect(versionOffset + oldVersion.length).toBeLessThanOrEqual(12 + bytes.readUInt32BE(8));
+    expect(currentVersion.length).toBe(oldVersion.length);
+    currentVersion.copy(bytes, versionOffset);
+    const contentRootOffset = bytes.length - (32 + 2 + 64 + 8);
+    createHash('sha256').update(bytes.subarray(0, contentRootOffset)).digest().copy(bytes, contentRootOffset);
+    writeFileSync(built.packagePath, bytes);
+    expect(() => readVerifiedSapkg01({ packagePath: built.packagePath, signerPublicKey: built.publicKey })).toThrow('package signature is invalid');
   });
 
   it('rejects a wrong signer, content mutation and every byte after the authenticated EOF', () => {

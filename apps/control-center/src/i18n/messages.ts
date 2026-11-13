@@ -17,6 +17,12 @@ import { NEEDS_ATTENTION_STRINGS } from './needs-attention';
 import { PORTABLE_ARCHIVE_STRINGS } from './portable-archive';
 
 export const STRINGS = {
+  operationObservationPaused: {
+    zh: '自动查看进度已暂停，Core 中的操作仍按原流程继续。可继续查看当前状态。',
+    en: 'Automatic progress updates are paused. The Core operation continues independently. You can check its current status.',
+  },
+  operationCheckStatus: { zh: '继续查看状态', en: 'Check current status' },
+  historySelectRangeProgress: { zh: '查看此范围进度', en: 'View this range progress' },
   ...DIRECTORY_SYNC_STRINGS,
   ...CONVERSATION_HISTORY_STRINGS,
   ...EXPORT_STRINGS,
@@ -142,6 +148,8 @@ export const STRINGS = {
     en: 'Cognition list (keyboard and screen-reader equivalent)',
   },
   hiveSelected: { zh: '已选中', en: 'Selected' },
+  hiveUpdatingView: { zh: '正在更新蜂巢视图…', en: 'Updating the map…' },
+  hiveRetainedView: { zh: '蜂巢正在更新，暂时显示上一次完整视图。', en: 'The map is updating. The last complete view remains visible.' },
   hiveCanvasLabel: { zh: '认知蜂巢画布', en: 'Cognition Hive canvas' },
   hiveRelationshipSummary: {
     zh: '当前视口关系过密，已显示有界摘要；缩放或平移可查看其他区域。',
@@ -293,6 +301,14 @@ export const STRINGS = {
     zh: '搜索索引当前失败，显示结果可能已过时；请到对应空间核对。',
     en: 'Search indexes have failed and displayed results may be stale; verify in the relevant space.',
   },
+  externalSearchCleanupRecorded: {
+    zh: '搜索配置未保存，部分新凭据尚未清理。清理记录已保存，请检查后台清理状态。',
+    en: 'The search profile was not saved. Some new credentials remain; cleanup records were saved. Check background cleanup status.',
+  },
+  externalSearchCleanupUnrecorded: {
+    zh: '搜索配置未保存，部分新凭据尚未清理，且未能保存其清理记录。请保留以下凭据参考以便处理。',
+    en: 'The search profile was not saved. Some new credentials remain without saved cleanup records. Keep the credential references below for follow-up.',
+  },
   commandErrorReference: { zh: '错误参考：', en: 'Error reference:' },
   onboardingWelcomeTitle: { zh: '欢迎使用 Sapilume', en: 'Welcome to Sapilume' },
   bookmarkSuggestionZh: {
@@ -368,12 +384,18 @@ export const STRINGS = {
   },
   dataUseUserCommandCapture: { zh: '用户反馈保存', en: 'User feedback capture' },
   dataUseExternalSearchQuery: { zh: '外部证据检索请求', en: 'External evidence search requests' },
-  dataUseExternalSearchQueryDescription: { zh: '向指定检索服务发送经确认的公开查询。', en: 'Send approved public queries to the named search provider.' },
+  dataUseExternalSearchQueryDescription: {
+    zh: '向已配置的指定检索服务发送经确认的公开查询。',
+    en: 'Send approved public queries to the configured, named search provider.',
+  },
   dataUseExternalPublicFetch: { zh: '公开网页抓取', en: 'Public web fetching' },
-  dataUseExternalPublicFetchDescription: { zh: '读取通过安全校验的公开结果页面。', en: 'Read public result pages after safety checks.' },
+  dataUseExternalPublicFetchDescription: {
+    zh: '读取通过安全校验的公开结果正文；需要独立抓取授权，并受保留规则约束。',
+    en: 'Read public result bodies after safety checks, with a separate fetch grant and retention limits.',
+  },
   dataUseExternalSearchHint: {
-    zh: '仅能通过 P5 外部检索授权包络授予；当前阶段不会联网。',
-    en: 'Granted only through the P5 external search authorization; no network access in this phase.',
+    zh: '检索与抓取使用各自的用途授权，通过外部检索授权设置管理。配置服务不等于授权；已有授权可在此撤销。',
+    en: 'Search and fetching use separate purpose grants managed in external search settings. Provider setup is not authorization; revoke grants here.',
   },
   dataUseUserCommandCaptureDescription: {
     zh: '每次在任务中提交反馈，只授权该命令把正文保存到一个精确来源。',
@@ -589,9 +611,26 @@ export const STRINGS = {
   backupRestoreConfirmButton: { zh: '确认恢复', en: 'Confirm restore' },
   backupRestoreCancel: { zh: '取消', en: 'Cancel' },
   backupRestored: { zh: '恢复完成。', en: 'Restore complete.' },
+  backupRestoredCleanupPending: {
+    zh: '恢复已完成，旧数据库文件清理待完成；下次启动 Sapilume 时会继续清理。',
+    en: 'Restore complete. Previous database cleanup is pending and will resume when Sapilume next starts.',
+  },
+  backupRestoredCompletionFailed: {
+    zh: '数据已恢复，但后续清理或服务启动失败。请重新启动 Sapilume 并检查状态，再决定是否需要再次恢复。',
+    en: 'The data was restored, but cleanup or service startup failed. Restart Sapilume and check its status before another restore.',
+  },
   backupWorking: {
     zh: '正在安全处理备份，请保持 Sapilume 运行。',
     en: 'Securely processing the backup. Keep Sapilume running.',
+  },
+  backupCheckProgress: { zh: '查询备份进度', en: 'Check backup progress' },
+  backupObservationPaused: {
+    zh: '自动进度查询已暂停，备份或恢复可能仍在运行。查询进度不会重新执行操作。',
+    en: 'Automatic progress checks are paused; backup or restore may still be running. Checking progress does not repeat the operation.',
+  },
+  backupRestoreResponsePending: {
+    zh: '当前会话暂时无法读取进度，正在等待恢复请求的回复；恢复结果尚未确认。',
+    en: 'This session cannot currently read progress. Waiting for the restore response; its result is not yet confirmed.',
   },
   backupFailedKeyMissing: {
     zh: '本机没有备份密钥，无法恢复。',

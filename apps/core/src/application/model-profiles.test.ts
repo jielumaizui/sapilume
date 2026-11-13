@@ -559,6 +559,58 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     grantsRead.mockRestore();
   });
 
+  it('reads one current grant set for two profiles and reflects revocation on the next role query', async () => {
+    const a = await createCandidate('https://models.example.com/v1/chat/completions');
+    const b = await createCandidate('https://backup.example.com/v1/chat/completions');
+    for (const profile of [a, b])
+      userControl.markCognitionModelProfileVerified({
+        profileId: profile.profileId,
+        expectedGeneration: profile.generation,
+        smokedAtMs: Date.now(),
+        capabilityFingerprint: `sha256:${'0'.repeat(64)}`,
+      });
+    const userId = userControl.getState().userId;
+    const grantA = dataLifecycle.grantUse({
+      useKind: 'MODEL_PROCESSING',
+      userId,
+      scope: exactDataUseScope({
+        processingLocation: 'REMOTE',
+        provider: a.profileId,
+        profileGeneration: a.generation,
+        modelRole: 'LLM',
+        modelPurpose: 'EVOLUTION_EVALUATION',
+        destinationFingerprint: a.destinationFingerprint,
+      }),
+    });
+    dataLifecycle.grantUse({
+      useKind: 'MODEL_PROCESSING',
+      userId,
+      scope: exactDataUseScope({
+        processingLocation: 'REMOTE',
+        provider: b.profileId,
+        profileGeneration: b.generation,
+        modelRole: 'LLM',
+        modelPurpose: 'COGNITION_INTERPRETATION',
+        destinationFingerprint: b.destinationFingerprint,
+      }),
+    });
+    const reads = vi.spyOn(dataLifecycle, 'listCurrentGrantedGrants');
+    try {
+      const before = service.modelRoleProfiles('LLM');
+      expect(before.backups.find((profile) => profile.profileId === a.profileId)?.remoteProcessingGrants).toEqual(['EVOLUTION_EVALUATION']);
+      expect(before.backups.find((profile) => profile.profileId === b.profileId)?.remoteProcessingGrants).toEqual(['COGNITION_INTERPRETATION']);
+      expect(reads).toHaveBeenCalledExactlyOnceWith('MODEL_PROCESSING', userId);
+      dataLifecycle.revokeGrant(grantA.permissionId);
+      reads.mockClear();
+      const after = service.modelRoleProfiles('LLM');
+      expect(after.backups.find((profile) => profile.profileId === a.profileId)?.remoteProcessingGrants).toEqual([]);
+      expect(after.backups.find((profile) => profile.profileId === b.profileId)?.remoteProcessingGrants).toEqual(['COGNITION_INTERPRETATION']);
+      expect(reads).toHaveBeenCalledExactlyOnceWith('MODEL_PROCESSING', userId);
+    } finally {
+      reads.mockRestore();
+    }
+  });
+
   it('reports the REMOTE grant hint from the real scoped eligibility truth', async () => {
     const remote = await createCandidate('https://models.example.com/v1/chat/completions');
     // No wire call happens for the hint: mark the profile verified directly

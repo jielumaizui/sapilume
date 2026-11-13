@@ -37,6 +37,48 @@ export const ExternalEvidenceAttemptStateSchema = z.enum([
 ]);
 export type ExternalEvidenceAttemptState = z.infer<typeof ExternalEvidenceAttemptStateSchema>;
 
+export const EXTERNAL_SEARCH_CUT_REDACTED = {
+  schema: 'EXTERNAL_SEARCH_CUT_REDACTED_V1',
+  reason: 'QUERY_PLAN_DELETED',
+} as const;
+export const EXTERNAL_SEARCH_CUT_UNKNOWN = { schema: 'EXTERNAL_SEARCH_CUT_UNKNOWN_V1' } as const;
+
+export const SearchSendSnapshot = z
+  .object({
+    planId: z.string().uuid(),
+    roundOrdinal: z.number().int().min(1).max(2),
+    queryDigest: z.string().regex(/^[a-f0-9]{64}$/u),
+    maxResults: z.literal(5),
+  })
+  .strict();
+export const FetchSendSnapshot = z
+  .object({
+    resultId: z.string().uuid(),
+    url: z.string().url(),
+    maximumBytes: z.number().int().positive(),
+  })
+  .strict();
+
+export const ExternalEvidenceSearchLiveCutSchema = z.union([
+  z.object({ planId: z.string().uuid(), roundOrdinal: z.number().int().min(1).max(2), queryDigest: Digest }).strict(),
+  z
+    .object({
+      resultId: z.string().uuid(),
+      url: z
+        .string()
+        .min(1)
+        .refine((value) => Buffer.byteLength(value, 'utf8') <= 4_096, 'URL exceeds the stored metadata byte limit'),
+    })
+    .strict(),
+]);
+export type ExternalEvidenceSearchLiveCut = z.infer<typeof ExternalEvidenceSearchLiveCutSchema>;
+
+const ExternalEvidenceAcceptedInputCutSchema = z.union([
+  ExternalEvidenceSearchLiveCutSchema,
+  z.object({ schema: z.literal(EXTERNAL_SEARCH_CUT_REDACTED.schema), reason: z.literal(EXTERNAL_SEARCH_CUT_REDACTED.reason) }).strict(),
+  z.object({ schema: z.literal(EXTERNAL_SEARCH_CUT_UNKNOWN.schema) }).strict(),
+]);
+
 export const ExternalEvidenceSearchOperationSchema = z
   .object({
     operationId: z.string().uuid(),
@@ -92,7 +134,7 @@ export const ExternalEvidenceSearchAttemptSchema = z
     requestDigest: Digest,
     destination: z.record(z.string(), z.unknown()),
     inputSnapshot: z.record(z.string(), z.unknown()).nullable(),
-    acceptedInputCut: z.record(z.string(), z.unknown()).nullable(),
+    acceptedInputCut: ExternalEvidenceAcceptedInputCutSchema.nullable(),
     credentialSlotOrdinal: z.number().int().min(1).max(3).nullable(),
     quotaPoolRef: z.string().min(1).max(64).nullable(),
     reservedCredits: z.number().int().min(0).max(1),
@@ -108,7 +150,27 @@ export const ExternalEvidenceSearchAttemptSchema = z
     sentAtMs: z.number().int().nonnegative().nullable(),
     settledAtMs: z.number().int().nonnegative().nullable(),
   })
-  .strict();
+  .strict()
+  .superRefine((attempt, context) => {
+    const beforeResponse = ['RESERVED', 'SEND_INTENT_DURABLE', 'CANCELLED_BEFORE_SEND'].includes(attempt.state);
+    const cut = attempt.acceptedInputCut;
+    const validCut =
+      cut === null
+        ? beforeResponse
+        : 'schema' in cut
+          ? cut.schema === EXTERNAL_SEARCH_CUT_REDACTED.schema || attempt.state === 'SENT_UNKNOWN'
+          : !beforeResponse &&
+            ('planId' in cut
+              ? attempt.attemptKind === 'SEARCH' && cut.roundOrdinal === attempt.roundOrdinal && cut.queryDigest === attempt.requestDigest
+              : attempt.attemptKind === 'FETCH' && cut.resultId === attempt.resultId);
+    if (!validCut) context.addIssue({ code: 'custom', path: ['acceptedInputCut'], message: 'Cut does not match the attempt facts' });
+    if (
+      (attempt.state === 'RESERVED' && attempt.intentAtMs !== null) ||
+      (!['RESERVED', 'CANCELLED_BEFORE_SEND'].includes(attempt.state) && attempt.intentAtMs === null) ||
+      (beforeResponse && attempt.sentAtMs !== null)
+    )
+      context.addIssue({ code: 'custom', path: ['state'], message: 'Sending timestamps do not match the attempt state' });
+  });
 export type ExternalEvidenceSearchAttempt = z.infer<typeof ExternalEvidenceSearchAttemptSchema>;
 
 export const ExternalEvidenceSearchResultSchema = z

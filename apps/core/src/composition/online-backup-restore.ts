@@ -1,9 +1,10 @@
 import type { BackupRestoreRoutes } from '../adapters/loopback-http/server.js';
 import { restorableDatabaseLogicalIssue } from '../adapters/sqlite/backup-restore-support.js';
-import { openDatabase } from '../adapters/sqlite/database.js';
+import { openDatabase as openBaselineDatabase } from '../adapters/sqlite/database.js';
+import { type DatabaseChildRetirement, pendingDatabaseChildren } from '../adapters/sqlite/database-integrity.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { recordActivityWithAttention } from '../support/activity-log-support.js';
-import type { ApplicationExclusiveAdmission } from '../support/request-quiescence.js';
+import type { ApplicationAdmissionGate, ApplicationExclusiveAdmission } from '../support/request-quiescence.js';
 import { BackupProgressTracker } from './backup-progress.js';
 import {
   adoptStagedDatabase,
@@ -19,6 +20,12 @@ import {
   stageRestoredDatabase,
 } from './backup-restore.js';
 import { type CoreStack, CoreStackStartupFailure } from './core-stack-contract.js';
+import {
+  type AdoptedDatabaseCommit,
+  BackupFileRetirementFailed,
+  databaseFileRollbackBlocked,
+  RestoreCommittedCompletionFailed,
+} from './database-switch-contract.js';
 import type { WebSessionBootstrap } from './web-session-bootstrap.js';
 
 interface LiveCoreStack {
@@ -30,7 +37,9 @@ interface LiveCoreStack {
  * reconciliation and stack construction remain with their existing owners.
  */
 export function createOnlineBackupRestore(input: {
+  readonly openDatabase?: typeof openBaselineDatabase;
   readonly backupDeps: BackupCreateDeps;
+  readonly statusAdmission: Pick<ApplicationAdmissionGate, 'openBackupStatusWindow' | 'closeBackupStatusWindow'>;
   readonly live: LiveCoreStack;
   readonly buildStack: (database: CoreStack['db']) => CoreStack;
   readonly rewireServerStack: (stack: CoreStack) => void;
@@ -41,7 +50,9 @@ export function createOnlineBackupRestore(input: {
   readonly durableWorkPollIntervalMs: number;
   readonly scheduleFailClosedShutdown: () => void;
   readonly retainRetirementTarget: (database: CoreStack['db'], stack: CoreStack | null) => void;
+  readonly retainDatabaseChild: (reader: DatabaseChildRetirement) => void;
 }): BackupRestoreRoutes {
+  const openDatabase = input.openDatabase ?? openBaselineDatabase;
   let operationInFlight = false;
   const progress = new BackupProgressTracker();
 
@@ -70,13 +81,25 @@ export function createOnlineBackupRestore(input: {
   const restorePrepared = async (
     restoreInput: { path: string; signal?: AbortSignal | undefined },
     runExclusive: <T>(operation: (admission: ApplicationExclusiveAdmission) => Promise<T>) => Promise<T>,
-  ): Promise<{ restored: true; backup: BackupRestorePreview }> =>
+  ): Promise<{ restored: true; backup: BackupRestorePreview; cleanupPending: boolean }> =>
     runExclusive(async (admission) => {
+      input.statusAdmission.openBackupStatusWindow(admission);
       let staged: Awaited<ReturnType<typeof stageRestoredDatabase>>;
       try {
         await input.live.stack.stopBackgroundWork();
         staged = await stageRestoredDatabase(input.backupDeps, restoreInput.path, (next) => progress.update(next), restoreInput.signal);
       } catch (error) {
+        const readers = pendingDatabaseChildren(error);
+        for (const reader of readers) input.retainDatabaseChild(reader);
+        if (error instanceof BackupFileRetirementFailed) {
+          input.retainRetirementTarget(error.database, null);
+          input.scheduleFailClosedShutdown();
+          throw new RestoreSwitchFailed(error);
+        }
+        if (readers.length > 0) {
+          input.scheduleFailClosedShutdown();
+          throw new RestoreSwitchFailed(error);
+        }
         return resumeUnchangedStack(error);
       }
 
@@ -85,6 +108,7 @@ export function createOnlineBackupRestore(input: {
       let retirementStarted = false;
       let liveStackRetired = false;
       const adopted: { stack: CoreStack | null; database: CoreStack['db'] | null } = { stack: null, database: null };
+      let adoption: AdoptedDatabaseCommit | null = null;
       try {
         const reconciliation = reconcileStagedRestore({
           staged,
@@ -101,13 +125,14 @@ export function createOnlineBackupRestore(input: {
         }
         await sealStagedDatabase(staged, restoreInput.signal);
         await input.live.stack.portableArchive.prepareForDatabaseReplacement(Date.now());
+        await input.statusAdmission.closeBackupStatusWindow(admission);
         retirementStarted = true;
         await input.live.stack.closeForDatabaseReplacement();
         liveStackRetired = true;
         previousDb.checkpointWriteAheadLog();
         previousDb.close();
         progress.update({ phase: 'PUBLISH', processedBytes: 0, totalBytes: null });
-        await adoptStagedDatabase(
+        adoption = await adoptStagedDatabase(
           input.backupDeps.dbPath,
           staged.stagingPath,
           async (adoptedPath) => {
@@ -147,6 +172,12 @@ export function createOnlineBackupRestore(input: {
         );
         if (adopted.stack === null) throw new Error('adopt callback did not produce a validated stack');
       } catch (error) {
+        for (const reader of pendingDatabaseChildren(error)) input.retainDatabaseChild(reader);
+        if (adoption !== null) {
+          if (adopted.database !== null) input.retainRetirementTarget(adopted.database, adopted.stack);
+          input.scheduleFailClosedShutdown();
+          throw new RestoreCommittedCompletionFailed(error);
+        }
         const cleanupFailures: unknown[] = [];
         if (staged.stagingDb.isOpen) {
           try {
@@ -155,15 +186,22 @@ export function createOnlineBackupRestore(input: {
             cleanupFailures.push(closeError);
           }
         }
-        try {
-          cleanupStagedRestore(staged.stagingPath);
-        } catch (cleanupError) {
-          cleanupFailures.push(cleanupError);
+        if (!staged.stagingDb.isOpen && !databaseFileRollbackBlocked(error)) {
+          try {
+            cleanupStagedRestore(staged.stagingPath);
+          } catch (cleanupError) {
+            cleanupFailures.push(cleanupError);
+          }
         }
         const restoreError =
           cleanupFailures.length === 0 ? error : new AggregateError([error, ...cleanupFailures], 'restore failed and staging cleanup was incomplete');
         if (adopted.database !== null && adopted.database.isOpen) {
           if (adopted.stack !== null) input.retainRetirementTarget(adopted.database, adopted.stack);
+          input.scheduleFailClosedShutdown();
+          throw new RestoreSwitchFailed(restoreError);
+        }
+        if (staged.stagingDb.isOpen || databaseFileRollbackBlocked(error)) {
+          if (staged.stagingDb.isOpen) input.retainRetirementTarget(staged.stagingDb, null);
           input.scheduleFailClosedShutdown();
           throw new RestoreSwitchFailed(restoreError);
         }
@@ -220,12 +258,18 @@ export function createOnlineBackupRestore(input: {
       }
 
       const next = adopted.stack;
-      progress.update({ phase: 'PUBLISH', processedBytes: 1, totalBytes: 1 });
-      input.live.stack = next;
-      input.rewireServerStack(next);
-      input.sessionBootstrap.invalidateTickets();
-      next.startBackgroundWork(input.durableWorkPollIntervalMs);
-      return { restored: true as const, backup: staged.preview };
+      try {
+        progress.update({ phase: 'PUBLISH', processedBytes: 1, totalBytes: 1 });
+        input.live.stack = next;
+        input.rewireServerStack(next);
+        input.sessionBootstrap.invalidateTickets();
+        next.startBackgroundWork(input.durableWorkPollIntervalMs);
+      } catch (error) {
+        input.retainRetirementTarget(next.db, next);
+        input.scheduleFailClosedShutdown();
+        throw new RestoreCommittedCompletionFailed(error);
+      }
+      return { restored: true as const, backup: staged.preview, cleanupPending: adoption.cleanupPending !== null };
     });
 
   return {
@@ -255,6 +299,12 @@ export function createOnlineBackupRestore(input: {
           `${result.sizeBytes} bytes`,
         );
         return { ...result, supportWarning: activity.warning };
+      } catch (error) {
+        const readers = pendingDatabaseChildren(error);
+        for (const reader of readers) input.retainDatabaseChild(reader);
+        if (error instanceof BackupFileRetirementFailed) input.retainRetirementTarget(error.database, null);
+        if (readers.length > 0 || error instanceof BackupFileRetirementFailed) input.scheduleFailClosedShutdown();
+        throw error;
       } finally {
         operationInFlight = false;
         progress.end();

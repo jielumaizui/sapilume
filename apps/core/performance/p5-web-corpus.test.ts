@@ -4,17 +4,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { afterAll, expect, it, vi } from 'vitest';
-import { SqliteSourceExternalSearchRepository } from '../src/adapters/sqlite/source-external-search-repository.js';
 import { SqliteCognitionExternalEvidencePlanStore } from '../src/adapters/sqlite/cognition-external-evidence-plan-store.js';
-import { SqliteCognitionLexicalStore } from '../src/support/lexical-index/cognition-lexical-store.js';
+import { SqliteSourceExternalSearchRepository } from '../src/adapters/sqlite/source-external-search-repository.js';
 import { openControlCenter } from '../src/composition/control-center-launcher.js';
-import type { ExternalSearchAuthorization } from '../src/modules/data-lifecycle/external-search-authorization.js';
+import type { RunningCore } from '../src/composition/root.js';
 import type { EvidenceGapRecord } from '../src/modules/cognition/evidence-gap-contract.js';
 import type { ExternalEvidenceQueryPlan } from '../src/modules/cognition/external-evidence-query-plan.js';
+import type { ExternalSearchAuthorization } from '../src/modules/data-lifecycle/external-search-authorization.js';
 import type { ExternalEvidenceSearchClaim, ExternalEvidenceSearchResult } from '../src/modules/source-evidence/external-evidence-search.js';
-import { canonicalJsonScj1 } from '../src/support/canonical-json.js';
-import { startCore, type RunningCore } from '../src/composition/root.js';
 import { FakePlatformAdapter } from '../src/platform/platform-adapter.js';
+import { canonicalJsonScj1 } from '../src/support/canonical-json.js';
+import { SqliteCognitionLexicalStore } from '../src/support/lexical-index/cognition-lexical-store.js';
 import { freePort, loopbackHttp } from '../src/test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../src/test-support/isolated-agent-probes.mjs';
 import { createJudgmentStandardCorpus } from './p5-judgment-corpus.js';
@@ -106,7 +106,7 @@ function searchRound(
     roundOrdinal: round,
     resultId: null,
     requestDigest: query.queryDigest,
-    destination: { provider: 'TAVILY_SEARCH_V1' },
+    destination: { adapter: 'TAVILY_SEARCH_V1', destinationFingerprint: repository.read(claim.operationId)!.destinationFingerprint },
     reservedBytes: 0,
     nowMs,
   });
@@ -116,7 +116,11 @@ function searchRound(
     inputSnapshot: { planId: plan.planId, roundOrdinal: round, queryDigest: query.queryDigest, maxResults: 5 },
     nowMs,
   });
-  repository.markSent({ attemptId: attempt.attemptId, acceptedInputCut: { planId: plan.planId, roundOrdinal: round }, sentAtMs: nowMs });
+  repository.markSent({
+    attemptId: attempt.attemptId,
+    acceptedInputCut: { planId: plan.planId, roundOrdinal: round, queryDigest: query.queryDigest },
+    sentAtMs: nowMs,
+  });
   repository.settleAttempt({
     attemptId: attempt.attemptId,
     state: 'SUCCEEDED',
@@ -128,7 +132,7 @@ function searchRound(
     errorCode: null,
     settledAtMs: nowMs,
   });
-  repository.saveResults(claim.operationId, round, resultMetadata(claim.operationId, operationIndex, round, nowMs));
+  repository.saveResults(claim, attempt.attemptId, round, resultMetadata(claim.operationId, operationIndex, round, nowMs));
 }
 
 function commitReadableResults(
@@ -152,7 +156,7 @@ function commitReadableResults(
       roundOrdinal: 2,
       resultId: result.resultId,
       requestDigest: digest({ url: result.canonicalUrl, maximumBytes: EXCERPT_BYTE_LIMIT }),
-      destination: { url: result.canonicalUrl },
+      destination: { url: result.canonicalUrl, egressClass: authorization.scope.resultFetchEgressClass },
       reservedBytes: EXCERPT_BYTE_LIMIT,
       nowMs,
     });
@@ -162,7 +166,7 @@ function commitReadableResults(
       inputSnapshot: { resultId: result.resultId, url: result.canonicalUrl, maximumBytes: EXCERPT_BYTE_LIMIT },
       nowMs,
     });
-    repository.markSent({ attemptId: attempt.attemptId, acceptedInputCut: { resultId: result.resultId }, sentAtMs: nowMs });
+    repository.markSent({ attemptId: attempt.attemptId, acceptedInputCut: { resultId: result.resultId, url: result.canonicalUrl }, sentAtMs: nowMs });
     repository.settleAttempt({
       attemptId: attempt.attemptId,
       state: 'SUCCEEDED',
@@ -213,17 +217,24 @@ it('ingests 10k public result metadata and 3k readable Web excerpts through the 
   const wallNowMs = Date.now();
   let nowMs = wallNowMs - 155 * DAY_MS;
   vi.spyOn(Date, 'now').mockImplementation(() => nowMs);
-  const compiledStart = (await import('../dist/composition/root.js')).startCore as unknown as typeof startCore;
+  const { startCore } = await import('../dist/composition/root.js');
+  const { coreRuntimePlatformPolicyFor } = await import('../dist/composition/core-runtime-platform-policy.js');
   const platform = new FakePlatformAdapter(dataDir);
-  const core = await compiledStart({
+  const core = (await startCore({
+    runtimePlatformPolicy: coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform),
     dataDir,
     uiDir,
     platform,
     port: await freePort(),
     autoOpen: false,
     ...ISOLATED_AGENT_PROBES,
-  });
+  })) as unknown as RunningCore;
   cores.push(core);
+  if (process.platform === 'darwin' || process.platform === 'win32') {
+    expect(core.stack.db.pragmaValue('journal_mode')).toBe('wal');
+    expect(core.stack.db.pragmaValue('synchronous')).toBe(2);
+    expect(core.stack.db.pragmaValue('wal_autocheckpoint')).toBe(0);
+  }
   const baselinePages = core.stack.db.get<{ page_count: number }>('PRAGMA page_count')?.page_count ?? 0;
   const pageSize = core.stack.db.get<{ page_size: number }>('PRAGMA page_size')?.page_size ?? 0;
   core.stack.userControl.acknowledgeBookmark();

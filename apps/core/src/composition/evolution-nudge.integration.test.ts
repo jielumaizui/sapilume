@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
+import { SqliteEvolutionRepository } from '../adapters/sqlite/evolution-repository.js';
+import { EvolutionInputUnavailable } from '../modules/evolution/evolution-comparison.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { BASELINE_BEHAVIOR_BUNDLE, behaviorPolicyDigest } from '../modules/evolution/behavior-policy.js';
 import type { NudgeFeedbackV1 } from '../modules/source-evidence/nudge-feedback.js';
@@ -370,4 +372,35 @@ it('keeps one presentation after a Core restart and a repeated acknowledgement',
   expect(reopened.stack.evolution.acknowledgeNudge(command)).toEqual(first);
   expect(reopened.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ev_nudge_presentations')).toEqual({ count: 1 });
   expect(reopened.stack.evolution.eligibleNudge(Date.now())).toBeNull();
+});
+
+it('checks the existing three-fact cut before reading active dependencies without reusing prior training', async () => {
+  const setup = await fixture();
+  const { core, at, seedSuggestion, present } = setup;
+  const first = activateQuiet(setup);
+  const dependencies = vi.spyOn(SqliteEvolutionRepository.prototype, 'evaluationDependencies');
+  const attempt = () => {
+    const programme = core.stack.evolution.summary();
+    const policy = core.stack.db.get<{ revision: number }>('SELECT revision FROM ev_policy_state WHERE programme_id = ?', programme.programmeId)!;
+    return core.stack.evolution.createNudgeEvaluation({
+      commandId: randomUUID(),
+      expectedCommandGeneration: programme.commandGeneration,
+      expectedBaselineRevision: policy.revision,
+    });
+  };
+  dependencies.mockClear();
+  expect(attempt).toThrow(EvolutionInputUnavailable);
+  expect(dependencies).toHaveBeenCalledWith(first.evaluationId);
+  at(45);
+  dependencies.mockClear();
+  expect(attempt).toThrow(EvolutionInputUnavailable);
+  expect(dependencies).not.toHaveBeenCalled();
+  for (const day of [45, 59]) {
+    at(day);
+    seedSuggestion();
+    present('NORMAL_BETTER');
+    dependencies.mockClear();
+    expect(attempt).toThrow(EvolutionInputUnavailable);
+    expect(dependencies).not.toHaveBeenCalled();
+  }
 });

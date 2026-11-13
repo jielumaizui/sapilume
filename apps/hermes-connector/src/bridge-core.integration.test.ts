@@ -132,12 +132,13 @@ describe('Hermes bridge with the real isolated Core', () => {
       ).toEqual(expect.any(String)),
     );
 
-    const sourceId = core.stack.sourceEvidence.connectorCapture.findConversationSourceId({
+    const sourceId = core.stack.sourceEvidence.connectorCapture.conversationScope({
       userId: core.stack.userControl.getState().userId,
       agentRegistrationId: connection.agentRegistrationId,
       connectorInstallationId: INSTALLATION_ID,
       nativeSessionId: 'native-session-1',
-    });
+      nativeTurnId: 'turn-1',
+    }).sourceId;
     expect(sourceId).toEqual(expect.any(String));
     core.stack.dataLifecycle.revokeGrant(contextGrant.permissionId);
     await expect(bridgeResponse({ ...base, action: 'user-turn', native_turn_id: 'turn-2', payload: 'after Context revoke' }, environment)).resolves.toEqual({

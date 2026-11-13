@@ -1,9 +1,9 @@
-import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { cpus, release, tmpdir, totalmem, type } from 'node:os';
-import { performance } from 'node:perf_hooks';
 import { join, resolve } from 'node:path';
+import { performance } from 'node:perf_hooks';
 
 import { PNPM_VERSION } from './node-toolchain-contract.mjs';
 import { requirePublishedNodeRuntime } from './node-toolchain-runtime.mjs';
@@ -285,22 +285,24 @@ async function main() {
     const cutDrainP99Ms = percentile(cutDrainSamples, 0.99);
     const cutPreparationP95Ms = percentile(cutPreparationSamples, 0.95);
     const cutPreparationP99Ms = percentile(cutPreparationSamples, 0.99);
+    const budgetFailures = [];
     if (cutDrainP95Ms > CUT_DRAIN_P95_BUDGET_MS || cutDrainP99Ms > CUT_DRAIN_P99_BUDGET_MS) {
-      fail(`cut drain exceeded the frozen budget (p95=${cutDrainP95Ms}ms, p99=${cutDrainP99Ms}ms)`);
+      budgetFailures.push(`cut drain exceeded the frozen budget (p95=${cutDrainP95Ms}ms, p99=${cutDrainP99Ms}ms)`);
     }
     if (cutPreparationP95Ms > CUT_PREPARATION_P95_BUDGET_MS || cutPreparationP99Ms > CUT_PREPARATION_P99_BUDGET_MS) {
-      fail(`cut preparation exceeded the frozen budget (p95=${cutPreparationP95Ms}ms, p99=${cutPreparationP99Ms}ms)`);
+      budgetFailures.push(`cut preparation exceeded the frozen budget (p95=${cutPreparationP95Ms}ms, p99=${cutPreparationP99Ms}ms)`);
     }
     if (verifiedArchive.archiveRoundTripMs > ARCHIVE_ROUND_TRIP_BUDGET_MS) {
-      fail(`the full archive round-trip exceeded the frozen budget (${verifiedArchive.archiveRoundTripMs}ms)`);
+      budgetFailures.push(`the full archive round-trip exceeded the frozen budget (${verifiedArchive.archiveRoundTripMs}ms)`);
     }
     if (peakRssBytes > ARCHIVE_PEAK_RSS_BUDGET_BYTES) {
-      fail(`archive execution exceeded the frozen RSS budget (${peakRssBytes} bytes)`);
+      budgetFailures.push(`archive execution exceeded the frozen RSS budget (${peakRssBytes} bytes)`);
     }
     process.stdout.write(
       `${JSON.stringify({
         schema: 'P2_PORTABLE_PERFORMANCE_RECEIPT_V1',
-        result: 'PASSED',
+        result: budgetFailures.length === 0 ? 'PASSED' : 'FAILED',
+        budgetFailures,
         nodeVersion: process.version,
         pnpmVersion: PNPM_VERSION,
         platform: process.platform,
@@ -334,6 +336,7 @@ async function main() {
         samples,
       })}\n`,
     );
+    if (budgetFailures.length > 0) fail(budgetFailures.join('; '));
   } catch (error) {
     primaryFailures.push(error);
     throw error;

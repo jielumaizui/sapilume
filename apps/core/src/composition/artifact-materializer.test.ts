@@ -37,7 +37,63 @@ const sealWindowsOwnerOnlyFixturePath = (path: string, directory: boolean): void
 };
 
 describe('artifact root materializer', () => {
-  it('verifies source bytes, rebuilds the exhaustive inventory and publishes once', () => {
+  it('copies and hashes empty, pooled-buffer and chunk-boundary files with bounded scratch storage', async () => {
+    const source = mkdtempSync(join(tmpdir(), 'sapilume-artifact-source-'));
+    const installation = mkdtempSync(join(tmpdir(), 'sapilume-artifact-installation-'));
+    roots.push(source, installation);
+    sealWindowsOwnerOnlyFixturePath(source, true);
+    sealWindowsOwnerOnlyFixturePath(installation, true);
+    const sizes = [0, 1, 4096, 1024 * 1024 - 1, 1024 * 1024, 1024 * 1024 + 1];
+    const payloads = sizes.map((bytes, index) => {
+      const path = `payload-${index}.bin`;
+      const sourcePath = join(source, path);
+      const data = Buffer.alloc(bytes, (index + 1) * 37);
+      writeFileSync(sourcePath, data, { mode: 0o600 });
+      sealWindowsOwnerOnlyFixturePath(sourcePath, false);
+      return {
+        data,
+        file: { sourcePath, path, bytes, sha256: createHash('sha256').update(data).digest('hex'), modeClass: 'REGULAR_0644' as const },
+      };
+    });
+    const capacities: Array<{ fileBytes: number; capacity: number }> = [];
+    const security: ArtifactCopySecurity = {
+      ...baselineArtifactCopySecurity,
+      begin(input) {
+        const session = baselineArtifactCopySecurity.begin(input);
+        return {
+          ...session,
+          copyChunk(fileBytes) {
+            const chunk = session.copyChunk(fileBytes);
+            capacities.push({ fileBytes, capacity: chunk.length });
+            return chunk;
+          },
+        };
+      },
+    };
+
+    const materialized = await materializeArtifactRoot({
+      parentRoot: join(installation, 'generations'),
+      destinationLeaf: 'generation',
+      files: payloads.map(({ file }) => file),
+      inventorySchema: 'SAPILUME_EXECUTABLE_GENERATION_V1',
+      inventoryFields: {},
+      copySecurity: security,
+      platform: process.platform === 'win32' ? 'win32' : 'darwin',
+    });
+
+    expect(capacities).toHaveLength(sizes.length);
+    for (const { fileBytes, capacity } of capacities) {
+      expect(capacity).toBeLessThanOrEqual(fileBytes);
+      expect(capacity).toBeLessThanOrEqual(1024 * 1024);
+    }
+    expect(materialized.files).toHaveLength(payloads.length);
+    for (const { file, data } of payloads) {
+      expect(Buffer.compare(readFileSync(join(materialized.root, file.path)), data)).toBe(0);
+      expect(materialized.files.find(({ path }) => path === file.path)).toMatchObject({ bytes: file.bytes, sha256: file.sha256 });
+    }
+  });
+
+  it('verifies source bytes, rebuilds the exhaustive inventory and publishes once', async () => {
     const source = mkdtempSync(join(tmpdir(), 'sapilume-artifact-source-'));
     const installation = mkdtempSync(join(tmpdir(), 'sapilume-artifact-installation-'));
     roots.push(source, installation);
@@ -62,7 +118,7 @@ describe('artifact root materializer', () => {
         modeClass: 'EXECUTABLE_0755' as const,
       },
     ];
-    const materialized = materializeArtifactRoot({
+    const materialized = await materializeArtifactRoot({
       parentRoot,
       destinationLeaf: 'generation',
       files,
@@ -92,7 +148,7 @@ describe('artifact root materializer', () => {
       files: materialized.files,
     });
     expect(readFileSync(join(materialized.root, 'node'), 'utf8')).toBe('runtime');
-    expect(() =>
+    await expect(
       materializeArtifactRoot({
         parentRoot,
         destinationLeaf: 'generation',
@@ -102,10 +158,10 @@ describe('artifact root materializer', () => {
         copySecurity: baselineArtifactCopySecurity,
         platform: 'darwin',
       }),
-    ).toThrow('destination already exists');
+    ).rejects.toThrow('destination already exists');
   });
 
-  it('rejects source drift before publishing a generation', () => {
+  it('rejects source drift before publishing a generation', async () => {
     const source = mkdtempSync(join(tmpdir(), 'sapilume-artifact-source-'));
     const installation = mkdtempSync(join(tmpdir(), 'sapilume-artifact-installation-'));
     roots.push(source, installation);
@@ -113,7 +169,7 @@ describe('artifact root materializer', () => {
     writeFileSync(sourcePath, 'changed', { mode: 0o600 });
 
     const parentRoot = join(installation, 'generations');
-    expect(() =>
+    await expect(
       materializeArtifactRoot({
         parentRoot,
         destinationLeaf: 'generation',
@@ -123,18 +179,18 @@ describe('artifact root materializer', () => {
         copySecurity: baselineArtifactCopySecurity,
         platform: 'darwin',
       }),
-    ).toThrow('source digest differs');
+    ).rejects.toThrow('source digest differs');
     expect(readdirSync(parentRoot)).toEqual([]);
   });
 
-  it('copies an authenticated byte range without treating its package container as the file', () => {
+  it('copies an authenticated byte range without treating its package container as the file', async () => {
     const source = mkdtempSync(join(tmpdir(), 'sapilume-artifact-source-'));
     const installation = mkdtempSync(join(tmpdir(), 'sapilume-artifact-installation-'));
     roots.push(source, installation);
     const sourcePath = join(source, 'candidate.sapkg');
     writeFileSync(sourcePath, 'prefix-entry-suffix', { mode: 0o600 });
 
-    const materialized = materializeArtifactRoot({
+    const materialized = await materializeArtifactRoot({
       parentRoot: join(installation, 'generations'),
       destinationLeaf: 'generation',
       files: [
@@ -158,7 +214,7 @@ describe('artifact root materializer', () => {
     expect(materialized.files).toEqual([{ path: 'main.mjs', bytes: 5, sha256: digest('entry'), modeClass: 'EXECUTABLE_0755' }]);
   });
 
-  it.runIf(process.platform !== 'win32')('preserves the baseline owner-only mode for regular and executable files', () => {
+  it.runIf(process.platform !== 'win32')('preserves the baseline owner-only mode for regular and executable files', async () => {
     const source = mkdtempSync(join(tmpdir(), 'sapilume-artifact-source-'));
     const installation = mkdtempSync(join(tmpdir(), 'sapilume-artifact-installation-'));
     roots.push(source, installation);
@@ -167,7 +223,7 @@ describe('artifact root materializer', () => {
     writeFileSync(regular, 'regular');
     writeFileSync(executable, 'executable');
 
-    const materialized = materializeArtifactRoot({
+    const materialized = await materializeArtifactRoot({
       parentRoot: join(installation, 'generations'),
       destinationLeaf: 'generation',
       files: [
@@ -184,7 +240,7 @@ describe('artifact root materializer', () => {
     expect(statSync(join(materialized.root, 'executable')).mode & 0o777).toBe(0o700);
   });
 
-  it('fails closed and cleans staging when the injected closed-file finalizer rejects a copy', () => {
+  it('fails closed and cleans staging when the injected closed-file finalizer rejects a copy', async () => {
     const source = mkdtempSync(join(tmpdir(), 'sapilume-artifact-source-'));
     const installation = mkdtempSync(join(tmpdir(), 'sapilume-artifact-installation-'));
     roots.push(source, installation);
@@ -207,7 +263,7 @@ describe('artifact root materializer', () => {
     };
     const parentRoot = join(installation, 'generations');
 
-    expect(() =>
+    await expect(
       materializeArtifactRoot({
         parentRoot,
         destinationLeaf: 'generation',
@@ -217,12 +273,12 @@ describe('artifact root materializer', () => {
         copySecurity: rejectingSecurity,
         platform: 'darwin',
       }),
-    ).toThrow('closed-file finalization failed');
+    ).rejects.toThrow('closed-file finalization failed');
     expect(finalizedPath).not.toBeNull();
     expect(readdirSync(parentRoot)).toEqual([]);
   });
 
-  it('begins one copy-security session before materializing an explicit empty-directory denominator', () => {
+  it('begins one copy-security session before materializing an explicit empty-directory denominator', async () => {
     const installation = mkdtempSync(join(tmpdir(), 'sapilume-artifact-installation-'));
     roots.push(installation);
     let session: ReturnType<ArtifactCopySecurity['begin']> | null = null;
@@ -234,7 +290,7 @@ describe('artifact root materializer', () => {
       },
     };
 
-    const materialized = materializeArtifactRoot({
+    const materialized = await materializeArtifactRoot({
       parentRoot: join(installation, 'generations'),
       destinationLeaf: 'empty-generation',
       files: [],
@@ -247,13 +303,13 @@ describe('artifact root materializer', () => {
     });
 
     expect(session).not.toBeNull();
-    const firstChunk = session!.copyChunk();
-    expect(session!.copyChunk()).not.toBe(firstChunk);
+    const firstChunk = session!.copyChunk(1024 * 1024);
+    expect(session!.copyChunk(1024 * 1024)).not.toBe(firstChunk);
     expect(firstChunk).toHaveLength(1024 * 1024);
     expect(readdirSync(materialized.root)).toEqual(['empty-owner']);
   });
 
-  it('rejects duplicate and file-colliding explicit directory denominators before staging exists', () => {
+  it('rejects duplicate and file-colliding explicit directory denominators before staging exists', async () => {
     const source = mkdtempSync(join(tmpdir(), 'sapilume-artifact-source-'));
     const installation = mkdtempSync(join(tmpdir(), 'sapilume-artifact-installation-'));
     roots.push(source, installation);
@@ -269,19 +325,19 @@ describe('artifact root materializer', () => {
       platform: 'darwin' as const,
     };
 
-    expect(() => materializeArtifactRoot({ ...common, directories: ['empty', 'EMPTY'] })).toThrow('directory denominator contains a duplicate');
-    expect(() => materializeArtifactRoot({ ...common, directories: ['nested/entry/child'] })).toThrow('file and directory denominators collide');
+    await expect(materializeArtifactRoot({ ...common, directories: ['empty', 'EMPTY'] })).rejects.toThrow('directory denominator contains a duplicate');
+    await expect(materializeArtifactRoot({ ...common, directories: ['nested/entry/child'] })).rejects.toThrow('file and directory denominators collide');
     expect(() => readdirSync(common.parentRoot)).toThrow();
   });
 
-  it('allows an explicit owner directory to coincide with a file-derived parent', () => {
+  it('allows an explicit owner directory to coincide with a file-derived parent', async () => {
     const source = mkdtempSync(join(tmpdir(), 'sapilume-artifact-source-'));
     const installation = mkdtempSync(join(tmpdir(), 'sapilume-artifact-installation-'));
     roots.push(source, installation);
     const sourcePath = join(source, 'entry');
     writeFileSync(sourcePath, 'entry');
 
-    const result = materializeArtifactRoot({
+    const result = await materializeArtifactRoot({
       parentRoot: join(installation, 'generations'),
       destinationLeaf: 'generation',
       files: [{ sourcePath, path: 'owner/entry', bytes: 5, sha256: digest('entry'), modeClass: 'REGULAR_0644' }],
@@ -295,7 +351,7 @@ describe('artifact root materializer', () => {
     expect(readFileSync(join(result.root, 'owner', 'entry'), 'utf8')).toBe('entry');
   });
 
-  it('keeps the Windows production failure first when identity-pinned staging cleanup also fails', () => {
+  it('keeps the Windows production failure first when identity-pinned staging cleanup also fails', async () => {
     const source = mkdtempSync(join(tmpdir(), 'sapilume-artifact-source-'));
     const installation = mkdtempSync(join(tmpdir(), 'sapilume-artifact-installation-'));
     roots.push(source, installation);
@@ -322,7 +378,7 @@ describe('artifact root materializer', () => {
 
     let thrown: unknown;
     try {
-      materializeArtifactRoot({
+      await materializeArtifactRoot({
         parentRoot: join(installation, 'generations'),
         destinationLeaf: 'generation',
         files: [{ sourcePath, path: 'main.mjs', bytes: 5, sha256: digest('entry'), modeClass: 'REGULAR_0644' }],
@@ -445,14 +501,14 @@ describe('artifact root materializer', () => {
     expect(nextOrdinal).toBe(1);
   });
 
-  it('cleans staging when pre-publication attestation fails', () => {
+  it('cleans staging when pre-publication attestation fails', async () => {
     const source = mkdtempSync(join(tmpdir(), 'sapilume-artifact-source-'));
     const installation = mkdtempSync(join(tmpdir(), 'sapilume-artifact-installation-'));
     roots.push(source, installation);
     const sourcePath = join(source, 'main.mjs');
     writeFileSync(sourcePath, 'entry', { mode: 0o600 });
     const parentRoot = join(installation, 'generations');
-    expect(() =>
+    await expect(
       materializeArtifactRoot({
         parentRoot,
         destinationLeaf: 'generation',
@@ -465,7 +521,7 @@ describe('artifact root materializer', () => {
           throw new Error('attestation failed');
         },
       }),
-    ).toThrow('attestation failed');
+    ).rejects.toThrow('attestation failed');
     expect(readdirSync(parentRoot)).toEqual([]);
   });
 });

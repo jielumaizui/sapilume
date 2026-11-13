@@ -26,7 +26,7 @@ const preview: PortableRestorePreview = {
   compatibility: {
     status: 'SUPPORTED',
     targetDatabaseSchemaVersion: 41,
-    connectorVersion: 16,
+    connectorVersion: 17,
     ownerSegmentVersion: 1,
   },
   resources: { archiveBytes: 4_096, authenticatedLogicalBytes: 3_072 },

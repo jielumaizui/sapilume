@@ -1,16 +1,17 @@
-import { runAllCleanups } from '../support/resource-cleanup.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
-import { createPackageUpgradeScenario } from '../test-support/package-upgrade-scenario.js';
+import { runAllCleanups } from '../support/resource-cleanup.js';
 import { isolatedPackageUpgradeToken, runIsolatedPackageUpgrade } from '../test-support/isolated-package-upgrade-harness.js';
+import { createPackageUpgradeScenario } from '../test-support/package-upgrade-scenario.js';
+import { createInstallationFixtureRoot } from '../test-support/temporary-installation-root.js';
 import { InstallationLifecyclePayloadV3Schema } from './installation-lifecycle-contract.js';
 import { finalizePackageUpgradeActivation, finalizePackageUpgradeRollback } from './package-upgrade-activation.js';
-import { applyStableLauncherTransition } from './stable-launcher-store.js';
 import { readStableLauncherStoreFile, writeStableLauncherStoreFile } from './stable-launcher-files.js';
+import { applyStableLauncherTransition } from './stable-launcher-store.js';
 
 const roots: string[] = [];
 const scenarios: Array<ReturnType<typeof createPackageUpgradeScenario>> = [];
@@ -41,8 +42,7 @@ const digest = (value: unknown): string =>
     .digest('hex');
 
 async function preparedScenario(prefix: string) {
-  const created = mkdtempSync(join(tmpdir(), prefix));
-  roots.push(created);
+  const created = createInstallationFixtureRoot(join(tmpdir(), prefix), roots);
   const scenario = createPackageUpgradeScenario(created);
   if (process.platform === 'win32') scenarios.push(scenario);
   const prepared = await runIsolatedPackageUpgrade({

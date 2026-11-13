@@ -1,13 +1,15 @@
+import type { EvidenceSpanView } from '../source-evidence/source-evidence-contract.js';
 import type {
   CognitionContextEvidencePort,
   CognitionContextEvidenceRef,
   CognitionContextHeadRecord,
   CognitionContextRepository,
+  CognitionContextPackagingPort,
 } from './cognition-context-read-port.js';
 import type { CognitionTargetSpanRef, CurrentCognitionRevision } from './cognition-contract.js';
 
 /** Current-head judgment plus dynamic BASIS readability; no suspension/cache truth. */
-export class CognitionContextReadFacade {
+export class CognitionContextReadFacade implements CognitionContextPackagingPort {
   constructor(
     private readonly dependencies: {
       readonly repository: CognitionContextRepository;
@@ -16,6 +18,14 @@ export class CognitionContextReadFacade {
   ) {}
 
   readCurrent(revisionIds: readonly string[]): readonly CurrentCognitionRevision[] {
+    return this.readCurrentEvidence(revisionIds, 'CONTEXT_ELIGIBILITY').revisions;
+  }
+
+  readCurrentWithEvidence(revisionIds: readonly string[]) {
+    return this.readCurrentEvidence(revisionIds, 'CONTEXT_PACKAGING');
+  }
+
+  private readCurrentEvidence(revisionIds: readonly string[], purpose: 'CONTEXT_ELIGIBILITY' | 'CONTEXT_PACKAGING') {
     const requested = [...new Set(revisionIds)];
     const heads = this.dependencies.repository.listRevisionHeads(requested).filter((head) => head.isCurrentHead && head.lifecycle === 'ACTIVE');
     const linksByRevision = new Map<string, CognitionContextEvidenceRef[]>();
@@ -25,18 +35,23 @@ export class CognitionContextReadFacade {
       linksByRevision.set(link.revisionId, links);
     }
     const allSpanIds = [...new Set([...linksByRevision.values()].flat().map((link) => link.evidenceSpanId))];
-    const refsBySpan = this.resolveRefs(allSpanIds);
+    const spans =
+      allSpanIds.length === 0
+        ? []
+        : this.dependencies.sourceEvidence.read({
+            mode: 'EXACT_SPANS',
+            purpose,
+            evidenceSpanIds: allSpanIds,
+          }).spans;
+    const refsBySpan = this.resolveRefs(spans);
     const conflicted = new Set(this.dependencies.repository.listConflictedRevisionIds(heads.map((head) => head.revisionId)));
-    return heads.map((head) => this.toCurrentRevision(head, linksByRevision.get(head.revisionId) ?? [], refsBySpan, conflicted.has(head.revisionId)));
+    return {
+      revisions: heads.map((head) => this.toCurrentRevision(head, linksByRevision.get(head.revisionId) ?? [], refsBySpan, conflicted.has(head.revisionId))),
+      spans,
+    };
   }
 
-  private resolveRefs(spanIds: readonly string[]): ReadonlyMap<string, CognitionTargetSpanRef> {
-    if (spanIds.length === 0) return new Map();
-    const spans = this.dependencies.sourceEvidence.read({
-      mode: 'EXACT_SPANS',
-      purpose: 'CONTEXT_ELIGIBILITY',
-      evidenceSpanIds: [...new Set(spanIds)],
-    }).spans;
+  private resolveRefs(spans: readonly EvidenceSpanView[]): ReadonlyMap<string, CognitionTargetSpanRef> {
     return new Map(
       spans
         .filter((span) => span.eligibleForContext)

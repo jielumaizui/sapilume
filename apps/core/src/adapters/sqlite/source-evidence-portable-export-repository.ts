@@ -50,6 +50,9 @@ function validSha256(value: string): boolean {
 interface OriginFactRow extends SourceRow {
   portable_origin_id: string | null;
   revision_count: number;
+  accepted_live_turn_count: number;
+  accepted_history_turn_count: number;
+  accepted_identity_mismatch_count: number;
   live_revision_count: number;
   history_backfill_revision_count: number;
   portable_revision_count: number;
@@ -57,6 +60,7 @@ interface OriginFactRow extends SourceRow {
   matching_origin_agent_evidence_count: number;
   non_null_evidence_agent_count: number;
   matching_history_stream_count: number;
+  exact_history_stream_count: number;
   matching_history_surface: string | null;
   matching_history_reader_version: number | null;
   portable_origin_class: 'AGENT' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'WEB' | 'CAPABILITY_OUTPUT' | 'COGNITION_DERIVATION' | null;
@@ -65,7 +69,7 @@ interface OriginFactRow extends SourceRow {
   portable_surface: string | null;
   portable_reader_version: number | null;
   portable_capture_origin: 'LIVE' | 'HISTORY_BACKFILL' | 'MIXED' | null;
-  portable_fidelity: 'LIVE_CAPTURE' | 'UNMAPPED_CURRENT_SCHEMA' | 'CANONICAL' | null;
+  portable_fidelity: 'LIVE_CAPTURE' | 'UNMAPPED_CURRENT_SCHEMA' | 'CANONICAL' | 'ACCEPTED_METADATA_ONLY' | null;
 }
 
 /** SQLite snapshot reader for SourceEvidence's portable-safe canonical facts. */
@@ -113,22 +117,53 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
         LEFT JOIN se_source_revisions AS revision ON revision.source_id = source.source_id
         LEFT JOIN se_evidence AS evidence ON evidence.source_revision_id = revision.source_revision_id
         GROUP BY source.source_id
+      ), accepted_counts AS (
+        SELECT turn.capture_source_id AS source_id,
+          SUM(CASE WHEN turn.origin = 'LIVE' THEN 1 ELSE 0 END) AS accepted_live_turn_count,
+          SUM(CASE WHEN turn.origin = 'HISTORY_BACKFILL' THEN 1 ELSE 0 END) AS accepted_history_turn_count,
+          SUM(CASE WHEN source.source_kind <> 'AGENT_CONVERSATION'
+            OR source.origin_agent_id IS NOT turn.agent_registration_id
+            OR source.connector_installation_id IS NOT turn.connector_installation_id OR source.native_session_id IS NOT turn.native_session_id
+            OR (turn.history_range_id IS NOT NULL AND (stream.history_stream_id IS NULL OR stream.user_id <> source.user_id
+              OR stream.agent_registration_id <> turn.agent_registration_id OR stream.connector_installation_id <> turn.connector_installation_id
+              OR stream.native_session_id <> turn.native_session_id)) THEN 1 ELSE 0 END) AS accepted_identity_mismatch_count
+        FROM se_connector_turns AS turn JOIN se_sources AS source ON source.source_id = turn.capture_source_id
+        LEFT JOIN se_conversation_history_ranges AS range ON range.history_range_id = turn.history_range_id
+        LEFT JOIN se_conversation_history_streams AS stream USING (history_stream_id)
+        GROUP BY turn.capture_source_id
+      ), exact_history_counts AS (
+        SELECT turn.capture_source_id AS source_id,
+          COUNT(DISTINCT range.history_stream_id) AS exact_history_stream_count,
+          MIN(range.history_stream_id COLLATE BINARY) AS first_history_stream_id
+        FROM se_connector_turns AS turn
+        JOIN se_conversation_history_ranges AS range ON range.history_range_id = turn.history_range_id
+        WHERE turn.origin = 'HISTORY_BACKFILL'
+        GROUP BY turn.capture_source_id
       ), history_counts AS (
-        SELECT stream.user_id, stream.agent_registration_id, stream.connector_installation_id, stream.native_session_id,
-          COUNT(*) AS matching_history_stream_count,
+        SELECT source.source_id, COUNT(*) AS matching_history_stream_count,
           MIN(stream.history_stream_id COLLATE BINARY) AS first_history_stream_id
-        FROM se_conversation_history_streams AS stream
-        GROUP BY stream.user_id, stream.agent_registration_id, stream.connector_installation_id, stream.native_session_id
+        FROM se_sources AS source JOIN se_conversation_history_streams AS stream
+          ON stream.user_id = source.user_id AND stream.agent_registration_id = source.origin_agent_id
+          AND stream.connector_installation_id = source.connector_installation_id AND stream.native_session_id = source.native_session_id
+        WHERE EXISTS (SELECT 1 FROM se_connector_turns AS turn WHERE turn.capture_source_id = source.source_id AND turn.origin = 'HISTORY_BACKFILL')
+           OR EXISTS (SELECT 1 FROM se_source_revisions AS revision WHERE revision.source_id = source.source_id AND revision.origin = 'HISTORY_BACKFILL')
+        GROUP BY source.source_id
       )
       SELECT source.*,
         COALESCE(revision_counts.revision_count, 0) AS revision_count,
+        COALESCE(accepted_counts.accepted_live_turn_count, 0) AS accepted_live_turn_count,
+        COALESCE(accepted_counts.accepted_history_turn_count, 0) AS accepted_history_turn_count,
+        COALESCE(accepted_counts.accepted_identity_mismatch_count, 0) AS accepted_identity_mismatch_count,
         COALESCE(revision_counts.live_revision_count, 0) AS live_revision_count,
         COALESCE(revision_counts.history_backfill_revision_count, 0) AS history_backfill_revision_count,
         COALESCE(revision_counts.portable_revision_count, 0) AS portable_revision_count,
         COALESCE(evidence_counts.evidence_count, 0) AS evidence_count,
         COALESCE(evidence_counts.matching_origin_agent_evidence_count, 0) AS matching_origin_agent_evidence_count,
         COALESCE(evidence_counts.non_null_evidence_agent_count, 0) AS non_null_evidence_agent_count,
-        COALESCE(history_counts.matching_history_stream_count, 0) AS matching_history_stream_count,
+        COALESCE(exact_history_counts.exact_history_stream_count, 0) AS exact_history_stream_count,
+        CASE WHEN COALESCE(revision_counts.revision_count, 0) = 0 AND exact_history_counts.exact_history_stream_count > 0
+          THEN exact_history_counts.exact_history_stream_count
+          ELSE COALESCE(history_counts.matching_history_stream_count, 0) END AS matching_history_stream_count,
         first_stream.surface_id AS matching_history_surface,
         first_stream.reader_version AS matching_history_reader_version,
         portable.origin_class AS portable_origin_class,
@@ -141,12 +176,13 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
       FROM se_sources AS source
       LEFT JOIN revision_counts ON revision_counts.source_id = source.source_id
       LEFT JOIN evidence_counts ON evidence_counts.source_id = source.source_id
-      LEFT JOIN history_counts ON history_counts.user_id = source.user_id
-        AND history_counts.agent_registration_id = source.origin_agent_id
-        AND history_counts.connector_installation_id = source.connector_installation_id
-        AND history_counts.native_session_id = source.native_session_id
+      LEFT JOIN accepted_counts ON accepted_counts.source_id = source.source_id
+      LEFT JOIN history_counts ON history_counts.source_id = source.source_id
+      LEFT JOIN exact_history_counts ON exact_history_counts.source_id = source.source_id
       LEFT JOIN se_conversation_history_streams AS first_stream
-        ON first_stream.history_stream_id = history_counts.first_history_stream_id
+        ON first_stream.history_stream_id = CASE
+          WHEN COALESCE(revision_counts.revision_count, 0) = 0 AND exact_history_counts.exact_history_stream_count > 0
+            THEN exact_history_counts.first_history_stream_id ELSE history_counts.first_history_stream_id END
       LEFT JOIN se_portable_origins AS portable
         ON portable.portable_origin_id = source.portable_origin_id
       ORDER BY source.source_id COLLATE BINARY
@@ -158,6 +194,9 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
         source.stableOriginKey.length === 0 ||
         source.stableOriginKey.length > 16 * 1024 ||
         !validNonnegative(row.revision_count) ||
+        !validNonnegative(row.accepted_live_turn_count) ||
+        !validNonnegative(row.accepted_history_turn_count) ||
+        row.accepted_identity_mismatch_count !== 0 ||
         !validNonnegative(row.live_revision_count) ||
         !validNonnegative(row.history_backfill_revision_count) ||
         !validNonnegative(row.portable_revision_count) ||
@@ -165,6 +204,8 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
         !validNonnegative(row.matching_origin_agent_evidence_count) ||
         !validNonnegative(row.non_null_evidence_agent_count) ||
         !validNonnegative(row.matching_history_stream_count) ||
+        !validNonnegative(row.exact_history_stream_count) ||
+        (row.revision_count === 0 && row.exact_history_stream_count > 1) ||
         (row.matching_history_surface !== null && !boundedText(row.matching_history_surface, 200)) ||
         (row.matching_history_reader_version !== null && !validPositive(row.matching_history_reader_version)) ||
         portable !== (row.portable_origin_class !== null) ||
@@ -181,6 +222,10 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
         originAgentRegistrationId: source.originAgentId,
         connectorInstallationId: source.connectorInstallationId,
         nativeSessionId: source.nativeSessionId,
+        revisionCount: row.revision_count,
+        acceptedLiveTurnCount: row.accepted_live_turn_count,
+        acceptedHistoryTurnCount: row.accepted_history_turn_count,
+        acceptedIdentityMismatchCount: row.accepted_identity_mismatch_count,
         liveRevisionCount: row.live_revision_count,
         historyBackfillRevisionCount: row.history_backfill_revision_count,
         evidenceCount: row.evidence_count,
@@ -214,7 +259,7 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
     }
     for (const row of this.db.iterate<SourceRow>(`
       SELECT source_id, user_id, source_kind, stable_origin_key, origin_agent_id,
-             connector_installation_id, native_session_id, source_generation, lifecycle_state, created_at_ms
+             connector_installation_id, native_session_id, source_generation, conversation_capture_generation, lifecycle_state, created_at_ms
       FROM se_sources ORDER BY json_array(source_id) COLLATE BINARY
     `)) {
       const source = sourceFromRow(row);

@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 const repositoryRoot = resolve(import.meta.dirname, '..');
-const nativeRoots = ['packages/agent-connector-bridge/native', 'apps/core/performance/native'];
+const nativeRoots = ['packages/agent-connector-bridge/native', 'apps/core/performance/native', 'apps/core/src/adapters/capability-runtime/native'];
 const expectedVersions = Object.freeze({
   darwin: 'Apple clang-format version 17.0.0 (clang-1700.0.13.5)',
   win32: 'clang-format version 19.1.5',

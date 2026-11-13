@@ -44,6 +44,18 @@ export function readAutonomyUsage(db: SqliteDatabase, userId: string, nowMs: num
     userId,
     day,
   )!;
+  const guardCompute = db.get<{ elapsed: number; unknown: number }>(
+    `SELECT COALESCE(SUM(CASE WHEN json_extract(cost.value,'$.day')=? THEN json_extract(cost.value,'$.knownMs') ELSE 0 END),0) AS elapsed,
+      COALESCE(MAX(CASE WHEN (step.guard_reservation_token IS NOT NULL AND step.guard_budget_day=?)
+        OR (json_extract(cost.value,'$.day')=? AND json_extract(cost.value,'$.unknown')=1) THEN 1 ELSE 0 END),0) AS unknown
+     FROM ac_execution_steps AS step JOIN ac_executions AS execution ON execution.execution_id=step.execution_id
+     LEFT JOIN json_each(step.guard_receipt_json,'$.days') AS cost
+     WHERE execution.user_id=? AND execution.purpose='TASK'`,
+    day,
+    day,
+    day,
+    userId,
+  )!;
   return {
     day,
     learning: {
@@ -55,7 +67,7 @@ export function readAutonomyUsage(db: SqliteDatabase, userId: string, nowMs: num
     tasks: {
       calls: tasks.calls,
       actualTokens: tasks.calls === 0 ? 0 : tasks.known === tasks.calls ? tasks.tokens : null,
-      computeMs: taskCompute.count === 0 ? 0 : taskCompute.known === taskCompute.count ? taskCompute.elapsed : null,
+      computeMs: guardCompute.unknown === 0 && taskCompute.known === taskCompute.count ? (taskCompute.elapsed ?? 0) + guardCompute.elapsed : null,
     },
   };
 }

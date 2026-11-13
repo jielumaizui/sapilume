@@ -13,8 +13,12 @@ function retiredResetClassifierSource(extra = '') {
     'const current = retired ? legacyServiceDescriptor(owners.layout) : stableCoreServiceDescriptor(owners.layout);',
     'const descriptor = retired ? { ...current, programArguments: [plan.service.programExecutable, ...current.programArguments.slice(1)] } : current;',
     "const effects = plan.sourceFamily === 'retired-project-family' ? owners.legacyExternalEffects : owners.managedExternalEffects;",
-    "if (planned.sourceFamily === 'retired-project-family') await effects.removeRetired(planned.externalEffects, { installationId: planned.installationId });",
-    'else await effects.remove(planned.externalEffects, { installationId: planned.installationId });',
+    'const context = { installationId: plan.installationId };',
+    "if (plan.sourceFamily === 'retired-project-family') await effects.removeRetired([effect], context);",
+    'else await effects.remove([effect], context);',
+    "progress.write({ forwardOnly: true, pending: { kind: 'EFFECT', index } });",
+    'await finishResetNativeCleanup(plan, owners, published, progress ?? createResetProgress(plan, published));',
+    'await finishResetNativeCleanup(planned, input, published, progress);',
     extra,
   ].join('\n');
 }
@@ -149,11 +153,16 @@ test('allows only the exact destructive retired-family reset classifier in globa
   assert.match(failures(currentRuntime).join('\n'), /Project|destructive classifier/);
 
   const currentCleanup = p1r05Fixture();
-  currentCleanup[RETIRED_RESET_PATH] = retiredResetClassifierSource().replace(
-    'await effects.removeRetired(planned.externalEffects, { installationId: planned.installationId })',
-    'await effects.remove(planned.externalEffects, { installationId: planned.installationId })',
-  );
+  currentCleanup[RETIRED_RESET_PATH] = retiredResetClassifierSource().replace('effects.removeRetired([effect], context)', 'effects.remove([effect], context)');
   assert.match(failures(currentCleanup).join('\n'), /Project|destructive classifier/);
+  for (const call of [
+    'await finishResetNativeCleanup(plan, owners, published, progress ?? createResetProgress(plan, published));',
+    'await finishResetNativeCleanup(planned, input, published, progress);',
+  ]) {
+    const skipped = p1r05Fixture();
+    skipped[RETIRED_RESET_PATH] = retiredResetClassifierSource().replace(call, '');
+    assert.match(failures(skipped).join('\n'), /destructive classifier/);
+  }
 });
 
 test('parses static, type-only, export and dynamic imports and rejects a new SCC', () => {

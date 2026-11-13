@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { closeSync, fstatSync, lstatSync, readFileSync } from 'node:fs';
+import { openRegularFileNoFollowSync } from '../platform/open-regular-file-no-follow.js';
 import { join } from 'node:path';
 import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 import { parseCanonicalJsonScj1 } from '../support/canonical-json.js';
@@ -52,10 +54,21 @@ export function validateActionPlanContent(content: string, bytes: number, entrie
     if (
       !exactKeys(action, ['ordinal', 'ownerKind', 'actionKind', 'objectRef']) ||
       action['ordinal'] !== ordinal ||
-      !['SERVICE', 'IDENTITY', 'CREDENTIAL', 'EXTERNAL_EFFECT', 'EXTERNAL_ASSET', 'DATA', 'EXECUTABLE', 'MANAGED_OUTPUT'].includes(
-        String(action['ownerKind']),
-      ) ||
+      ![
+        'SERVICE',
+        'IDENTITY',
+        'CREDENTIAL',
+        'EXTERNAL_EFFECT',
+        'EXTERNAL_ASSET',
+        'DATA',
+        'EXECUTABLE',
+        'MANAGED_OUTPUT',
+        'INSTALL_CONTAINER',
+        'INSTALL_LOG',
+      ].includes(String(action['ownerKind'])) ||
       !['CREATE', 'REPLACE', 'DELETE', 'REGISTER', 'UNREGISTER'].includes(String(action['actionKind'])) ||
+      (['INSTALL_CONTAINER', 'INSTALL_LOG'].includes(String(action['ownerKind'])) &&
+        (action['actionKind'] !== 'CREATE' || !entries.some(({ contentSchema }) => contentSchema === 'INSTALL_FACTS_V1'))) ||
       typeof action['objectRef'] !== 'string' ||
       Buffer.byteLength(action['objectRef']) < 1 ||
       Buffer.byteLength(action['objectRef']) > 8192
@@ -110,5 +123,26 @@ export function validateActionPlansFromDisk(root: string, entries: readonly Mani
   }
   for (const entry of entries.filter(({ path }) => path.startsWith('action-states/'))) {
     if (!claimed.has(entry.path)) throw invalid('artifact contains an unclaimed action state');
+  }
+}
+
+export function readEntryBytes(path: string, expected: ManifestEntry): Buffer {
+  const before = lstatSync(path, { bigint: true });
+  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1n || before.size !== BigInt(expected.bytes)) {
+    throw invalid('action state is not the expected regular file');
+  }
+  const descriptor = openRegularFileNoFollowSync(path);
+  try {
+    const opened = fstatSync(descriptor, { bigint: true });
+    if (opened.dev !== before.dev || opened.ino !== before.ino || opened.size !== before.size) {
+      throw invalid('action state identity changed while opening');
+    }
+    const content = readFileSync(descriptor);
+    if (createHash('sha256').update(content).digest('hex') !== expected.sha256) {
+      throw invalid('action state bytes differ from the manifest');
+    }
+    return content;
+  } finally {
+    closeSync(descriptor);
   }
 }

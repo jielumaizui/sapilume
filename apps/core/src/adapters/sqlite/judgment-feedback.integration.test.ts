@@ -1,21 +1,24 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ExternalEvidenceRequestResponseSchema } from '../loopback-http/contracts/judgment.js';
+import { decisionSupportEnvelopeApprovalText } from '../../application/decision-support-envelope-command.js';
 import { openControlCenter } from '../../composition/control-center-launcher.js';
-import { startCore, type RunningCore } from '../../composition/root.js';
-import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
+import { type RunningCore, startCore } from '../../composition/root.js';
 import { JudgmentSignals } from '../../modules/cognition/judgment-signals.js';
+import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
+import { EvolutionConfiguration } from '../../modules/evolution/evolution-configuration.js';
 import { CODEX_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter } from '../../platform/platform-adapter.js';
 import { freePort, loopbackHttp as http } from '../../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
-import { SqliteCognitionJudgmentSignalStore } from './cognition-judgment-signal-store.js';
+import { ExternalEvidenceRequestResponseSchema } from '../loopback-http/contracts/judgment.js';
 import { SqliteCognitionExternalEvidencePlanStore } from './cognition-external-evidence-plan-store.js';
 import { SqliteJudgmentEvidenceSummaryStore } from './cognition-judgment-evidence-summary-store.js';
-import { decisionSupportEnvelopeApprovalText } from '../../application/decision-support-envelope-command.js';
+import { SqliteCognitionJudgmentSignalStore } from './cognition-judgment-signal-store.js';
+import { SqliteConfigurationRepository } from './configuration-repository.js';
+import { SqliteEvolutionRepository } from './evolution-repository.js';
 
 // Resolve the compiled module during collection, matching the HTTP fixture.
 const start = (await import('../../../dist/composition/root.js')).startCore as unknown as typeof startCore;
@@ -179,6 +182,7 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
       const connectorInstallationId = 'p5-07-delivery';
       const result = await core.stack.agentRuntime.requestContextForRun(
         {
+          conversationCaptureGeneration: 0,
           turnId,
           nativeTurnId: turnId,
           agentRegistrationId: connection.agentRegistrationId,
@@ -187,7 +191,7 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
           nativeSessionId: sessionId,
           userId,
           contextPermissionGeneration: contextGrant.generation,
-          deletionGenerationObserved: core.stack.dataLifecycle.ownerGenerations().deletionGeneration,
+          deletionGenerationObserved: 0,
           taskText,
           currentCwd: null,
           signal: new AbortController().signal,
@@ -221,7 +225,8 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
       return { feedback, support };
     };
     const first = await deliver(standard, 'Should I choose production dependency Alpha or Beta? Check maintenance history and exit cost.');
-    expect(first.feedback('刚才展示的这条规则有用').judgmentAttribution?.kind).toBe('REPORTS_USEFUL');
+    const firstFeedback = first.feedback('刚才展示的这条规则有用');
+    expect(firstFeedback.judgmentAttribution?.kind).toBe('REPORTS_USEFUL');
     nowMs += 8 * 86_400_000;
     const secondDelivery = await deliver(second, 'Should I choose cloud provider Alpha or Beta? Check license obligations and security patch cadence.');
     expect(secondDelivery.feedback('刚才展示的这条规则有用').judgmentAttribution?.kind).toBe('REPORTS_USEFUL');
@@ -286,6 +291,110 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
       active_evaluation_id: null,
     });
     expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', upward!.evaluation_id)).toEqual({ state: 'INVALIDATED' });
+    const repository = new SqliteEvolutionRepository(core.stack.db, new EvolutionConfiguration(new SqliteConfigurationRepository(core.stack.db)));
+    expect(repository.decisionSupportTraining(frozen!.evaluation_id)).toHaveLength(3);
+    const trainingUnits = core.stack.db.all('SELECT * FROM ev_evaluation_units WHERE evaluation_id = ?', frozen!.evaluation_id);
+    type AttributionInput = Parameters<SqliteEvolutionRepository['recordDecisionSupportAttribution']>[0];
+    const attribution = core.stack.db.get<
+      Omit<AttributionInput, 'eligibilitySnapshot'> & { eligibilityJson: string; feedbackAtMs: number; consumed: string | null }
+    >(
+      `SELECT pack_id AS packId, block_id AS blockId, run_id AS runId, exposure_id AS exposureId,
+        standard_revision_id AS standardRevisionId, reference_id AS referenceId, signal_id AS signalId,
+        policy_candidate_id AS policyCandidateId, policy_evaluation_id AS policyEvaluationId, policy_revision AS policyRevision,
+        bundle_digest AS bundleDigest, target_digest AS targetDigest, eligibility_snapshot_json AS eligibilityJson,
+        feedback_at_ms AS feedbackAtMs, consumed_for_upward_authorization_id AS consumed
+       FROM ev_decision_support_attributions WHERE signal_id = ?`,
+      firstFeedback.judgmentAttribution!.signalId,
+    );
+    if (attribution === undefined) throw new Error('first actual delivery attribution missing');
+    expect(attribution.consumed).not.toBeNull();
+    const successorReference = randomUUID();
+    const successorSignal = randomUUID();
+    // A synthetic successor version isolates the version-aware reader contract; the v1→v2 owner path is exercised above.
+    core.stack.db.run(
+      `INSERT INTO cg_user_reference_facts
+      SELECT ?, user_evidence_span_id, target_revision_id, presentation_pack_id, explicitness, 'cg01-test-successor', ?
+      FROM cg_user_reference_facts WHERE reference_id = ?`,
+      successorReference,
+      nowMs,
+      attribution.referenceId,
+    );
+    core.stack.db.run(
+      `INSERT INTO cg_judgment_signals
+      SELECT ?, user_evidence_span_id, target_revision_id, ?, kind, 'cg01-test-successor', ?
+      FROM cg_judgment_signals WHERE signal_id = ?`,
+      successorSignal,
+      successorReference,
+      nowMs,
+      attribution.signalId,
+    );
+    expect(
+      repository.recordDecisionSupportAttribution({
+        ...attribution,
+        referenceId: successorReference,
+        signalId: successorSignal,
+        eligibilitySnapshot: JSON.parse(attribution.eligibilityJson),
+      }),
+    ).toBe(true);
+    expect(core.stack.db.get('SELECT feedback_at_ms FROM ev_decision_support_attributions WHERE signal_id = ?', successorSignal)).toEqual({
+      feedback_at_ms: attribution.feedbackAtMs,
+    });
+    expect(repository.decisionSupportFeedbackFacts(userId, attribution.feedbackAtMs + 1).some((fact) => fact.signalId === successorSignal)).toBe(false);
+    expect(repository.decisionSupportTraining(frozen!.evaluation_id)).toBeNull();
+    expect(core.stack.db.all('SELECT * FROM ev_evaluation_units WHERE evaluation_id = ?', frozen!.evaluation_id)).toEqual(trainingUnits);
+    expect(core.stack.db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('keeps presentation eligibility exact, live and fail-closed without rebuilding a standard projection', async () => {
+    const { core, run, standard } = await enabledStandard();
+    const userId = core.stack.userControl.getState().userId;
+    const standards = core.stack.judgmentStandards;
+    const signals = new JudgmentSignals(core.stack.sourceEvidence, standards, new SqliteCognitionJudgmentSignalStore(core.stack.db));
+    expect(standards.isFeedbackTargetReadable(standard.revisionId)).toBe(true);
+    expect(standards.feedbackTarget(standard.revisionId)).toEqual(standards.read(standard.cognitionId));
+    expect(standards.isFeedbackTargetReadable(randomUUID())).toBe(false);
+    expect(signals.presentationHold(standard.revisionId)).toBe(false);
+    core.stack.runFeedback.record({ userId, runId: run.runId, exposureId: null, commandId: randomUUID(), text: `“${normativeText}”这条规则不适用` });
+    expect(signals.presentationHold(standard.revisionId)).toBe(true);
+    const basis = core.stack.sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'USER_INSPECTION', evidenceSpanIds: [standard.evidenceSpanId] }).spans[0];
+    if (basis === undefined) throw new Error('standard basis missing');
+    for (const unavailable of [
+      { ...basis, role: 'AGENT_GENERATED' as const },
+      { ...basis, eligibleForCognition: false },
+      { ...basis, sourceRevisionId: randomUUID() },
+      { ...basis, quote: 'Different exact USER bytes' },
+    ]) {
+      const read = vi.spyOn(core.stack.sourceEvidence, 'read').mockReturnValue({ spans: [unavailable] });
+      try {
+        expect(standards.isFeedbackTargetReadable(standard.revisionId)).toBe(false);
+        expect(standards.feedbackTarget(standard.revisionId)).toBeNull();
+        expect(signals.presentationHold(standard.revisionId)).toBe(false);
+      } finally {
+        read.mockRestore();
+      }
+    }
+    const read = vi.spyOn(core.stack.sourceEvidence, 'read').mockImplementation(() => {
+      throw new Error('unreadable basis corruption');
+    });
+    try {
+      expect(() => standards.isFeedbackTargetReadable(standard.revisionId)).toThrow('unreadable basis corruption');
+      expect(() => signals.presentationHold(standard.revisionId)).toThrow('unreadable basis corruption');
+    } finally {
+      read.mockRestore();
+    }
+    expect(signals.presentationHold(standard.revisionId)).toBe(true);
+    const target = core.stack.sourceEvidence.findSourceDeletionTarget(basis.sourceId);
+    if (target === null) throw new Error('standard Source deletion target missing');
+    const preview = await core.stack.sourceDeletionCommands.previewCascade({
+      requestId: randomUUID(),
+      userId,
+      sourceId: basis.sourceId,
+      expectedSourceGeneration: target.sourceGeneration,
+    });
+    await core.stack.sourceDeletionCommands.confirmCascade({ previewId: preview.previewId, userId, sourceId: basis.sourceId });
+    expect(standards.isFeedbackTargetReadable(standard.revisionId)).toBe(false);
+    expect(standards.feedbackTarget(standard.revisionId)).toBeNull();
+    expect(signals.presentationHold(standard.revisionId)).toBe(false);
     expect(core.stack.db.all('PRAGMA foreign_key_check')).toEqual([]);
   });
 
@@ -411,8 +520,18 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
     expect(feedback.judgmentAttribution?.kind).toBe('PROVIDES_COUNTEREXAMPLE');
     await waitForCognitionIndex(core);
     const deliver = async (nativeTurnId: string) => {
+      expect(
+        core.stack.sourceEvidence.connectorCapture.conversationScope({
+          userId,
+          agentRegistrationId: connection.agentRegistrationId,
+          connectorInstallationId: 'p5-counterexample',
+          nativeSessionId: nativeTurnId,
+          nativeTurnId,
+        }),
+      ).toEqual({ sourceId: null, conversationCaptureGeneration: 0, available: true });
       const result = await core.stack.agentRuntime.requestContextForRun(
         {
+          conversationCaptureGeneration: 0,
           turnId: nativeTurnId,
           nativeTurnId,
           agentRegistrationId: connection.agentRegistrationId,
@@ -421,7 +540,7 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
           nativeSessionId: nativeTurnId,
           userId,
           contextPermissionGeneration: grant.generation,
-          deletionGenerationObserved: core.stack.dataLifecycle.ownerGenerations().deletionGeneration,
+          deletionGenerationObserved: 0,
           taskText: 'Should I choose production dependency Alpha or Beta? Check maintenance history and exit cost.',
           currentCwd: null,
           signal: new AbortController().signal,
@@ -446,6 +565,7 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
       expectedSourceGeneration: deletion.sourceGeneration,
     });
     await core.stack.sourceDeletionCommands.confirmCascade({ previewId: preview.previewId, userId, sourceId: feedback.sourceId });
+    expect(core.stack.dataLifecycle.ownerGenerations().deletionGeneration).toBeGreaterThan(0);
     expect(core.stack.judgmentStandards.read(standard.cognitionId)?.projection.contested).toBe(false);
     await waitForCognitionIndex(core);
     const later = await deliver(randomUUID());
@@ -491,6 +611,7 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
     const turnId = randomUUID();
     const delivered = await core.stack.agentRuntime.requestContextForRun(
       {
+        conversationCaptureGeneration: 0,
         turnId,
         nativeTurnId: turnId,
         agentRegistrationId: connection.agentRegistrationId,
@@ -499,7 +620,7 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
         nativeSessionId: turnId,
         userId,
         contextPermissionGeneration: grant.generation,
-        deletionGenerationObserved: core.stack.dataLifecycle.ownerGenerations().deletionGeneration,
+        deletionGenerationObserved: 0,
         taskText: 'Should I choose production dependency Alpha or Beta? Check maintenance history and exit cost.',
         currentCwd: null,
         signal: new AbortController().signal,
@@ -649,9 +770,19 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
       turnId: string,
       sessionId: string,
       taskText = 'Should I choose production dependency Alpha or Beta? Check maintenance history and exit cost.',
-    ) =>
-      core.stack.agentRuntime.requestContextForRun(
+    ) => {
+      expect(
+        core.stack.sourceEvidence.connectorCapture.conversationScope({
+          userId,
+          agentRegistrationId: connection.agentRegistrationId,
+          connectorInstallationId,
+          nativeSessionId: sessionId,
+          nativeTurnId: turnId,
+        }),
+      ).toEqual({ sourceId: null, conversationCaptureGeneration: 0, available: true });
+      return core.stack.agentRuntime.requestContextForRun(
         {
+          conversationCaptureGeneration: 0,
           turnId,
           nativeTurnId: turnId,
           agentRegistrationId: connection.agentRegistrationId,
@@ -660,13 +791,14 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
           nativeSessionId: sessionId,
           userId,
           contextPermissionGeneration: grant.generation,
-          deletionGenerationObserved: core.stack.dataLifecycle.ownerGenerations().deletionGeneration,
+          deletionGenerationObserved: 0,
           taskText,
           currentCwd: null,
           signal: new AbortController().signal,
         },
         () => 'ALLOWED',
       );
+    };
     expect(
       core.stack.runFeedback.record({
         userId,
@@ -957,6 +1089,7 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
       expectedSourceGeneration: feedbackTarget.sourceGeneration,
     });
     await core.stack.sourceDeletionCommands.confirmCascade({ previewId: feedbackPreview.previewId, userId, sourceId: attributed.sourceId });
+    expect(core.stack.dataLifecycle.ownerGenerations().deletionGeneration).toBeGreaterThan(0);
     const afterSourceDelete = core.stack.db.get<{ summary_json: string }>(
       'SELECT summary_json FROM cg_judgment_evidence_summaries WHERE judgment_revision_id = ?',
       standard.revisionId,

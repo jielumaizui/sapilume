@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { OpenCodeNativeHistorySource, type OpenCodeCliRunner } from './opencode-native-history-source.js';
+import { describe, expect, it, vi } from 'vitest';
+import { CliProcessRunner } from '../agent-connector/cli-process-runner.js';
+import { OpenCodeNativeHistorySource, ProcessOpenCodeCliRunner, type OpenCodeCliRunner } from './opencode-native-history-source.js';
 
 const call = { signal: new AbortController().signal, deadlineAtMs: Date.now() + 10_000 };
 
@@ -119,4 +120,29 @@ describe('OpenCodeNativeHistorySource', () => {
     aborted.abort();
     await expect(malformed.listSessions({ ...call, signal: aborted.signal })).rejects.toThrow('OPENCODE_HISTORY_CANCELLED');
   });
+});
+
+it('preserves an unsettled process failure when OpenCode cancellation races cleanup', async () => {
+  const controller = new AbortController();
+  const owner = new CliProcessRunner();
+  const processSettlement = new Promise<void>(() => undefined);
+  const failure = Object.assign(new Error('AGENT_CLI_PROCESS_CLOSE_TIMEOUT'), { processSettlement });
+  const run = vi.spyOn(owner, 'run').mockImplementation(async () => {
+    controller.abort();
+    return { error: failure, stdout: '', stderr: '' };
+  });
+  try {
+    await expect(
+      new ProcessOpenCodeCliRunner(owner).run({
+        executable: 'isolated-synthetic',
+        args: [],
+        signal: controller.signal,
+        deadlineAtMs: Date.now() + 1000,
+      }),
+    ).rejects.toBe(failure);
+    expect(failure.processSettlement).toBe(processSettlement);
+  } finally {
+    run.mockRestore();
+    await owner.close();
+  }
 });

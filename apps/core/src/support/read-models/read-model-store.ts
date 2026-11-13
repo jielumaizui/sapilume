@@ -299,6 +299,15 @@ export class ReadModelStore {
         )
           throw new ReadModelStoreCorrupt();
         this.advanceAppliedWatermark(space);
+        if (
+          space === 'hive' &&
+          this.db.run(
+            `UPDATE app_display_cache_epochs SET epoch = epoch + 1, updated_at_ms = ?
+             WHERE space_kind = 'HIVE'`,
+            appliedAtMs,
+          ).changes !== 1
+        )
+          throw new ReadModelStoreCorrupt();
       }
     });
   }

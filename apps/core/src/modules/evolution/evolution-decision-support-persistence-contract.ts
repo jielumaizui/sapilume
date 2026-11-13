@@ -15,7 +15,7 @@ export interface EvolutionDecisionSupportRepository {
     readonly packId: string;
     readonly packExpiresAtMs: number;
   })[];
-  decisionSupportTraining(evaluationId: string): readonly DeliveryFeedbackFact[];
+  decisionSupportTraining(evaluationId: string): readonly DeliveryFeedbackFact[] | null;
   behaviorAuthorization(input: {
     readonly authorizationId: string | null;
     readonly approvalId: string | null;

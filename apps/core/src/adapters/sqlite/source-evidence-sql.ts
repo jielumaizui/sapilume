@@ -3,7 +3,7 @@ import type { SqliteDatabase } from './database.js';
 
 export const SOURCE_COLUMNS = `
   source_id, user_id, source_kind, stable_origin_key, origin_agent_id,
-  connector_installation_id, native_session_id, source_generation,
+  connector_installation_id, native_session_id, source_generation, conversation_capture_generation,
   lifecycle_state, created_at_ms
 `;
 
@@ -76,35 +76,64 @@ export function insertImportReceiptRow(
 
 export const CONNECTOR_TURN_FACTS_SELECT = `SELECT connector_turn_id AS connectorTurnId,
   CASE WHEN acceptance_order_known = 1 THEN acceptance_seq END AS acceptanceSeq,
-  stop_cycle AS stopCycle, origin, source_revision_id AS sourceRevisionId
+  stop_cycle AS stopCycle, origin, source_revision_id AS sourceRevisionId,
+  capture_source_id AS captureSourceId, agent_registration_id AS agentRegistrationId,
+  connector_installation_id AS connectorInstallationId, native_session_id AS nativeSessionId,
+  native_turn_id AS nativeTurnId, event_kind AS eventKind, 'sha256:' || payload_sha256 AS payloadSha256
   FROM se_connector_turns`;
+
+// These expressions match the v66 indexes; neither query reads conversation payloads.
+export const CONNECTOR_LIVE_ORDER = `CASE WHEN origin = 'LIVE'
+  THEN CASE WHEN acceptance_order_known = 1 THEN acceptance_seq END ELSE first_live_observation_seq END`;
+export const CONNECTOR_UNKNOWN_LIVE_ORDER = `(origin = 'LIVE' AND acceptance_order_known = 0)
+  OR (origin = 'HISTORY_BACKFILL' AND live_observed_at_ms IS NOT NULL AND first_live_observation_seq IS NULL)`;
+export const CONNECTOR_LIVE_FACTS_SELECT = CONNECTOR_TURN_FACTS_SELECT.replace(
+  'FROM se_connector_turns',
+  `, native_event_json AS nativeEventJson, ${CONNECTOR_LIVE_ORDER} AS liveObservationSeq,
+    CASE WHEN origin = 'LIVE' THEN continuity_gap_code IS NOT NULL
+      ELSE first_live_observation_has_gap END AS liveObservationHasGap FROM se_connector_turns`,
+);
+
+export const CONNECTOR_LIVE_WINDOW_SQL = `WITH scope AS (SELECT ? AS source, ? AS before_seq),
+  last_user AS (SELECT MAX(${CONNECTOR_LIVE_ORDER}) AS seq FROM se_connector_turns, scope
+    WHERE capture_source_id = scope.source AND (${CONNECTOR_LIVE_ORDER}) < scope.before_seq AND event_kind = 'USER_PROMPT_SUBMITTED')
+  ${CONNECTOR_LIVE_FACTS_SELECT} WHERE capture_source_id = (SELECT source FROM scope)
+    AND (${CONNECTOR_LIVE_ORDER}) < (SELECT before_seq FROM scope)
+    AND (${CONNECTOR_LIVE_ORDER}) >= (SELECT seq FROM last_user) ORDER BY (${CONNECTOR_LIVE_ORDER}) DESC`;
+export const CONNECTOR_UNKNOWN_LIVE_QUERY = `SELECT 1 FROM se_connector_turns
+  WHERE capture_source_id = ? AND (${CONNECTOR_UNKNOWN_LIVE_ORDER})`;
 
 export const CONNECTOR_INBOX_SELECT = `SELECT turn.acceptance_seq, inbox.inbox_id,
        inbox.connector_turn_id, inbox.bridge_request_id,
        turn.agent_registration_id, turn.connector_installation_id,
-       turn.native_session_id, turn.native_turn_id, turn.event_kind,
+       turn.native_session_id, turn.native_turn_id, turn.event_kind, turn.native_event_json,
        turn.agent_session_generation_observed, turn.permission_generation_observed,
        turn.deletion_generation_observed, turn.stop_cycle, turn.stop_hook_active,
        turn.origin, turn.history_range_id, turn.history_range_fidelity, turn.live_observed_at_ms,
        turn.native_cursor, turn.continuity_gap_code, turn.continuity_gap_after_cursor,
        turn.payload_sha256, inbox.payload, turn.cwd_hint, turn.occurred_at_ms,
-       turn.captured_at_ms, turn.source_revision_id, inbox.received_at_ms,
+       turn.captured_at_ms, turn.capture_source_id, turn.source_revision_id, inbox.received_at_ms,
        inbox.status, inbox.retry_count, inbox.due_at_ms, inbox.last_error_code,
        inbox.claim_token, inbox.claimed_at_ms, inbox.lease_until_ms
   FROM se_connector_inbox AS inbox
   JOIN se_connector_turns AS turn USING (connector_turn_id)`;
 
-export const CONNECTOR_HAS_EARLIER_SUFFIX = `
-  JOIN se_connector_inbox AS earlier_inbox
-  JOIN se_connector_turns AS earlier_turn
+// Only accepted/running/retry work can precede a claim. Traverse the existing
+// bounded inbox queue first, never the unbounded retained conversation history.
+export const CONNECTOR_EARLIER_PENDING_SELECT = `SELECT 1
+  FROM se_connector_inbox AS earlier_inbox INDEXED BY se_connector_inbox_due
+  CROSS JOIN se_connector_turns AS earlier_turn
     ON earlier_turn.connector_turn_id = earlier_inbox.connector_turn_id
-  WHERE inbox.inbox_id = ?
+  WHERE earlier_inbox.status IN ('accepted', 'running', 'retry_wait')
     AND earlier_turn.agent_registration_id = turn.agent_registration_id
     AND earlier_turn.connector_installation_id = turn.connector_installation_id
     AND earlier_turn.native_session_id = turn.native_session_id
-    AND earlier_turn.acceptance_seq < turn.acceptance_seq
-    AND earlier_inbox.status IN ('accepted', 'running', 'retry_wait')
-  LIMIT 1`;
+    AND earlier_turn.acceptance_seq < turn.acceptance_seq`;
+
+export const CONNECTOR_HAS_EARLIER_SQL = `SELECT 1
+  FROM se_connector_inbox AS inbox
+  JOIN se_connector_turns AS turn USING (connector_turn_id)
+  WHERE inbox.inbox_id = ? AND EXISTS (${CONNECTOR_EARLIER_PENDING_SELECT})`;
 
 // Initial acceptance is ready even after a wall-clock rollback. Keep retries
 // due-gated and split the ranges so future retries are not scanned for readiness.
@@ -120,16 +149,7 @@ export const DUE_CONNECTOR_INBOX_SQL = `WITH candidates AS (
   SELECT inbox.inbox_id, inbox.due_at_ms
   FROM candidates AS inbox
   JOIN se_connector_turns AS turn USING (connector_turn_id)
-  WHERE NOT EXISTS (
-      SELECT 1
-      FROM se_connector_inbox AS earlier_inbox
-      JOIN se_connector_turns AS earlier_turn USING (connector_turn_id)
-      WHERE earlier_turn.agent_registration_id = turn.agent_registration_id
-        AND earlier_turn.connector_installation_id = turn.connector_installation_id
-        AND earlier_turn.native_session_id = turn.native_session_id
-        AND earlier_turn.acceptance_seq < turn.acceptance_seq
-        AND earlier_inbox.status IN ('accepted', 'running', 'retry_wait')
-    )
+  WHERE NOT EXISTS (${CONNECTOR_EARLIER_PENDING_SELECT})
   ORDER BY inbox.due_at_ms
   LIMIT ?`;
 

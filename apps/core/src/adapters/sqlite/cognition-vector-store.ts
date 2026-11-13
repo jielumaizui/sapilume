@@ -321,6 +321,7 @@ export class SqliteCognitionVectorStore {
       throw new CognitionVectorQueryCapacityExceeded('eligible revision set exceeds its byte bound');
     }
     const queryBytes = Buffer.from(input.queryVector.buffer, input.queryVector.byteOffset, input.queryVector.byteLength);
+    this.db.initializeVectorSearch();
     return this.db
       .all<{ revision_id: string; cognition_id: string; distance: number }>(
         `SELECT item.revision_id, item.cognition_id,

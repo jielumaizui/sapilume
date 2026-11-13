@@ -1,4 +1,4 @@
-import { openReadonlyDatabase } from '../../../composition/database-platform-policy.js';
+import { openReadonlyDatabase } from '../../../composition/readonly-database-platform-policy.js';
 import { CONTEXT_WORKER_IPC_MAX_BYTES, ContextWorkerRequestSchema, ipcBytes } from './context-worker-protocol.js';
 import { recheckContextCandidateSelection, selectContextCandidatePair, selectContextCandidates } from './context-worker-selection.js';
 

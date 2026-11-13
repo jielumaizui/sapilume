@@ -2,18 +2,22 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { databaseReadable, restorableDatabaseLogicalIssue } from '../adapters/sqlite/backup-restore-support.js';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import { pendingDatabaseChildren } from '../adapters/sqlite/database-integrity.js';
 import { databasePlatformPolicyFor } from './database-platform-policy.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { config } from '../config.js';
 import type { InstallLifecyclePlatformAdapter } from '../platform/platform-adapter.js';
 import { ActivityLog } from '../support/activity-log.js';
+import { cleanupAndRethrow } from '../support/resource-cleanup.js';
 import type { InstallLayout } from './install-layout.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import { nativeLockDurability } from './native-lock-durability.js';
 import { defaultMigrationsDir } from './paths.js';
 import { databaseSwitchPlatformPolicyFor } from './database-switch-platform-policy.js';
+import { type AdoptedDatabaseCommit, databaseFileRollbackBlocked, RestoreCommittedCompletionFailed } from './database-switch-contract.js';
+import { BackupFileRetirementFailed } from './database-switch-contract.js';
 import {
   RestoreSwitchFailed,
   assertCurrentRestoreFence,
@@ -26,6 +30,7 @@ import {
 export interface OfflineRestoreResult {
   backup: BackupRestorePreview;
   mergedCurrentState: boolean;
+  cleanupPending: boolean;
 }
 
 export async function restoreOfflineBackup(input: {
@@ -33,12 +38,16 @@ export async function restoreOfflineBackup(input: {
   backupPath: string;
   platform: InstallLifecyclePlatformAdapter;
   migrationsDir?: string | undefined;
+  signal?: AbortSignal | undefined;
 }): Promise<OfflineRestoreResult> {
   const lock = acquireInstallationLifecycleLock(input.layout.controlRoot, 'INSTALLER', nativeLockDurability);
   const databaseSwitch = databaseSwitchPlatformPolicyFor(input.platform.kind);
   const databasePolicy = databasePlatformPolicyFor(input.platform.kind);
   let currentDb: SqliteDatabase | null = null;
   let staged: Awaited<ReturnType<typeof stageRestoredDatabase>> | null = null;
+  const validator: { database: SqliteDatabase | null } = { database: null };
+  let adoption: AdoptedDatabaseCommit | null = null;
+  let failedStage: BackupFileRetirementFailed | null = null;
   let primaryFailure: unknown = undefined;
   let failed = false;
   try {
@@ -62,9 +71,11 @@ export async function restoreOfflineBackup(input: {
     const busyTimeoutMs = config.sqliteBusyTimeoutMs.value;
 
     if (existsSync(dbPath)) {
-      const candidate = databasePolicy.openDatabase(dbPath, busyTimeoutMs);
-      if (databaseReadable(candidate)) currentDb = candidate;
-      else candidate.close();
+      currentDb = databasePolicy.openDatabase(dbPath, busyTimeoutMs);
+      if (!databaseReadable(currentDb)) {
+        currentDb.close();
+        currentDb = null;
+      }
     }
     const currentInstallation = currentDb?.get<{
       installation_id: string;
@@ -95,6 +106,8 @@ export async function restoreOfflineBackup(input: {
         databasePolicy,
       },
       input.backupPath,
+      undefined,
+      input.signal,
     );
     const reconciliation = reconcileStagedRestore({
       staged,
@@ -112,7 +125,8 @@ export async function restoreOfflineBackup(input: {
     if (currentDb !== null && reconciliation.snapshot !== null) {
       assertCurrentRestoreFence(currentDb, reconciliation.snapshot);
     }
-    await sealStagedDatabase(staged);
+    await sealStagedDatabase(staged, input.signal);
+    input.signal?.throwIfAborted();
     if (currentDb !== null) {
       currentDb.checkpointWriteAheadLog();
       currentDb.close();
@@ -122,6 +136,7 @@ export async function restoreOfflineBackup(input: {
     try {
       const validateAdoptedDatabase = (adoptedPath: string): void => {
         const verify = databasePolicy.openDatabase(adoptedPath, busyTimeoutMs);
+        validator.database = verify;
         try {
           runMigrations(verify, migrationsDir);
           const issue = restorableDatabaseLogicalIssue(verify, installationId);
@@ -141,34 +156,91 @@ export async function restoreOfflineBackup(input: {
               : `restored global backup with default-deny authorization from ${new Date(staged!.preview.createdAtMs).toISOString()}`,
           );
           verify.checkpointWriteAheadLog();
-        } finally {
-          verify.close();
+        } catch (error) {
+          cleanupAndRethrow(error, 'restored database validation and close both failed', [() => verify.close()]);
         }
+        verify.close();
       };
-      await databaseSwitch.adopt(dbPath, staged.stagingPath, validateAdoptedDatabase);
+      adoption = await databaseSwitch.adopt(
+        dbPath,
+        staged.stagingPath,
+        validateAdoptedDatabase,
+        () => validator.database === null || !validator.database.isOpen,
+      );
     } catch (error) {
       throw new RestoreSwitchFailed(error);
     }
-    return { backup: staged.preview, mergedCurrentState: reconciliation.outcome === 'merged' };
+    return { backup: staged.preview, mergedCurrentState: reconciliation.outcome === 'merged', cleanupPending: adoption.cleanupPending !== null };
   } catch (error) {
+    if (error instanceof BackupFileRetirementFailed) failedStage = error;
     primaryFailure = error;
     failed = true;
     throw error;
   } finally {
-    const cleanups: Array<() => void> = [
-      () => {
-        if (currentDb?.isOpen) currentDb.close();
-      },
-      () => {
-        if (staged?.stagingDb.isOpen) staged.stagingDb.close();
-      },
-      () => {
-        if (staged !== null) databaseSwitch.physicalFiles.cleanupDatabaseFileSet(staged.stagingPath);
-      },
-      () => {
-        if (lock.isHeld()) lock.release();
-      },
-    ];
-    databasePolicy.settleOperation({ failed, primary: primaryFailure, cleanups });
+    const failures: unknown[] = [];
+    const readers = pendingDatabaseChildren(primaryFailure);
+    const handles = [currentDb, staged?.stagingDb, validator.database, failedStage?.database];
+    // One final close attempt for every registered handle. File cleanup and
+    // serialization release depend on observed retirement, not on exceptions.
+    for (const database of handles) {
+      try {
+        if (database?.isOpen) database.close();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (adoption === null && staged !== null && !staged.stagingDb.isOpen && !databaseFileRollbackBlocked(primaryFailure)) {
+      try {
+        databaseSwitch.physicalFiles.cleanupDatabaseFileSet(staged.stagingPath);
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failedStage !== null && !failedStage.database.isOpen && readers.length === 0) {
+      try {
+        databaseSwitch.physicalFiles.cleanupDatabaseFileSet(failedStage.databasePath);
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (readers.length > 0) {
+      failures.push(...readers);
+      // Keep the original lifecycle owner until exact close. Failed scratch
+      // files remain for the existing locked startup sweep.
+      void Promise.all(readers.map((reader) => reader.settlement)).then(() => {
+        const lateFailures: unknown[] = [];
+        for (const database of handles) {
+          try {
+            if (database?.isOpen) database.close();
+          } catch (error) {
+            lateFailures.push(error);
+          }
+        }
+        if (handles.every((database) => database?.isOpen !== true)) {
+          try {
+            lock.release();
+          } catch (error) {
+            lateFailures.push(error);
+          }
+        }
+        if (lateFailures.length > 0) {
+          process.stderr.write('[sapilume] offline restore retirement after database child close failed; files retained\n');
+          process.exitCode = 1;
+        }
+      });
+    } else if (handles.every((database) => database?.isOpen !== true)) {
+      try {
+        lock.release();
+      } catch (error) {
+        failures.push(error);
+      }
+    } else {
+      failures.push(new Error('OFFLINE_RESTORE_DATABASE_RETIREMENT_INCOMPLETE: files and lifecycle lock retained until process exit'));
+    }
+    if (failures.length > 0) {
+      const failure = new AggregateError(failed ? [primaryFailure, ...failures] : failures, 'offline restore cleanup was incomplete');
+      if (adoption !== null) throw new RestoreCommittedCompletionFailed(failure);
+      throw failure;
+    }
   }
 }

@@ -1,7 +1,11 @@
 import type { ActionExecution, CapabilityStatus } from '@sapilume/core/control-center/capability-contract';
 import type { Locale } from '../../i18n';
+
 const states: Record<ActionExecution['state'], { zh: string; en: string }> = {
-  ACCEPTED: { zh: '已接受', en: 'Accepted' },
+  ACCEPTED: {
+    zh: '请求已接受，所选方法的适用性将在执行前检查',
+    en: 'Request accepted; the selected method will be checked for applicability before execution',
+  },
   RUNNING: { zh: '分析中', en: 'Analyzing' },
   WAITING_OBSERVATION: { zh: '等待补充观察', en: 'Waiting for an observation' },
   SUCCEEDED: { zh: '分析已生成', en: 'Analysis ready' },
@@ -25,6 +29,14 @@ export const problemNodeLabels: Record<CapabilityStatus['steps'][number]['kind']
 };
 
 const failureLabels: Record<string, { zh: string; en: string }> = {
+  METHOD_NOT_APPLICABLE: {
+    zh: '所选方法不适用于本次输入，已停止继续执行该方法。请核对方法范围与输入。',
+    en: 'The selected method does not apply to this input; no further method steps will run. Review its scope and the input.',
+  },
+  METHOD_APPLICABILITY_UNKNOWN: {
+    zh: '目前无法判断所选方法是否适用于本次输入，已停止继续执行该方法。请核对适用条件与证据。',
+    en: 'It is currently unclear whether the selected method applies to this input; no further method steps will run. Review its conditions and evidence.',
+  },
   PROBLEM_ANALYSIS_PROFILE_REQUIRED: { zh: '请在设置中配置并激活问题分析模型。', en: 'Configure and activate a problem analysis model in Settings.' },
   PROBLEM_ANALYSIS_PERMISSION_REQUIRED: {
     zh: '此模型尚未获准处理问题分析内容，请在设置中授权。',

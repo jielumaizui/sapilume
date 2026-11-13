@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase, type SqliteDatabase, type SqliteValue } from '../adapters/sqlite/database.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
+import { SqliteSourceEvidenceRepository } from '../adapters/sqlite/source-evidence-repository.js';
+import { ReadModelStore } from './read-models/read-model-store.js';
 import { boundedChildProcessUnconfirmedPids } from '../composition/bounded-child-process.js';
 import { rootIdentityV1 } from '../composition/fs-target-discipline.js';
 import { defaultMigrationsDir, repoRootDir } from '../composition/paths.js';
@@ -130,18 +132,28 @@ describe('global diagnostics owner summaries', () => {
         INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1);
         INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1);
       `);
+      const repository = new SqliteSourceEvidenceRepository(database, new ReadModelStore(database));
+      const source = repository.transact(() =>
+        repository.ensureConversationSource({
+          userId: 'user-1',
+          agentRegistrationId: 'agent-1',
+          connectorInstallationId: 'installation-1',
+          nativeSessionId: 'session-1',
+        }),
+      );
       for (const [index, status] of ['accepted', 'running', 'retry_wait', 'failed'].entries()) {
         const terminal = status === 'failed';
         const running = status === 'running';
         database.run(
           `INSERT INTO se_connector_turns (
-             connector_turn_id, agent_registration_id, connector_installation_id,
+             connector_turn_id, capture_source_id, agent_registration_id, connector_installation_id,
              native_session_id, native_turn_id, event_kind,
              agent_session_generation_observed, permission_generation_observed,
              deletion_generation_observed, payload_sha256, captured_at_ms, accepted_at_ms
-           ) VALUES (?, 'agent-1', 'installation-1', 'session-1', ?,
+           ) VALUES (?, ?, 'agent-1', 'installation-1', 'session-1', ?,
              'USER_PROMPT_SUBMITTED', 1, 1, 0, ?, 1, 1)`,
           `turn-${index}`,
+          source.sourceId,
           `native-turn-${index}`,
           'a'.repeat(64),
         );

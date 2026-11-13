@@ -126,6 +126,66 @@ describe('SourceWebCommitService', () => {
     expect(database.get('SELECT count(*) AS count FROM se_source_revisions')).toEqual({ count: 1 });
   });
 
+  it('verifies the whole Web body while batching exact spans by revision', () => {
+    const { database, service, sourceEvidence, repository } = fixture();
+    const web = service.commit(input());
+    const contentReads = vi.spyOn(repository, 'readContentObject');
+    const spans = sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'USER_INSPECTION', evidenceSpanIds: [...web.evidenceSpanIds] }).spans;
+    expect(spans.map((span) => span.quote)).toEqual(['First public paragraph.', 'Second public paragraph.']);
+    expect(contentReads).toHaveBeenCalledTimes(1);
+    database.run(
+      'UPDATE se_content_objects SET payload = ? WHERE content_id IN (SELECT content_id FROM se_source_revisions WHERE source_id = ?)',
+      Buffer.from('First public paragraph.\n\nCorrupt second paragraph.'),
+      web.sourceId,
+    );
+    expect(() => sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'USER_INSPECTION', evidenceSpanIds: [web.evidenceSpanIds[0]!] })).toThrowError(
+      expect.objectContaining({ code: 'SOURCE_EVIDENCE_STATE_CORRUPT' }),
+    );
+  });
+
+  it('verifies a Web inspection body once for its metadata and spans, without reusing it on later reads', () => {
+    const { database, service, sourceEvidence, repository } = fixture();
+    const web = service.commit(input());
+    const contentReads = vi.spyOn(repository, 'readContentObject');
+    const metadataReads = vi.spyOn(repository, 'findWebSourceReadMetadata');
+    try {
+      const detail = sourceEvidence.inspectSource(web.sourceId);
+      expect(detail?.web?.provenance).toBe('LIVE_RECEIPT');
+      expect(detail?.spans.map((span) => span.quote)).toEqual(['First public paragraph.', 'Second public paragraph.']);
+      expect(contentReads).toHaveBeenCalledTimes(1);
+      expect(metadataReads).toHaveBeenCalledTimes(1);
+      contentReads.mockClear();
+      database.run(
+        'UPDATE se_content_objects SET payload = ? WHERE content_id IN (SELECT content_id FROM se_source_revisions WHERE source_id = ?)',
+        Buffer.from('First public paragraph.\n\nCorrupt second paragraph.'),
+        web.sourceId,
+      );
+      expect(() => sourceEvidence.inspectSource(web.sourceId)).toThrowError(expect.objectContaining({ code: 'SOURCE_EVIDENCE_STATE_CORRUPT' }));
+      expect(contentReads).toHaveBeenCalledTimes(1);
+    } finally {
+      contentReads.mockRestore();
+      metadataReads.mockRestore();
+    }
+  });
+
+  it('withholds Web quotes when the verified body expires before inspection spans are read', () => {
+    const { service, sourceEvidence, repository } = fixture();
+    const request = { ...input(), expiresAtMs: nowMs + 1 };
+    const web = service.commit(request);
+    const findSpans = repository.findSpanJoinsForSource.bind(repository);
+    const spansRead = vi.spyOn(repository, 'findSpanJoinsForSource').mockImplementation((query) => {
+      vi.setSystemTime(request.expiresAtMs);
+      return findSpans(query);
+    });
+    try {
+      const detail = sourceEvidence.inspectSource(web.sourceId);
+      expect(detail?.spans).toHaveLength(2);
+      expect(detail?.spans.every((span) => span.quote === '' && !span.eligibleForCognition && !span.eligibleForContext)).toBe(true);
+    } finally {
+      spansRead.mockRestore();
+    }
+  });
+
   it('rolls back Source and receipt when a caller cannot supply the licensed-content class', () => {
     const { database, service } = fixture();
     expect(() => service.commit({ ...input(), licensingClass: 'PUBLIC_READABLE' as never })).toThrow();

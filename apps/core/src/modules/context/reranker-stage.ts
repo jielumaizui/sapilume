@@ -14,12 +14,11 @@ import { freezeModelInputPermissions, type ModelInputPermission, modelInputPermi
 import type { CognitionModelProfile } from '../user-control/user-control-contract.js';
 import {
   type ContextCandidateSelection,
-  ContextDeadlineExceeded,
-  ContextSelectionUnavailable,
   type PreRerankCandidateSelection,
   type RetrievalRerankReceipt,
   type RetrievalRerankState,
 } from './context-contract.js';
+import { ContextDeadlineExceeded, ContextSelectionUnavailable } from './context-errors.js';
 import { contextModelPermissionFence } from './context-model-permission-fence.js';
 import { createOpaqueModelRequestAliases } from './opaque-model-request-alias.js';
 import { RERANK_MODEL_PURPOSE, type RerankerModelPort } from './reranker-model-port.js';

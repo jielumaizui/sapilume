@@ -3,6 +3,7 @@ export type SourceKind = 'AGENT_CONVERSATION' | 'FILE' | 'VERIFIED_OBSERVATION' 
 export type GraphVisitState = 'UNSEEN' | 'VISITING' | 'VISITED';
 
 export interface PortableOriginRelation {
+  readonly fidelity: string;
   readonly originClass: OriginClass;
   readonly sourceKind: SourceKind | null;
 }

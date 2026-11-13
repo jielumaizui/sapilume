@@ -9,13 +9,50 @@ import {
 
 export * from './installation-lifecycle-schema-foundation.js';
 
-function validateLifecyclePayload(
-  payload:
-    | z.infer<typeof InstallationLifecyclePayloadV1BaseSchema>
-    | z.infer<typeof InstallationLifecyclePayloadV2BaseSchema>
-    | z.infer<typeof InstallationLifecyclePayloadV3BaseSchema>,
-  context: z.RefinementCtx,
-): void {
+type LifecyclePayload =
+  | z.infer<typeof InstallationLifecyclePayloadV1BaseSchema>
+  | z.infer<typeof InstallationLifecyclePayloadV2BaseSchema>
+  | z.infer<typeof InstallationLifecyclePayloadV3BaseSchema>;
+
+function validateBaselinePhase(payload: LifecyclePayload, context: z.RefinementCtx): void {
+  const operation = payload.coordinatorPayload.currentOperation;
+  const control = payload.launcherControl.operationControl;
+  const state = payload.launcherControl.installationState;
+  const view = payload.launcherControl.launcherView;
+  const issue = (message: string): void => context.addIssue({ code: 'custom', message });
+  if (operation?.kind === 'BASELINE_ADOPT') {
+    const staging = 'dataStaging' in operation.phasePayload ? operation.phasePayload.dataStaging : undefined;
+    if (
+      staging != null &&
+      (operation.phasePayload.phase !== 'PREPARING' ||
+        state.mode !== 'LIFECYCLE_PREPARING' ||
+        view !== null ||
+        payload.launcherControl.applicationBarrier.mode !== 'CLOSED' ||
+        control?.status !== 'RUNNING')
+    )
+      issue('baseline materialization ownership is outside its closed preparation');
+    const phases = [
+      'PREPARING',
+      'STORE_PREPARED',
+      'DB_BOUND',
+      'SERVICE_SWITCH_INTENT',
+      'SERVICE_SWITCHED',
+      'RESTART_VERIFYING',
+      'TARGET_ATTESTED',
+      'LEGACY_RETIRING',
+      'FINALIZING',
+    ];
+    const phase = phases.indexOf(operation.phasePayload.phase);
+    if (
+      phase < 1 !== (operation.phasePayload.targetPairRef === null) ||
+      phase < 3 !== (operation.phasePayload.operationArtifact === null) ||
+      phase < 6 !== (operation.phasePayload.activationReceipt === null)
+    )
+      issue('baseline phase payload is inconsistent');
+  }
+}
+
+function validateLifecyclePayload(payload: LifecyclePayload, context: z.RefinementCtx): void {
   const issue = (message: string): void => context.addIssue({ code: 'custom', message });
   const control = payload.launcherControl.operationControl;
   const operation = payload.coordinatorPayload.currentOperation;
@@ -109,26 +146,7 @@ function validateLifecyclePayload(
       }
     }
   }
-  if (operation?.kind === 'BASELINE_ADOPT') {
-    const phases = [
-      'PREPARING',
-      'STORE_PREPARED',
-      'DB_BOUND',
-      'SERVICE_SWITCH_INTENT',
-      'SERVICE_SWITCHED',
-      'RESTART_VERIFYING',
-      'TARGET_ATTESTED',
-      'LEGACY_RETIRING',
-      'FINALIZING',
-    ];
-    const phase = phases.indexOf(operation.phasePayload.phase);
-    if (
-      phase < 1 !== (operation.phasePayload.targetPairRef === null) ||
-      phase < 3 !== (operation.phasePayload.operationArtifact === null) ||
-      phase < 6 !== (operation.phasePayload.activationReceipt === null)
-    )
-      issue('baseline phase payload is inconsistent');
-  }
+  validateBaselinePhase(payload, context);
   if (operation?.kind === 'INSTALL') {
     const phase = ['PREPARING', 'MATERIALIZED', 'QUARANTINE_READY', 'RESTART_VERIFYING', 'FINALIZING'].indexOf(operation.phasePayload.phase);
     if (
@@ -141,6 +159,26 @@ function validateLifecyclePayload(
       operation.phasePayload.plannedIdentities.executableGenerationId === operation.phasePayload.plannedIdentities.dataGenerationId
     )
       issue('install phase payload is inconsistent');
+    const preparation = operation.phasePayload.ownedPreparation;
+    const platform = payload.launcherControl.stableRuntime.platform;
+    if (preparation !== undefined) {
+      if (phase > 1) issue('install preparation ownership must leave the Store when its artifact is bound');
+      for (const container of preparation.containers) {
+        if (container.parentIdentity.platform !== platform || (container.key === 'LOGS_PARENT' && platform !== 'darwin')) {
+          issue('install container ownership differs from its platform');
+        }
+      }
+      if (platform !== 'darwin' && preparation.initialLogs.length !== 0) issue('Windows INSTALL does not redirect initial log files');
+    }
+    const terminalParent = operation.phasePayload.rollbackOperationsParent;
+    if (
+      terminalParent !== undefined &&
+      (control?.status !== 'ROLLED_BACK' ||
+        preparation !== undefined ||
+        (terminalParent !== null && (terminalParent.key !== 'OPERATIONS_PARENT' || terminalParent.identity.platform !== platform)))
+    ) {
+      issue('install operations-parent cleanup is outside its terminal handoff');
+    }
   }
   if (operation?.kind === 'REPAIR') {
     const scopes = ['SERVICE', 'EXTERNAL_EFFECTS', 'CREDENTIAL_REFS'];

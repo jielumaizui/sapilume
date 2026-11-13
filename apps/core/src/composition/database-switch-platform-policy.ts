@@ -6,11 +6,17 @@ import {
   windowsSqliteFileSetPaths,
 } from '../adapters/sqlite/windows-sqlite-physical-files.js';
 import { adoptStagedDatabaseOnWindows, recoverInterruptedWindowsSwitch } from './windows-database-switch.js';
+import type { AdoptedDatabaseCommit } from './database-switch-contract.js';
 
 export interface DatabaseSwitchPlatformPolicy {
   readonly physicalFiles: DatabasePhysicalFiles;
   recover(dbPath: string): void;
-  adopt(dbPath: string, stagingPath: string, validate: (adoptedPath: string) => void | Promise<void>): Promise<void>;
+  adopt(
+    dbPath: string,
+    stagingPath: string,
+    validate: (adoptedPath: string) => void | Promise<void>,
+    canRollback?: () => boolean,
+  ): Promise<AdoptedDatabaseCommit>;
 }
 
 export const baselineDatabaseSwitchPlatformPolicy: DatabaseSwitchPlatformPolicy = Object.freeze({
@@ -29,14 +35,8 @@ export const windowsDatabasePhysicalFiles: DatabasePhysicalFiles = Object.freeze
 export const windowsDatabaseSwitchPlatformPolicy: DatabaseSwitchPlatformPolicy = Object.freeze({
   physicalFiles: windowsDatabasePhysicalFiles,
   recover: recoverInterruptedWindowsSwitch,
-  adopt: async (dbPath: string, stagingPath: string, validate: (adoptedPath: string) => void | Promise<void>) => {
-    const adoption = await adoptStagedDatabaseOnWindows(dbPath, stagingPath, validate);
-    if (adoption.cleanupPending !== null) {
-      const { path, error } = adoption.cleanupPending;
-      const message = error instanceof Error ? error.message : String(error);
-      throw new Error(`RESTORE_COMMITTED_CLEANUP_PENDING: ${path} (${message})`);
-    }
-  },
+  adopt: (dbPath: string, stagingPath: string, validate: (adoptedPath: string) => void | Promise<void>, canRollback?: () => boolean) =>
+    adoptStagedDatabaseOnWindows(dbPath, stagingPath, validate, undefined, canRollback),
 });
 
 /** The only host selector for startup recovery and offline database adoption. */

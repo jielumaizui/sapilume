@@ -155,6 +155,8 @@ export interface DirectoryFileReadPort {
     readonly dev: string;
     readonly ino: string;
     readonly byteLength: number;
+    /** Effective file limit frozen by this scan before any body allocation. */
+    readonly maxBytes: number;
     readonly mtimeNs: string;
     readonly ctimeNs: string;
     readonly deadlineAtMs: number;

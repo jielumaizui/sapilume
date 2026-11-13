@@ -1,4 +1,3 @@
-import type { SqliteDatabase } from './database.js';
 import {
   AgentRuntimeContextBaseMismatch,
   AgentRuntimeContextRefreshLimitReached,
@@ -8,30 +7,30 @@ import {
   AgentRuntimeRunDeleted,
   AgentRuntimeRunUnknown,
   AgentRuntimeStateCorrupt,
-  type AgentRuntimeRepository,
   type NewRunRecord,
 } from '../../modules/agent-runtime/agent-runtime.js';
-import { initialContextRequestId, nativeRunKey } from '../../modules/agent-runtime/agent-runtime-identity.js';
-import { RunFactLinkRecordSchema } from '../../modules/agent-runtime/agent-runtime-contract.js';
 import type {
-  CommittedContextDeliveryOutcome,
   ContextDeliveryResult,
   ContextExposureRecord,
   RunCoordinationRecord,
   RunFactLinkRecord,
 } from '../../modules/agent-runtime/agent-runtime-contract.js';
-import { SqliteAgentRunFeedbackRepository } from './agent-run-feedback-repository.js';
+import { RunFactLinkRecordSchema } from '../../modules/agent-runtime/agent-runtime-contract.js';
+import { initialContextRequestId, nativeRunKey } from '../../modules/agent-runtime/agent-runtime-identity.js';
+import type { AgentRuntimeRepository, ExposureSettlementInput } from '../../modules/agent-runtime/agent-runtime-persistence-contract.js';
 import { SqliteAgentRunControlsRepository } from './agent-run-controls-repository.js';
+import { SqliteAgentRunFeedbackRepository } from './agent-run-feedback-repository.js';
 import {
   EXPOSURE_COLUMNS,
   type ExposureRow,
-  parseExposureRow,
   parseDeliveryResult,
+  parseExposureRow,
   parseRunRow,
-  readExposureAuthorization,
   RUN_COLUMNS,
   type RunRow,
+  readExposureAuthorization,
 } from './agent-runtime-repository-records.js';
+import type { SqliteDatabase } from './database.js';
 
 /** SQLite adapter for AgentRuntime; it only touches ar_* tables. */
 export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
@@ -99,16 +98,17 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
         `INSERT INTO ar_context_delivery_results (
            exposure_id, run_id, request_id, attempt_no, request_kind, base_exposure_id,
            request_fingerprint, status, outcome, detail_code, context_pack_identity, duration_ms,
-           context_permission_generation, deletion_generation_observed, agent_session_generation,
+           context_permission_generation, deletion_generation_observed, conversation_capture_generation, agent_session_generation,
            handoff, created_at_ms, settled_at_ms
          ) VALUES (?, ?, ?, 1, 'INITIAL', NULL, ?, 'PREPARING', NULL, NULL, NULL, NULL,
-                   ?, ?, ?, 'NOT_ATTEMPTED', ?, NULL)`,
+                   ?, ?, ?, ?, 'NOT_ATTEMPTED', ?, NULL)`,
         exposureId,
         run.runId,
         requestId,
         requestId,
         run.contextPermissionGeneration,
         run.deletionGenerationObserved,
+        run.conversationCaptureGeneration,
         run.agentSessionGeneration,
         now,
       );
@@ -125,6 +125,7 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
     readonly requestFingerprint: string;
     readonly contextPermissionGeneration: number;
     readonly deletionGenerationObserved: number;
+    readonly conversationCaptureGeneration: number;
     readonly agentSessionGeneration: number;
   }) {
     return this.db.transaction(() => {
@@ -182,10 +183,10 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
         `INSERT INTO ar_context_delivery_results (
            exposure_id, run_id, request_id, attempt_no, request_kind, base_exposure_id,
            request_fingerprint, status, outcome, detail_code, context_pack_identity, duration_ms,
-           context_permission_generation, deletion_generation_observed, agent_session_generation,
+           context_permission_generation, deletion_generation_observed, conversation_capture_generation, agent_session_generation,
            handoff, created_at_ms, settled_at_ms
          ) VALUES (?, ?, ?, ?, 'EXPLICIT_REFRESH', ?, ?, 'PREPARING', NULL, NULL, NULL, NULL,
-                   ?, ?, ?, 'NOT_ATTEMPTED', ?, NULL)`,
+                   ?, ?, ?, ?, 'NOT_ATTEMPTED', ?, NULL)`,
         input.exposureId,
         input.runId,
         input.requestId,
@@ -194,6 +195,7 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
         input.requestFingerprint,
         input.contextPermissionGeneration,
         input.deletionGenerationObserved,
+        input.conversationCaptureGeneration,
         input.agentSessionGeneration,
         now,
       );
@@ -220,13 +222,13 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
          (run_id, run_key, turn_id, restore_epoch, revision, fidelity,
           agent_registration_id, connector_installation_id, agent_session_generation,
           native_session_id, native_turn_id, initial_context_eligible,
-          context_permission_generation, deletion_generation_observed,
+          context_permission_generation, deletion_generation_observed, conversation_capture_generation,
           refresh_limit, context_config_revision, context_timeout_ms, context_max_items, context_max_chars,
           policy_candidate_id, policy_evaluation_id, policy_validity_generation,
           policy_payload_digest, policy_expires_at_ms, model_switch_revision,
           observability, state, created_at_ms, last_observed_at_ms)
        VALUES (?, ?, ?, ?, 1, 'TURN_BOUNDED',
-               ?, ?, ?, ?, ?, ?, ?, ?,
+               ?, ?, ?, ?, ?, ?, ?, ?, ?,
                ?, ?, ?, ?, ?,
                ?, ?, ?, ?, ?, ?,
                ?, ?, ?, ?)`,
@@ -242,6 +244,7 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
       record.initialContextEligible ? 1 : 0,
       record.contextPermissionGeneration,
       record.deletionGenerationObserved,
+      record.conversationCaptureGeneration,
       record.refreshLimit,
       record.contextConfigRevision,
       record.contextTimeoutMs,
@@ -488,14 +491,7 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
       .map(parseExposureRow);
   }
 
-  settleExposure(input: {
-    runId: string;
-    exposureId: string;
-    outcome: CommittedContextDeliveryOutcome;
-    detailCode: string | null;
-    contextPackIdentity: string | null;
-    durationMs: number;
-  }): ContextDeliveryResult {
+  settleExposure(input: ExposureSettlementInput): ContextDeliveryResult {
     return this.db.transaction(() => this.settleExposureInTransaction(input));
   }
 
@@ -530,17 +526,7 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
     return settled;
   }
 
-  private settleExposureInTransaction(
-    input: {
-      runId: string;
-      exposureId: string;
-      outcome: CommittedContextDeliveryOutcome;
-      detailCode: string | null;
-      contextPackIdentity: string | null;
-      durationMs: number;
-    },
-    rejectLost = false,
-  ): ContextDeliveryResult {
+  private settleExposureInTransaction(input: ExposureSettlementInput, rejectLost = false): ContextDeliveryResult {
     const now = Date.now();
     const handoff = input.outcome === 'PREPARED' ? 'UNCONFIRMED' : 'NOT_ATTEMPTED';
     const updated = this.db.run(
@@ -687,18 +673,22 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
     });
   }
 
-  observeRunBoundary(input: {
-    agentRegistrationId: string;
-    connectorInstallationId: string;
-    agentSessionGeneration: number;
-    nativeSessionId: string;
-    nativeTurnId: string;
-    eventId: string;
-    boundary: 'TERMINAL' | 'CONTINUATION_REQUESTED' | 'UNKNOWN';
-    observedAtMs: number;
-  }): { record: RunCoordinationRecord; changed: boolean } | null {
+  observeRunBoundary(
+    input: {
+      agentRegistrationId: string;
+      connectorInstallationId: string;
+      agentSessionGeneration: number;
+      nativeSessionId: string;
+      nativeTurnId: string;
+      eventId: string;
+      boundary: 'TERMINAL' | 'CONTINUATION_REQUESTED' | 'UNKNOWN';
+      observedAtMs: number;
+    },
+    runIsDeleted: (runKey: string) => boolean = () => false,
+  ): { record: RunCoordinationRecord; changed: boolean } | null {
     return this.db.transaction(() => {
       const runKey = nativeRunKey({ restoreEpoch: this.currentRestoreEpoch(), ...input });
+      if (runIsDeleted(runKey)) return null;
       const run = this.findRunByKey(runKey);
       if (run === null) return null;
       if (input.boundary === 'TERMINAL') {

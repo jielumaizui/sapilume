@@ -1,6 +1,7 @@
 import type { EvolutionRepository } from '../../modules/evolution/evolution-persistence-contract.js';
 import {
   BASELINE_BEHAVIOR_BUNDLE,
+  BASELINE_BEHAVIOR_DIGEST,
   BehaviorPolicyBundleSchema,
   behaviorPolicyDigest,
   contextQaDigest,
@@ -66,7 +67,7 @@ export class SqliteEvolutionRepositoryRetry extends SqliteEvolutionRepositoryGui
     const bundle = BehaviorPolicyBundleSchema.parse(JSON.parse(candidate.bundle_json));
     if (
       behaviorPolicyDigest(bundle) !== candidate.payload_digest ||
-      contextQaDigest(bundle) !== behaviorPolicyDigest(BASELINE_BEHAVIOR_BUNDLE) ||
+      contextQaDigest(bundle) !== BASELINE_BEHAVIOR_DIGEST ||
       (bundle.cognition.guidanceText !== '') !== input.guidance ||
       (bundle.cognition.maxRetryRounds !== null) !== input.retry
     )

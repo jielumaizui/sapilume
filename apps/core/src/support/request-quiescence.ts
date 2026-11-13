@@ -22,14 +22,16 @@ export class ApplicationAdmissionGate {
     string,
     {
       admission: ApplicationAdmission;
-      inheritedExclusive: ApplicationExclusiveAdmission | undefined;
+      backupStatusWindow: ApplicationExclusiveAdmission | undefined;
     }
   >();
+  private activeMutations = 0;
   private readonly pending = new Set<string>();
   private exclusive: {
     ownerId: string;
     scope: ApplicationAdmissionScope;
     admission: ApplicationExclusiveAdmission;
+    backupStatusWindow: 'NOT_OPENED' | 'OPEN' | 'CLOSED';
   } | null = null;
   private openWaiters: Array<() => void> = [];
   private drainWaiters: Array<() => void> = [];
@@ -44,21 +46,27 @@ export class ApplicationAdmissionGate {
   open(): void {
     if (this.admissionOpen) return;
     this.admissionOpen = true;
-    const waiters = this.openWaiters.splice(0);
-    waiters.forEach((resolve) => {
-      resolve();
-    });
+    this.wakeOpenWaiters();
   }
 
   close(): void {
     this.admissionOpen = false;
   }
 
-  async enter(leaseId: string, admission: ApplicationAdmission, signal?: AbortSignal, inheritedExclusive?: ApplicationExclusiveAdmission): Promise<void> {
+  async enter(
+    leaseId: string,
+    admission: ApplicationAdmission,
+    signal?: AbortSignal,
+    inheritedExclusive?: ApplicationExclusiveAdmission,
+    purpose?: 'BACKUP_STATUS',
+  ): Promise<void> {
     if (this.active.has(leaseId) || this.pending.has(leaseId)) {
       throw new Error('application admission lease already exists');
     }
     if (signal?.aborted) throw new ApplicationAdmissionCancelled('before-acquire');
+    if (purpose === 'BACKUP_STATUS' && (admission !== 'READ' || inheritedExclusive !== undefined)) {
+      throw new Error('backup status requires an ordinary read lease');
+    }
     this.pending.add(leaseId);
     try {
       if (inheritedExclusive !== undefined && this.exclusive?.admission !== inheritedExclusive) {
@@ -66,23 +74,67 @@ export class ApplicationAdmissionGate {
       }
       while (
         !this.admissionOpen ||
-        (this.exclusive !== null && this.exclusive.admission !== inheritedExclusive && this.blocks(this.exclusive.scope, admission))
+        (this.exclusive !== null &&
+          this.exclusive.admission !== inheritedExclusive &&
+          this.blocks(this.exclusive.scope, admission) &&
+          !(purpose === 'BACKUP_STATUS' && this.exclusive.scope === 'ALL' && this.exclusive.backupStatusWindow === 'OPEN'))
       ) {
         await this.waitUntilOpen(signal);
       }
       if (signal?.aborted) throw new ApplicationAdmissionCancelled('while-waiting');
-      this.active.set(leaseId, { admission, inheritedExclusive });
+      const backupStatusWindow =
+        purpose === 'BACKUP_STATUS' && this.exclusive?.scope === 'ALL' && this.exclusive.backupStatusWindow === 'OPEN' ? this.exclusive.admission : undefined;
+      this.active.set(leaseId, { admission, backupStatusWindow });
+      if (admission === 'MUTATION') this.activeMutations += 1;
     } finally {
       this.pending.delete(leaseId);
     }
   }
 
   leave(leaseId: string): void {
-    if (!this.active.delete(leaseId)) return;
+    const active = this.active.get(leaseId);
+    if (active === undefined) return;
+    this.active.delete(leaseId);
+    if (active.admission === 'MUTATION') this.activeMutations -= 1;
     const waiters = this.drainWaiters.splice(0);
     waiters.forEach((resolve) => {
       resolve();
     });
+  }
+
+  openBackupStatusWindow(admission: ApplicationExclusiveAdmission): void {
+    const exclusive = this.requireBackupStatusOwner(admission);
+    if (exclusive.backupStatusWindow !== 'NOT_OPENED') throw new Error('backup status window cannot reopen');
+    exclusive.backupStatusWindow = 'OPEN';
+    this.wakeOpenWaiters();
+  }
+
+  async closeBackupStatusWindow(admission: ApplicationExclusiveAdmission): Promise<void> {
+    const exclusive = this.requireBackupStatusOwner(admission);
+    if (exclusive.backupStatusWindow === 'NOT_OPENED') throw new Error('backup status window has not opened');
+    // Close synchronously before the first wait, including repeated close calls.
+    // Only the HTTP leases admitted by this window participate in this drain.
+    exclusive.backupStatusWindow = 'CLOSED';
+    while (this.hasBackupStatusLease(admission)) {
+      await new Promise<void>((resolve) => this.drainWaiters.push(resolve));
+    }
+  }
+
+  private hasBackupStatusLease(admission: ApplicationExclusiveAdmission): boolean {
+    for (const active of this.active.values()) if (active.backupStatusWindow === admission) return true;
+    return false;
+  }
+
+  private requireBackupStatusOwner(admission: ApplicationExclusiveAdmission): NonNullable<ApplicationAdmissionGate['exclusive']> {
+    const exclusive = this.exclusive;
+    if (exclusive?.admission !== admission || exclusive.scope !== 'ALL' || this.active.get(exclusive.ownerId)?.admission !== 'MUTATION') {
+      throw new Error('backup status window requires the active ALL admission');
+    }
+    return exclusive;
+  }
+
+  private wakeOpenWaiters(): void {
+    for (const resolve of this.openWaiters.splice(0)) resolve();
   }
 
   async runExclusive<T>(leaseId: string, scope: ApplicationAdmissionScope, operation: (admission: ApplicationExclusiveAdmission) => Promise<T>): Promise<T> {
@@ -93,35 +145,31 @@ export class ApplicationAdmissionGate {
       throw new Error('an exclusive application admission is already active');
     }
     const admission: ApplicationExclusiveAdmission = Object.freeze({ ownerId: leaseId, scope });
-    this.exclusive = { ownerId: leaseId, scope, admission };
-    this.onExclusiveRequested?.(scope);
+    this.exclusive = { ownerId: leaseId, scope, admission, backupStatusWindow: 'NOT_OPENED' };
     try {
-      while (this.hasBlockingLease(leaseId, scope)) {
+      this.onExclusiveRequested?.(scope);
+      for (;;) {
+        const owner = this.active.get(leaseId);
+        // No current capability is exposed until operation starts. Every
+        // other active lease in the requested scope therefore blocks this cut.
+        const blockers = scope === 'ALL' ? this.active.size - Number(owner !== undefined) : this.activeMutations - Number(owner?.admission === 'MUTATION');
+        if (blockers === 0) {
+          if (owner?.admission !== 'MUTATION') {
+            throw new Error('exclusive application admission lost its mutation lease while draining');
+          }
+          break;
+        }
         await new Promise<void>((resolve) => this.drainWaiters.push(resolve));
-      }
-      if (this.active.get(leaseId)?.admission !== 'MUTATION') {
-        throw new Error('exclusive application admission lost its mutation lease while draining');
       }
       return await operation(admission);
     } finally {
       this.exclusive = null;
-      const waiters = this.openWaiters.splice(0);
-      waiters.forEach((resolve) => {
-        resolve();
-      });
+      this.wakeOpenWaiters();
     }
   }
 
   private blocks(scope: ApplicationAdmissionScope, admission: ApplicationAdmission): boolean {
     return scope === 'ALL' || admission === 'MUTATION';
-  }
-
-  private hasBlockingLease(ownerId: string, scope: ApplicationAdmissionScope): boolean {
-    for (const [leaseId, active] of this.active) {
-      if (leaseId === ownerId || active.inheritedExclusive === this.exclusive?.admission) continue;
-      if (this.blocks(scope, active.admission)) return true;
-    }
-    return false;
   }
 
   private waitUntilOpen(signal: AbortSignal | undefined): Promise<void> {

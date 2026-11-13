@@ -1,10 +1,13 @@
-import { problemAssociationCurrent, problemAssociationEvidence } from './problem-episode-associations.js';
 import { randomUUID } from 'node:crypto';
 import { type CapabilityCaseIdentity, CapabilityCaseIdentitySchema, type CapabilityTrial } from '../../modules/evolution/capability-evaluation-protocol.js';
 import type { CapabilityEpisodeFact, CapabilityRevisionCursor } from '../../modules/evolution/capability-gap-discovery.js';
 import { canonicalJson } from '../../support/canonical-json.js';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
+import { actionStepComputeChargeSql } from './action-computation-sql.js';
+import { readActionInputCut } from './action-execution-read.js';
+import { readCurrentActionGuardFacts } from './action-guard-read.js';
 import { SqliteEvolutionRepositoryCapability } from './evolution-repository-capability.js';
+import { problemAssociationCurrent, problemAssociationEvidence } from './problem-episode-associations.js';
 
 /** The existing EV work row dispatches children; it never holds a lane while they execute. */
 export abstract class SqliteEvolutionRepositoryCapabilityWork extends SqliteEvolutionRepositoryCapability {
@@ -62,7 +65,7 @@ export abstract class SqliteEvolutionRepositoryCapabilityWork extends SqliteEvol
     ).changes;
     if (changed !== 1) throw new Error('CAPABILITY_REVISION_CURSOR_CONFLICT');
   }
-  capabilityEpisodeFacts(userId: string, problemClass?: 'CHANGE_EXPLANATION_V1'): readonly CapabilityEpisodeFact[] {
+  capabilityEpisodeFacts(userId: string, problemClass?: 'CHANGE_EXPLANATION_V1', runtimeFingerprint?: string): readonly CapabilityEpisodeFact[] {
     const rows = this.db.all<{
       episodeId: string;
       problemId: string;
@@ -74,6 +77,9 @@ export abstract class SqliteEvolutionRepositoryCapabilityWork extends SqliteEvol
       goalRevisionId: string;
       goalSpanId: string;
       inputRefsJson: string;
+      inputCutJson: string | null;
+      inputCutDigest: string | null;
+      rootRevisionDigest: string | null;
       outcomeSourceId: string | null;
       outcomeRevisionId: string | null;
       outcomeSpanId: string | null;
@@ -88,9 +94,8 @@ export abstract class SqliteEvolutionRepositoryCapabilityWork extends SqliteEvol
       problem.revision AS problemRevision,execution.revision AS executionRevision,episode.revision AS
         episodeRevision,problem.goal_source_id AS goalSourceId,
       problem.goal_source_revision_id AS goalRevisionId,problem.goal_evidence_span_id AS goalSpanId,
-      COALESCE((SELECT source_refs_json FROM ac_continuation_cuts WHERE execution_id = execution.execution_id ORDER BY sequence DESC
-        LIMIT 1),
-        json_extract(execution.input_cut_json,'$.refs'),json_extract(episode.history_origin_json,'$.inputRefs')) AS inputRefsJson,
+      json_extract(episode.history_origin_json,'$.inputRefs') AS inputRefsJson,
+      execution.input_cut_json AS inputCutJson,execution.input_cut_digest AS inputCutDigest,execution.method_digest AS rootRevisionDigest,
       revision.source_id AS outcomeSourceId,outcome.evidence_source_revision_id AS outcomeRevisionId,outcome.evidence_span_id AS
         outcomeSpanId,
       CASE WHEN outcome.outcome_state = episode.outcome_state AND (outcome.outcome_state = execution.outcome_state
@@ -121,22 +126,34 @@ export abstract class SqliteEvolutionRepositoryCapabilityWork extends SqliteEvol
     );
     return rows
       .filter((row) => problemAssociationCurrent(this.db, row.episodeId))
-      .map((row) => ({
-        ...row,
-        goal: { sourceId: row.goalSourceId, sourceRevisionId: row.goalRevisionId, evidenceSpanId: row.goalSpanId },
-        inputRefs: [
-          ...(JSON.parse(row.inputRefsJson) as CapabilityEpisodeFact['inputRefs']),
-          ...[problemAssociationEvidence(this.db, row.episodeId)].filter((ref) => ref !== null),
-        ].map(({ sourceId, sourceRevisionId, evidenceSpanId }) => ({
-          sourceId,
-          sourceRevisionId,
-          evidenceSpanId,
-        })),
-        outcomeRef:
-          row.outcomeSourceId === null || row.outcomeRevisionId === null || row.outcomeSpanId === null
+      .map((row) => {
+        const cut =
+          row.executionId === null || row.inputCutJson === null || row.inputCutDigest === null
             ? null
-            : { sourceId: row.outcomeSourceId, sourceRevisionId: row.outcomeRevisionId, evidenceSpanId: row.outcomeSpanId },
-      }));
+            : readActionInputCut(this.db, row.executionId, row.inputCutJson, row.inputCutDigest);
+        return {
+          ...row,
+          goal: { sourceId: row.goalSourceId, sourceRevisionId: row.goalRevisionId, evidenceSpanId: row.goalSpanId },
+          inputRefs: (cut?.currentRefs ?? (JSON.parse(row.inputRefsJson) as CapabilityEpisodeFact['inputRefs'])).map(
+            ({ sourceId, sourceRevisionId, evidenceSpanId }) => ({ sourceId, sourceRevisionId, evidenceSpanId }),
+          ),
+          associationRef: problemAssociationEvidence(this.db, row.episodeId),
+          guardResults:
+            row.executionId === null || cut === null || row.rootRevisionDigest === null || runtimeFingerprint === undefined
+              ? []
+              : readCurrentActionGuardFacts(this.db, {
+                  executionId: row.executionId,
+                  rootRevisionDigest: row.rootRevisionDigest,
+                  inputCutDigest: row.inputCutDigest!,
+                  currentCutDigest: cut.currentCutDigest,
+                  runtimeFingerprint,
+                }),
+          outcomeRef:
+            row.outcomeSourceId === null || row.outcomeRevisionId === null || row.outcomeSpanId === null
+              ? null
+              : { sourceId: row.outcomeSourceId, sourceRevisionId: row.outcomeRevisionId, evidenceSpanId: row.outcomeSpanId },
+        };
+      });
   }
   automaticCapabilityGap(userId: string) {
     const row = this.db.get<{ gap_id: string }>(
@@ -217,12 +234,16 @@ export abstract class SqliteEvolutionRepositoryCapabilityWork extends SqliteEvol
     );
   }
 
-  releaseCapabilityEvaluation(claim: OwnerWorkClaim): void {
+  releaseCapabilityEvaluation(claim: OwnerWorkClaim, wait?: { nextDueAtMs: number; reason: 'WAIT_NEXT_DAY' | 'BUDGET_CONFIGURATION_REQUIRED' }): void {
+    if (wait !== undefined && (!Number.isSafeInteger(wait.nextDueAtMs) || wait.nextDueAtMs < 0)) throw new Error('CAPABILITY_EVALUATION_WAIT_INVALID');
     this.db.run(
-      "UPDATE ev_work SET state = 'PENDING', claim_token = NULL, lease_until_ms = NULL, next_due_at_ms = ? WHERE work_id = ? AND claim_token = ?",
-      Date.now(),
+      `UPDATE ev_work SET state = 'PENDING', claim_token = NULL, lease_until_ms = NULL, next_due_at_ms = ?, wait_reason = ?
+       WHERE work_id = ? AND state = 'CLAIMED' AND claim_token = ? AND lease_until_ms > ?`,
+      wait?.nextDueAtMs ?? Date.now(),
+      wait?.reason ?? null,
       claim.workId,
       claim.claimToken,
+      Date.now(),
     );
   }
 
@@ -275,7 +296,7 @@ export abstract class SqliteEvolutionRepositoryCapabilityWork extends SqliteEvol
       evaluationId,
     );
     const compute = this.db.get<{ elapsed: number }>(
-      `SELECT COALESCE(SUM(COALESCE(step.compute_elapsed_ms,step.reserved_compute_ms,0)),0) AS elapsed
+      `SELECT COALESCE(SUM(${actionStepComputeChargeSql('step')}),0) AS elapsed
        FROM ac_execution_steps AS step WHERE step.execution_id IN (
          SELECT execution_id FROM ev_capability_trial_results WHERE evaluation_id = ?
          UNION SELECT execution_id FROM ev_learning_attempts WHERE evaluation_id = ?

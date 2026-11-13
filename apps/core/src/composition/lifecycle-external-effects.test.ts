@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
-import { decodeInstallExternalEffectApplyPlan } from './lifecycle-install-artifact.js';
+import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
 import {
   type LifecycleExternalEffect,
   LifecycleExternalEffectApplyFailed,
   type LifecycleExternalEffectNativeOwner,
   LifecycleExternalEffectRegistry,
 } from './lifecycle-external-effects.js';
+import { decodeInstallExternalEffectApplyPlan } from './lifecycle-install-artifact.js';
 
 class FakeOwner implements LifecycleExternalEffectNativeOwner {
   private current: LifecycleExternalEffect | null = null;
@@ -299,6 +299,42 @@ describe('lifecycle external effect registry', () => {
     ).toThrow('external effect prestate differs');
   });
 
+  it.each([0, 1, 2])('checks absence across the full subset with %s effects remaining', async (remaining) => {
+    const owners = [new FakeOwner('codex-plugin', '/profile/plugin'), new FakeOwner('claude-code-hooks', '/profile/hooks')];
+    const registry = new LifecycleExternalEffectRegistry(owners);
+    const context = { installationId: 'installation-1' };
+    const planned = await registry.plan(context);
+    for (const effect of planned.slice(0, remaining)) await owners.find((owner) => owner.kind === effect.kind)!.apply(effect);
+
+    await expect(registry.queryAbsent(planned, context)).resolves.toBe(remaining === 0);
+    await expect(registry.queryAbsent([], context)).resolves.toBe(true);
+    await expect(registry.querySubset([], context)).resolves.toBe(true);
+  });
+
+  it('does not mistake an absent exact observation for absent partial-conflict residue', async () => {
+    const owner = Object.assign(new FakeOwner('codex-plugin', '/profile/plugin'), {
+      queryCleanupState: async () => 'PARTIAL_CONFLICT' as const,
+    });
+    const registry = new LifecycleExternalEffectRegistry([owner]);
+    const context = { installationId: 'installation-1' };
+    const planned = await registry.plan(context);
+
+    await expect(registry.querySubset(planned, context)).resolves.toBe(false);
+    await expect(registry.queryAbsent(planned, context)).resolves.toBe(false);
+  });
+
+  it('rejects foreign definitions without changing them while checking absence', async () => {
+    const owner = new MatrixOwner('codex-plugin', '/profile/plugin', []);
+    const registry = new LifecycleExternalEffectRegistry([owner]);
+    const context = { installationId: 'installation-1' };
+    const planned = await registry.plan(context);
+    owner.seed(planned[0]!);
+    owner.replaceWithForeign();
+
+    await expect(registry.queryAbsent(planned, context)).rejects.toThrow('changed before mutation');
+    expect(owner.observation()?.definitionDigest).toBe(`sha256:${'b'.repeat(64)}`);
+  });
+
   it('plans in frozen ordinal order and applies/removes through each exact native owner', async () => {
     const plugin = new FakeOwner('codex-plugin', '/profile/plugin');
     const marketplace = new FakeOwner('codex-marketplace', '/profile/marketplace');
@@ -357,6 +393,7 @@ describe('lifecycle external effect registry', () => {
     expect(queries).toBe(queriesAtMutation);
     expect(removals).toBe(0);
     await expect(registry.query([effect], context)).rejects.toThrow('native CLI mutation has not settled');
+    await expect(registry.queryAbsent([effect], context)).rejects.toThrow('native CLI mutation has not settled');
     await expect(registry.rollbackPreparedPlan(prepared, context)).rejects.toThrow('native CLI mutation has not settled');
     expect(queries).toBe(queriesAtMutation);
     expect(removals).toBe(0);

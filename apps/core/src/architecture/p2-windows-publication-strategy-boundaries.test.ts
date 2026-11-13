@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -33,10 +33,13 @@ describe('P2-I Windows publication strategy boundaries', () => {
     expect(store).toContain('this.advanceAppliedWatermark(space)');
     expect(store).not.toMatch(/Windows|Epoch|Continuation/u);
     expect(maintenance).not.toMatch(/Windows|process\.platform|Continuation|Epoch/u);
-    expect(stack).toContain('maintenance: new ReadModelMaintenance({');
+    expect(stack).toContain('readModelMaintenance: new ReadModelMaintenance({');
+    expect(stack.match(/new ReadModelMaintenance\(/gu)).toHaveLength(1);
     expect(runtimePolicy).toContain('readModelPublication: baselineReadModelPublication');
     expect(runtimePolicy).toContain('readModelPublication: windowsReadModelPublication');
-    expect(runtimePolicy).toContain("platformKind === 'windows' ? windowsCoreRuntimePlatformPolicy : baselineCoreRuntimePlatformPolicy");
+    expect(runtimePolicy).toContain("if (platformKind === 'windows') return windowsCoreRuntimePlatformPolicy;");
+    expect(runtimePolicy).toContain("if (platformKind === 'macos' || platformKind === 'darwin') return macOSCoreRuntimePlatformPolicy;");
+    expect(runtimePolicy).toContain('return baselineCoreRuntimePlatformPolicy;');
     expect(windowsStrategy).not.toMatch(/baselineReadModelPublication|process\.platform|Store|Maintenance|Epoch|Continuation/u);
     expect(windowsStrategy).toContain("cte: (ids) => ({ sql: `VALUES ${ids.map(() => '(?)').join(', ')}`");
     expect(windowsStrategy).toContain('sources: 192');

@@ -3,12 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  type CoreServiceDescriptor,
   defaultMacosCoreServiceLocation,
   LaunchctlFailed,
+  type LaunchctlRunner,
   MacosCoreService,
   ProcessLaunchctlRunner,
-  type CoreServiceDescriptor,
-  type LaunchctlRunner,
 } from './macos-core-service.js';
 
 const childProcess = vi.hoisted(() => ({
@@ -70,6 +70,30 @@ class FakeRunner implements LaunchctlRunner {
 }
 
 describe('MacosCoreService ownership boundary', () => {
+  it.each([false, true])('restores missing reset definition with previous registration %s', async (wasLoaded) => {
+    const root = directory();
+    const definitionPath = join(root, 'Library', 'LaunchAgents', 'com.sapilume.core.plist');
+    const runner = new FakeRunner();
+    const service = new MacosCoreService({ definitionPath, serviceId: 'com.sapilume.core' }, runner);
+    await service.restoreAfterReset(descriptor(root), wasLoaded);
+    await service.restoreAfterReset(descriptor(root), wasLoaded);
+    expect(service.readInstalledDefinition()).toBe(service.renderDefinition(descriptor(root)));
+    expect(runner.loaded).toBe(wasLoaded);
+    expect(runner.calls.filter(([verb]) => verb !== 'print').map(([verb]) => verb)).toEqual(wasLoaded ? ['bootstrap'] : []);
+  });
+
+  it.each([false, true])('preserves a foreign definition with current registration %s', async (loaded) => {
+    const root = directory();
+    const definitionPath = join(root, 'foreign.plist');
+    writeFileSync(definitionPath, 'foreign');
+    const runner = new FakeRunner();
+    runner.loaded = loaded;
+    const service = new MacosCoreService({ definitionPath, serviceId: 'com.sapilume.core' }, runner);
+    await expect(service.restoreAfterReset(descriptor(root), true)).rejects.toThrow();
+    expect(readFileSync(definitionPath, 'utf8')).toBe('foreign');
+    expect(runner.calls.map(([verb]) => verb)).toEqual(['print']);
+  });
+
   it('refuses a symlinked service entry without modifying its target', async () => {
     const root = directory();
     const target = join(root, 'user-owned.plist');

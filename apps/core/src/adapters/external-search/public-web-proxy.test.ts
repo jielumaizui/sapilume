@@ -165,7 +165,10 @@ describe('pinned public Web proxy tunnel', () => {
         async () => [{ address: '198.18.0.48', family: 4 }],
         async () => route,
       );
-      await expect(fakeTransport.request(input())).resolves.toMatchObject({ statusCode: 200, body: Buffer.from('public result') });
+      await expect(fakeTransport.request(input())).resolves.toMatchObject({
+        outcome: 'RESPONSE',
+        response: { statusCode: 200, body: Buffer.from('public result') },
+      });
       expect([...queries].sort()).toEqual(['A', 'AAAA']);
       expect(connections).toEqual(['1.1.1.1:443', '1.1.1.1:443', '93.184.216.34:443']);
       expect(targetRequests).toBe(1);
@@ -175,7 +178,11 @@ describe('pinned public Web proxy tunnel', () => {
           async () => [{ address: '198.18.0.48', family: 4 }],
           async () => ({ kind: 'DIRECT' }),
         ).request(input()),
-      ).rejects.toThrow('PUBLIC_WEB_DNS_REJECTED');
+      ).resolves.toEqual({
+        outcome: 'FAILED',
+        sendFact: 'NOT_SENT',
+        error: expect.objectContaining({ code: 'PUBLIC_WEB_DNS_REJECTED', message: 'PUBLIC_WEB_DNS_REJECTED' }),
+      });
       await expect(
         new NodePublicWebTransport(
           async () => [
@@ -184,14 +191,26 @@ describe('pinned public Web proxy tunnel', () => {
           ],
           async () => route,
         ).request(input()),
-      ).rejects.toThrow('PUBLIC_WEB_DNS_REJECTED');
+      ).resolves.toEqual({
+        outcome: 'FAILED',
+        sendFact: 'NOT_SENT',
+        error: expect.objectContaining({ code: 'PUBLIC_WEB_DNS_REJECTED', message: 'PUBLIC_WEB_DNS_REJECTED' }),
+      });
       expect(queries).toHaveLength(2);
 
       answer = '127.0.0.1';
-      await expect(fakeTransport.request(input())).rejects.toThrow('PUBLIC_WEB_DNS_REJECTED');
+      await expect(fakeTransport.request(input())).resolves.toEqual({
+        outcome: 'FAILED',
+        sendFact: 'NOT_SENT',
+        error: expect.objectContaining({ code: 'PUBLIC_WEB_DNS_REJECTED', message: 'PUBLIC_WEB_DNS_REJECTED' }),
+      });
       expect(targetRequests).toBe(1);
       malformed = true;
-      await expect(fakeTransport.request(input())).rejects.toThrow('PUBLIC_WEB_DOH_REJECTED');
+      await expect(fakeTransport.request(input())).resolves.toEqual({
+        outcome: 'FAILED',
+        sendFact: 'NOT_SENT',
+        error: expect.objectContaining({ code: 'PUBLIC_WEB_DOH_REJECTED', message: 'PUBLIC_WEB_DOH_REJECTED' }),
+      });
       expect(targetRequests).toBe(1);
     } finally {
       await close(proxy);
@@ -226,8 +245,10 @@ describe('pinned public Web proxy tunnel', () => {
       const response = await transport({ kind: 'HTTP_CONNECT', proxy: new URL(`http://127.0.0.1:${portOf(proxy)}`) }).request(input());
       expect(connectLine).toBe('CONNECT 93.184.216.34:443 HTTP/1.1');
       expect(requestBody).toBe('synthetic public request');
-      expect(response.body.toString()).toBe('synthetic result');
-      expect(response.peerAddress).toBe('127.0.0.1');
+      expect(response.outcome).toBe('RESPONSE');
+      if (response.outcome !== 'RESPONSE') throw response.error;
+      expect(response.response.body.toString()).toBe('synthetic result');
+      expect(response.response.peerAddress).toBe('127.0.0.1');
     } finally {
       await close(proxy);
       await close(target);
@@ -270,7 +291,9 @@ describe('pinned public Web proxy tunnel', () => {
     try {
       const response = await transport({ kind: 'SOCKS5', proxy: new URL(`socks5://127.0.0.1:${portOf(proxy)}`) }).request(input());
       expect(destination).toBe('93.184.216.34:443');
-      expect(response.body.toString()).toBe('socks result');
+      expect(response.outcome).toBe('RESPONSE');
+      if (response.outcome !== 'RESPONSE') throw response.error;
+      expect(response.response.body.toString()).toBe('socks result');
     } finally {
       await close(proxy);
       await close(target);
@@ -281,7 +304,11 @@ describe('pinned public Web proxy tunnel', () => {
     const reserved = await listen(createTcpServer());
     const closedPort = portOf(reserved);
     await close(reserved);
-    await expect(transport({ kind: 'HTTP_CONNECT', proxy: new URL(`http://127.0.0.1:${closedPort}`) }).request(input())).rejects.toThrow();
+    await expect(transport({ kind: 'HTTP_CONNECT', proxy: new URL(`http://127.0.0.1:${closedPort}`) }).request(input())).resolves.toEqual({
+      outcome: 'FAILED',
+      sendFact: 'NOT_SENT',
+      error: expect.any(Error),
+    });
   });
 
   it('rejects a private or mixed target DNS answer before contacting the proxy', async () => {
@@ -304,7 +331,11 @@ describe('pinned public Web proxy tunnel', () => {
           async () => addresses,
           async () => route,
         );
-        await expect(guarded.request(input())).rejects.toThrow('PUBLIC_WEB_DNS_REJECTED');
+        await expect(guarded.request(input())).resolves.toEqual({
+          outcome: 'FAILED',
+          sendFact: 'NOT_SENT',
+          error: expect.objectContaining({ code: 'PUBLIC_WEB_DNS_REJECTED', message: 'PUBLIC_WEB_DNS_REJECTED' }),
+        });
       }
       expect(connectionsSeen).toBe(0);
     } finally {
@@ -327,7 +358,11 @@ describe('pinned public Web proxy tunnel', () => {
           ...input(),
           timeoutMs: 60,
         }),
-      ).rejects.toThrow('PUBLIC_WEB_TIMEOUT');
+      ).resolves.toEqual({
+        outcome: 'FAILED',
+        sendFact: 'NOT_SENT',
+        error: expect.objectContaining({ code: 'PUBLIC_WEB_TIMEOUT', message: 'PUBLIC_WEB_TIMEOUT' }),
+      });
       expect(bytesSeen).toContain('CONNECT 93.184.216.34:443');
       expect(bytesSeen).not.toContain('synthetic public request');
     } finally {
@@ -356,7 +391,11 @@ describe('pinned public Web proxy tunnel', () => {
       }),
     );
     try {
-      await expect(transport({ kind: 'HTTP_CONNECT', proxy: new URL(`http://127.0.0.1:${portOf(proxy)}`) }).request(input('example.com'))).rejects.toThrow();
+      await expect(transport({ kind: 'HTTP_CONNECT', proxy: new URL(`http://127.0.0.1:${portOf(proxy)}`) }).request(input('example.com'))).resolves.toEqual({
+        outcome: 'FAILED',
+        sendFact: 'NOT_SENT',
+        error: expect.any(Error),
+      });
       expect(requests).toBe(0);
     } finally {
       await close(proxy);

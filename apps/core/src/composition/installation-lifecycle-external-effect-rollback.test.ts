@@ -131,9 +131,10 @@ describe('installation lifecycle external-effect rollback', () => {
   it.each(process.platform === 'win32' ? ['uninterrupted', 'before-artifact-cleanup', 'after-artifact-cleanup'] : ['uninterrupted'])(
     'persists REGISTER/PRESERVE ownership and never removes the preserved effect (%s)',
     async (crashEdge) => {
-      const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-effect-rollback-'));
-      roots.push(root);
-      const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
+      const container = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-effect-rollback-'));
+      roots.push(container);
+      const root = join(container, 'installation');
+      const layout = resolveInstallLayout({ HOME: join(container, 'home') }, root);
       const service = new CompletingLifecycleService(root, layout.lifecycleStorePath);
       const preserved = new TestLifecycleEffectOwner();
       await preserved.seed();

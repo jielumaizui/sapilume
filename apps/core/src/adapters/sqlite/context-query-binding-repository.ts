@@ -157,13 +157,9 @@ export function readEvaluationQuery(db: SqliteDatabase, packId: string, nowMs: n
     return null;
   const bytes = source.payload.subarray(binding.startUtf8Byte, binding.endUtf8Byte);
   const taskText = bytes.toString('utf8');
-  if (
-    !Buffer.from(taskText, 'utf8').equals(bytes) ||
-    createHash('sha256').update(bytes).digest('hex') !== source.quote_sha256 ||
-    binding.queryTruncated !== buildTaskQuery(taskText).truncated
-  )
-    return null;
+  if (!Buffer.from(taskText, 'utf8').equals(bytes) || createHash('sha256').update(bytes).digest('hex') !== source.quote_sha256) return null;
   let taskQuery = buildTaskQuery(taskText);
+  if (binding.queryTruncated !== taskQuery.truncated) return null;
   if (binding.interpretation !== undefined) {
     try {
       taskQuery = applyTaskQueryInterpretation(taskQuery, binding.interpretation);

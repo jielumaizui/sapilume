@@ -84,7 +84,7 @@ it('derives activation from UC and preserves qualified use during a learning pau
   });
   expect(f.core.stack.evolution.capabilityActivationView(f.row.evaluation_id)).toMatchObject({ active: true, usable: true });
   expect(
-    f.core.stack.evolution.selectTaskCapability({ evidence: [] }, f.core.stack.evolution.capabilityActivationView(f.row.evaluation_id)!.capabilityId),
+    f.core.stack.evolution.selectTaskCapabilityCandidate({ evidence: [] }, f.core.stack.evolution.capabilityActivationView(f.row.evaluation_id)!.capabilityId),
   ).toMatchObject({ revision: { revisionId: f.row.candidate_id } });
   expect(f.db.all('PRAGMA foreign_key_check')).toEqual([]);
 });

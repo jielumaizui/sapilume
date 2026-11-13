@@ -36,20 +36,33 @@ export function hiveTileBatches(window: HiveTileWindow): readonly HiveTileWindow
   return batches;
 }
 
-function newestReadModel(responses: readonly HiveTileResponse[]): HiveTileResponse['readModel'] {
-  return [...responses].sort(
-    (left, right) =>
-      right.readModel.displayCacheGeneration - left.readModel.displayCacheGeneration ||
-      right.readModel.latestWrittenOwnerWatermark - left.readModel.latestWrittenOwnerWatermark ||
-      right.readModel.ownerWatermark - left.readModel.ownerWatermark,
-  )[0]!.readModel;
+export class HiveTileBatchDrift extends Error {
+  constructor(readonly reason: 'LAYOUT' | 'CUT') {
+    super(`HIVE_TILE_BATCH_${reason}_DRIFT`);
+    this.name = 'HiveTileBatchDrift';
+  }
+}
+
+function sameReadCut(left: HiveTileResponse['readModel'], right: HiveTileResponse['readModel']): boolean {
+  return (
+    left.schemaVersion === right.schemaVersion &&
+    left.displayCacheGeneration === right.displayCacheGeneration &&
+    left.ownerWatermark === right.ownerWatermark &&
+    left.latestWrittenOwnerWatermark === right.latestWrittenOwnerWatermark &&
+    left.permissionGeneration === right.permissionGeneration &&
+    left.deletionGeneration === right.deletionGeneration &&
+    left.readiness === right.readiness &&
+    left.backlogCount === right.backlogCount &&
+    left.lastErrorCode === right.lastErrorCode
+  );
 }
 
 /** Merges disjoint batch responses while keeping the existing bounded edge disclosure contract. */
 export function mergeHiveTileBatches(responses: readonly HiveTileResponse[]): HiveTileResponse {
   const first = responses[0];
   if (first === undefined) throw new Error('HIVE_TILE_BATCH_EMPTY');
-  if (responses.some((response) => response.layoutVersion !== first.layoutVersion)) throw new Error('HIVE_TILE_BATCH_LAYOUT_DRIFT');
+  if (responses.some((response) => response.layoutVersion !== first.layoutVersion)) throw new HiveTileBatchDrift('LAYOUT');
+  if (responses.some((response) => !sameReadCut(response.readModel, first.readModel))) throw new HiveTileBatchDrift('CUT');
 
   const cellsById = new Map<string, HiveCell>();
   const edgesById = new Map<string, HiveEdge>();
@@ -86,6 +99,6 @@ export function mergeHiveTileBatches(responses: readonly HiveTileResponse[]): Hi
       pathsOmitted,
       omissionReasons: [...omissionReasons].sort(),
     },
-    readModel: newestReadModel(responses),
+    readModel: first.readModel,
   };
 }

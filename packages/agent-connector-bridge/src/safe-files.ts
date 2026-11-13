@@ -110,18 +110,21 @@ export function replaceOwnerOnlyUtf8RegularFileNoFollow(path: string, content: s
 }
 
 /** Creates a file only when absent; an existing file must match byte-for-byte. */
-export function createUtf8RegularFileIfMissingOrExact(path: string, content: string): boolean {
+export function createUtf8RegularFileIfMissingOrExact(path: string, content: string, expectedParent?: Readonly<{ dev: bigint; ino: bigint }>): boolean {
   try {
-    return secureNativeFiles.createFileIfMissingOrExact(path, content);
+    return expectedParent === undefined
+      ? secureNativeFiles.createFileIfMissingOrExact(path, content)
+      : secureNativeFiles.createFileIfMissingOrExact(path, content, expectedParent.dev, expectedParent.ino);
   } catch (error) {
     translateNativePathError(error, path);
   }
 }
 
 /** Deletes only a file that still contains the expected owned bytes. */
-export function removeUtf8RegularFileIfExact(path: string, content: string): void {
+export function removeUtf8RegularFileIfExact(path: string, content: string, expectedParent?: Readonly<{ dev: bigint; ino: bigint }>): void {
   try {
-    secureNativeFiles.removeFileIfExact(path, content);
+    if (expectedParent === undefined) secureNativeFiles.removeFileIfExact(path, content);
+    else secureNativeFiles.removeFileIfExact(path, content, expectedParent.dev, expectedParent.ino);
   } catch (error) {
     translateNativePathError(error, path);
   }
@@ -132,7 +135,6 @@ export function removeUtf8RegularFileIfMissingOrExact(path: string, content: str
   try {
     if (expectedParent === undefined) secureNativeFiles.removeFileIfExact(path, content);
     else {
-      if (process.platform !== 'win32') throw new Error('parent-bound file removal requires Windows');
       secureNativeFiles.removeFileIfExact(path, content, expectedParent.dev, expectedParent.ino);
     }
   } catch (error) {

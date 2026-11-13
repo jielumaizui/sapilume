@@ -1,21 +1,41 @@
+import { agentConnectorNativeEventKey } from '@sapilume/contracts/agent-connector-contract';
 import { randomUUID } from 'node:crypto';
 import type {
   ConnectorEventIdentity,
+  ConversationCaptureIdentity,
   SourceConnectorAcceptanceInput,
   SourceConnectorFailureSummary,
   SourceConnectorInboxClaim,
   SourceConnectorInboxRecord,
   SourceConnectorTurnRecord,
+  SourceRecord,
 } from '../../modules/source-evidence/source-evidence-contract.js';
-import type { ConnectorTurnSourceFacts } from '../../modules/source-evidence/source-evidence-persistence-contract.js';
-import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
-import { type ConnectorInboxRow, type ConnectorTurnRow, connectorInboxFromRow, connectorTurnFromRow } from './source-evidence-row-codec.js';
+import type {
+  ConnectorLiveTurnFacts,
+  ConnectorTurnSourceFacts,
+  ConnectorTurnWithCaptureIdentity,
+} from '../../modules/source-evidence/source-evidence-persistence-contract.js';
+import { SourceEvidenceStateCorrupt, stableOriginKey } from '../../modules/source-evidence/source-evidence-values.js';
+import type { SourceHookConversationCut } from '../../modules/source-evidence/source-hook-conversation-cut-contract.js';
+import {
+  type ConnectorInboxRow,
+  type ConnectorLiveTurnRow,
+  type ConnectorTurnRow,
+  connectorInboxFromRow,
+  connectorLiveTurnFromRow,
+  connectorTurnFromRow,
+  hookCutFromRow,
+} from './source-evidence-row-codec.js';
 import {
   COMPLETE_CONNECTOR_INBOX_SQL,
-  CONNECTOR_HAS_EARLIER_SUFFIX,
+  CONNECTOR_EARLIER_PENDING_SELECT,
+  CONNECTOR_HAS_EARLIER_SQL,
   CONNECTOR_INBOX_SELECT,
+  CONNECTOR_LIVE_FACTS_SELECT,
+  CONNECTOR_LIVE_WINDOW_SQL,
   CONNECTOR_PENDING_VOLUME_SQL,
   CONNECTOR_TURN_FACTS_SELECT,
+  CONNECTOR_UNKNOWN_LIVE_QUERY,
   DUE_CONNECTOR_INBOX_SQL,
   FINISH_CONNECTOR_INBOX_SQL,
   LATEST_FAILED_CONNECTOR_SQL,
@@ -36,29 +56,129 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
     return this.db.get<ConnectorTurnSourceFacts>(`${CONNECTOR_TURN_FACTS_SELECT} WHERE source_revision_id = ?`, sourceRevisionId) ?? null;
   }
 
-  findConnectorTurnByIdentity(identity: ConnectorEventIdentity): SourceConnectorTurnRecord | null {
-    return connectorTurnFromRow(
-      this.db.get<ConnectorTurnRow>(
-        `SELECT turn.connector_turn_id, inbox.inbox_id,
+  findConnectorTurnByIdentity(identity: ConnectorEventIdentity): ConnectorTurnWithCaptureIdentity | null {
+    const row = this.db.get<
+      ConnectorTurnRow & {
+        capture_source_identity_id: string | null;
+        capture_source_user_id: string;
+        capture_source_kind: SourceRecord['sourceKind'];
+        capture_source_agent_id: string | null;
+        capture_source_installation_id: string | null;
+        capture_source_session_id: string | null;
+      }
+    >(
+      `SELECT turn.connector_turn_id, inbox.inbox_id,
               turn.agent_registration_id, turn.connector_installation_id,
-              turn.native_session_id, turn.native_turn_id, turn.event_kind,
+              turn.native_session_id, turn.native_turn_id, turn.event_kind, turn.native_event_json,
               turn.agent_session_generation_observed, turn.permission_generation_observed,
               turn.deletion_generation_observed, turn.stop_cycle, turn.stop_hook_active,
               turn.origin, turn.history_range_id, turn.history_range_fidelity, turn.live_observed_at_ms,
               turn.native_cursor, turn.continuity_gap_code, turn.continuity_gap_after_cursor,
               turn.payload_sha256, turn.cwd_hint, turn.occurred_at_ms,
-              turn.captured_at_ms, turn.source_revision_id
+              turn.captured_at_ms, turn.capture_source_id, turn.source_revision_id,
+              source.source_id AS capture_source_identity_id, source.user_id AS capture_source_user_id,
+              source.source_kind AS capture_source_kind, source.origin_agent_id AS capture_source_agent_id,
+              source.connector_installation_id AS capture_source_installation_id,
+              source.native_session_id AS capture_source_session_id
        FROM se_connector_turns AS turn
        LEFT JOIN se_connector_inbox AS inbox USING (connector_turn_id)
+       LEFT JOIN se_sources AS source ON source.source_id = turn.capture_source_id
        WHERE turn.agent_registration_id = ? AND turn.connector_installation_id = ?
-         AND turn.native_session_id = ? AND turn.native_turn_id = ? AND turn.event_kind = ?`,
-        identity.agentRegistrationId,
-        identity.connectorInstallationId,
-        identity.nativeSessionId,
-        identity.nativeTurnId,
-        identity.eventKind,
-      ),
+         AND turn.native_session_id = ? AND turn.native_turn_id = ? AND turn.event_kind = ? AND turn.native_event_key = ?`,
+      identity.agentRegistrationId,
+      identity.connectorInstallationId,
+      identity.nativeSessionId,
+      identity.nativeTurnId,
+      identity.eventKind,
+      agentConnectorNativeEventKey(identity.nativeEvent),
     );
+    if (row === undefined) return null;
+    const turn = connectorTurnFromRow(row);
+    if (turn === null) throw new SourceEvidenceStateCorrupt();
+    return {
+      turn,
+      captureSourceIdentity:
+        row.capture_source_identity_id === null
+          ? null
+          : {
+              sourceId: row.capture_source_identity_id,
+              userId: row.capture_source_user_id,
+              sourceKind: row.capture_source_kind,
+              originAgentId: row.capture_source_agent_id,
+              connectorInstallationId: row.capture_source_installation_id,
+              nativeSessionId: row.capture_source_session_id,
+            },
+    };
+  }
+
+  findConnectorTurnFamily(identity: Omit<ConnectorEventIdentity, 'eventKind'>): readonly ConnectorTurnSourceFacts[] {
+    return this.db.all<ConnectorTurnSourceFacts>(
+      `${CONNECTOR_TURN_FACTS_SELECT} WHERE agent_registration_id = ? AND connector_installation_id = ?
+        AND native_session_id = ? AND native_turn_id = ?`,
+      identity.agentRegistrationId,
+      identity.connectorInstallationId,
+      identity.nativeSessionId,
+      identity.nativeTurnId,
+    );
+  }
+
+  findConversationHead(input: ConversationCaptureIdentity): { generation: number; activeSourceId: string | null } | null {
+    return (
+      this.db.get<{ generation: number; activeSourceId: string | null }>(
+        `SELECT generation, active_source_id AS activeSourceId FROM se_conversation_heads
+       WHERE user_id = ? AND agent_registration_id = ? AND connector_installation_id = ? AND native_session_id = ?`,
+        input.userId,
+        input.agentRegistrationId,
+        input.connectorInstallationId,
+        input.nativeSessionId,
+      ) ?? null
+    );
+  }
+
+  /** Called inside the acceptance transaction, after global event/family lookup. */
+  ensureConversationSource(input: ConversationCaptureIdentity): SourceRecord {
+    const head = this.findConversationHead(input);
+    if (head?.activeSourceId != null) {
+      const source = this.findSourceById(head.activeSourceId);
+      if (source === null || source.lifecycleState !== 'ACTIVE' || source.conversationCaptureGeneration !== head.generation)
+        throw new SourceEvidenceStateCorrupt();
+      return source;
+    }
+    const source = this.insertSource({
+      userId: input.userId,
+      sourceKind: 'AGENT_CONVERSATION',
+      conversationCaptureGeneration: head?.generation ?? 0,
+      stableOriginKey: stableOriginKey('AGENT_CONVERSATION', [input.agentRegistrationId, input.connectorInstallationId, input.nativeSessionId]),
+      originAgentId: input.agentRegistrationId,
+      connectorInstallationId: input.connectorInstallationId,
+      nativeSessionId: input.nativeSessionId,
+      organization: { displayName: null, observedPathHint: null },
+    });
+    const published =
+      head === null
+        ? this.db.run(
+            `INSERT INTO se_conversation_heads
+           (user_id, agent_registration_id, connector_installation_id, native_session_id, generation, active_source_id)
+           VALUES (?, ?, ?, ?, 0, ?)`,
+            input.userId,
+            input.agentRegistrationId,
+            input.connectorInstallationId,
+            input.nativeSessionId,
+            source.sourceId,
+          )
+        : this.db.run(
+            `UPDATE se_conversation_heads SET active_source_id = ? WHERE user_id = ?
+           AND agent_registration_id = ? AND connector_installation_id = ? AND native_session_id = ?
+           AND generation = ? AND active_source_id IS NULL`,
+            source.sourceId,
+            input.userId,
+            input.agentRegistrationId,
+            input.connectorInstallationId,
+            input.nativeSessionId,
+            head.generation,
+          );
+    if (published.changes !== 1) throw new SourceEvidenceStateCorrupt();
+    return source;
   }
 
   findConnectorInboxByIdentity(identity: ConnectorEventIdentity): SourceConnectorInboxRecord | null {
@@ -66,17 +186,18 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
       this.db.get<ConnectorInboxRow>(
         `${CONNECTOR_INBOX_SELECT}
        WHERE turn.agent_registration_id = ? AND turn.connector_installation_id = ?
-         AND turn.native_session_id = ? AND turn.native_turn_id = ? AND turn.event_kind = ?`,
+         AND turn.native_session_id = ? AND turn.native_turn_id = ? AND turn.event_kind = ? AND turn.native_event_key = ?`,
         identity.agentRegistrationId,
         identity.connectorInstallationId,
         identity.nativeSessionId,
         identity.nativeTurnId,
         identity.eventKind,
+        agentConnectorNativeEventKey(identity.nativeEvent),
       ),
     );
   }
 
-  insertConnectorAcceptance(input: SourceConnectorAcceptanceInput): SourceConnectorInboxRecord {
+  insertConnectorAcceptance(input: SourceConnectorAcceptanceInput, captureSourceId: string): SourceConnectorInboxRecord {
     const historyRange =
       input.historyRangeId == null
         ? null
@@ -85,11 +206,12 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
        JOIN se_conversation_history_streams AS stream USING (history_stream_id)
        WHERE range.history_range_id = ? AND stream.agent_registration_id = ?
          AND stream.connector_installation_id = ? AND stream.native_session_id = ?
-         AND range.import_operation_id IS NOT NULL AND range.fidelity != 'UNAVAILABLE'`,
+         AND stream.user_id = ? AND range.import_operation_id IS NOT NULL AND range.fidelity != 'UNAVAILABLE'`,
             input.historyRangeId,
             input.agentRegistrationId,
             input.connectorInstallationId,
             input.nativeSessionId,
+            input.userId,
           );
     if (input.historyRangeId != null && (input.origin !== 'HISTORY_BACKFILL' || historyRange == null)) throw new SourceEvidenceStateCorrupt();
     const connectorTurnId = randomUUID();
@@ -98,18 +220,20 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
     this.db.run(
       `INSERT INTO se_connector_turns
          (connector_turn_id, agent_registration_id, connector_installation_id,
-          native_session_id, native_turn_id, event_kind,
+          native_session_id, native_turn_id, event_kind, native_event_key, native_event_json,
           agent_session_generation_observed, permission_generation_observed,
           deletion_generation_observed, stop_cycle, origin, native_cursor,
           continuity_gap_code, continuity_gap_after_cursor, payload_sha256, cwd_hint,
-          stop_hook_active, occurred_at_ms, captured_at_ms, accepted_at_ms, history_range_id, history_range_fidelity)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          stop_hook_active, occurred_at_ms, captured_at_ms, accepted_at_ms, history_range_id, history_range_fidelity, capture_source_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       connectorTurnId,
       input.agentRegistrationId,
       input.connectorInstallationId,
       input.nativeSessionId,
       input.nativeTurnId,
       input.eventKind,
+      agentConnectorNativeEventKey(input.nativeEvent),
+      input.nativeEvent == null ? null : JSON.stringify(input.nativeEvent),
       input.agentSessionGeneration,
       input.permissionGeneration,
       input.deletionGenerationObserved,
@@ -126,6 +250,7 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
       now,
       input.historyRangeId ?? null,
       historyRange?.fidelity ?? null,
+      captureSourceId,
     );
     this.db.run(
       `INSERT INTO se_connector_inbox
@@ -161,13 +286,88 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
     );
   }
 
-  noteConnectorLiveObservation(connectorTurnId: string, capturedAtMs: number): void {
-    this.db.run(
-      `UPDATE se_connector_turns SET live_observed_at_ms = ?
-       WHERE connector_turn_id = ? AND origin = 'HISTORY_BACKFILL' AND live_observed_at_ms IS NULL`,
+  noteConnectorLiveObservation(connectorTurnId: string, capturedAtMs: number, hasGap: boolean): void {
+    const rows = this.db.all<{ allocatorRowId: number | null; value: string | null; storage: string; accepted: string | null; observed: string | null }>(
+      `SELECT allocator.rowid AS allocatorRowId, CAST(allocator.seq AS TEXT) AS value, typeof(allocator.seq) AS storage,
+        (SELECT CAST(acceptance_seq AS TEXT) FROM se_connector_turns WHERE acceptance_seq > 0 ORDER BY acceptance_seq DESC LIMIT 1) AS accepted,
+        (SELECT CAST(first_live_observation_seq AS TEXT) FROM se_connector_turns
+          WHERE first_live_observation_seq IS NOT NULL ORDER BY first_live_observation_seq DESC LIMIT 1) AS observed
+       FROM (SELECT 1) LEFT JOIN sqlite_sequence AS allocator ON allocator.name = 'se_connector_turns' LIMIT 2`,
+    );
+    const sequence = rows[0];
+    if (
+      rows.length !== 1 ||
+      sequence === undefined ||
+      (sequence.allocatorRowId !== null && (sequence.storage !== 'integer' || sequence.value === null || !/^\d+$/.test(sequence.value)))
+    )
+      throw new SourceEvidenceStateCorrupt();
+    const highWater = BigInt(sequence.value ?? '0');
+    if (highWater < BigInt(sequence.accepted ?? '0') || highWater < BigInt(sequence.observed ?? '0') || highWater >= BigInt(Number.MAX_SAFE_INTEGER))
+      throw new SourceEvidenceStateCorrupt();
+    const next = highWater + 1n;
+    if (sequence.allocatorRowId === null) this.db.run("INSERT INTO sqlite_sequence (name, seq) VALUES ('se_connector_turns', ?)", next);
+    else this.db.run("UPDATE sqlite_sequence SET seq = ? WHERE name = 'se_connector_turns'", next);
+    const updated = this.db.run(
+      `UPDATE se_connector_turns SET live_observed_at_ms = ?, first_live_observation_seq = ?, first_live_observation_has_gap = ?
+         WHERE connector_turn_id = ? AND origin = 'HISTORY_BACKFILL' AND live_observed_at_ms IS NULL`,
       capturedAtMs,
+      next,
+      hasGap ? 1 : 0,
       connectorTurnId,
     );
+    if (updated.changes !== 1) throw new SourceEvidenceStateCorrupt();
+  }
+
+  connectorLiveWindow(captureSourceId: string, beforeSeq: number): readonly ConnectorLiveTurnFacts[] {
+    return this.liveTurnRows(CONNECTOR_LIVE_WINDOW_SQL, captureSourceId, beforeSeq);
+  }
+
+  connectorLiveTurn(connectorTurnId: string): ConnectorLiveTurnFacts | null {
+    return this.liveTurnRows(`${CONNECTOR_LIVE_FACTS_SELECT} WHERE connector_turn_id = ?`, connectorTurnId)[0] ?? null;
+  }
+
+  private liveTurnRows(sql: string, ...parameters: readonly (string | number)[]): ConnectorLiveTurnFacts[] {
+    return this.db.all<ConnectorLiveTurnRow>(sql, ...parameters).map(connectorLiveTurnFromRow);
+  }
+
+  hasUnknownConnectorLiveOrderSince(captureSourceId: string, lowerSeq: number): boolean {
+    const query = CONNECTOR_UNKNOWN_LIVE_QUERY;
+    return (
+      this.db.get(`${query} AND live_order_unknown_before_seq IS NULL LIMIT 1`, captureSourceId) !== undefined ||
+      this.db.get(`${query} AND live_order_unknown_before_seq >= ? LIMIT 1`, captureSourceId, lowerSeq) !== undefined
+    );
+  }
+
+  freezeConnectorHookCut(cut: SourceHookConversationCut): void {
+    const result = this.db.run(
+      `UPDATE se_connector_turns SET hook_target_cut_json = ?
+      WHERE connector_turn_id = ? AND hook_target_cut_json IS NULL AND origin = 'LIVE'
+        AND event_kind = 'USER_PROMPT_SUBMITTED' AND acceptance_seq = ?`,
+      JSON.stringify(cut),
+      cut.commandTurnId,
+      cut.commandAcceptanceSeq,
+    );
+    if (result.changes !== 1) throw new SourceEvidenceStateCorrupt();
+  }
+
+  readConnectorHookCut(connectorTurnId: string): SourceHookConversationCut | null | undefined {
+    const sql = CONNECTOR_TURN_FACTS_SELECT.replace('FROM se_connector_turns', ', hook_target_cut_json AS hookTargetCutJson FROM se_connector_turns');
+    const row = this.db.get<ConnectorTurnSourceFacts & { hookTargetCutJson: string | null }>(`${sql} WHERE connector_turn_id = ?`, connectorTurnId);
+    if (row === undefined) return undefined;
+    if (row.origin !== 'LIVE' || row.eventKind !== 'USER_PROMPT_SUBMITTED') throw new SourceEvidenceStateCorrupt();
+    const cut = hookCutFromRow(row.hookTargetCutJson);
+    if (
+      cut !== null &&
+      (cut.commandTurnId !== row.connectorTurnId ||
+        cut.commandAcceptanceSeq !== row.acceptanceSeq ||
+        cut.captureSourceId !== row.captureSourceId ||
+        cut.agentRegistrationId !== row.agentRegistrationId ||
+        cut.connectorInstallationId !== row.connectorInstallationId ||
+        cut.nativeSessionId !== row.nativeSessionId ||
+        cut.commandNativeTurnId !== row.nativeTurnId)
+    )
+      throw new SourceEvidenceStateCorrupt();
+    return cut;
   }
 
   getConnectorInbox(inboxId: string): SourceConnectorInboxRecord | null {
@@ -180,7 +380,7 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
   }
 
   hasEarlierConnectorInboxEvent(inboxId: string): boolean {
-    return this.db.get(`${CONNECTOR_INBOX_SELECT}${CONNECTOR_HAS_EARLIER_SUFFIX}`, inboxId) !== undefined;
+    return this.db.get(CONNECTOR_HAS_EARLIER_SQL, inboxId) !== undefined;
   }
 
   claimDueConnectorInbox(nowMs: number, limit: number, leaseMs: number): SourceConnectorInboxClaim[] {
@@ -215,16 +415,9 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
        )
          AND status IN ('accepted', 'retry_wait') AND claim_token IS NULL
          AND NOT EXISTS (
-           SELECT 1
-           FROM se_connector_inbox AS earlier_inbox
-           JOIN se_connector_turns AS earlier_turn USING (connector_turn_id)
-           JOIN se_connector_turns AS candidate_turn
-             ON candidate_turn.connector_turn_id = se_connector_inbox.connector_turn_id
-           WHERE earlier_turn.agent_registration_id = candidate_turn.agent_registration_id
-             AND earlier_turn.connector_installation_id = candidate_turn.connector_installation_id
-             AND earlier_turn.native_session_id = candidate_turn.native_session_id
-             AND earlier_turn.acceptance_seq < candidate_turn.acceptance_seq
-             AND earlier_inbox.status IN ('accepted', 'running', 'retry_wait')
+           SELECT 1 FROM se_connector_turns AS turn
+           WHERE turn.connector_turn_id = se_connector_inbox.connector_turn_id
+             AND EXISTS (${CONNECTOR_EARLIER_PENDING_SELECT})
          )
        RETURNING inbox_id, claim_token`,
       payload,

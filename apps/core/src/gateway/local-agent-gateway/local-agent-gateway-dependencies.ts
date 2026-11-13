@@ -21,6 +21,7 @@ export interface LocalAgentGatewayDependencies {
         readonly agentRegistrationId: string;
         readonly connectorInstallationId: string;
         readonly nativeSessionId: string;
+        readonly nativeTurnId: string;
         readonly eventIdentityKey: string;
         readonly promptText: string | null;
       }) => void)

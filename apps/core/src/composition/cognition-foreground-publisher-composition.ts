@@ -3,6 +3,7 @@ import { SerialCognitionForegroundPublisher, type CognitionForegroundPublisher }
 import type { Cognition } from '../modules/cognition/cognition.js';
 import {
   CognitionCommandInvalid,
+  CognitionCommandReplayConflict,
   CognitionTargetBusy,
   type CognitionSubmitReceipt,
   type CognitionSubmitRequest,
@@ -106,7 +107,8 @@ export class WindowsCognitionForegroundPublisher implements CognitionForegroundP
             try {
               return { value: cognition.submit(request) };
             } catch (error) {
-              if (error instanceof CognitionCommandInvalid || error instanceof CognitionTargetBusy) return { error };
+              if (error instanceof CognitionCommandInvalid || error instanceof CognitionTargetBusy || error instanceof CognitionCommandReplayConflict)
+                return { error };
               throw error;
             }
           }),

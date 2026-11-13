@@ -7,7 +7,7 @@ import type { ProblemSourceRef } from '../../modules/cognition/problem-thread.js
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
 import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { SqliteActionComputationStore } from './action-computation-store.js';
-import { decodeActionExecution, type ExecutionRow } from './action-execution-read.js';
+import { decodeActionExecution, decodeFrozenActionExecution, type ExecutionRow, type FrozenExecutionRow } from './action-execution-read.js';
 import { invalidateExperimentalAction } from './action-experimental-invalidation.js';
 import type { SqliteDatabase } from './database.js';
 
@@ -42,14 +42,25 @@ export class SqliteActionExecutionStore extends SqliteActionComputationStore imp
   }
 
   find(executionId: string, userId: string, callerKey?: string): ActionExecution | null {
-    const row = this.db.get<ExecutionRow>(
+    const row = this.findRow(executionId, userId, callerKey);
+    return row === undefined ? null : decodeActionExecution(this.db, row);
+  }
+
+  findForStatus(executionId: string, userId: string, callerKey?: string) {
+    const row = this.findRow(executionId, userId, callerKey);
+    if (row === undefined) return null;
+    const execution = decodeActionExecution(this.db, row);
+    return { execution, frozen: decodeFrozenActionExecution(this.db, row, execution) };
+  }
+
+  private findRow(executionId: string, userId: string, callerKey?: string): FrozenExecutionRow | undefined {
+    return this.db.get<FrozenExecutionRow>(
       `SELECT * FROM ac_executions WHERE ${callerKey === undefined ? "purpose = 'TASK' AND " : ''}
        execution_id = ? AND user_id = ? ${callerKey === undefined ? '' : 'AND caller_key = ?'}`,
       executionId,
       userId,
       ...(callerKey === undefined ? [] : [callerKey]),
     );
-    return row === undefined ? null : decodeActionExecution(this.db, row);
   }
 
   findRequest(userId: string, callerKey: string, requestId: string): { execution: ActionExecution; payloadDigest: string } | null {
@@ -244,79 +255,25 @@ export class SqliteActionExecutionStore extends SqliteActionComputationStore imp
   }
 
   frozen(executionId: string): FrozenActionExecution | null {
-    const row = this.db.get<
-      ExecutionRow & {
-        input_cut_json: string;
-        input_cut_digest: string;
-        permission_id: string;
-        permission_generation: number;
-        restore_epoch: number;
-        deletion_generation: number;
-        method_version: string;
-        method_digest: string;
-        graph_json: string;
-        budget_json: string;
-        model_snapshot_json: string | null;
-        claim_token: string | null;
-        purpose: 'TASK' | 'TRAIN' | 'EVALUATE';
-        method_kind: 'BUILTIN_BASELINE' | 'LEARNED' | 'TEMPORARY';
-        capability_revision_id: string | null;
-        training_permit_id: string | null;
-        experiment_permit_id: string | null;
-      }
-    >('SELECT * FROM ac_executions WHERE execution_id = ?', executionId);
-    if (row === undefined) return null;
-    const initialCut = JSON.parse(row.input_cut_json) as FrozenInputCut;
-    const continuation = this.db.get<{ source_refs_json: string; cut_digest: string; native_request_json: string | null }>(
-      'SELECT source_refs_json, cut_digest, native_request_json FROM ac_continuation_cuts WHERE execution_id = ? ORDER BY sequence DESC LIMIT 1',
-      executionId,
-    );
-    return {
-      ...decodeActionExecution(this.db, row),
-      purpose: row.purpose,
-      methodKind: row.method_kind,
-      capabilityRevisionId: row.capability_revision_id,
-      trainingPermitId: row.training_permit_id,
-      experimentPermitId: row.experiment_permit_id,
-      initialCut,
-      ...(continuation === undefined
-        ? initialCut.nativeRequest === undefined
-          ? {}
-          : { nativeRequest: initialCut.nativeRequest }
-        : continuation.native_request_json === null
-          ? {}
-          : { nativeRequest: JSON.parse(continuation.native_request_json) as NonNullable<FrozenInputCut['nativeRequest']> }),
-      inputCutDigest: row.input_cut_digest,
-      currentRefs:
-        continuation === undefined
-          ? initialCut.refs
-          : [
-              ...initialCut.refs,
-              ...this.db
-                .all<{ source_refs_json: string }>('SELECT source_refs_json FROM ac_continuation_cuts WHERE execution_id = ? ORDER BY sequence', executionId)
-                .flatMap((cut) => JSON.parse(cut.source_refs_json) as FrozenInputCut['refs']),
-            ],
-      currentCutDigest: continuation?.cut_digest ?? row.input_cut_digest,
-      permissionId: row.permission_id,
-      permissionGeneration: row.permission_generation,
-      restoreEpoch: row.restore_epoch,
-      deletionGeneration: row.deletion_generation,
-      methodVersion: row.method_version,
-      methodDigest: row.method_digest,
-      graphJson: row.graph_json,
-      budgetJson: row.budget_json,
-      modelSnapshot: row.model_snapshot_json === null ? null : (JSON.parse(row.model_snapshot_json) as ActionModelSnapshot),
-      claimToken: row.claim_token,
-    };
+    const row = this.db.get<FrozenExecutionRow>('SELECT * FROM ac_executions WHERE execution_id = ?', executionId);
+    return row === undefined ? null : decodeFrozenActionExecution(this.db, row, decodeActionExecution(this.db, row));
   }
 
   recoverExpired(nowMs: number): number {
     return this.db.transaction(() => {
+      // Cancellation or unconfirmed termination may have removed the claim first. Retire its fee once, without reopening the execution.
+      const terminal = this.db.all<{ execution_id: string }>(
+        `SELECT DISTINCT step.execution_id FROM ac_execution_steps AS step JOIN ac_executions AS execution USING(execution_id)
+          WHERE step.guard_reservation_token IS NOT NULL AND execution.state NOT IN ('ACCEPTED','RUNNING','WAITING_OBSERVATION')
+          ORDER BY step.execution_id LIMIT 100`,
+      );
+      for (const row of terminal) this.recoverGuardComputation(row.execution_id, nowMs);
       const interrupted = this.db.all<{ execution_id: string }>(
-        `SELECT execution_id FROM ac_executions WHERE claim_token IS NOT NULL AND lease_until_ms <= ?`,
+        `SELECT execution_id FROM ac_executions WHERE claim_token IS NOT NULL AND lease_until_ms <= ? ORDER BY lease_until_ms,execution_id LIMIT 100`,
         nowMs,
       );
       for (const row of interrupted) {
+        this.recoverGuardComputation(row.execution_id, nowMs);
         let sent = this.db.run(
           `UPDATE ac_model_attempts SET state = 'SENT_RESULT_UNKNOWN', result_json = NULL,
           failure_code = 'CORE_INTERRUPTED', settled_at_ms = ? WHERE execution_id = ? AND state = 'SENT'`,
@@ -336,7 +293,9 @@ export class SqliteActionExecutionStore extends SqliteActionComputationStore imp
           row.execution_id,
         );
         this.db.run(
-          `UPDATE ac_execution_steps SET state = CASE WHEN state = 'SENT' THEN 'SENT_RESULT_UNKNOWN' ELSE 'FAILED' END,
+          `UPDATE ac_execution_steps SET state = CASE WHEN state = 'SENT' THEN 'SENT_RESULT_UNKNOWN'
+            WHEN guard_generation>0 AND json_extract(guard_receipt_json,'$.bodyStarted')=0 AND effect_ref IS NULL
+              AND reserved_compute_ms IS NULL THEN 'READY' ELSE 'FAILED' END,
           claim_token = NULL, updated_at_ms = ? WHERE execution_id = ? AND state IN ('RESERVED', 'SENT')`,
           nowMs,
           row.execution_id,
@@ -358,7 +317,7 @@ export class SqliteActionExecutionStore extends SqliteActionComputationStore imp
         );
         this.publish(row.execution_id, nowMs);
       }
-      return interrupted.length;
+      return interrupted.length + terminal.length;
     });
   }
 
@@ -651,7 +610,10 @@ export class SqliteActionExecutionStore extends SqliteActionComputationStore imp
   enterDependency(claim: OwnerWorkClaim, next: number): void {
     if (!this.owns(claim)) throw new Error('ACTION_CLAIM_STALE');
     this.db.run(
-      "UPDATE ac_execution_steps SET state='READY',claim_token=NULL WHERE execution_id=? AND claim_token=? AND state='RESERVED'",
+      `UPDATE ac_execution_steps SET state='READY',claim_token=NULL,
+       guard_receipt_json=CASE WHEN guard_receipt_json IS NULL THEN NULL
+         ELSE json_set(guard_receipt_json,'$.bodyStarted',json('false')) END
+       WHERE execution_id=? AND claim_token=? AND state='RESERVED'`,
       claim.workId,
       claim.claimToken,
     );
@@ -665,6 +627,15 @@ export class SqliteActionExecutionStore extends SqliteActionComputationStore imp
       claim.workId,
       claim.claimToken,
     );
+  }
+
+  deferGuard(claim: OwnerWorkClaim, nowMs: number): void {
+    this.db.transaction(() => {
+      const execution = this.frozen(claim.workId);
+      if (execution === null) throw new Error('ACTION_CLAIM_STALE');
+      this.enterDependency(claim, execution.stepCursor);
+      this.db.run('UPDATE ac_executions SET due_at_ms=? WHERE execution_id=?', nowMs + 50, claim.workId);
+    });
   }
 
   waitForObservation(claim: OwnerWorkClaim, requestRef: string, next = 5): void {

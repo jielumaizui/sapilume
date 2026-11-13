@@ -227,6 +227,7 @@ describe('runtime cross-Agent information chain', () => {
         {
           ...agent.native,
           schemaVersion: 2,
+          nativeEvent: null,
           eventKind: 'USER_PROMPT_SUBMITTED',
           role: 'USER',
           finality: null,
@@ -391,6 +392,7 @@ it.skipIf(process.env['SAPILUME_REMOTE_CHAIN_TESTS'] !== '1')(
         {
           ...sender.native,
           schemaVersion: 2,
+          nativeEvent: null,
           eventKind: 'USER_PROMPT_SUBMITTED',
           role: 'USER',
           finality: null,

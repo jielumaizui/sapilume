@@ -101,6 +101,7 @@ const suites = [
       'src/composition/backup-restore.test.ts',
       'src/adapters/sqlite/retained-uninstall-repository.test.ts',
       'src/composition/installation-lifecycle-coordinator.test.ts',
+      'src/composition/installation-lifecycle-baseline.test.ts',
       'src/modules/cognition/cognition-model-permission.test.ts',
       'src/modules/user-control/agent-catalog.test.ts',
       'src/architecture/p2-agent-adapter-boundaries.test.ts',

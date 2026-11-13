@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { runBoundedChildProcess } from '../../composition/bounded-child-process.js';
 import { corePackageDir, repoRootDir } from '../../composition/paths.js';
-import { quickJsResponseSchema, type QuickJsRequest } from './quickjs-contract.js';
+import { CAPABILITY_APPLICABILITY_GUARD_CONTRACT } from '../../modules/action/applicability-guard-contract.js';
+import { type QuickJsRequest, quickJsChildV8Flags, quickJsInputDigest, quickJsResponseSchema } from './quickjs-contract.js';
 import { capabilityRuntimePlatformSupported } from './quickjs-runtime.js';
 
 describe.runIf(capabilityRuntimePlatformSupported)('offline packaged QuickJS resources', () => {
@@ -24,28 +25,52 @@ describe.runIf(capabilityRuntimePlatformSupported)('offline packaged QuickJS res
     expect(build).toMatchObject({ status: 'COMPLETED', exitCode: 0 });
   }, 35_000);
 
-  it('runs copied bundled child and pinned WASM without source cwd or node_modules', async () => {
+  it.each(['COMPUTE', 'GUARD'] as const)('runs copied snapshot %s child and pinned assets without source cwd or node_modules', async (purpose) => {
     const root = mkdtempSync(join(tmpdir(), 'sapilume-quickjs-offline-'));
     try {
       const packaged = join(corePackageDir, 'dist', 'development-executable');
-      for (const name of ['quickjs-child-entry.js', 'quickjs.wasm']) copyFileSync(join(packaged, 'core', 'capability-runtime', name), join(root, name));
+      for (const name of ['quickjs-child-entry.blob', 'quickjs-child-entry.cjs', 'quickjs-child-entry.cjs.map', 'capability_exit.node']) {
+        copyFileSync(join(packaged, 'core', 'capability-runtime', name), join(root, name));
+        expect(
+          createHash('sha256')
+            .update(readFileSync(join(root, name)))
+            .digest('hex'),
+        ).toBe(
+          createHash('sha256')
+            .update(readFileSync(join(corePackageDir, 'dist', 'adapters', 'capability-runtime', name)))
+            .digest('hex'),
+        );
+      }
       copyFileSync(join(packaged, 'package.json'), join(root, 'package.json'));
-      const wasm = readFileSync(join(root, 'quickjs.wasm'));
-      expect(createHash('sha256').update(wasm).digest('hex')).toBe(
-        createHash('sha256')
-          .update(readFileSync(join(corePackageDir, 'dist', 'adapters', 'capability-runtime', 'quickjs.wasm')))
-          .digest('hex'),
-      );
+      const inputJson =
+        purpose === 'COMPUTE'
+          ? '{"value":7}'
+          : JSON.stringify({
+              input: { value: 7 },
+              observations: [],
+              context: {
+                contract: CAPABILITY_APPLICABILITY_GUARD_CONTRACT,
+                revisionDigest: 'a'.repeat(64),
+                currentCutDigest: 'b'.repeat(64),
+                invocationOffset: 0,
+                phase: 'INITIAL',
+              },
+            });
+      const sourceUtf8 =
+        purpose === 'COMPUTE'
+          ? 'function transform(x){return {value:x.value*3};}'
+          : 'function transform(x){return {verdict:x.input.value===7?"APPLICABLE":"NOT_APPLICABLE",reasonCode:"PACKAGED_INPUT"};}';
       const request: QuickJsRequest = {
-        version: 'CAPABILITY_IPC_V1',
+        version: 'CAPABILITY_IPC_V2',
+        purpose,
         executionId: randomUUID(),
         nonce: 'a'.repeat(64),
-        inputDigest: createHash('sha256').update('{"value":7}').digest('hex'),
-        payload: { kind: 'EXECUTE', sourceUtf8: 'function transform(x){return {value:x.value*3};}', inputJson: '{"value":7}', referenceTime: 0, seed: 1 },
+        inputDigest: quickJsInputDigest(purpose, inputJson),
+        payload: { kind: 'EXECUTE', sourceUtf8, inputJson, referenceTime: 0, seed: 1 },
       };
       const result = await runBoundedChildProcess({
         command: process.execPath,
-        arguments: ['--stack-size=4096', join(root, 'quickjs-child-entry.js')],
+        arguments: [...quickJsChildV8Flags, `--snapshot-blob=${join(root, 'quickjs-child-entry.blob')}`, join(root, 'quickjs-child-entry.blob')],
         cwd: '/',
         environment: { TZ: 'UTC' },
         stdin: null,
@@ -56,7 +81,7 @@ describe.runIf(capabilityRuntimePlatformSupported)('offline packaged QuickJS res
         transport: {
           kind: 'NODE_IPC',
           request,
-          cumulativeLimitBytes: 2 * 1024 * 1024,
+          cumulativeLimitBytes: (purpose === 'COMPUTE' ? 2 : 6) * 1024 * 1024,
           acceptResponse: (value) => quickJsResponseSchema.safeParse(value).success,
         },
       });
@@ -64,9 +89,10 @@ describe.runIf(capabilityRuntimePlatformSupported)('offline packaged QuickJS res
       if (result.status !== 'COMPLETED') throw new Error('packaged runtime failed');
       expect(quickJsResponseSchema.parse(result.ipcResponse)).toMatchObject({
         executionId: request.executionId,
+        purpose,
         nonce: request.nonce,
         inputDigest: request.inputDigest,
-        payload: { kind: 'RESULT', outputJson: '{"value":21}' },
+        payload: { kind: 'RESULT', outputJson: purpose === 'COMPUTE' ? '{"value":21}' : '{"verdict":"APPLICABLE","reasonCode":"PACKAGED_INPUT"}' },
       });
     } finally {
       rmSync(root, { recursive: true, force: true });

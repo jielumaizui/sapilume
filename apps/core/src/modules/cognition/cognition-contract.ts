@@ -9,6 +9,7 @@ import {
 import { z } from 'zod';
 import type { DataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { EvidenceRole } from '../source-evidence/source-evidence-contract.js';
+import { SourceHookConversationCutSchema } from '../source-evidence/source-hook-conversation-cut-contract.js';
 import type { AllowedInfluence, ApplicabilityProfile, CognitionType, ProposedCognitionType, TemporalValidity } from './cognition-domain-contract.js';
 
 export { TYPE_ALLOWED_INFLUENCE } from './cognition-domain-contract.js';
@@ -142,6 +143,7 @@ export const SOURCE_ROLE_ALLOWED_TYPES: Readonly<Record<EvidenceRole, readonly P
 
 /** The target of one explicit command, in the fixed priority order. */
 export const CognitionTargetHintSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('HOOK_CONVERSATION_CUT'), cut: SourceHookConversationCutSchema }).strict(),
   z
     .object({
       kind: z.literal('EVIDENCE_REFS'),
@@ -158,9 +160,9 @@ export const CognitionTargetHintSchema = z.discriminatedUnion('kind', [
     .object({
       /**
        * F1-10 direct cognition actions target one immutable current head,
-       * never a statement search or a guessed evidence span. The owner fills
-       * expectedRevisionId at submit time so a concurrent head move becomes
-       * an explicit CAS conflict rather than a silent rebase.
+       * never a statement search or a guessed evidence span. An explicit
+       * expectedRevisionId is preserved; only its omission on first submission
+       * captures the current visible head. Replay uses the accepted target.
        */
       kind: z.literal('COGNITION_ID'),
       cognitionId: z.string().min(1),
@@ -169,6 +171,21 @@ export const CognitionTargetHintSchema = z.discriminatedUnion('kind', [
     .strict(),
 ]);
 export type CognitionTargetHint = z.infer<typeof CognitionTargetHintSchema>;
+
+/** An internal durable Hook cut cannot be supplied as a browser or MCP target. */
+export function cognitionHookTargetAllowed(request: {
+  readonly kind: CognitionCommandKind;
+  readonly channel: CognitionChannel;
+  readonly agentRegistrationId: string | null;
+  readonly targetHint: CognitionTargetHint | null;
+}): boolean {
+  return (
+    request.targetHint?.kind !== 'HOOK_CONVERSATION_CUT' ||
+    (request.channel === 'HOOK' &&
+      (request.kind === 'REMEMBER' || request.kind === 'DISTILL') &&
+      request.agentRegistrationId === request.targetHint.cut.agentRegistrationId)
+  );
+}
 
 function refineCognitionSubmitRequest(
   request: {
@@ -182,6 +199,9 @@ function refineCognitionSubmitRequest(
   context: z.RefinementCtx,
 ): void {
   const target = request.targetHint;
+  if (!cognitionHookTargetAllowed(request)) {
+    context.addIssue({ code: 'custom', path: ['targetHint'], message: 'conversation cuts require the matching native Hook REMEMBER or DISTILL command' });
+  }
   refineCognitionCommandIntent(
     {
       operation: request.kind,
@@ -483,6 +503,15 @@ export class CognitionCommandInvalid extends Error {
   constructor(detail: string) {
     super(`The cognition command is invalid: ${detail}`);
     this.name = 'CognitionCommandInvalid';
+  }
+}
+
+export class CognitionCommandReplayConflict extends Error {
+  readonly code = 'COGNITION_COMMAND_IDEMPOTENCY_CONFLICT';
+
+  constructor() {
+    super('The caller or input changed for this cognition command idempotency key');
+    this.name = 'CognitionCommandReplayConflict';
   }
 }
 

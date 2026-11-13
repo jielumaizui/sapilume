@@ -9,9 +9,11 @@ import {
   BackupResourceLimitExceeded,
 } from '../../composition/backup-archive.js';
 import { BackupOperationInProgress, BackupPathInvalid, BackupSecurityReconciliationFailed, RestoreSwitchFailed } from '../../composition/backup-restore.js';
+import { RestoreCommittedCompletionFailed } from '../../composition/database-switch-contract.js';
 import { openTicketUrl } from '../../composition/web-session-bootstrap.js';
-import { NeedsAttentionCursorInvalid } from '../../support/needs-attention.js';
 import { synchronizeEvolutionAttention } from '../../support/evolution-attention-projection.js';
+import { NeedsAttentionCursorInvalid } from '../../support/needs-attention.js';
+import { requestHeaderGuards } from './application-admission.js';
 import {
   BackupCreateCommandSchema,
   BackupCreateResponseSchema,
@@ -36,6 +38,7 @@ function backupErrorResponse(reply: FastifyReply, error: unknown, sendError: Sen
   if (error instanceof BackupArchiveIncompatible) return sendError(reply, 409, error.code);
   if (error instanceof BackupSecurityReconciliationFailed) return sendError(reply, 409, error.code);
   if (error instanceof RestoreSwitchFailed) return sendError(reply, 500, error.code);
+  if (error instanceof RestoreCommittedCompletionFailed) return sendError(reply, 500, error.code);
   if (error instanceof BackupOperationInProgress) return sendError(reply, 409, error.code);
   return undefined;
 }
@@ -48,15 +51,23 @@ type SystemRouteContext = VerticalRouteContext<
 export function registerSystemRoutes(context: SystemRouteContext): void {
   const { app, options, canonicalAddress, webSessionToken, sessionPayload, requireWebSession, requestSignal, runRestoreExclusive, sendError } = context;
 
-  app.post('/api/v1/session/open-ticket', async (request, reply) => {
-    const header = request.headers['x-sapilume-bootstrap'];
-    const providedCredential = Array.isArray(header) ? header[0] : header;
-    const ticket = options.sessionBootstrap.issueOpenTicket(providedCredential);
-    if (!ticket) return sendError(reply, 401, 'WEB_BOOTSTRAP_CREDENTIAL_INVALID');
-    return ControlCenterOpenTicketResponseSchema.parse({
-      openUrl: openTicketUrl(canonicalAddress, ticket),
-    });
-  });
+  app.post(
+    '/api/v1/session/open-ticket',
+    requestHeaderGuards((request, reply) => {
+      const header = request.headers['x-sapilume-bootstrap'];
+      if (!options.sessionBootstrap.acceptsCredential(Array.isArray(header) ? header[0] : header)) {
+        sendError(reply.header('Connection', 'close'), 401, 'WEB_BOOTSTRAP_CREDENTIAL_INVALID');
+        return false;
+      }
+      return true;
+    }),
+    async () => {
+      const ticket = options.sessionBootstrap.issueOpenTicket();
+      return ControlCenterOpenTicketResponseSchema.parse({
+        openUrl: openTicketUrl(canonicalAddress, ticket),
+      });
+    },
+  );
 
   app.post('/api/v1/session/bootstrap', async (request, reply) => {
     const body = request.body as unknown;
@@ -137,10 +148,12 @@ export function registerSystemRoutes(context: SystemRouteContext): void {
     if (options.sessions.verify(webSessionToken(request)) === null) {
       return sendError(reply, 401, 'WEB_SESSION_INVALID');
     }
+    let committed = false;
     try {
       const result = await options.backupRestore.restore({ ...parsed.data, signal: requestSignal(request) }, (operation) =>
         runRestoreExclusive(request.id, operation),
       );
+      committed = true;
       const issued = options.sessions.issue();
       return BackupRestoreResponseSchema.parse({
         ...result,
@@ -150,6 +163,7 @@ export function registerSystemRoutes(context: SystemRouteContext): void {
         },
       });
     } catch (error) {
+      if (committed) return backupErrorResponse(reply, new RestoreCommittedCompletionFailed(error), sendError);
       const mapped = backupErrorResponse(reply, error, sendError);
       if (mapped !== undefined) return mapped;
       throw error;

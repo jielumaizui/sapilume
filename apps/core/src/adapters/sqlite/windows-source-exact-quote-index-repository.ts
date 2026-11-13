@@ -55,7 +55,7 @@ export class WindowsSqliteSourceExactQuoteIndexRepository extends SqliteSourceEx
   }
 
   appendChunkAndRelease(claim: WindowsExactQuoteIndexClaim, chunk: string, nextUtf8ByteOffset: number, finalChunk: boolean): boolean {
-    return this.appendChunkTransaction(claim, chunk, () => {
+    return this.appendChunksTransaction(claim, [chunk], () => {
       if (finalChunk) this.completeChunkProgress(claim, nextUtf8ByteOffset);
       else this.releaseChunkProgress(claim, nextUtf8ByteOffset);
     });

@@ -6,11 +6,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiCommandError } from '../api/transport';
+import { cacheProtection } from '../display-cache/read-model-cache';
 import { sessionFixture } from '../test-support/session-fixture';
 import SourcesPage from './SourcesPage';
 
 const mocks = vi.hoisted(() => ({
   sources: vi.fn(),
+  readCachedResponse: vi.fn(),
   sourceFolders: vi.fn(),
   openInspector: vi.fn(),
   createSourceFolder: vi.fn(),
@@ -33,7 +35,7 @@ vi.mock('../api/sources-client', () => ({
 }));
 vi.mock('../display-cache/read-model-cache', async (original) => ({
   ...(await original<typeof import('../display-cache/read-model-cache')>()),
-  readCachedResponse: async () => null,
+  readCachedResponse: mocks.readCachedResponse,
   cacheResponse: async () => undefined,
   purgeSessionCacheSpace: mocks.purge,
 }));
@@ -91,6 +93,7 @@ describe('SourcesPage read revision', () => {
   let root: Root;
   beforeEach(() => {
     currentSession = sessionFixture();
+    mocks.readCachedResponse.mockReset().mockImplementation(async () => ({ protection: cacheProtection(currentSession, 'sources'), value: null }));
     mocks.sources.mockReset();
     mocks.sourceFolders.mockReset();
     mocks.openInspector.mockReset();
@@ -155,6 +158,131 @@ describe('SourcesPage read revision', () => {
     mocks.sources.mockResolvedValue({ ...sourcePage(2, null), rows: [], totalCount: 0 });
     mocks.sourceFolders.mockResolvedValue({ folders: [folder, { ...folder, folderId: 'folder-2', displayName: 'Second folder' }] });
   };
+
+  it.each(['permissionGeneration', 'deletionGeneration', 'schemaVersion', 'identity', 'unconfirmed'] as const)(
+    'clears old rows and folder options on a fresh %s confirmation while Provider is unchanged',
+    async (change) => {
+      vi.useFakeTimers();
+      const foldersPending = deferred<{ folders: (typeof folder)[] }>();
+      mocks.sourceFolders.mockResolvedValueOnce({ folders: [folder] }).mockReturnValue(foldersPending.promise);
+      const first = sourcePage(1, null, 1);
+      const updating = { ...first, readModel: { ...first.readModel, readiness: 'UPDATING' as const, backlogCount: 1 } };
+      let release!: (value: typeof first) => void;
+      const pending = new Promise<typeof first>((resolve) => {
+        release = resolve;
+      });
+      mocks.sources.mockResolvedValueOnce(updating).mockReturnValue(pending);
+      try {
+        await act(async () => renderPage());
+        expect(container.querySelectorAll('[role="listitem"]')).toHaveLength(1);
+        expect(container.textContent).toContain('First folder');
+        const oldFolderSignal = mocks.sourceFolders.mock.calls[0]![0] as AbortSignal;
+        if (change === 'unconfirmed') mocks.readCachedResponse.mockRejectedValueOnce(new Error('SESSION_UNCONFIRMED'));
+        else
+          mocks.readCachedResponse.mockResolvedValueOnce({
+            protection: {
+              ...cacheProtection(currentSession, 'sources'),
+              ...(change === 'identity' ? { sessionId: 'replaced-session' } : { [change]: currentSession.readModels.sources[change] + 1 }),
+            },
+            value: null,
+          });
+        await act(async () => vi.advanceTimersByTime(250));
+        expect(container.querySelectorAll('[role="listitem"]')).toHaveLength(0);
+        expect(container.textContent).not.toContain('First folder');
+        expect(oldFolderSignal.aborted).toBe(true);
+        expect(mocks.sourceFolders).toHaveBeenCalledTimes(change === 'identity' || change === 'unconfirmed' ? 1 : 2);
+        expect(mocks.sources).toHaveBeenCalledTimes(change === 'identity' || change === 'unconfirmed' ? 1 : 2);
+      } finally {
+        await act(async () => release({ ...first, rows: [], totalCount: 0 }));
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it('retains newly protected Source rows and folders across repeated confirmation while Provider stays old', async () => {
+    vi.useFakeTimers();
+    const first = sourcePage(1, null, 1);
+    const next = {
+      ...sourcePage(2, null, 1),
+      readModel: {
+        ...first.readModel,
+        permissionGeneration: currentSession.readModels.sources.permissionGeneration + 1,
+        readiness: 'UPDATING' as const,
+        backlogCount: 1,
+      },
+    };
+    const pending = deferred<typeof first>();
+    mocks.sourceFolders.mockResolvedValue({ folders: [folder] });
+    mocks.sources.mockResolvedValueOnce(next).mockReturnValue(pending.promise);
+    mocks.readCachedResponse.mockResolvedValue({
+      protection: { ...cacheProtection(currentSession, 'sources'), permissionGeneration: currentSession.readModels.sources.permissionGeneration + 1 },
+      value: null,
+    });
+    try {
+      await act(async () => renderPage());
+      expect(container.textContent).toContain('Page 2');
+      expect(mocks.sourceFolders).toHaveBeenCalledTimes(2);
+      await act(async () => vi.advanceTimersByTime(250));
+      expect(mocks.sources).toHaveBeenCalledTimes(2);
+      expect(container.textContent).toContain('Page 2');
+      expect(container.textContent).toContain('First folder');
+      expect(mocks.sourceFolders).toHaveBeenCalledTimes(2);
+    } finally {
+      await act(async () => pending.resolve({ ...next, readModel: { ...next.readModel, readiness: 'CURRENT', backlogCount: 0 } }));
+      vi.useRealTimers();
+    }
+  });
+
+  it('discards a late old folder read and automatically adopts one read at the confirmed protection', async () => {
+    vi.useFakeTimers();
+    const first = sourcePage(1, null, 1);
+    const oldFolders = deferred<{ folders: (typeof folder)[] }>(),
+      newFolders = deferred<{ folders: (typeof folder)[] }>();
+    mocks.sourceFolders.mockReturnValueOnce(oldFolders.promise).mockReturnValue(newFolders.promise);
+    mocks.sources.mockResolvedValue({ ...first, readModel: { ...first.readModel, readiness: 'UPDATING', backlogCount: 1 } });
+    try {
+      await act(async () => renderPage());
+      const oldSignal = mocks.sourceFolders.mock.calls[0]![0] as AbortSignal;
+      mocks.readCachedResponse.mockResolvedValue({ protection: { ...cacheProtection(currentSession, 'sources'), deletionGeneration: 1 }, value: null });
+      await act(async () => vi.advanceTimersByTime(250));
+      expect(oldSignal.aborted).toBe(true);
+      await act(async () => oldFolders.resolve({ folders: [folder] }));
+      expect(container.textContent).not.toContain('First folder');
+      await act(async () => newFolders.resolve({ folders: [{ ...folder, displayName: 'Confirmed folder' }] }));
+      expect(container.textContent).toContain('Confirmed folder');
+      await act(async () => vi.advanceTimersByTime(250));
+      expect(mocks.sourceFolders).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('retires a folder command UI receipt when an in-flight session confirmation changes protection', async () => {
+    vi.useFakeTimers();
+    const first = sourcePage(1, null, 1);
+    const protection = { ...cacheProtection(currentSession, 'sources'), permissionGeneration: currentSession.readModels.sources.permissionGeneration + 1 };
+    const confirmation = deferred<{ protection: typeof protection; value: null }>();
+    const command = deferred<typeof folder>();
+    mocks.sourceFolders.mockResolvedValue({ folders: [folder] });
+    mocks.sources.mockResolvedValue({ ...first, readModel: { ...first.readModel, readiness: 'UPDATING', backlogCount: 1 } });
+    mocks.createSourceFolder.mockReturnValue(command.promise);
+    try {
+      await act(async () => renderPage());
+      await act(async () => changeField('New folder name', 'Submitted old command'));
+      await act(async () => clickCommand('New folder'));
+      expect(mocks.createSourceFolder).toHaveBeenCalledOnce();
+      mocks.readCachedResponse.mockReturnValueOnce(confirmation.promise);
+      currentSession = { ...currentSession };
+      await act(async () => renderPage());
+      await act(async () => confirmation.resolve({ protection, value: null }));
+      await act(async () => command.resolve({ ...folder, folderId: 'late-created', displayName: 'Late committed folder' }));
+      expect(container.textContent).not.toContain('Late committed folder');
+      expect(mocks.purge).not.toHaveBeenCalled();
+      expect(mocks.refresh).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it('handles native folder navigation without consuming modified shortcuts', async () => {
     prepareFolders();

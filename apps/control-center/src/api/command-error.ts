@@ -28,6 +28,29 @@ export function commandErrorText(error: unknown, locale: Locale, presentation: C
   if (error instanceof ApiCommandError && error.code === 'CONVERSATION_HISTORY_READER_DRIFT') {
     return t('historyReaderDrift', locale);
   }
+  if (error instanceof ApiCommandError && error.code === 'EXTERNAL_SEARCH_PROFILE_SAVE_CLEANUP_FAILED' && error.details?.['profileSaved'] === false) {
+    const cleanup: unknown = error.details['cleanup'];
+    if (
+      Array.isArray(cleanup) &&
+      cleanup.length >= 1 &&
+      cleanup.length <= 3 &&
+      cleanup.every(
+        (item: unknown) =>
+          typeof item === 'object' &&
+          item !== null &&
+          'credentialRef' in item &&
+          typeof item.credentialRef === 'string' &&
+          /^tavily-[a-f0-9-]{73}$/u.test(item.credentialRef) &&
+          'cleanupRecord' in item &&
+          (item.cleanupRecord === 'RECORDED' || item.cleanupRecord === 'NOT_RECORDED'),
+      )
+    ) {
+      const unrecorded = cleanup.filter((item) => item.cleanupRecord === 'NOT_RECORDED');
+      const message = t(unrecorded.length > 0 ? 'externalSearchCleanupUnrecorded' : 'externalSearchCleanupRecorded', locale);
+      const refs = unrecorded.length > 0 ? ` (${unrecorded.map((item) => item.credentialRef).join(', ')})` : '';
+      return `${message} ${t('commandErrorReference', locale)} ${error.code}${refs}`;
+    }
+  }
   if (error instanceof ApiCommandOutcomeUnknown) return unknownOutcomeText(locale, presentation);
   if (error instanceof ApiCommandError) {
     const message = commandWasDefinitelyRejected(error) ? t('commandRejected', locale) : unknownOutcomeText(locale, presentation);

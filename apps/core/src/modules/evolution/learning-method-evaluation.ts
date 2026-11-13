@@ -35,11 +35,17 @@ export class LearningMethodEvaluation {
       modelTokenLimit: (model: CapabilityBuildSnapshot) => number;
       inputCurrent: (id: string) => boolean;
       startLeaf: (protocol: LearningMethodProtocol, phase: 'TRAINING' | 'VERIFICATION', ordinal: number, candidateId: string) => void;
+      remainingRetries: (evaluationId: string, failureCode: string) => number;
+      retryLeaf: (evaluationId: string, failureCode: string) => 'CREATED' | 'DEFERRED' | 'NONE';
       onQualified: (evaluationId: string) => void;
       activationView: (evaluationId: string) => LearningMethodActivationView | null;
       stopChildren: (evaluationId: string, reasonCode: string) => void;
     },
   ) {}
+
+  deferRetry(evaluationId: string): boolean {
+    return this.dependencies.repository.deferLearningMethodRetry(evaluationId);
+  }
 
   read(evaluationId: string, available: boolean) {
     const { repository, learning } = this.dependencies,
@@ -50,7 +56,7 @@ export class LearningMethodEvaluation {
       training = repository.learningMethodLeaves(evaluationId, 'TRAINING'),
       verification = repository.learningMethodLeaves(evaluationId, 'VERIFICATION'),
       ended = (state: string) => !['BUILDING', 'TRAINING', 'PROPOSING', 'QUEUED', 'RUNNING', 'AWAITING_JUDGMENT'].includes(state),
-      revision = available ? learning.storedRevision(repository.learningMethodCandidate(evaluationId)) : null,
+      revision = available ? (learning.historicalRevision(repository.learningMethodCandidate(evaluationId))?.revision ?? null) : null,
       usage = repository.learningMethodUsage(evaluationId);
     return LearningMethodComparisonViewSchema.parse({
       state: !available
@@ -181,17 +187,6 @@ export class LearningMethodEvaluation {
       settle('INVALIDATED', { state: 'INVALIDATED', reasonCode: 'LEARNING_METHOD_DEPENDENCY_CHANGED' });
       return;
     }
-    if (protocol.budget.evidenceAvailability === 'EVIDENCE_UNAVAILABLE') {
-      settle('INSUFFICIENT', {
-        state: 'EVIDENCE_UNAVAILABLE',
-        reasonCode: 'LEARNING_METHOD_WINDOW_OR_BUDGET_UNAVAILABLE',
-        completedAttempts: 0,
-        requiredAttempts: 24,
-        minimumDays: protocol.budget.minimumDays,
-        validUntilMs: protocol.validUntilMs,
-      });
-      return;
-    }
     const usage = repository.learningMethodUsage(id);
     if (
       usage.tokens === null ||
@@ -206,16 +201,51 @@ export class LearningMethodEvaluation {
       });
       return;
     }
-    const training = repository.learningMethodLeaves(id, 'TRAINING');
-    if (training.some((row) => row.state === 'INTERRUPTED_UNKNOWN')) {
+    const training = repository.learningMethodLeaves(id, 'TRAINING'),
+      rows = repository.learningMethodLeaves(id, 'VERIFICATION'),
+      leaves = [...training, ...rows];
+    if (leaves.some((row) => row.state === 'INTERRUPTED_UNKNOWN')) {
       settle('INSUFFICIENT', { state: 'INCONCLUSIVE', reasonCode: 'UNKNOWN_LEARNING_ATTEMPT', completedAttempts: 0 });
       return;
     }
-    if (training.some((row) => ['BUILDING', 'TRAINING', 'PROPOSING', 'QUEUED', 'RUNNING', 'AWAITING_JUDGMENT', 'INTERRUPTED_UNKNOWN'].includes(row.state))) {
+    if (leaves.some((row) => ['BUILDING', 'TRAINING', 'PROPOSING', 'QUEUED', 'RUNNING', 'AWAITING_JUDGMENT'].includes(row.state))) {
       repository.releaseCapabilityEvaluation(claim);
       return;
     }
+    const retries = leaves.flatMap((row) => {
+      const attempt = learning.find(row.learningAttemptId);
+      if (row.evaluationId === null || attempt?.reasonCode == null) return [];
+      const count = this.dependencies.remainingRetries(row.evaluationId, attempt.reasonCode);
+      return count === 0 ? [] : [{ evaluationId: row.evaluationId, failureCode: attempt.reasonCode, count, phase: attempt.comparison!.phase }];
+    });
+    const resourcesReady = () => {
+      const trainingCandidates = 3 * (6 - training.length) + retries.filter((row) => row.phase === 'TRAINING').reduce((sum, row) => sum + row.count, 0),
+        verificationCandidates = 3 * (24 - rows.length) + retries.filter((row) => row.phase === 'VERIFICATION').reduce((sum, row) => sum + row.count, 0),
+        callWeight = protocol.effectEnvelope === 'BOUNDED_MODEL' ? CAPABILITY_EVALUATION_MAX_MODEL_CALLS : CAPABILITY_DETERMINISTIC_MAX_MODEL_CALLS;
+      if (!repository.learningMethodBudget(id, 0) || usage.elapsedMs >= protocol.budget.maxElapsedMs) {
+        if (protocol.validUntilMs <= Date.now()) settle('INVALIDATED', { state: 'INVALIDATED', reasonCode: 'LEARNING_METHOD_DEPENDENCY_CHANGED' });
+        else settle('FAIL', { state: 'INCONCLUSIVE', reasonCode: 'PROTOCOL_BUDGET_EXHAUSTED', usage });
+        return false;
+      }
+      // Preserve the protocol's planning weights; completed roots no longer need their unused retries.
+      const estimatedCalls = Math.min(protocol.budget.maxModelCalls - usage.modelCalls, trainingCandidates + verificationCandidates * callWeight),
+        wait = repository.learningMethodResourceWait(protocol, trainingCandidates + verificationCandidates, estimatedCalls);
+      if (wait === null) return true;
+      repository.releaseCapabilityEvaluation(claim, wait);
+      return false;
+    };
+    const retry = retries[0];
+    if (retry !== undefined) {
+      if (!resourcesReady()) return;
+      const result = this.dependencies.retryLeaf(retry.evaluationId, retry.failureCode);
+      repository.releaseCapabilityEvaluation(
+        claim,
+        result === 'DEFERRED' ? { reason: 'BUDGET_CONFIGURATION_REQUIRED', nextDueAtMs: Math.min(Date.now() + 60_000, protocol.validUntilMs) } : undefined,
+      );
+      return;
+    }
     if (training.length < 6) {
+      if (!resourcesReady()) return;
       this.dependencies.startLeaf(protocol, 'TRAINING', training.length, candidateId);
       repository.releaseCapabilityEvaluation(claim);
       return;
@@ -233,16 +263,8 @@ export class LearningMethodEvaluation {
       settle('FAIL', { state: 'REJECTED', reasonCode: 'LEARNING_METHOD_TRAINING_FAILED', trainingAttempts: 6 });
       return;
     }
-    const rows = repository.learningMethodLeaves(id, 'VERIFICATION');
-    if (rows.some((row) => row.state === 'INTERRUPTED_UNKNOWN')) {
-      settle('INSUFFICIENT', { state: 'INCONCLUSIVE', reasonCode: 'UNKNOWN_LEARNING_ATTEMPT', completedAttempts: rows.length });
-      return;
-    }
-    if (rows.some((row) => ['BUILDING', 'TRAINING', 'PROPOSING', 'QUEUED', 'RUNNING', 'AWAITING_JUDGMENT', 'INTERRUPTED_UNKNOWN'].includes(row.state))) {
-      repository.releaseCapabilityEvaluation(claim);
-      return;
-    }
     if (rows.length < 24) {
+      if (!resourcesReady()) return;
       this.dependencies.startLeaf(protocol, 'VERIFICATION', rows.length, candidateId);
       repository.releaseCapabilityEvaluation(claim);
       return;

@@ -20,6 +20,7 @@ napi_value assert_directory(napi_env, napi_callback_info);
 napi_value ensure_directory(napi_env, napi_callback_info);
 napi_value read_file(napi_env, napi_callback_info);
 napi_value lock_regular_file_no_follow(napi_env, napi_callback_info);
+napi_value acquire_process_fence(napi_env, napi_callback_info);
 napi_value open_regular_file_no_follow(napi_env, napi_callback_info);
 napi_value append_bounded_file(napi_env, napi_callback_info);
 napi_value replace_file(napi_env, napi_callback_info);
@@ -52,6 +53,7 @@ napi_value remove_owner_only_directory(napi_env, napi_callback_info);
 napi_value remove_owner_only_scratch_directory(napi_env, napi_callback_info);
 #else
 napi_value windows_assert_directory(napi_env, napi_callback_info);
+napi_value windows_acquire_process_fence(napi_env, napi_callback_info);
 napi_value windows_ensure_directory(napi_env, napi_callback_info);
 napi_value windows_read_file(napi_env, napi_callback_info);
 napi_value windows_lock_regular_file_no_follow(napi_env, napi_callback_info);

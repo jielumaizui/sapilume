@@ -188,36 +188,78 @@ const p5ModelTransport = async (url, init) => {
   );
 };
 
+let robotsFetchProbe = null;
+
+function awaitRobotsFetchAbort(input) {
+  return new Promise((resolve, reject) => {
+    const aborted = () => {
+      clearTimeout(deadline);
+      input.signal.removeEventListener('abort', aborted);
+      send({ type: 'robots-fetch-aborted' });
+      resolve({ outcome: 'FAILED', sendFact: 'UNKNOWN', error: new DOMException('synthetic body aborted', 'AbortError') });
+    };
+    const deadline = setTimeout(() => {
+      input.signal.removeEventListener('abort', aborted);
+      reject(new Error('ROBOTS_FETCH_ABORT_NOT_DELIVERED'));
+    }, input.timeoutMs);
+    if (input.signal.aborted) aborted();
+    else input.signal.addEventListener('abort', aborted, { once: true });
+  });
+}
+
 const p5PublicWebTransport = {
   async request(input) {
     if (input.method === 'GET' && input.url === 'https://api.tavily.com/usage')
       return {
-        statusCode: 200,
-        headers: { 'content-type': 'application/json' },
-        body: Buffer.from(JSON.stringify({ key: { usage: 0, limit: 1_000 }, account: { current_plan: 'Researcher', plan_usage: 0, plan_limit: 1_000 } })),
-        url: input.url,
-        peerAddress: '8.8.8.8',
+        outcome: 'RESPONSE',
+        response: {
+          statusCode: 200,
+          headers: { 'content-type': 'application/json' },
+          body: Buffer.from(JSON.stringify({ key: { usage: 0, limit: 1_000 }, account: { current_plan: 'Researcher', plan_usage: 0, plan_limit: 1_000 } })),
+          url: input.url,
+          peerAddress: '8.8.8.8',
+        },
       };
     if (input.method === 'POST' && input.url === 'https://api.tavily.com/search')
       return {
-        statusCode: 200,
-        headers: { 'content-type': 'application/json' },
-        body: Buffer.from(
-          JSON.stringify({ results: [{ title: 'Public maintenance report', url: 'https://evidence.example/report', content: 'Provider metadata only' }] }),
-        ),
-        url: input.url,
-        peerAddress: '8.8.8.8',
+        outcome: 'RESPONSE',
+        response: {
+          statusCode: 200,
+          headers: { 'content-type': 'application/json' },
+          body: Buffer.from(
+            JSON.stringify({
+              results: [
+                { title: 'Public maintenance report', url: robotsFetchProbe?.url ?? 'https://evidence.example/report', content: 'Provider metadata only' },
+              ],
+            }),
+          ),
+          url: input.url,
+          peerAddress: '8.8.8.8',
+        },
       };
+    if (input.method === 'GET' && input.url === 'https://evidence.example/robots.txt' && robotsFetchProbe !== null) {
+      const body = Buffer.from(`User-agent: *\nDisallow: /${'*a'.repeat(20)}b$\n`);
+      send({ type: 'robots-response', contentBytes: body.length });
+      return { outcome: 'RESPONSE', response: { statusCode: 200, headers: { 'content-type': 'text/plain' }, body, url: input.url, peerAddress: '8.8.8.8' } };
+    }
     if (input.method === 'GET' && input.url === 'https://evidence.example/robots.txt')
-      return { statusCode: 404, headers: {}, body: Buffer.alloc(0), url: input.url, peerAddress: '8.8.8.8' };
-    if (input.method === 'GET' && input.url === 'https://evidence.example/report')
+      return { outcome: 'RESPONSE', response: { statusCode: 404, headers: {}, body: Buffer.alloc(0), url: input.url, peerAddress: '8.8.8.8' } };
+    if (input.method === 'GET' && (input.url === 'https://evidence.example/report' || input.url === robotsFetchProbe?.url)) {
+      if (robotsFetchProbe !== null) {
+        send({ type: 'robots-fetch-body' });
+        if (robotsFetchProbe.holdBody) return awaitRobotsFetchAbort(input);
+      }
       return {
-        statusCode: 200,
-        headers: { 'content-type': 'text/plain', link: '<https://creativecommons.org/publicdomain/zero/1.0/>; rel="license"' },
-        body: Buffer.from('Readable public maintenance evidence.\n\nSecond exact paragraph.'),
-        url: input.url,
-        peerAddress: '8.8.8.8',
+        outcome: 'RESPONSE',
+        response: {
+          statusCode: 200,
+          headers: { 'content-type': 'text/plain', link: '<https://creativecommons.org/publicdomain/zero/1.0/>; rel="license"' },
+          body: Buffer.from('Readable public maintenance evidence.\n\nSecond exact paragraph.'),
+          url: input.url,
+          peerAddress: '8.8.8.8',
+        },
       };
+    }
     throw new Error(`P5_E2E_UNEXPECTED_PUBLIC_WEB_REQUEST:${input.method}:${input.url}`);
   },
 };
@@ -258,6 +300,7 @@ async function seedConversationHistory(core, fixture, reader) {
     const payloadSha256 = `sha256:${createHash('sha256').update(event.payload, 'utf8').digest('hex')}`;
     const accepted = stack.sourceEvidence.connectorCapture.accept(
       {
+        userId,
         agentRegistrationId: registration.agentRegistrationId,
         connectorInstallationId: fixture.stream.connectorInstallationId,
         nativeSessionId: fixture.stream.nativeSessionId,
@@ -533,6 +576,9 @@ async function runCore(platform) {
   process.on('message', async (message) => {
     if (message?.type === 'stop') {
       requestClose(0, true);
+    } else if (message?.type === 'seed-robots-fetch') {
+      robotsFetchProbe = { url: `https://evidence.example/${'a'.repeat(300)}`, holdBody: message.holdBody === true };
+      send({ type: 'robots-fetch-seeded' });
     } else if (message?.type === 'seed-history' && historyReader !== null) {
       try {
         send({

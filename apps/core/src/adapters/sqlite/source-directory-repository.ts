@@ -460,6 +460,13 @@ export abstract class SqliteSourceDirectoryRepository extends SqliteSourceOrgani
     );
   }
 
+  isDirectoryScanClaimCurrent(operationId: string, claimToken: string): boolean {
+    return (
+      this.db.get(`SELECT 1 FROM se_directory_scan_operations WHERE operation_id = ? AND claim_token = ? AND state = 'RUNNING'`, operationId, claimToken) !==
+      undefined
+    );
+  }
+
   renewDirectoryScanClaim(claimToken: string, leaseUntilMs: number, nowMs: number): boolean {
     return (
       this.db.run(

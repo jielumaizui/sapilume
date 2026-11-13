@@ -1,14 +1,12 @@
 import type { SqliteDatabase } from '../../adapters/sqlite/database.js';
 import {
   type ContextCandidateSelection,
-  ContextDeadlineExceeded,
   type ContextEvidencePackagerPort,
   type ContextEvidenceSpan,
-  ContextIndexStale,
-  ContextSelectionUnavailable,
   type PackagedContextCandidate,
   type RetrievalTrace,
 } from '../../modules/context/context-contract.js';
+import { ContextDeadlineExceeded, ContextIndexStale, ContextSelectionUnavailable } from '../../modules/context/context-errors.js';
 import { sameContextEvidenceSpans } from '../../modules/context/context-evidence-packager.js';
 import type { EvidenceAnswer } from '../../modules/context/evidence-answer-contract.js';
 import type { EvidenceAnswerStage } from '../../modules/context/evidence-answer-stage.js';

@@ -243,6 +243,7 @@ export function acceptLiveTurn(
 ) {
   const accepted = sourceEvidence.connectorCapture.accept(
     {
+      userId: 'user-1',
       agentRegistrationId: 'agent-1',
       connectorInstallationId: 'installation-1',
       nativeSessionId: 'session-1',

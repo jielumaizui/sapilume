@@ -82,9 +82,9 @@ test('P5 judgment Hive lists and inspects 1000 canonical current standards withi
           let listScheduled = false;
           let tileScheduled = false;
           const observer = new MutationObserver(() => {
-            const hive = document.querySelector('section[data-read-state]');
+            const hive = document.querySelector('[data-hive-requested-tile]');
             if (hive === null) return;
-            if (!listScheduled && hive.querySelector('section ul button') !== null) {
+            if (!listScheduled && document.querySelector('section[aria-label="Cognition list (keyboard and screen-reader equivalent)"] ul button') !== null) {
               listScheduled = true;
               requestAnimationFrame(() => requestAnimationFrame(() => Reflect.set(window, '__p5HiveListReadyAt', performance.now())));
             }
@@ -101,7 +101,10 @@ test('P5 judgment Hive lists and inspects 1000 canonical current standards withi
       document.addEventListener(
         'click',
         (event) => {
-          const button = event.target instanceof Element ? event.target.closest('section[data-read-state] section ul button') : null;
+          const button =
+            event.target instanceof Element
+              ? event.target.closest('section[aria-label="Cognition list (keyboard and screen-reader equivalent)"] ul button')
+              : null;
           if (button === null) return;
           const clickedAt = performance.now();
           const observer = new MutationObserver(() => {
@@ -135,11 +138,12 @@ test('P5 judgment Hive lists and inspects 1000 canonical current standards withi
       const startupReady = performance.now();
       apiFinishes.length = 0;
       await page.getByRole('link', { name: 'Cognition Hive', exact: true }).click();
-      const hive = page.locator('[data-read-state="ready-data"]');
-      const first = hive.locator('section ul button').first();
+      const hive = page.locator('[data-hive-requested-tile]');
+      const first = page.getByRole('region', { name: 'Cognition list (keyboard and screen-reader equivalent)', exact: true }).locator('ul button').first();
       await expect(first).toBeVisible();
       const listed = performance.now();
       await expect(hive).toHaveAttribute('aria-busy', 'false');
+      await expect(hive).toHaveAttribute('data-read-state', 'ready-data');
       await expect(hive.locator('canvas')).toHaveAttribute('aria-busy', 'false');
       const tileReady = performance.now();
       await page.waitForFunction(

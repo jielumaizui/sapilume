@@ -18,7 +18,6 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
-import * as ts from 'typescript/unstable/ast';
 import { createP2GateRuntime, isWindowsProcessStartupFailure } from './p2-gate-runtime.mjs';
 
 const PNPM_EXECUTION_OPTIONS = ['--config.verifyDepsBeforeRun=false', '--config.offline=true'];
@@ -260,82 +259,57 @@ function buildPackage(root, packageName) {
   if (!runtime.pnpm(...PNPM_EXECUTION_OPTIONS, '--filter', packageName, 'build')) throw new Error(`isolated ${packageName} build failed`);
 }
 
-function exactRange(source, search) {
+const MAX_MUTATION_INPUT_BYTES = 2 * 1024 * 1024;
+
+function mutationRange(source, search, target) {
+  if (typeof target !== 'string' || target.length === 0) throw new Error('mutation target path is required');
+  if (Buffer.byteLength(source) > MAX_MUTATION_INPUT_BYTES || Buffer.byteLength(search) > MAX_MUTATION_INPUT_BYTES) {
+    throw new Error('mutation source/search exceeds 2 MiB');
+  }
+  if (search.trim().length === 0) throw new Error('mutation search must not be empty');
   const first = source.indexOf(search);
-  if (first < 0) return null;
-  if (source.indexOf(search, first + search.length) >= 0) return 'NOT_UNIQUE';
-  return { start: first, end: first + search.length };
-}
-
-function syntaxTokens(source, languageVariant) {
-  const scanner = ts.createScanner(true, languageVariant, source);
-  const tokens = [];
-  for (let kind = scanner.scan(); kind !== ts.SyntaxKind.EndOfFile; kind = scanner.scan()) {
-    tokens.push({ kind, text: scanner.getTokenText(), start: scanner.getTokenStart(), end: scanner.getTokenEnd() });
+  if (first >= 0) {
+    return source.indexOf(search, first + 1) >= 0 ? 'NOT_UNIQUE' : { start: first, end: first + search.length };
   }
-  return tokens;
-}
-
-function syntaxRangeForVariant(source, search, languageVariant) {
-  const sourceTokens = syntaxTokens(source, languageVariant);
-  const searchTokens = syntaxTokens(search, languageVariant);
-  if (searchTokens.length === 0) return null;
-  const matches = [];
-  for (let start = 0; start <= sourceTokens.length - searchTokens.length; start += 1) {
-    if (searchTokens.every((token, offset) => token.kind === sourceTokens[start + offset].kind && token.text === sourceTokens[start + offset].text)) {
-      matches.push(start);
-    }
+  // Non-JavaScript targets have no formatting-tolerant interpretation.
+  if (!/\.[cm]?[jt]sx?$/u.test(target)) return null;
+  try {
+    const output = execFileSync(process.execPath, ['--max-old-space-size=128', fileURLToPath(new URL('./p2-mutation-target-worker.mjs', import.meta.url))], {
+      input: JSON.stringify({ source, search, target }),
+      encoding: 'utf8',
+      timeout: 2_000,
+      killSignal: 'SIGKILL',
+      maxBuffer: 64 * 1024,
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const result = JSON.parse(output);
+    if (result.error) throw new Error(result.error);
+    return result.range;
+  } catch (error) {
+    throw new Error(`mutation parser preflight failed in ${target}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
-  if (matches.length === 0) return null;
-  if (matches.length > 1) return 'NOT_UNIQUE';
-  const first = sourceTokens[matches[0]];
-  const last = sourceTokens[matches[0] + searchTokens.length - 1];
-  const prefix = search.slice(0, searchTokens[0].start);
-  const suffix = search.slice(searchTokens.at(-1).end);
-  const start = source.slice(first.start - prefix.length, first.start) === prefix ? first.start - prefix.length : first.start;
-  const end = source.slice(last.end, last.end + suffix.length) === suffix ? last.end + suffix.length : last.end;
-  return { start, end, retainedPrefix: start === first.start ? prefix : '', retainedSuffix: end === last.end ? suffix : '' };
 }
 
-function syntaxRange(source, search) {
-  const ranges = [ts.LanguageVariant.Standard, ts.LanguageVariant.JSX]
-    .map((variant) => syntaxRangeForVariant(source, search, variant))
-    .filter((range) => range !== null);
-  if (ranges.some((range) => range === 'NOT_UNIQUE')) return 'NOT_UNIQUE';
-  const unique = new Map(ranges.map((range) => [`${range.start}:${range.end}`, range]));
-  return unique.size === 0 ? null : unique.size === 1 ? unique.values().next().value : 'NOT_UNIQUE';
-}
-
-function whitespaceRange(source, search) {
-  const pieces = search
-    .trim()
-    .split(/\s+/u)
-    .map((piece) => piece.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'));
-  if (pieces.length === 0) return null;
-  const matches = [...source.matchAll(new RegExp(pieces.join('\\s*'), 'gu'))];
-  if (matches.length === 0) return null;
-  if (matches.length > 1) return 'NOT_UNIQUE';
-  return { start: matches[0].index, end: matches[0].index + matches[0][0].length, retainedPrefix: '', retainedSuffix: '' };
-}
-
-function mutationRange(source, search) {
-  return exactRange(source, search) ?? syntaxRange(source, search) ?? whitespaceRange(source, search);
-}
-
-export function replaceMutationTargetExactly(source, search, replacement, name) {
-  const range = mutationRange(source, search);
+export function replaceMutationTargetExactly(source, search, replacement, name, target) {
+  const range = mutationRange(source, search, target);
   if (range === null || range === 'NOT_UNIQUE') {
-    throw new Error(`${name}: mutation target must occur exactly once`);
+    throw new Error(`${name}: mutation target must occur exactly once in ${target}`);
   }
-  const adjustedReplacement = replacement.slice(range.retainedPrefix?.length ?? 0, replacement.length - (range.retainedSuffix?.length ?? 0));
-  return `${source.slice(0, range.start)}${adjustedReplacement}${source.slice(range.end)}`;
+  // Whitespace outside a context match remains in source. Strip it from the
+  // replacement only when it actually shares the search's retained boundary.
+  const prefix = range.retainedPrefix ?? '';
+  const suffix = range.retainedSuffix ?? '';
+  const start = prefix && replacement.startsWith(prefix) ? prefix.length : 0;
+  const end = suffix && replacement.endsWith(suffix) ? replacement.length - suffix.length : replacement.length;
+  return `${source.slice(0, range.start)}${replacement.slice(start, end)}${source.slice(range.end)}`;
 }
 
 function validateMutationTargets(mutations) {
   const failures = [];
   for (const mutation of mutations) {
     const source = readFileSync(resolve(REPOSITORY_ROOT, mutation.target), 'utf8');
-    const range = mutationRange(source, mutation.search);
+    const range = mutationRange(source, mutation.search, mutation.target);
     if (range === null || range === 'NOT_UNIQUE') {
       failures.push(`${mutation.name}: ${range === null ? 'missing' : 'not unique'} in ${mutation.target} for ${JSON.stringify(mutation.search)}`);
     }
@@ -394,7 +368,7 @@ function runMutationGate(mutations, buildPackages) {
       const target = resolve(scratch, mutation.target);
       const original = readFileSync(target, 'utf8');
       const originalDigest = createHash('sha256').update(original).digest('hex');
-      const patched = replaceMutationTargetExactly(original, mutation.search, mutation.replacement, mutation.name);
+      const patched = replaceMutationTargetExactly(original, mutation.search, mutation.replacement, mutation.name, mutation.target);
       const patchDigest = createHash('sha256').update(patched).digest('hex');
       let mutated;
       let failure;

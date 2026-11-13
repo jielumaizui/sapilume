@@ -9,9 +9,13 @@ const RESTORE_TEST_FILES = Object.freeze([
   'src/adapters/sqlite/global-schema-portable-restore-migration.test.ts',
   'src/adapters/sqlite/portable-restore-operation-repository.test.ts',
   'src/adapters/sqlite/cognition-portable-export-repository.test.ts',
+  'src/adapters/sqlite/judgment-standard-portable-order.test.ts',
+  'src/adapters/sqlite/portable-archive-relationship-index.test.ts',
+  'src/modules/action/action-portable.test.ts',
   'src/adapters/sqlite/source-evidence-portable-export-repository.test.ts',
   'src/composition/portable-archive-file-identity.test.ts',
   'src/composition/portable-archive-semantic.test.ts',
+  'src/composition/portable-archive-metadata-only.test.ts',
   'src/composition/portable-restore-empty-target.test.ts',
   'src/composition/portable-staging-restore.test.ts',
   'src/composition/portable-archive-restore.test.ts',
@@ -68,7 +72,10 @@ function main() {
     requireNativeHeaders: true,
     errorCode: 'P2_RESTORE_GATE_FAILED',
   });
-  if (!runtime.checked(join(REPOSITORY_ROOT, 'scripts', 'check-node-runtime-version.mjs'))) return;
+  if (!runtime.checked(join(REPOSITORY_ROOT, 'scripts', 'check-node-runtime-version.mjs'))) {
+    process.exitCode = 1;
+    return;
+  }
   const passed = process.argv[2] === 'test' ? runTests(runtime) : runPerformance(runtime);
   if (!passed) process.exitCode = 1;
 }

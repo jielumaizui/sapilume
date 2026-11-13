@@ -1,12 +1,12 @@
 import { z } from 'zod';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
 import type { ActionMethodPort } from '../action/action-method-port.js';
-import type { FrozenInputCut, FrozenActionExecution } from '../action/action-persistence-port.js';
+import type { FrozenActionExecution, FrozenInputCut } from '../action/action-persistence-port.js';
 import { ProblemSourceRefSchema } from '../cognition/problem-thread.js';
 import type { CapabilityBuildSnapshot } from './capability-build-model.js';
-import type { CapabilityRevision } from './capability-revision.js';
-import type { LearningMethodRef } from './learning-method-contract.js';
+import type { CapabilityRevision, HistoricalCapabilityRevision } from './capability-revision.js';
 import type { EvolutionModelAttemptRepository } from './evolution-model-attempt-persistence-contract.js';
+import type { LearningMethodRef } from './learning-method-contract.js';
 
 export const CapabilityLearningCommandSchema = z
   .object({
@@ -104,6 +104,7 @@ export interface CapabilityLearningRepository {
   findLatest(learningAttemptId: string): LearningAttempt | null;
   findForEvaluation(evaluationId: string): LearningAttempt | null;
   storedRevision(candidateId: string | null): CapabilityRevision | null;
+  historicalRevision(candidateId: string | null): { readonly revision: HistoricalCapabilityRevision; readonly digest: string } | null;
   buildUsageKnown(learningAttemptId: string): boolean;
   accept(
     input: Omit<
@@ -182,5 +183,5 @@ export interface CapabilityLearningRepository {
     expectedRevision: number,
   ): { readonly attempt: LearningAttempt; readonly executionIds: readonly string[] } | null;
   applySourceDeletion(operation: { readonly sourceId: string }): { readonly done: boolean; readonly executionIds: readonly string[] };
-  preview(learningAttemptId: string): { readonly revision: CapabilityRevision; readonly outputJson: string } | null;
+  preview(learningAttemptId: string): { readonly revision: HistoricalCapabilityRevision; readonly outputJson: string } | null;
 }

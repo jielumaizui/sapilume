@@ -22,6 +22,23 @@ bool open_directory(napi_env env, const std::string& path, bool create, FileDesc
     throw_error(env, "CONNECTOR_PATH_NOT_DIRECTORY", "path must be an absolute, normalized directory");
     return false;
   }
+#if defined(__APPLE__)
+  if (!create) {
+    std::string normalized = "/";
+    for (const std::string& segment : segments) {
+      if (normalized.size() > 1)
+        normalized += '/';
+      normalized += segment;
+    }
+    FileDescriptor directory(open(normalized.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC));
+    if (directory.get() < 0) {
+      throw_errno(env, "CONNECTOR_PATH_NOT_DIRECTORY", path);
+      return false;
+    }
+    *output = std::move(directory);
+    return true;
+  }
+#endif
   FileDescriptor current(open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
   if (current.get() < 0) {
     throw_errno(env, "CONNECTOR_PATH_NOT_DIRECTORY", path);
@@ -91,7 +108,7 @@ bool read_open_file(napi_env env, int fd, const std::string& path, uint32_t limi
   }
   struct stat after{};
   if (fstat(fd, &after) != 0 || !S_ISREG(after.st_mode) || after.st_dev != stat.st_dev || after.st_ino != stat.st_ino ||
-      after.st_size != stat.st_size) {
+      after.st_size != stat.st_size || mtime_ns(after) != mtime_ns(stat) || change_ns(after) != change_ns(stat)) {
     throw_error(env, "CONNECTOR_PATH_CHANGED", "CONNECTOR_PATH_CHANGED: " + path);
     return false;
   }
@@ -155,7 +172,7 @@ napi_value lock_regular_file_no_follow(napi_env env, napi_callback_info info) {
   std::string leaf;
   if (!open_parent(env, path, &parent, &leaf))
     return nullptr;
-  FileDescriptor file(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+  FileDescriptor file(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
   if (file.get() < 0) {
     throw_errno(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", path);
     return nullptr;
@@ -170,6 +187,45 @@ napi_value lock_regular_file_no_follow(napi_env env, napi_callback_info info) {
     throw_error(env, "CONNECTOR_PATH_CONTENT_MISMATCH", "CONNECTOR_PATH_CONTENT_MISMATCH: " + path);
     return nullptr;
   }
+  napi_value result;
+  napi_create_int32(env, file.release(), &result);
+  return result;
+}
+
+napi_value acquire_process_fence(napi_env env, napi_callback_info info) {
+  napi_value args[2];
+  size_t count = 2;
+  napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+  std::string path;
+  if (count != 1 || !string_argument(env, args[0], &path)) {
+    throw_error(env, "CONNECTOR_PATH_INVALID", "process fence requires one path");
+    return nullptr;
+  }
+  FileDescriptor parent;
+  std::string leaf;
+  if (!open_parent(env, path, &parent, &leaf))
+    return nullptr;
+  FileDescriptor file(openat(parent.get(), leaf.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0600));
+  if (file.get() < 0) {
+    throw_errno(env, "CONNECTOR_PROCESS_FENCE_UNAVAILABLE", path);
+    return nullptr;
+  }
+  struct stat status{};
+  if (fstat(file.get(), &status) != 0 || !S_ISREG(status.st_mode) || status.st_nlink != 1 || status.st_size != 0) {
+    throw_error(env, "CONNECTOR_PROCESS_FENCE_INVALID", "process fence must be an empty, single-link regular file");
+    return nullptr;
+  }
+  if (flock(file.get(), LOCK_EX | LOCK_NB) != 0) {
+    if (errno == EWOULDBLOCK || errno == EAGAIN) {
+      napi_value busy;
+      napi_get_null(env, &busy);
+      return busy;
+    }
+    throw_errno(env, "CONNECTOR_PROCESS_FENCE_UNAVAILABLE", path);
+    return nullptr;
+  }
+  // flock follows the open file description through spawn's descriptor duplication.
+  // No explicit LOCK_UN: the last parent/child close is the release proof.
   napi_value result;
   napi_create_int32(env, file.release(), &result);
   return result;
@@ -217,7 +273,7 @@ napi_value read_file(napi_env env, napi_callback_info info) {
   std::string leaf;
   if (!open_parent(env, path, &parent, &leaf))
     return nullptr;
-  FileDescriptor file(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+  FileDescriptor file(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
   if (file.get() < 0) {
     throw_errno(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", path);
     return nullptr;
@@ -226,6 +282,10 @@ napi_value read_file(napi_env env, napi_callback_info info) {
   FileSnapshot snapshot{};
   if (!read_open_file(env, file.get(), path, limit, &content, &snapshot))
     return nullptr;
+  if (!valid_utf8_bytes(content)) {
+    throw_error(env, "CONNECTOR_PATH_INVALID_UTF8", "file is not valid UTF-8");
+    return nullptr;
+  }
   napi_value result;
   napi_create_object(env, &result);
   napi_value value;
@@ -429,7 +489,7 @@ napi_value replace_file_if_exact(napi_env env, napi_callback_info info) {
   std::string leaf;
   if (!open_parent(env, path, &parent, &leaf))
     return nullptr;
-  FileDescriptor expected(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+  FileDescriptor expected(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
   if (expected.get() < 0) {
     throw_errno(env, "CONNECTOR_PATH_CHANGED", path);
     return nullptr;
@@ -482,18 +542,40 @@ napi_value replace_file_if_exact(napi_env env, napi_callback_info info) {
 }
 
 napi_value create_file_if_missing_or_exact(napi_env env, napi_callback_info info) {
-  napi_value args[2];
-  size_t count = 2;
+  napi_value args[4];
+  size_t count = 0;
+  napi_get_cb_info(env, info, &count, nullptr, nullptr, nullptr);
+  if (count != 2 && count != 4) {
+    throw_error(env, "CONNECTOR_PATH_ARGUMENT_INVALID",
+                "exact file operation requires content and optionally a parent identity");
+    return nullptr;
+  }
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   std::string path;
   std::string content;
-  if (count != 2 || !string_argument(env, args[0], &path) || !content_argument(env, args[1], &content))
+  if (!string_argument(env, args[0], &path) || !content_argument(env, args[1], &content))
     return nullptr;
   FileDescriptor parent;
   std::string leaf;
   if (!open_parent(env, path, &parent, &leaf))
     return nullptr;
-  FileDescriptor existing(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+  if (count == 4) {
+    uint64_t expected_dev = 0;
+    uint64_t expected_ino = 0;
+    if (!bigint_argument(env, args[2], &expected_dev) || !bigint_argument(env, args[3], &expected_ino))
+      return nullptr;
+    struct stat parent_status{};
+    if (fstat(parent.get(), &parent_status) != 0) {
+      throw_errno(env, "CONNECTOR_PATH_CHANGED", path);
+      return nullptr;
+    }
+    if (!S_ISDIR(parent_status.st_mode) || static_cast<uint64_t>(parent_status.st_dev) != expected_dev ||
+        static_cast<uint64_t>(parent_status.st_ino) != expected_ino) {
+      throw_error(env, "CONNECTOR_PATH_CHANGED", "CONNECTOR_PATH_CHANGED: " + path);
+      return nullptr;
+    }
+  }
+  FileDescriptor existing(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
   if (existing.get() >= 0) {
     std::string actual;
     FileSnapshot snapshot{};
@@ -529,18 +611,40 @@ napi_value create_file_if_missing_or_exact(napi_env env, napi_callback_info info
 }
 
 napi_value remove_file_if_exact(napi_env env, napi_callback_info info) {
-  napi_value args[2];
-  size_t count = 2;
+  napi_value args[4];
+  size_t count = 0;
+  napi_get_cb_info(env, info, &count, nullptr, nullptr, nullptr);
+  if (count != 2 && count != 4) {
+    throw_error(env, "CONNECTOR_PATH_ARGUMENT_INVALID",
+                "exact file operation requires content and optionally a parent identity");
+    return nullptr;
+  }
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   std::string path;
   std::string content;
-  if (count != 2 || !string_argument(env, args[0], &path) || !content_argument(env, args[1], &content))
+  if (!string_argument(env, args[0], &path) || !content_argument(env, args[1], &content))
     return nullptr;
   FileDescriptor parent;
   std::string leaf;
   if (!open_parent(env, path, &parent, &leaf))
     return nullptr;
-  FileDescriptor file(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+  if (count == 4) {
+    uint64_t expected_dev = 0;
+    uint64_t expected_ino = 0;
+    if (!bigint_argument(env, args[2], &expected_dev) || !bigint_argument(env, args[3], &expected_ino))
+      return nullptr;
+    struct stat parent_status{};
+    if (fstat(parent.get(), &parent_status) != 0) {
+      throw_errno(env, "CONNECTOR_PATH_CHANGED", path);
+      return nullptr;
+    }
+    if (!S_ISDIR(parent_status.st_mode) || static_cast<uint64_t>(parent_status.st_dev) != expected_dev ||
+        static_cast<uint64_t>(parent_status.st_ino) != expected_ino) {
+      throw_error(env, "CONNECTOR_PATH_CHANGED", "CONNECTOR_PATH_CHANGED: " + path);
+      return nullptr;
+    }
+  }
+  FileDescriptor file(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
   if (file.get() < 0) {
     throw_errno(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", path);
     return nullptr;

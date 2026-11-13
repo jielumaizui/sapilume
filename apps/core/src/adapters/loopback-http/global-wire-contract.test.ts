@@ -125,7 +125,7 @@ describe('Project-free multi-Agent connector wire', () => {
   });
 
   it('uses the shared v2 wire without Project resolution fields', () => {
-    expect(AGENT_CONNECTOR_CONTRACT_VERSION).toBe(16);
+    expect(AGENT_CONNECTOR_CONTRACT_VERSION).toBe(17);
 
     expect(
       AgentConnectorPreflightRequestSchema.parse({
@@ -139,7 +139,7 @@ describe('Project-free multi-Agent connector wire', () => {
 
     expect(
       AgentConnectorPreflightResponseSchema.parse({
-        contractVersion: 16,
+        contractVersion: 17,
         outcome: 'ELIGIBLE',
         captureEligible: true,
         contextEligible: true,
@@ -163,6 +163,7 @@ describe('Project-free multi-Agent connector wire', () => {
 
     const event = {
       schemaVersion: 2,
+      nativeEvent: null,
       ...identity,
       nativeSessionId: 'session-1',
       nativeTurnId: 'turn-1',
@@ -185,6 +186,7 @@ describe('Project-free multi-Agent connector wire', () => {
   it('accepts the shared maximum UTF-8 payload and rejects one byte more', () => {
     const event = {
       schemaVersion: 2,
+      nativeEvent: null,
       ...identity,
       nativeSessionId: 'session-1',
       nativeTurnId: 'turn-1',

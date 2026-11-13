@@ -1,11 +1,12 @@
 import type { BackupRestoreRoutes } from '../adapters/loopback-http/server.js';
 import { restorableDatabaseLogicalIssue } from '../adapters/sqlite/backup-restore-support.js';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import { type DatabaseChildRetirement, pendingDatabaseChildren } from '../adapters/sqlite/database-integrity.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { openWindowsDatabase, requireWindowsSqliteCheckpointPort } from '../adapters/sqlite/windows-sqlite-database.js';
 import { recordActivityWithAttention } from '../support/activity-log-support.js';
 import { supportErrorCode } from '../support/error-code.js';
-import type { ApplicationExclusiveAdmission } from '../support/request-quiescence.js';
+import type { ApplicationAdmissionGate, ApplicationExclusiveAdmission } from '../support/request-quiescence.js';
 import { BackupProgressTracker } from './backup-progress.js';
 import {
   assertCurrentRestoreFence,
@@ -21,13 +22,19 @@ import {
 import { type CoreStack, CoreStackStartupFailure } from './core-stack-contract.js';
 import type { CoreStackLifecycle } from './core-stack-lifecycle.js';
 import {
+  type AdoptedDatabaseCommit,
+  BackupFileRetirementFailed,
+  databaseFileRollbackBlocked,
+  RestoreCommittedCompletionFailed,
+} from './database-switch-contract.js';
+import {
   retireUnattachedWindowsDatabase,
   retireWindowsCoreStackDatabase,
   type WindowsDatabaseReplacementDisposition,
   type WindowsDatabaseRetirementReceipt,
   windowsDatabaseReplacementDisposition,
 } from './windows-core-stack-lifecycle.js';
-import { adoptStagedDatabaseOnWindows, windowsDatabaseFileRollbackBlocked } from './windows-database-switch.js';
+import { adoptStagedDatabaseOnWindows } from './windows-database-switch.js';
 
 interface LiveCoreStack {
   stack: CoreStack;
@@ -67,8 +74,10 @@ class DatabaseCandidateRetirementUnsafe extends AggregateError {
 
   constructor(
     readonly candidate: CoreStack | null,
+    readonly database: SqliteDatabase,
     failures: readonly unknown[],
     readonly databaseFileRollbackSafe = false,
+    readonly retirement: WindowsDatabaseRetirementReceipt | undefined = undefined,
   ) {
     super(failures, 'restored candidate did not reach a file-rollback-safe state');
     this.name = 'DatabaseCandidateRetirementUnsafe';
@@ -99,8 +108,10 @@ async function retireDatabaseCandidate(
     if (!retirement.serializationSafe) {
       throw new DatabaseCandidateRetirementUnsafe(
         stack,
+        database,
         retirement.failures,
         retirement.databaseClosed && retirement.ownerGraphClosed && retirement.closedWriteAheadLog !== null,
+        retirement,
       );
     }
     return retirement.failures;
@@ -114,8 +125,10 @@ async function retireDatabaseCandidate(
   if (retirement?.serializationSafe !== true) {
     throw new DatabaseCandidateRetirementUnsafe(
       stack,
+      database,
       retirement?.failures ?? [new Error('RESTORE_CANDIDATE_RETIREMENT_INCOMPLETE')],
       retirement?.databaseClosed === true && retirement.closedWriteAheadLog !== null,
+      retirement,
     );
   }
   return retirement.failures;
@@ -144,6 +157,7 @@ async function closeCandidateAndRethrow(
  */
 export function createWindowsOnlineBackupRestore(input: {
   readonly backupDeps: BackupCreateDeps;
+  readonly statusAdmission: Pick<ApplicationAdmissionGate, 'openBackupStatusWindow' | 'closeBackupStatusWindow'>;
   readonly live: LiveCoreStack;
   readonly buildStack: (database: CoreStack['db']) => CoreStack;
   readonly prepareLiveStackPublication: (stack: CoreStack) => () => void;
@@ -152,7 +166,9 @@ export function createWindowsOnlineBackupRestore(input: {
   readonly activeControlCenterPort: () => number;
   readonly durableWorkPollIntervalMs: number;
   readonly restoreSwitch: WindowsOnlineRestoreSwitchPort;
-  readonly retainRetirementTarget: (stack: CoreStack) => void;
+  readonly retainRetirementTarget: (stack: CoreStack, receipt?: WindowsDatabaseRetirementReceipt) => void;
+  readonly retainUnattachedDatabase: (database: SqliteDatabase, receipt?: WindowsDatabaseRetirementReceipt) => void;
+  readonly retainDatabaseChild: (reader: DatabaseChildRetirement) => void;
   readonly retainRetiredDatabaseArtifact: (path: string) => void;
   readonly scheduleFailClosedShutdown: () => void;
 }): BackupRestoreRoutes {
@@ -175,8 +191,9 @@ export function createWindowsOnlineBackupRestore(input: {
   const restorePrepared = async (
     restoreInput: { path: string; signal?: AbortSignal | undefined },
     runExclusive: <T>(operation: (admission: ApplicationExclusiveAdmission) => Promise<T>) => Promise<T>,
-  ): Promise<{ restored: true; backup: BackupRestorePreview }> =>
+  ): Promise<{ restored: true; backup: BackupRestorePreview; cleanupPending: boolean }> =>
     runExclusive(async (admission) => {
+      input.statusAdmission.openBackupStatusWindow(admission);
       const stoppedStack = input.live.stack;
       try {
         await stoppedStack.stopBackgroundWork();
@@ -187,6 +204,17 @@ export function createWindowsOnlineBackupRestore(input: {
       try {
         staged = await input.restoreSwitch.stage(input.backupDeps, restoreInput.path, (next) => progress.update(next), restoreInput.signal);
       } catch (error) {
+        const readers = pendingDatabaseChildren(error);
+        for (const reader of readers) input.retainDatabaseChild(reader);
+        if (error instanceof BackupFileRetirementFailed) {
+          input.retainUnattachedDatabase(error.database);
+          input.scheduleFailClosedShutdown();
+          throw new RestoreSwitchFailed(error);
+        }
+        if (readers.length > 0) {
+          input.scheduleFailClosedShutdown();
+          throw new RestoreSwitchFailed(error);
+        }
         return resumeOrFailClosed(stoppedStack, error);
       }
 
@@ -195,7 +223,13 @@ export function createWindowsOnlineBackupRestore(input: {
       let oldStackRetirementReceipt: WindowsDatabaseRetirementReceipt | null = null;
       let oldDatabaseDisposition: WindowsDatabaseReplacementDisposition | null = null;
       const adopted: { stack: CoreStack | null; publish: (() => void) | null } = { stack: null, publish: null };
-      let committedCleanup: { readonly path: string; readonly error: unknown } | null = null;
+      let adoption: AdoptedDatabaseCommit | null = null;
+      const scheduleRestoreShutdown = (): void => {
+        // A closed old database needs its real closed-WAL receipt when it is
+        // still the published stack. Never reconstruct that proof from isOpen.
+        if (oldStackRetirementReceipt !== null) input.retainRetirementTarget(stoppedStack, oldStackRetirementReceipt);
+        input.scheduleFailClosedShutdown();
+      };
       try {
         const reconciliation = input.restoreSwitch.reconcile({
           staged,
@@ -211,55 +245,60 @@ export function createWindowsOnlineBackupRestore(input: {
         }
         await input.restoreSwitch.seal(staged, restoreInput.signal);
         await stoppedStack.portableArchive.prepareForDatabaseReplacement(Date.now());
+        await input.statusAdmission.closeBackupStatusWindow(admission);
         oldStackRetirementReceipt = await input.restoreSwitch.retireStackDatabase(stoppedStack, previousDb);
         oldDatabaseDisposition = windowsDatabaseReplacementDisposition(oldStackRetirementReceipt);
         if (oldDatabaseDisposition === 'FAIL_CLOSED') {
-          failClosed(stoppedStack);
+          scheduleRestoreShutdown();
           throw new AggregateError(oldStackRetirementReceipt.failures, `restore live stack retirement stopped at ${oldStackRetirementReceipt.phase}`);
         }
         if (oldDatabaseDisposition === 'REOPEN_UNCHANGED_DATABASE') {
           throw new AggregateError(oldStackRetirementReceipt.failures, 'restore final WAL checkpoint blocked the switch');
         }
         progress.update({ phase: 'PUBLISH', processedBytes: 0, totalBytes: null });
-        committedCleanup = (
-          await input.restoreSwitch.adopt(input.backupDeps.dbPath, staged.stagingPath, async (adoptedPath) => {
-            const opened = input.restoreSwitch.open(adoptedPath, input.backupDeps.sqliteBusyTimeoutMs);
-            let candidate: CoreStack | null = null;
-            try {
-              input.restoreSwitch.migrate(opened, input.migrationsDir);
-              const nextStack = input.buildStack(opened);
-              candidate = nextStack;
-              nextStack.agentGateway.beginCoreEpoch();
-              await nextStack.agentGateway.syncCatalog({
-                initialDeploymentSync: false,
-                onCommit: (agentTypes) => {
-                  for (const agentType of agentTypes) {
-                    nextStack.needsAttention.resolveFor('AGENT_REPROBE_FAILED', agentType);
-                  }
-                },
-              });
-              await nextStack.durableWorkRunner.runDueNow({ inheritedExclusive: admission });
-              const issue = input.restoreSwitch.logicalIssue(opened, input.installationId);
-              if (issue !== null) throw new Error(`RESTORED_DATABASE_STATE_CORRUPT: ${issue}`);
-              nextStack.activityLog.record(
-                'BACKUP_RESTORED',
-                'backup',
-                restoreInput.path,
-                outcome === 'merged'
-                  ? `restored backup from ${new Date(staged.preview.createdAtMs).toISOString()}`
-                  : `restored backup from ${new Date(staged.preview.createdAtMs).toISOString()} with default-deny permissions (current database unreadable)`,
-              );
-              const publish = input.prepareLiveStackPublication(nextStack);
-              adopted.stack = nextStack;
-              adopted.publish = publish;
-              return { rollback: () => retireDatabaseCandidate(input.restoreSwitch, nextStack, opened) };
-            } catch (error) {
-              await closeCandidateAndRethrow(input.restoreSwitch, error, candidate, opened, 'restored candidate validation and cleanup both failed');
-            }
-          })
-        ).cleanupPending;
+        adoption = await input.restoreSwitch.adopt(input.backupDeps.dbPath, staged.stagingPath, async (adoptedPath) => {
+          const opened = input.restoreSwitch.open(adoptedPath, input.backupDeps.sqliteBusyTimeoutMs);
+          let candidate: CoreStack | null = null;
+          try {
+            input.restoreSwitch.migrate(opened, input.migrationsDir);
+            const nextStack = input.buildStack(opened);
+            candidate = nextStack;
+            nextStack.agentGateway.beginCoreEpoch();
+            await nextStack.agentGateway.syncCatalog({
+              initialDeploymentSync: false,
+              onCommit: (agentTypes) => {
+                for (const agentType of agentTypes) {
+                  nextStack.needsAttention.resolveFor('AGENT_REPROBE_FAILED', agentType);
+                }
+              },
+            });
+            await nextStack.durableWorkRunner.runDueNow({ inheritedExclusive: admission });
+            const issue = input.restoreSwitch.logicalIssue(opened, input.installationId);
+            if (issue !== null) throw new Error(`RESTORED_DATABASE_STATE_CORRUPT: ${issue}`);
+            nextStack.activityLog.record(
+              'BACKUP_RESTORED',
+              'backup',
+              restoreInput.path,
+              outcome === 'merged'
+                ? `restored backup from ${new Date(staged.preview.createdAtMs).toISOString()}`
+                : `restored backup from ${new Date(staged.preview.createdAtMs).toISOString()} with default-deny permissions (current database unreadable)`,
+            );
+            const publish = input.prepareLiveStackPublication(nextStack);
+            adopted.stack = nextStack;
+            adopted.publish = publish;
+            return { rollback: () => retireDatabaseCandidate(input.restoreSwitch, nextStack, opened) };
+          } catch (error) {
+            await closeCandidateAndRethrow(input.restoreSwitch, error, candidate, opened, 'restored candidate validation and cleanup both failed');
+          }
+        });
         if (adopted.stack === null || adopted.publish === null) throw new Error('adopt callback did not produce a prepared stack publication');
       } catch (error) {
+        for (const reader of pendingDatabaseChildren(error)) input.retainDatabaseChild(reader);
+        if (adoption !== null) {
+          if (adopted.stack !== null) input.retainRetirementTarget(adopted.stack);
+          scheduleRestoreShutdown();
+          throw new RestoreCommittedCompletionFailed(error);
+        }
         const cleanupFailures: unknown[] = [];
         if (staged.stagingDb.isOpen) {
           try {
@@ -268,7 +307,7 @@ export function createWindowsOnlineBackupRestore(input: {
             cleanupFailures.push(closeError);
           }
         }
-        if (!windowsDatabaseFileRollbackBlocked(error)) {
+        if (!staged.stagingDb.isOpen && !databaseFileRollbackBlocked(error)) {
           try {
             input.backupDeps.physicalFiles.cleanupDatabaseFileSet(staged.stagingPath);
           } catch (cleanupError) {
@@ -277,14 +316,20 @@ export function createWindowsOnlineBackupRestore(input: {
         }
         const restoreError =
           cleanupFailures.length === 0 ? error : new AggregateError([error, ...cleanupFailures], 'restore failed and staging cleanup was incomplete');
-        const unsafeCandidate = unsafeCandidateRetirement(error);
-        if (unsafeCandidate !== null) {
-          if (unsafeCandidate.candidate !== null) input.retainRetirementTarget(unsafeCandidate.candidate);
-          input.scheduleFailClosedShutdown();
+        if (staged.stagingDb.isOpen) {
+          input.retainUnattachedDatabase(staged.stagingDb);
+          scheduleRestoreShutdown();
           throw new RestoreSwitchFailed(restoreError);
         }
-        if (windowsDatabaseFileRollbackBlocked(error)) {
-          input.scheduleFailClosedShutdown();
+        const unsafeCandidate = unsafeCandidateRetirement(error);
+        if (unsafeCandidate !== null) {
+          if (unsafeCandidate.candidate !== null) input.retainRetirementTarget(unsafeCandidate.candidate, unsafeCandidate.retirement);
+          else input.retainUnattachedDatabase(unsafeCandidate.database, unsafeCandidate.retirement);
+          scheduleRestoreShutdown();
+          throw new RestoreSwitchFailed(restoreError);
+        }
+        if (databaseFileRollbackBlocked(error)) {
+          scheduleRestoreShutdown();
           throw new RestoreSwitchFailed(restoreError);
         }
         if (oldStackRetirementReceipt === null) return resumeOrFailClosed(stoppedStack, restoreError);
@@ -292,7 +337,7 @@ export function createWindowsOnlineBackupRestore(input: {
           throw new RestoreSwitchFailed(restoreError);
         }
         if (previousDb.isOpen) {
-          failClosed(stoppedStack);
+          scheduleRestoreShutdown();
           throw new RestoreSwitchFailed(
             new AggregateError([restoreError, new Error('RESTORE_RETIRED_DATABASE_STILL_OPEN')], 'restore failed and the live database remained open'),
           );
@@ -329,9 +374,11 @@ export function createWindowsOnlineBackupRestore(input: {
         } catch (rollbackError) {
           const unsafeFallback = unsafeCandidateRetirement(rollbackError);
           if (unsafeFallback?.candidate !== null && unsafeFallback?.candidate !== undefined) {
-            input.retainRetirementTarget(unsafeFallback.candidate);
+            input.retainRetirementTarget(unsafeFallback.candidate, unsafeFallback.retirement);
+          } else if (unsafeFallback !== null) {
+            input.retainUnattachedDatabase(unsafeFallback.database, unsafeFallback.retirement);
           }
-          input.scheduleFailClosedShutdown();
+          scheduleRestoreShutdown();
           throw new RestoreSwitchFailed(new AggregateError([restoreError, rollbackError], 'restore switch failed and the rollback could not boot either'));
         }
         if (recoveredStack === null || publishRecoveredStack === null)
@@ -340,7 +387,8 @@ export function createWindowsOnlineBackupRestore(input: {
         try {
           recoveredStack.startBackgroundWork(input.durableWorkPollIntervalMs);
         } catch (resumeError) {
-          failClosed(recoveredStack);
+          input.retainRetirementTarget(recoveredStack);
+          scheduleRestoreShutdown();
           throw new RestoreSwitchFailed(new AggregateError([restoreError, resumeError], 'restore rollback published but owner work could not start'));
         }
         throw new RestoreSwitchFailed(
@@ -352,14 +400,16 @@ export function createWindowsOnlineBackupRestore(input: {
 
       const next = adopted.stack;
       const publish = adopted.publish;
-      if (committedCleanup !== null) input.retainRetiredDatabaseArtifact(committedCleanup.path);
-      progress.update({ phase: 'PUBLISH', processedBytes: 1, totalBytes: 1 });
-      publish();
+      const committedCleanup = adoption.cleanupPending;
       try {
+        if (committedCleanup !== null) input.retainRetiredDatabaseArtifact(committedCleanup.path);
+        progress.update({ phase: 'PUBLISH', processedBytes: 1, totalBytes: 1 });
+        publish();
         next.startBackgroundWork(input.durableWorkPollIntervalMs);
       } catch (error) {
-        failClosed(next);
-        throw new RestoreSwitchFailed(error);
+        input.retainRetirementTarget(next);
+        scheduleRestoreShutdown();
+        throw new RestoreCommittedCompletionFailed(error);
       }
       if (committedCleanup !== null) {
         try {
@@ -380,7 +430,7 @@ export function createWindowsOnlineBackupRestore(input: {
           process.stderr.write(`[sapilume] committed restore cleanup diagnostic failed (${supportErrorCode(error)})\n`);
         }
       }
-      return { restored: true as const, backup: staged.preview };
+      return { restored: true as const, backup: staged.preview, cleanupPending: committedCleanup !== null };
     });
 
   return {
@@ -410,6 +460,12 @@ export function createWindowsOnlineBackupRestore(input: {
           `${result.sizeBytes} bytes`,
         );
         return { ...result, supportWarning: activity.warning };
+      } catch (error) {
+        const readers = pendingDatabaseChildren(error);
+        for (const reader of readers) input.retainDatabaseChild(reader);
+        if (error instanceof BackupFileRetirementFailed) input.retainUnattachedDatabase(error.database);
+        if (readers.length > 0 || error instanceof BackupFileRetirementFailed) input.scheduleFailClosedShutdown();
+        throw error;
       } finally {
         operationInFlight = false;
         progress.end();

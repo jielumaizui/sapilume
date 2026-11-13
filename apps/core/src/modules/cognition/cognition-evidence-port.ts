@@ -1,3 +1,4 @@
+import type { SourceHookConversationCut, HookConversationTargetResolution } from '../source-evidence/source-hook-conversation-cut-contract.js';
 import type {
   ConversationStreamWindow,
   EvidenceBundle,
@@ -26,5 +27,5 @@ export interface CognitionEvidencePort {
   readFileDistillationWindow(sourceRevisionId: string): FileDistillationWindow | null;
   ensureParagraphSpans(sourceRevisionId: string): EvidenceSpanView[];
   distillationSubjectForRevision(sourceRevisionId: string): SourceDistillationContext | null;
-  findLatestRoleSpan(role: 'AGENT_GENERATED'): EvidenceSpanView | null;
+  resolveHookConversationCut(cut: SourceHookConversationCut): HookConversationTargetResolution;
 }

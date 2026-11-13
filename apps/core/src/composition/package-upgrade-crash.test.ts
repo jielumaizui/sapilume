@@ -1,24 +1,25 @@
 import { randomUUID } from 'node:crypto';
-import { cleanupAndRethrow, productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it, vi, type MockInstance } from 'vitest';
-import * as packageCandidate from './package-candidate.js';
-import { abortPackageUpgradeBeforeActivation } from './package-upgrade-activation.js';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
+import { afterEach, describe, expect, it, type MockInstance, vi } from 'vitest';
+import { cleanupAndRethrow, productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
+import { isolatedPackageUpgradeToken, runIsolatedPackageUpgrade } from '../test-support/isolated-package-upgrade-harness.js';
+import { createPackageUpgradeScenario } from '../test-support/package-upgrade-scenario.js';
+import { createInstallationFixtureRoot } from '../test-support/temporary-installation-root.js';
 import type { InstallationLifecyclePayloadV3 } from './installation-lifecycle-contract.js';
 import { PackageUpgradeFactsV4Schema } from './installation-lifecycle-contract.js';
 import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
-import { isolatedPackageUpgradeToken, runIsolatedPackageUpgrade } from '../test-support/isolated-package-upgrade-harness.js';
-import { createPackageUpgradeScenario } from '../test-support/package-upgrade-scenario.js';
 import { attestStableCoreActivation } from './lifecycle-activation.js';
 import { lifecycleOperationArtifactState, readLifecycleOperationEntry, readLifecycleOperationFacts } from './lifecycle-operation-artifact.js';
 import { removeLifecycleExecutable } from './lifecycle-owned-artifact-cleanup.js';
-import { applyStableLauncherTransition } from './stable-launcher-store.js';
+import * as packageCandidate from './package-candidate.js';
+import { abortPackageUpgradeBeforeActivation } from './package-upgrade-activation.js';
 import { readStableLauncherStoreFile, writeStableLauncherStoreFile } from './stable-launcher-files.js';
+import { applyStableLauncherTransition } from './stable-launcher-store.js';
 
 const roots: string[] = [];
 const scenarios: Array<ReturnType<typeof createPackageUpgradeScenario>> = [];
@@ -222,8 +223,7 @@ describe('trusted package upgrade crash recovery', () => {
   it.skipIf(process.platform !== 'win32').each(['initial', 'resumed', 'state-write-failure'] as const)(
     'retains failed candidate state and artifacts after unconfirmed termination during %s preparation',
     async (entry) => {
-      const created = mkdtempSync(join(tmpdir(), 'sapilume-package-unconfirmed-'));
-      roots.push(created);
+      const created = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-package-unconfirmed-'), roots);
       const scenario = scenarioAt(created);
       const isolated = {
         ...scenario.input,
@@ -331,8 +331,7 @@ describe('trusted package upgrade crash recovery', () => {
     it(`recovers a real process boundary after ${phase} from the durable owner`, async () => {
       if ((process.platform !== 'darwin' && process.platform !== 'win32') || (process.arch !== 'arm64' && process.arch !== 'x64'))
         throw new Error('platform is outside the F contract');
-      const created = mkdtempSync(join(tmpdir(), `sapilume-package-${phase.toLowerCase()}-crash-`));
-      roots.push(created);
+      const created = createInstallationFixtureRoot(join(tmpdir(), `sapilume-package-${phase.toLowerCase()}-crash-`), roots);
       const scenario = scenarioAt(created);
       const crashStore = new PhaseCrashStore(scenario.store.path, phase);
       await expect(
@@ -376,8 +375,7 @@ describe('trusted package upgrade crash recovery', () => {
       it(`recovers ${boundary} child success ${timing.toLowerCase()} without guessing or orphaning a pair`, async () => {
         if ((process.platform !== 'darwin' && process.platform !== 'win32') || (process.arch !== 'arm64' && process.arch !== 'x64'))
           throw new Error('platform is outside the F contract');
-        const created = mkdtempSync(join(tmpdir(), `sapilume-package-${boundary}-crash-`));
-        roots.push(created);
+        const created = createInstallationFixtureRoot(join(tmpdir(), `sapilume-package-${boundary}-crash-`), roots);
         const scenario = scenarioAt(created);
         const crashStore = new ReceiptCrashStore(scenario.store.path, boundary, timing);
         const isolated = {
@@ -423,8 +421,7 @@ describe('trusted package upgrade crash recovery', () => {
   it.each(process.platform === 'win32' ? ['entry-prefix', 'manifest-last'] : ['entry-prefix'])(
     'resumes target FINALIZING after the activation receipt CAS and performs manifest-last cleanup once (%s)',
     async (crashEdge) => {
-      const created = mkdtempSync(join(tmpdir(), 'sapilume-package-finalizing-crash-'));
-      roots.push(created);
+      const created = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-package-finalizing-crash-'), roots);
       const scenario = scenarioAt(created);
       const prepared = await runIsolatedPackageUpgrade({
         ...scenario.input,
@@ -529,8 +526,7 @@ describe('trusted package upgrade crash recovery', () => {
   it.each(process.platform === 'win32' ? ['target-prefix', 'target-removed', 'entry-prefix', 'manifest-last'] : ['entry-prefix'])(
     'resumes rollback FINALIZING after previous-pair attestation and removes only the rejected target (%s)',
     async (crashEdge) => {
-      const created = mkdtempSync(join(tmpdir(), 'sapilume-package-rollback-finalizing-crash-'));
-      roots.push(created);
+      const created = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-package-rollback-finalizing-crash-'), roots);
       const scenario = scenarioAt(created);
       let databaseClosed = false;
       try {

@@ -4,10 +4,11 @@ import { PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS } from '../../modules/data-lifecycle
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../../support/canonical-json.js';
 import { cleanupAndRethrow } from '../../support/resource-cleanup.js';
 import type { PortableArchiveRelationshipIndex } from '../../composition/portable-archive-semantic.js';
+import { MAX_PORTABLE_CAPABILITY_PROVENANCE_BYTES } from '../../composition/portable-capability-source-semantic.js';
 
 const MAX_KIND_BYTES = 128;
 const MAX_KEY_BYTES = 1024;
-const MAX_VALUE_BYTES = 4 * 1024;
+const MAX_DEFAULT_VALUE_BYTES = 4 * 1024;
 const MAX_ENTRIES = PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS;
 const MAX_DATABASE_BYTES = 4 * 1024 * 1024 * 1024;
 
@@ -95,7 +96,7 @@ export class SqlitePortableArchiveRelationshipIndex implements PortableArchiveRe
         kind,
         key,
       );
-      return row === undefined ? undefined : this.parse(row.value_scj1);
+      return row === undefined ? undefined : this.parse(kind, row.value_scj1);
     } catch {
       return this.fail();
     }
@@ -131,7 +132,7 @@ export class SqlitePortableArchiveRelationshipIndex implements PortableArchiveRe
          WHERE relation_kind = ? ORDER BY relation_key COLLATE BINARY ASC`,
         kind,
       )) {
-        yield [row.relation_key, this.parse(row.value_scj1)];
+        yield [row.relation_key, this.parse(kind, row.value_scj1)];
       }
     } catch {
       this.fail();
@@ -162,15 +163,19 @@ export class SqlitePortableArchiveRelationshipIndex implements PortableArchiveRe
     this.assertKey(kind, key);
     try {
       const bytes = Buffer.from(canonicalJsonScj1(value), 'utf8');
-      if (bytes.length === 0 || bytes.length > MAX_VALUE_BYTES) this.fail();
+      if (bytes.length === 0 || bytes.length > this.valueLimit(kind)) this.fail();
       return bytes;
     } catch {
       return this.fail();
     }
   }
 
-  private parse(bytes: Buffer): unknown {
-    if (!Buffer.isBuffer(bytes) || bytes.length === 0 || bytes.length > MAX_VALUE_BYTES) this.fail();
+  private valueLimit(kind: string): number {
+    return kind === 'capability-sources' ? MAX_PORTABLE_CAPABILITY_PROVENANCE_BYTES : MAX_DEFAULT_VALUE_BYTES;
+  }
+
+  private parse(kind: string, bytes: Buffer): unknown {
+    if (!Buffer.isBuffer(bytes) || bytes.length === 0 || bytes.length > this.valueLimit(kind)) this.fail();
     try {
       return parseCanonicalJsonScj1(bytes, this.fail);
     } catch {

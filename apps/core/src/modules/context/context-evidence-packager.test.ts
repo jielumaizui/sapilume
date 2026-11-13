@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
+import { CognitionContextReadFacade } from '../cognition/cognition-context-read-facade.js';
+import type { CognitionContextEvidencePort } from '../cognition/cognition-context-read-port.js';
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
 import type { EvidenceReadRequest, EvidenceSpanView } from '../source-evidence/source-evidence-contract.js';
-import { ContextIndexStale } from './context-contract.js';
+import { ContextIndexStale } from './context-errors.js';
 import { ContextEvidencePackager } from './context-evidence-packager.js';
 
 const candidate = (overrides: Partial<CurrentCognitionRevision> = {}): CurrentCognitionRevision => ({
@@ -58,17 +60,39 @@ const span = (overrides: Partial<EvidenceSpanView> = {}): EvidenceSpanView => ({
   ...overrides,
 });
 
+function reader(revisions: readonly CurrentCognitionRevision[], sourceEvidence: CognitionContextEvidencePort) {
+  return new CognitionContextReadFacade({
+    repository: {
+      listRevisionHeads: () =>
+        revisions.map((revision) => ({
+          ...revision,
+          lifecycle: 'ACTIVE' as const,
+          isCurrentHead: true,
+          deleted: false,
+        })),
+      listRevisionEvidenceRefsForRevisions: () =>
+        revisions.flatMap((revision) =>
+          revision.evidenceRefs.map((ref) => ({
+            ...ref,
+            revisionId: revision.revisionId,
+          })),
+        ),
+      listConflictedRevisionIds: () => [],
+    },
+    sourceEvidence,
+  });
+}
+
 describe('ContextEvidencePackager exact owner composition', () => {
   it('packages canonical Cognition links through byte-verified SourceEvidence reads', () => {
     const read = vi.fn(() => ({ spans: [span()] }));
     const packager = new ContextEvidencePackager({
-      cognition: { readCurrent: () => [candidate()] },
-      sourceEvidence: { read },
+      cognition: reader([candidate()], { read }),
     });
 
     expect(packager.package([{ revisionId: 'revision-1', cognitionId: 'cognition-1' }])).toEqual([
       {
-        revision: candidate(),
+        revision: { ...candidate(), evidenceRefs: candidate().evidenceRefs.map((ref) => ({ ...ref, revisionId: 'revision-1' })) },
         evidenceSpans: [
           {
             evidenceSpanId: 'span-1',
@@ -109,8 +133,7 @@ describe('ContextEvidencePackager exact owner composition', () => {
     ['missing span', [candidate()], []],
   ] as const)('fails the whole child stage on %s', (_label, revisions, spans) => {
     const packager = new ContextEvidencePackager({
-      cognition: { readCurrent: () => revisions },
-      sourceEvidence: { read: () => ({ spans }) },
+      cognition: reader(revisions, { read: () => ({ spans }) }),
     });
     expect(() => packager.package([{ revisionId: 'revision-1', cognitionId: 'cognition-1' }])).toThrow(ContextIndexStale);
   });
@@ -121,8 +144,7 @@ describe('ContextEvidencePackager exact owner composition', () => {
       [span(), span({ evidenceSpanId: 'span-foreign' })],
     ]) {
       const packager = new ContextEvidencePackager({
-        cognition: { readCurrent: () => [candidate()] },
-        sourceEvidence: { read: () => ({ spans }) },
+        cognition: reader([candidate()], { read: () => ({ spans }) }),
       });
       expect(() => packager.package([{ revisionId: 'revision-1', cognitionId: 'cognition-1' }])).toThrow(ContextIndexStale);
     }
@@ -150,8 +172,8 @@ describe('ContextEvidencePackager exact owner composition', () => {
       };
     });
     const packager = new ContextEvidencePackager({
-      cognition: {
-        readCurrent: () => [
+      cognition: reader(
+        [
           candidate({ evidenceRefs: evidenceRefs.slice(0, 60) }),
           candidate({
             revisionId: 'revision-2',
@@ -159,8 +181,8 @@ describe('ContextEvidencePackager exact owner composition', () => {
             evidenceRefs: evidenceRefs.slice(60),
           }),
         ],
-      },
-      sourceEvidence: { read },
+        { read },
+      ),
     });
 
     expect(
@@ -191,8 +213,7 @@ describe('ContextEvidencePackager exact owner composition', () => {
           : [],
     }));
     const packager = new ContextEvidencePackager({
-      cognition: { readCurrent: () => [candidate({ evidenceRefs })] },
-      sourceEvidence: { read },
+      cognition: reader([candidate({ evidenceRefs })], { read }),
     });
 
     const packaged = packager.package([{ revisionId: 'revision-1', cognitionId: 'cognition-1' }]);

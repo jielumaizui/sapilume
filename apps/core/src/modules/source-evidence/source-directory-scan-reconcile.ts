@@ -26,7 +26,6 @@ import {
   SourceFileParserUnavailable,
   SourceFileParseTimeout,
   SourceFileRevisionConflict,
-  sourceDigest,
   stableOriginKey,
 } from './source-evidence-values.js';
 import { directoryParserFingerprint, SOURCE_IMPORT_FORMATS } from './source-import-formats.js';
@@ -44,30 +43,46 @@ export interface DirectoryReconcileContext {
   readonly repository: SourceEvidenceRepository;
   readonly fileCommits: DirectoryFileCommitPort;
   readonly ports: DirectorySyncPorts;
-  renew(claimToken: string): void;
+  checkpoint(): void;
 }
 
-interface DirectoryReceiptInput {
-  readonly relativePath: string;
-  readonly outcome: DirectoryEntryRecord['lastOutcome'];
-  readonly sourceId: string | null;
-  readonly quality: DirectoryEntryIdentityQuality;
-  readonly file: ObservedFile | null;
-  readonly contentSha256: string | null;
-}
+type DirectoryReceiptInput =
+  | { readonly relativePath: string; readonly outcome: 'BLOCKING_GAP'; readonly prior: DirectoryEntryRecord | undefined }
+  | {
+      readonly relativePath: string;
+      readonly outcome: Exclude<DirectoryEntryRecord['lastOutcome'], 'BLOCKING_GAP'>;
+      readonly sourceId: string | null;
+      readonly quality: DirectoryEntryIdentityQuality;
+      readonly file: ObservedFile | null;
+      readonly contentSha256: string | null;
+    };
 
 function createDirectoryReceiptRecorder(repository: SourceEvidenceRepository, bindingId: string, scanGeneration: number) {
   return (input: DirectoryReceiptInput): void => {
+    // A failed observation updates the attempt outcome, never the last known
+    // identity/content or a Source association that has not committed here.
+    const facts =
+      input.outcome === 'BLOCKING_GAP'
+        ? input.prior
+        : {
+            identityQuality: input.quality,
+            entryDev: input.file?.dev ?? null,
+            entryIno: input.file?.ino ?? null,
+            byteLength: input.file?.byteLength ?? null,
+            mtimeNs: input.file?.mtimeNs ?? null,
+            contentSha256: input.contentSha256,
+            sourceId: input.sourceId,
+          };
     repository.upsertDirectoryEntry({
       bindingId,
       relativePath: input.relativePath,
-      identityQuality: input.quality,
-      entryDev: input.file?.dev ?? null,
-      entryIno: input.file?.ino ?? null,
-      byteLength: input.file?.byteLength ?? null,
-      mtimeNs: input.file?.mtimeNs ?? null,
-      contentSha256: input.contentSha256,
-      sourceId: input.sourceId,
+      identityQuality: facts?.identityQuality ?? 'UNAVAILABLE',
+      entryDev: facts?.entryDev ?? null,
+      entryIno: facts?.entryIno ?? null,
+      byteLength: facts?.byteLength ?? null,
+      mtimeNs: facts?.mtimeNs ?? null,
+      contentSha256: facts?.contentSha256 ?? null,
+      sourceId: facts?.sourceId ?? null,
       lastOutcome: input.outcome,
       lastScanGeneration: scanGeneration,
       updatedAtMs: Date.now(),
@@ -78,7 +93,6 @@ function createDirectoryReceiptRecorder(repository: SourceEvidenceRepository, bi
 async function loadDirectoryPriors(input: {
   readonly context: DirectoryReconcileContext;
   readonly bindingId: string;
-  readonly claimToken: string;
   readonly deadlineAtMs: number;
   readonly signal: AbortSignal;
   readonly observedFileByPath: ReadonlyMap<string, ObservedFile>;
@@ -91,6 +105,7 @@ async function loadDirectoryPriors(input: {
   const activeMissingPriors: DirectoryReconcileEntry[] = [];
   let afterRelativePath: string | null = null;
   for (;;) {
+    context.checkpoint();
     signal.throwIfAborted();
     if (Date.now() > input.deadlineAtMs) {
       return null;
@@ -120,7 +135,7 @@ async function loadDirectoryPriors(input: {
         }
       }
     }
-    context.renew(input.claimToken);
+    context.checkpoint();
     if (page.length < DIRECTORY_RECONCILE_ENTRY_PAGE_SIZE) break;
     await yieldToEventLoop();
   }
@@ -147,6 +162,7 @@ export async function runDirectoryReconcile(
   let lastErrorCode: string | null = null;
 
   const finish = (state: 'COMPLETED' | 'COMPLETED_WITH_GAPS' | 'REVOKED'): void => {
+    context.checkpoint();
     repository.completeDirectoryScan(claimToken, {
       state,
       counts,
@@ -164,6 +180,7 @@ export async function runDirectoryReconcile(
     finish('COMPLETED_WITH_GAPS');
   };
   const authorizeNextEffect = (): boolean => {
+    context.checkpoint();
     signal.throwIfAborted();
     if (Date.now() > operation.deadlineAtMs) {
       finishGap(DIRECTORY_SCAN_ERROR_DEADLINE);
@@ -180,6 +197,7 @@ export async function runDirectoryReconcile(
   // permission) and ends the scan as one blocking gap: nothing was observed,
   // so nothing may be deleted.
   const rootStats = await ports.rootRead.read(binding.rootPath);
+  context.checkpoint();
   if (
     rootStats.kind !== 'DIRECTORY' ||
     (operation.rootDev !== null && rootStats.dev !== operation.rootDev) ||
@@ -199,13 +217,14 @@ export async function runDirectoryReconcile(
     return;
   }
 
-  const observed = await enumerateDirectory(binding.rootPath, operation.deadlineAtMs, rootStats.dev, rootStats.ino, signal);
+  const observed = await enumerateDirectory(binding.rootPath, operation.deadlineAtMs, rootStats.dev, rootStats.ino, signal, context.checkpoint);
   const anchor = observed.anchor;
   if (anchor === null) {
     finishGap(DIRECTORY_SCAN_ERROR_ENUMERATION);
     return;
   }
   try {
+    context.checkpoint();
     const stableFile = (file: ObservedFile): boolean => {
       try {
         const parent = anchor.parent(file.parent);
@@ -228,12 +247,12 @@ export async function runDirectoryReconcile(
     const priors = await loadDirectoryPriors({
       context,
       bindingId: binding.bindingId,
-      claimToken,
       deadlineAtMs: operation.deadlineAtMs,
       signal,
       observedFileByPath,
       observedNonFilePaths,
     });
+    context.checkpoint();
     if (priors === null) {
       finishGap(DIRECTORY_SCAN_ERROR_DEADLINE);
       return;
@@ -256,17 +275,23 @@ export async function runDirectoryReconcile(
     for (const file of observed.files) {
       const format = formatForPath(file.relativePath);
       const tooLarge = file.byteLength > maxBytes;
+      if (format === undefined || tooLarge) {
+        unsupportedPaths.push(file.relativePath);
+        continue;
+      }
       const prior = priorByPath.get(file.relativePath);
-      if (prior !== undefined && prior.sourceId !== null) {
+      const moveSource =
+        prior === undefined || prior.sourceId === null || prior.lastOutcome === 'BLOCKING_GAP' ? priorByInode.get(`${file.dev}:${file.ino}`) : undefined;
+      // Older failed rename receipts may already associate both paths with the
+      // same Source. Finish that move through its original committed path.
+      const recoveringMove = prior?.lastOutcome === 'BLOCKING_GAP' && prior.sourceId !== null && moveSource?.sourceId === prior.sourceId;
+      if (prior !== undefined && prior.sourceId !== null && !recoveringMove) {
         if (prior.activeSourceGeneration !== null) {
           const identityMatch = prior.entryIno !== null && file.ino === prior.entryIno && file.dev === prior.entryDev;
           const metadataSame = prior.byteLength === file.byteLength && prior.mtimeNs === file.mtimeNs;
-          if (format === undefined || tooLarge) {
-            unsupportedPaths.push(file.relativePath);
-          } else if (identityMatch && metadataSame) {
-            // UNCHANGED: identity, length and mtime_ns all match, so no byte is
-            // re-read and no hash is recomputed (the hash boundary is the
-            // metadata match; content_sha256 is only written at commit time).
+          if (identityMatch && metadataSame && prior.contentSha256 !== null && prior.lastOutcome !== 'BLOCKING_GAP') {
+            // Only committed content with no unresolved gap can reuse an
+            // identity/length/mtime_ns match without reading and hashing again.
           } else {
             creations.push({
               file,
@@ -277,41 +302,20 @@ export async function runDirectoryReconcile(
           }
           continue;
         }
-        // A prior whose Source already left ACTIVE keeps its receipt untouched;
-        // the observed file is classified below as a fresh observation.
+        // The prior Source stays retired; an admitted reappearance gets a new Source.
         creations.push({ file, sourceId: null, quality: 'STABLE', movedFrom: null });
         continue;
       }
-      if (
-        prior !== undefined &&
-        prior.sourceId === null &&
-        prior.lastOutcome === 'TERMINAL_UNSUPPORTED' &&
-        (format === undefined || tooLarge) &&
-        prior.byteLength === file.byteLength &&
-        prior.mtimeNs === file.mtimeNs
-      ) {
-        // Still terminally unsupported with identical metadata: counted, not rewritten.
-        counts.unsupported += 1;
-        continue;
-      }
-      const moveSource = priorByInode.get(`${file.dev}:${file.ino}`);
-      if (moveSource !== undefined && !consumedPriors.has(moveSource.relativePath) && format !== undefined && !tooLarge) {
+      if (moveSource !== undefined && !consumedPriors.has(moveSource.relativePath)) {
         consumedPriors.add(moveSource.relativePath);
         const metadataSame = moveSource.byteLength === file.byteLength && moveSource.mtimeNs === file.mtimeNs;
-        if (metadataSame) {
+        if (metadataSame && moveSource.contentSha256 !== null && moveSource.lastOutcome !== 'BLOCKING_GAP' && prior?.lastOutcome !== 'BLOCKING_GAP') {
           moves.push({ file, prior: moveSource });
         } else {
-          // Rename plus modification: the inode alone binds the identity (size
-          // and mtime_ns differ by definition here, which is exactly why this
-          // is CHANGED and not MOVED); the commit CAS on
-          // expectedSourceRevisionId and the fresh receipt metadata are the
-          // written defense line.
+          // A rename with changed or unconfirmed content keeps its Source,
+          // but must read/prepare again and commit under the revision CAS.
           creations.push({ file, sourceId: moveSource.sourceId, quality: 'STABLE', movedFrom: moveSource });
         }
-        continue;
-      }
-      if (format === undefined || tooLarge) {
-        unsupportedPaths.push(file.relativePath);
         continue;
       }
       creations.push({ file, sourceId: null, quality: 'STABLE', movedFrom: null });
@@ -322,8 +326,8 @@ export async function runDirectoryReconcile(
     }
 
     const recordReceipt = createDirectoryReceiptRecorder(repository, binding.bindingId, operation.scanGeneration);
-    const recordFileGap = (file: ObservedFile, sourceId: string | null, quality: DirectoryEntryIdentityQuality, code: string): void => {
-      recordReceipt({ relativePath: file.relativePath, outcome: 'BLOCKING_GAP', sourceId, quality, file, contentSha256: null });
+    const recordFileGap = (file: ObservedFile, code: string): void => {
+      recordReceipt({ relativePath: file.relativePath, outcome: 'BLOCKING_GAP', prior: priorByPath.get(file.relativePath) });
       counts.gap += 1;
       lastErrorCode = code;
     };
@@ -332,10 +336,7 @@ export async function runDirectoryReconcile(
       recordReceipt({
         relativePath: gapPath,
         outcome: 'BLOCKING_GAP',
-        sourceId: priorByPath.get(gapPath)?.sourceId ?? null,
-        quality: 'UNAVAILABLE',
-        file: null,
-        contentSha256: null,
+        prior: priorByPath.get(gapPath),
       });
     }
     counts.gap += observed.gaps.length;
@@ -367,7 +368,7 @@ export async function runDirectoryReconcile(
     for (const move of moves) {
       if (!authorizeNextEffect()) return;
       if (!stableFile(move.file)) {
-        recordFileGap(move.file, move.prior.sourceId, move.prior.identityQuality, DIRECTORY_SCAN_ERROR_ENTRY_DRIFT);
+        recordFileGap(move.file, DIRECTORY_SCAN_ERROR_ENTRY_DRIFT);
         continue;
       }
       repository.transact(() => {
@@ -394,7 +395,7 @@ export async function runDirectoryReconcile(
         });
       });
       counts.moved += 1;
-      context.renew(claimToken);
+      context.checkpoint();
     }
 
     for (const plan of creations) {
@@ -403,7 +404,7 @@ export async function runDirectoryReconcile(
       try {
         parent = anchor.parent(plan.file.parent);
       } catch {
-        recordFileGap(plan.file, plan.sourceId, plan.quality, DIRECTORY_SCAN_ERROR_ENTRY_DRIFT);
+        recordFileGap(plan.file, DIRECTORY_SCAN_ERROR_ENTRY_DRIFT);
         continue;
       }
       const absolutePath = join(parent.path, plan.file.leaf);
@@ -414,6 +415,7 @@ export async function runDirectoryReconcile(
         dev: plan.file.dev,
         ino: plan.file.ino,
         byteLength: plan.file.byteLength,
+        maxBytes,
         mtimeNs: plan.file.mtimeNs,
         ctimeNs: plan.file.ctimeNs,
         deadlineAtMs: operation.deadlineAtMs,
@@ -425,16 +427,11 @@ export async function runDirectoryReconcile(
         return;
       }
       if (read.kind === 'STABLE' && !anchor.valid()) {
-        recordFileGap(plan.file, plan.sourceId, plan.quality, DIRECTORY_SCAN_ERROR_ENTRY_DRIFT);
+        recordFileGap(plan.file, DIRECTORY_SCAN_ERROR_ENTRY_DRIFT);
         continue;
       }
       if (read.kind === 'ENTRY_DRIFT' || read.kind === 'UNREADABLE') {
-        recordFileGap(
-          plan.file,
-          plan.sourceId,
-          plan.quality,
-          read.kind === 'ENTRY_DRIFT' ? DIRECTORY_SCAN_ERROR_ENTRY_DRIFT : DIRECTORY_SCAN_ERROR_ENUMERATION,
-        );
+        recordFileGap(plan.file, read.kind === 'ENTRY_DRIFT' ? DIRECTORY_SCAN_ERROR_ENTRY_DRIFT : DIRECTORY_SCAN_ERROR_ENUMERATION);
         continue;
       }
       const bytes = read.bytes;
@@ -478,10 +475,9 @@ export async function runDirectoryReconcile(
           });
           if (!authorizeNextEffect()) return;
           if (!stableFile(plan.file)) {
-            recordFileGap(plan.file, plan.sourceId, plan.quality, DIRECTORY_SCAN_ERROR_ENTRY_DRIFT);
+            recordFileGap(plan.file, DIRECTORY_SCAN_ERROR_ENTRY_DRIFT);
             break;
           }
-          const contentSha256 = sourceDigest(bytes);
           repository.transact(() => {
             const committed = fileCommits.commitFile(prepared);
             if (plan.movedFrom !== null) {
@@ -493,7 +489,7 @@ export async function runDirectoryReconcile(
               sourceId: committed.sourceId,
               quality: plan.quality,
               file: plan.file,
-              contentSha256,
+              contentSha256: prepared.originalSha256.slice('sha256:'.length),
             });
           });
           if (plan.sourceId === null) counts.new += 1;
@@ -537,10 +533,7 @@ export async function runDirectoryReconcile(
             recordReceipt({
               relativePath: plan.file.relativePath,
               outcome: 'BLOCKING_GAP',
-              sourceId: plan.sourceId,
-              quality: plan.quality,
-              file: plan.file,
-              contentSha256: null,
+              prior: priorByPath.get(plan.file.relativePath),
             });
             counts.gap += 1;
             lastErrorCode = error.code;
@@ -549,7 +542,7 @@ export async function runDirectoryReconcile(
           throw error;
         }
       }
-      context.renew(claimToken);
+      context.checkpoint();
     }
 
     if (counts.gap === 0 && missingCandidates.length > 0) {
@@ -603,15 +596,12 @@ export async function runDirectoryReconcile(
           recordReceipt({
             relativePath: missing.relativePath,
             outcome: 'BLOCKING_GAP',
-            sourceId: missing.sourceId,
-            quality: missing.identityQuality,
-            file: null,
-            contentSha256: missing.contentSha256,
+            prior: missing,
           });
           counts.gap += 1;
           lastErrorCode = error instanceof Error ? error.name : 'DIRECTORY_DELETE_FAILED';
         }
-        context.renew(claimToken);
+        context.checkpoint();
       }
     }
 

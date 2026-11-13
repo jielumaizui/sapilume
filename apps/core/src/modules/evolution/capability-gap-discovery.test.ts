@@ -15,6 +15,7 @@ import { CapabilityGapDiscovery } from './capability-gap-discovery.js';
 import { EvolutionConfiguration } from './evolution-configuration.js';
 
 const productionStart = (await import('../../../dist/composition/root.js')).startCore as unknown as typeof startCore;
+const productionRuntimeFingerprint = (await import('../../../dist/adapters/capability-runtime/quickjs-runtime.js')).capabilityRuntimeFingerprint;
 const roots: string[] = [],
   cores: RunningCore[] = [];
 afterEach(async () => {
@@ -207,6 +208,9 @@ describe.runIf(capabilityRuntimePlatformSupported)('durable CG/Action revision d
       sourceEvidence: core.stack.sourceEvidence,
       dataLifecycle: core.stack.dataLifecycle,
       userId: core.stack.userControl.getState().userId,
+      runtimeFingerprint: () => productionRuntimeFingerprint(),
+      candidateCurrent: (frame, capabilityId, revisionId) =>
+        core.stack.evolution.selectTaskCapabilityCandidate(frame, capabilityId)?.revision.revisionId === revisionId,
       nativeSessions: (sourceId) => Array.from({ length: 80 }, (_, ordinal) => `${sourceId}:${ordinal}`),
     });
     f.repository.transact(() => scanner.scan(f.programmeId, Date.now()));

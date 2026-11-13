@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { developmentExecutableContract, developmentExecutablePaths, DevelopmentExecutableInvalid } from './development-executable-contract.js';
+import { DevelopmentExecutableInvalid, developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
 
 const sha256 = (value: string): string => createHash('sha256').update(value).digest('hex');
 const files = [
@@ -10,10 +10,11 @@ const files = [
 
 describe('development executable contract', () => {
   it('owns the cross-platform executable declarations used by every inventory walk', () => {
-    const first = developmentExecutablePaths();
+    expect([...developmentExecutablePaths('darwin')]).toEqual(['candidate/main.mjs', 'core/main.mjs', 'core/database-checkpoint']);
+    const first = developmentExecutablePaths('win32');
     expect([...first]).toEqual(['candidate/main.mjs', 'core/main.mjs']);
     (first as Set<string>).delete('core/main.mjs');
-    expect([...developmentExecutablePaths()]).toEqual(['candidate/main.mjs', 'core/main.mjs']);
+    expect([...developmentExecutablePaths('win32')]).toEqual(['candidate/main.mjs', 'core/main.mjs']);
   });
 
   it('derives one deterministic length-framed build identity and final inventory digest', () => {

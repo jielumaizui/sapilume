@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { ModelTransport } from '../adapters/cognition-model/cognition-json-adapter.js';
 import type { PublicWebTransport } from '../adapters/external-search/public-web-transport.js';
 import { openControlCenter } from '../composition/control-center-launcher.js';
-import { type RunningCore, startCore } from '../composition/root.js';
+import { type RunningCore, type StartCoreOptions, startCore } from '../composition/root.js';
 import type { ConversationHistoryReader } from '../modules/source-evidence/source-conversation-history-contract.js';
 import { FakePlatformAdapter } from '../platform/platform-adapter.js';
 import { freePort, loopbackHttp as http } from './core-start-fixture.js';
@@ -48,6 +48,7 @@ export async function startJudgmentHttpFixture(
   modelTransport?: ModelTransport,
   builtUiDir?: string,
   conversationHistoryReaders?: readonly ConversationHistoryReader[],
+  runtimePlatformPolicy?: StartCoreOptions['runtimePlatformPolicy'],
 ) {
   const root = mkdtempSync(join(tmpdir(), 'sapilume-judgment-http-'));
   roots.push(root);
@@ -67,6 +68,7 @@ export async function startJudgmentHttpFixture(
     publicWebTransport,
     modelTransport,
     conversationHistoryReaders,
+    runtimePlatformPolicy,
     ...ISOLATED_AGENT_PROBES,
   });
   cores.push(core);

@@ -1,3 +1,10 @@
+import { DurableWorkRunner } from '../../support/durable-work/durable-work-runner.js';
+import { OwnerWorkRegistry } from '../../support/durable-work/owner-work-registry.js';
+import { ApplicationAdmissionGate } from '../../support/request-quiescence.js';
+import { GuardedPublicWebFetchAdapter } from '../../adapters/external-search/guarded-public-web-fetch-adapter.js';
+import { NodePublicWebTransport } from '../../adapters/external-search/public-web-transport.js';
+import { TavilySearchAdapter } from '../../adapters/external-search/tavily-search-adapter.js';
+import { PublicWebPolicyError } from '../../adapters/external-search/public-web-policy.js';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -237,6 +244,19 @@ function fixture(minIndependentGroups = 1, metadataOnly = false, twoSlots = fals
   return { database, repository, sourceEvidence, operation, access, settlements, assessRound, gap, initialPlan: currentPlan };
 }
 
+function realRunner(work: ExternalEvidenceSearchWork) {
+  const registry = new OwnerWorkRegistry();
+  registry.register(work);
+  return new DurableWorkRunner({
+    registry,
+    admissionGate: new ApplicationAdmissionGate(),
+    lanes: { CAPTURE: { claimLimit: 1, concurrency: 1 }, MODEL: { claimLimit: 1, concurrency: 1 }, MAINTENANCE: { claimLimit: 1, concurrency: 1 } },
+    onUnexpectedFailure: (_lane, code) => {
+      throw new Error(code);
+    },
+  });
+}
+
 describe('ExternalEvidenceSearchWork', () => {
   it.each(['ALLOWED', 'REVOKED_SECOND', 'OUTSIDE_SCOPE'] as const)(
     'checks the requirement and WEB Source grants before assessment send: %s',
@@ -270,6 +290,7 @@ describe('ExternalEvidenceSearchWork', () => {
             canonicalBytes: Buffer.from('Exact relevant public report.'),
             warnings: [],
             redirectCount: 0,
+            sendFact: 'RESPONSE_RECEIVED' as const,
           }),
         },
       });
@@ -399,6 +420,7 @@ describe('ExternalEvidenceSearchWork', () => {
       canonicalBytes: Buffer.from('A readable but unrelated article.'),
       warnings: [],
       redirectCount: 0,
+      sendFact: 'RESPONSE_RECEIVED' as const,
     });
     const work = new ExternalEvidenceSearchWork({
       repository: setup.repository,
@@ -429,7 +451,7 @@ describe('ExternalEvidenceSearchWork', () => {
     });
     const fetch = vi.fn(async (input: { url: string }) =>
       input.url.endsWith('/restricted')
-        ? { outcome: 'REJECTED' as const, code: 'RETENTION_PROHIBITED' }
+        ? { outcome: 'REJECTED' as const, code: 'RETENTION_PROHIBITED', sendFact: 'RESPONSE_RECEIVED' as const, transportFailure: null }
         : {
             outcome: 'READABLE' as const,
             finalUrl: input.url,
@@ -441,6 +463,7 @@ describe('ExternalEvidenceSearchWork', () => {
             canonicalBytes: Buffer.from('Independent readable public evidence.'),
             warnings: [],
             redirectCount: 0,
+            sendFact: 'RESPONSE_RECEIVED' as const,
           },
     );
     const work = new ExternalEvidenceSearchWork({
@@ -473,7 +496,9 @@ describe('ExternalEvidenceSearchWork', () => {
         publishedAtMs: null,
       })),
     });
-    const fetch = vi.fn().mockResolvedValue({ outcome: 'REJECTED', code: 'MIME_SIGNATURE_REJECTED' });
+    const fetch = vi
+      .fn()
+      .mockResolvedValue({ outcome: 'REJECTED', code: 'MIME_SIGNATURE_REJECTED', sendFact: 'RESPONSE_RECEIVED' as const, transportFailure: null });
     const work = new ExternalEvidenceSearchWork({
       repository: setup.repository,
       access: setup.access,
@@ -547,6 +572,7 @@ describe('ExternalEvidenceSearchWork', () => {
         canonicalBytes: Buffer.from('Readable synthetic evidence.\n\nSecond exact paragraph.'),
         warnings: [],
         redirectCount: 0,
+        sendFact: 'RESPONSE_RECEIVED' as const,
       });
     });
     const work = new ExternalEvidenceSearchWork({
@@ -582,12 +608,13 @@ describe('ExternalEvidenceSearchWork', () => {
     const setup = fixture();
     const credentials = new InMemorySecureCredentialStore();
     await credentials.create(TAVILY_CREDENTIAL_SERVICE, 'credential-1', 'synthetic-secret');
+    let fetchCalls = 0;
     const work = new ExternalEvidenceSearchWork({
       repository: setup.repository,
       access: {
         ...setup.access,
         assertAcceptedCutCurrent: () => {
-          throw new Error('EXTERNAL_SEARCH_ACCEPTED_CUT_INVALIDATED');
+          if (fetchCalls > 0) throw new Error('EXTERNAL_SEARCH_ACCEPTED_CUT_INVALIDATED');
         },
       },
       sourceEvidence: setup.sourceEvidence,
@@ -602,8 +629,9 @@ describe('ExternalEvidenceSearchWork', () => {
           }),
       },
       fetch: {
-        fetch: () =>
-          Promise.resolve({
+        fetch: async () => {
+          fetchCalls += 1;
+          return {
             outcome: 'READABLE' as const,
             finalUrl: 'https://evidence.example/late',
             mediaType: 'text/plain' as const,
@@ -614,12 +642,21 @@ describe('ExternalEvidenceSearchWork', () => {
             canonicalBytes: Buffer.from('Late private content'),
             warnings: [],
             redirectCount: 0,
-          }),
+            sendFact: 'RESPONSE_RECEIVED' as const,
+          };
+        },
       },
     });
     const claim = work.claimDue(Date.now(), 1)[0]!;
     const spanCount = setup.database.get('SELECT count(*) AS count FROM se_evidence_spans');
     await expect(work.executeClaim(claim, new AbortController().signal)).rejects.toThrow('EXTERNAL_SEARCH_ACCEPTED_CUT_INVALIDATED');
+    expect(fetchCalls).toBe(1);
+    expect(setup.repository.listAttempts(setup.operation.operationId).find((attempt) => attempt.attemptKind === 'FETCH')).toMatchObject({
+      state: 'SUCCEEDED',
+      actualCredits: 0,
+      actualBytes: Buffer.byteLength('Late private content'),
+      knownCostMicrousd: 0,
+    });
     expect(setup.sourceEvidence.web.sourcesForOperation(setup.operation.operationId)).toEqual([]);
     expect(setup.database.get('SELECT count(*) AS count FROM se_evidence_spans')).toEqual(spanCount);
     expect(setup.settlements).toEqual([]);
@@ -693,7 +730,9 @@ describe('ExternalEvidenceSearchWork', () => {
       actualCredits: 1,
       results: [{ title: 'Restricted public report', url: 'https://evidence.example/restricted', snippet: 'Metadata only', score: 0.8, publishedAtMs: null }],
     });
-    const fetch = vi.fn().mockResolvedValue({ outcome: 'REJECTED', code: 'RETENTION_PROHIBITED' });
+    const fetch = vi
+      .fn()
+      .mockResolvedValue({ outcome: 'REJECTED', code: 'RETENTION_PROHIBITED', sendFact: 'RESPONSE_RECEIVED' as const, transportFailure: null });
     const work = new ExternalEvidenceSearchWork({
       repository: setup.repository,
       access: setup.access,
@@ -749,6 +788,7 @@ describe('ExternalEvidenceSearchWork', () => {
         canonicalBytes: Buffer.from('Exact mirrored report.'),
         warnings: [],
         redirectCount: 0,
+        sendFact: 'RESPONSE_RECEIVED' as const,
       }),
     );
     const work = new ExternalEvidenceSearchWork({
@@ -975,5 +1015,150 @@ describe('ExternalEvidenceSearchWork', () => {
       credentialSlotOrdinal: 1,
     });
     expect(setup.repository.listAttempts(setup.operation.operationId)).toMatchObject([{ responseStatus: 433, actualCredits: null }]);
+  });
+});
+
+describe('external search transport facts through the actual durable runner', () => {
+  it.each((['SEARCH', 'FETCH'] as const).flatMap((kind) => (['NOT_SENT', 'UNKNOWN', 'RESPONSE_RECEIVED'] as const).map((sendFact) => ({ kind, sendFact }))))(
+    'settles $kind $sendFact once through execute/failClaim without replay',
+    async ({ kind, sendFact }) => {
+      const setup = fixture();
+      const credentials = new InMemorySecureCredentialStore();
+      await credentials.create(TAVILY_CREDENTIAL_SERVICE, 'credential-1', 'synthetic-secret');
+      const error = new PublicWebPolicyError('SYNTHETIC_TRANSPORT_FAILURE');
+      const search = vi.fn(async () =>
+        kind === 'SEARCH'
+          ? { outcome: 'TRANSPORT_FAILED' as const, sendFact, error }
+          : {
+              outcome: 'SUCCEEDED' as const,
+              providerRequestId: null,
+              actualCredits: 1 as const,
+              results: [{ title: 'Public result', url: 'https://evidence.example/page', snippet: '', score: null, publishedAtMs: null }],
+            },
+      );
+      const fetch = vi.fn(async () => ({ outcome: 'FAILED' as const, code: error.code, sendFact, transportFailure: { error } }));
+      const work = new ExternalEvidenceSearchWork({
+        repository: setup.repository,
+        access: setup.access,
+        sourceEvidence: setup.sourceEvidence,
+        credentials,
+        search: { search },
+        fetch: { fetch },
+      });
+      const runner = realRunner(work);
+      try {
+        expect(await runner.runDueNow({ lanes: ['MAINTENANCE'] })).toBe(1);
+        const attempt = setup.repository.listAttempts(setup.operation.operationId).find((attempt) => attempt.attemptKind === kind)!;
+        expect(attempt.state).toBe(sendFact === 'NOT_SENT' ? 'CANCELLED_BEFORE_SEND' : 'SENT_UNKNOWN');
+        expect(attempt.intentAtMs).not.toBeNull();
+        expect(attempt.sentAtMs === null).toBe(sendFact !== 'RESPONSE_RECEIVED');
+        expect(attempt.actualCredits).toBeNull();
+        expect(attempt.actualBytes).toBeNull();
+        expect(attempt.knownCostMicrousd).toBeNull();
+        if (sendFact !== 'NOT_SENT') expect(attempt.errorCode).toBe(error.code);
+        expect(setup.repository.read(setup.operation.operationId)).toMatchObject({
+          status: sendFact === 'NOT_SENT' ? 'FAILED' : 'RECONCILING',
+          terminalReason: error.code,
+          sendIntentCount: 1,
+          fetchCount: kind === 'FETCH' ? 1 : 0,
+        });
+        expect(
+          setup.database.get('SELECT total_day_consumed,fetch_day_consumed,total_day_reserved,fetch_day_reserved FROM se_external_search_budget_buckets'),
+        ).toEqual({
+          total_day_consumed: kind === 'FETCH' || sendFact !== 'NOT_SENT' ? 1 : 0,
+          fetch_day_consumed: kind === 'FETCH' && sendFact !== 'NOT_SENT' ? 1 : 0,
+          total_day_reserved: 0,
+          fetch_day_reserved: 0,
+        });
+        expect(await runner.runDueNow({ lanes: ['MAINTENANCE'] })).toBe(0);
+        expect(search).toHaveBeenCalledTimes(1);
+        expect(fetch).toHaveBeenCalledTimes(kind === 'FETCH' ? 1 : 0);
+        expect(setup.sourceEvidence.web.sourcesForOperation(setup.operation.operationId)).toEqual([]);
+      } finally {
+        await runner.stop();
+      }
+    },
+  );
+
+  it('keeps a valid HTTP result on the actual adapter/transport path and cancels its durable FETCH without network bytes', async () => {
+    const setup = fixture();
+    const credentials = new InMemorySecureCredentialStore();
+    await credentials.create(TAVILY_CREDENTIAL_SERVICE, 'credential-1', 'synthetic-secret');
+    const requests = vi.fn(async () => ({
+      outcome: 'RESPONSE' as const,
+      response: {
+        statusCode: 200,
+        headers: { 'content-type': 'application/json' },
+        body: Buffer.from(JSON.stringify({ results: [{ title: 'HTTP result', url: 'http://example.com/page', content: '' }] })),
+        url: 'https://api.tavily.com/search',
+        peerAddress: '1.1.1.1',
+      },
+    }));
+    const resolve = vi.fn(async () => [{ address: '93.184.216.34', family: 4 as const }]);
+    const route = vi.fn(async () => ({ kind: 'DIRECT' as const }));
+    const work = new ExternalEvidenceSearchWork({
+      repository: setup.repository,
+      access: setup.access,
+      sourceEvidence: setup.sourceEvidence,
+      credentials,
+      search: new TavilySearchAdapter({ request: requests }),
+      fetch: new GuardedPublicWebFetchAdapter(new NodePublicWebTransport(resolve, route), null),
+    });
+    const runner = realRunner(work);
+    try {
+      expect(await runner.runDueNow({ lanes: ['MAINTENANCE'] })).toBe(1);
+      const attempt = setup.repository.listAttempts(setup.operation.operationId).find((attempt) => attempt.attemptKind === 'FETCH')!;
+      expect(attempt).toMatchObject({ state: 'CANCELLED_BEFORE_SEND', sentAtMs: null, acceptedInputCut: null });
+      expect(attempt.intentAtMs).not.toBeNull();
+      expect(attempt.inputSnapshot).toMatchObject({ url: 'http://example.com/page' });
+      expect(setup.repository.read(setup.operation.operationId)).toMatchObject({
+        status: 'FAILED',
+        terminalReason: 'PUBLIC_WEB_URL_REJECTED',
+        sendIntentCount: 1,
+        fetchCount: 1,
+      });
+      expect(setup.database.get('SELECT total_day_consumed,fetch_day_consumed FROM se_external_search_budget_buckets')).toEqual({
+        total_day_consumed: 1,
+        fetch_day_consumed: 0,
+      });
+      expect(resolve).not.toHaveBeenCalled();
+      expect(route).not.toHaveBeenCalled();
+      expect(requests).toHaveBeenCalledTimes(1);
+      expect(await runner.runDueNow({ lanes: ['MAINTENANCE'] })).toBe(0);
+    } finally {
+      await runner.stop();
+    }
+  });
+
+  it('records the stable owner error code for an untyped rejection through the real runner', async () => {
+    const setup = fixture();
+    const credentials = new InMemorySecureCredentialStore();
+    await credentials.create(TAVILY_CREDENTIAL_SERVICE, 'credential-1', 'synthetic-secret');
+    const work = new ExternalEvidenceSearchWork({
+      repository: setup.repository,
+      access: setup.access,
+      sourceEvidence: setup.sourceEvidence,
+      credentials,
+      search: {
+        search: async () => {
+          throw null;
+        },
+      },
+      fetch: {
+        fetch: async () => {
+          throw new Error('unexpected fetch');
+        },
+      },
+    });
+    const runner = realRunner(work);
+    try {
+      await runner.runDueNow({ lanes: ['MAINTENANCE'] });
+      expect(setup.repository.listAttempts(setup.operation.operationId)[0]).toMatchObject({
+        state: 'SENT_UNKNOWN',
+        errorCode: 'EXTERNAL_SEARCH_OUTCOME_UNKNOWN',
+      });
+    } finally {
+      await runner.stop();
+    }
   });
 });

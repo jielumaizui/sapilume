@@ -1,9 +1,20 @@
 import { join } from 'node:path';
 import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 import { parseCanonicalJsonScj1 } from '../support/canonical-json.js';
-import type { PreparedFreshInstall } from './development-fresh-install-materializer.js';
-import type { InstallLayout } from './install-layout.js';
+import type { PreparedFreshInstall } from './installation-artifact-materializer.js';
+import { installContainerPath, installLogPath, type InstallLayout } from './install-layout.js';
 import { type InstallationLifecyclePayload, InstallationLifecyclePayloadSchema } from './installation-lifecycle-contract.js';
+import {
+  INSTALL_CONTAINER_KEYS,
+  INSTALL_LOG_STREAMS,
+  InstallContainerStateSchema,
+  InstallInitialLogStateSchema,
+  InstallOwnedPreparationSchema,
+  type InstallContainerState,
+  type InstallInitialLogState,
+  type InstallMaterializationParents,
+  type InstallOwnedPreparation,
+} from './installation-owned-preparation-contract.js';
 import { ExternalEffectSchema } from './installation-lifecycle-schema-foundation.js';
 import { buildLifecycleActionPlan, credentialPresenceState, lifecycleStateBytes } from './lifecycle-action-plan.js';
 import { lifecycleArtifactEntryRef, scj1Bytes, sha256Bytes } from './lifecycle-artifact-entry.js';
@@ -63,6 +74,43 @@ export function decodeInstallExternalEffectApplyPlan(actions: readonly ReadLifec
         return Object.freeze({ effect, disposition: action.actionKind === 'REGISTER' ? 'REGISTER' : 'PRESERVE' });
       }),
   );
+}
+
+/** Reads only the fixed INSTALL CREATE rights; old action plans remain unowned. */
+export function decodeInstallOwnedActions(actions: readonly ReadLifecycleAction[], layout: InstallLayout, platform: 'darwin' | 'win32') {
+  const containers: InstallContainerState[] = [];
+  const initialLogs: InstallInitialLogState[] = [];
+  for (const action of actions) {
+    if (action.ownerKind !== 'INSTALL_CONTAINER' && action.ownerKind !== 'INSTALL_LOG') continue;
+    if (action.actionKind !== 'CREATE' || action.before !== null || action.after === null) throw invalid('INSTALL ownership action is not CREATE');
+    const state = parseCanonicalJsonScj1(Buffer.from(action.after).toString('utf8'), invalid);
+    if (action.ownerKind === 'INSTALL_CONTAINER') {
+      const container = InstallContainerStateSchema.parse(state);
+      if (
+        container.identity.platform !== platform ||
+        (container.key === 'LOGS_PARENT' && platform !== 'darwin') ||
+        action.objectRef !== installContainerPath(layout, container.key) ||
+        containers.some(({ key }) => key === container.key)
+      ) {
+        throw invalid('INSTALL container ownership differs from its fixed path');
+      }
+      containers.push(container);
+    } else {
+      const log = InstallInitialLogStateSchema.parse(state);
+      if (platform !== 'darwin' || action.objectRef !== installLogPath(layout, log.stream) || initialLogs.some(({ stream }) => stream === log.stream)) {
+        throw invalid('INSTALL log ownership differs from its fixed path');
+      }
+      initialLogs.push(log);
+    }
+  }
+  containers.sort((a, b) => INSTALL_CONTAINER_KEYS.indexOf(a.key) - INSTALL_CONTAINER_KEYS.indexOf(b.key));
+  initialLogs.sort((a, b) => INSTALL_LOG_STREAMS.indexOf(a.stream) - INSTALL_LOG_STREAMS.indexOf(b.stream));
+  InstallOwnedPreparationSchema.parse({
+    schema: 'INSTALL_OWNED_PREPARATION_V1',
+    containers: containers.map(({ key, parentIdentity, identity }) => ({ key, parentIdentity, createdIdentity: identity })),
+    initialLogs: initialLogs.map(({ stream, logsRootIdentity, fileIdentity }) => ({ stream, logsRootIdentity, createdIdentity: fileIdentity })),
+  });
+  return Object.freeze({ containers: Object.freeze(containers), initialLogs: Object.freeze(initialLogs) });
 }
 
 /** Constructs the single durable starting point for a fresh INSTALL. */
@@ -151,7 +199,16 @@ export function publishInstallOperationArtifact(input: {
   readonly credentialRefs: readonly { service: string; account: string }[];
   readonly effectApplyPlan: readonly LifecycleExternalEffectApplyEntry[];
   readonly removeDataOnRollback: boolean;
+  readonly ownedPreparation: InstallOwnedPreparation | undefined;
+  readonly preparedParents: InstallMaterializationParents;
 }): InstallArtifact {
+  const ownership = InstallOwnedPreparationSchema.parse(input.ownedPreparation ?? { schema: 'INSTALL_OWNED_PREPARATION_V1', containers: [], initialLogs: [] });
+  if (
+    ownership.containers.some(({ createdIdentity }) => createdIdentity === null) ||
+    ownership.initialLogs.some(({ createdIdentity }) => createdIdentity === null)
+  ) {
+    throw invalid('INSTALL preparation ownership is incomplete');
+  }
   const launcherBytes = Buffer.from(readUtf8RegularFileNoFollow(input.prepared.stableLauncher.path, 192 * 1024).content, 'utf8');
   if (sha256Bytes(launcherBytes) !== input.prepared.stableLauncher.digest) throw invalid('stable launcher bytes differ from the prepared descriptor');
   const cleanup = buildLifecycleActionPlan('cleanup-plan.scj1', [
@@ -254,6 +311,20 @@ export function publishInstallOperationArtifact(input: {
           },
         ]
       : []),
+    ...ownership.containers.map(({ key, parentIdentity, createdIdentity }) => ({
+      ownerKind: 'INSTALL_CONTAINER' as const,
+      actionKind: 'CREATE' as const,
+      objectRef: installContainerPath(input.layout, key),
+      after: lifecycleStateBytes(scj1(InstallContainerStateSchema.parse({ schema: 'INSTALL_CONTAINER_V1', key, parentIdentity, identity: createdIdentity }))),
+    })),
+    ...ownership.initialLogs.map(({ stream, logsRootIdentity, createdIdentity }) => ({
+      ownerKind: 'INSTALL_LOG' as const,
+      actionKind: 'CREATE' as const,
+      objectRef: installLogPath(input.layout, stream),
+      after: lifecycleStateBytes(
+        scj1(InstallInitialLogStateSchema.parse({ schema: 'INSTALL_INITIAL_LOG_V1', stream, logsRootIdentity, fileIdentity: createdIdentity })),
+      ),
+    })),
   ]);
   const serviceOrdinal = (input.sourceInstallationState === null ? 0 : 1) + input.credentialRefs.length + input.effectApplyPlan.length;
   const serviceDefinition = cleanup.states.find(({ path }) => path === `action-states/${String(serviceOrdinal).padStart(3, '0')}/after.bin`);
@@ -275,6 +346,7 @@ export function publishInstallOperationArtifact(input: {
     operationId: input.operationId,
     kind: 'INSTALL',
     operationsRoot: join(input.layout.controlRoot, 'operations'),
+    expectedParent: input.preparedParents.operations,
     entries: [facts, cleanup.plan, ...cleanup.states],
     platform: input.prepared.pair.platform,
   });

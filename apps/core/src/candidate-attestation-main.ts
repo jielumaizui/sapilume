@@ -1,3 +1,4 @@
+import { nativeExecutableArtifactPaths } from './composition/native-executable-artifact-paths.js';
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -172,6 +173,7 @@ function executableInventory(
   readonly candidateDigest: string;
   readonly uiIndexDigest: string;
 } {
+  const nativeExecutables = nativeExecutableArtifactPaths(process.platform);
   const entrypoint = artifactPath(input['entrypoint-relative']);
   const candidate = artifactPath(input['candidate-attestation-entrypoint-relative']);
   const uiRoot = artifactPath(input['ui-root-relative']);
@@ -193,7 +195,7 @@ function executableInventory(
       const file = hashRegularFile(absolute);
       total += file.bytes;
       if (files.length >= 10_000 || total > 4 * 1024 ** 3) throw invalid('inventory bound');
-      const executable = parsed.key === entrypoint.key || parsed.key === candidate.key;
+      const executable = parsed.key === entrypoint.key || parsed.key === candidate.key || nativeExecutables.has(parsed.path);
       if (process.platform !== 'win32' && file.mode !== (executable ? 0o700 : 0o600)) throw invalid('inventory mode');
       files.push({
         path: parsed.path,

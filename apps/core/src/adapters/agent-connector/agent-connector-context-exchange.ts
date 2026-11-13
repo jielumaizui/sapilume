@@ -25,12 +25,20 @@ import type { UserControl } from '../../modules/user-control/user-control.js';
 import type { AgentTypeId } from '../../modules/user-control/user-control-contract.js';
 import type { AgentConnectorBinding } from './agent-connector-binding.js';
 
+export type NativeContextBindingVerifier = (
+  native: { readonly nativeSessionId: string; readonly nativeTurnId: string },
+  parent: { readonly nativeSessionId: string; readonly nativeTurnId: string },
+  signal: AbortSignal,
+) => Promise<boolean>;
+
 /** Context remains owned by AgentRuntime/Context; this is protocol adaptation only. */
 export class AgentConnectorContextExchange {
   constructor(
     private readonly dependencies: {
       readonly agentType: AgentTypeId;
       readonly contextRefreshSurface: 'NONE' | 'EXPLICIT_MCP_TOOL';
+      readonly requireNativeContextBinding?: boolean;
+      readonly verifyDelegatedContextBinding?: NativeContextBindingVerifier | undefined;
       readonly userControl: UserControl;
       readonly dataLifecycle: GatewayDataLifecyclePort;
       readonly sourceEvidence: SourceEvidence;
@@ -50,7 +58,7 @@ export class AgentConnectorContextExchange {
     const base = emptyResponse();
     if (connection.preference === 'disabled') return { ...base, outcome: 'AGENT_DISABLED' };
     const session = this.dependencies.binding.ensureOpenSession(connection.agentRegistrationId, request.connectorInstallationId, request.nativeSessionId);
-    const facts = this.contextEligibility(connection.agentRegistrationId, request.connectorInstallationId, request.nativeSessionId);
+    const facts = this.contextEligibility(connection.agentRegistrationId, request.connectorInstallationId, request.nativeSessionId, request.nativeTurnId);
     if (!facts.context.eligible) return { ...base, outcome: 'REJECTED' };
     const turnId = this.dependencies.agentRuntime.nativeTurnCoordinationId({
       agentRegistrationId: connection.agentRegistrationId,
@@ -70,6 +78,7 @@ export class AgentConnectorContextExchange {
           nativeTurnId: request.nativeTurnId,
           contextPermissionGeneration: facts.context.generation,
           deletionGenerationObserved: facts.deletionGeneration,
+          conversationCaptureGeneration: facts.conversationCaptureGeneration,
           taskText: request.taskText,
           currentCwd: request.cwdHint,
           signal,
@@ -79,9 +88,11 @@ export class AgentConnectorContextExchange {
             agentRegistrationId: connection.agentRegistrationId,
             connectorInstallationId: request.connectorInstallationId,
             nativeSessionId: request.nativeSessionId,
+            nativeTurnId: request.nativeTurnId,
             sessionGeneration: session.generation,
             contextPermissionGeneration: facts.context.generation,
             deletionGenerationObserved: facts.deletionGeneration,
+            conversationCaptureGeneration: facts.conversationCaptureGeneration,
           }),
       );
       return this.responseOf(delivered);
@@ -123,11 +134,12 @@ export class AgentConnectorContextExchange {
     if (exposure === null || exposure.runId !== record.runId) return { ...base, outcome: 'REJECTED' };
     const authorization = this.dependencies.agentRuntime.exposureAuthorization(request.exposureId);
     if (authorization === null) return { ...base, outcome: 'REJECTED' };
-    const facts = this.contextEligibility(connection.agentRegistrationId, request.connectorInstallationId, request.nativeSessionId);
+    const facts = this.contextEligibility(connection.agentRegistrationId, request.connectorInstallationId, request.nativeSessionId, request.nativeTurnId);
     if (
       !facts.context.eligible ||
       facts.context.generation !== authorization.contextPermissionGeneration ||
       facts.deletionGeneration !== authorization.deletionGenerationObserved ||
+      facts.conversationCaptureGeneration !== authorization.conversationCaptureGeneration ||
       session.generation !== authorization.agentSessionGeneration
     ) {
       return { ...base, outcome: 'REJECTED' };
@@ -155,6 +167,14 @@ export class AgentConnectorContextExchange {
     ) {
       return { ...base, outcome: 'REJECTED', detailCode: 'RUN_NOT_FOUND' };
     }
+    const native = request.nativeBinding;
+    const delegated = native !== undefined && (native.nativeSessionId !== record.nativeSessionId || native.nativeTurnId !== record.nativeTurnId);
+    if (
+      (this.dependencies.requireNativeContextBinding && native === undefined) ||
+      (delegated && this.dependencies.verifyDelegatedContextBinding === undefined)
+    ) {
+      return { ...base, outcome: 'REJECTED', detailCode: 'NATIVE_CONTEXT_BINDING_MISMATCH' };
+    }
     const session = this.dependencies.sessions.findOpen(connection.agentRegistrationId);
     if (
       session === null ||
@@ -164,13 +184,20 @@ export class AgentConnectorContextExchange {
     ) {
       return { ...base, outcome: 'STALE_AGENT_SESSION', detailCode: 'STALE_AGENT_SESSION' };
     }
-    const facts = this.contextEligibility(connection.agentRegistrationId, request.connectorInstallationId, record.nativeSessionId);
+    const facts = this.contextEligibility(connection.agentRegistrationId, request.connectorInstallationId, record.nativeSessionId, record.nativeTurnId);
     if (!facts.context.eligible) return { ...base, outcome: 'REJECTED', detailCode: 'CONTEXT_DELIVERY_DENIED' };
+    if (
+      delegated &&
+      (record.state !== 'OPEN' || record.observability !== 'OBSERVABLE' || !(await this.dependencies.verifyDelegatedContextBinding!(native!, record, signal)))
+    ) {
+      return { ...base, outcome: 'REJECTED', detailCode: 'NATIVE_CONTEXT_BINDING_MISMATCH' };
+    }
     try {
       const delivered = await this.dependencies.agentRuntime.requestExplicitContext(
         {
           runId: request.runId,
           baseExposureId: request.baseExposureId,
+          nativeCallerKey: delegated ? JSON.stringify([native!.nativeSessionId, native!.nativeTurnId]) : undefined,
           requestId: request.requestId,
           queryText: request.queryText,
           userId: this.dependencies.userControl.getState().userId,
@@ -181,6 +208,7 @@ export class AgentConnectorContextExchange {
           nativeTurnId: record.nativeTurnId,
           contextPermissionGeneration: facts.context.generation,
           deletionGenerationObserved: facts.deletionGeneration,
+          conversationCaptureGeneration: facts.conversationCaptureGeneration,
           currentCwd: null,
           signal,
         },
@@ -189,9 +217,11 @@ export class AgentConnectorContextExchange {
             agentRegistrationId: connection.agentRegistrationId,
             connectorInstallationId: request.connectorInstallationId,
             nativeSessionId: record.nativeSessionId,
+            nativeTurnId: record.nativeTurnId,
             sessionGeneration: session.generation,
             contextPermissionGeneration: facts.context.generation,
             deletionGenerationObserved: facts.deletionGeneration,
+            conversationCaptureGeneration: facts.conversationCaptureGeneration,
           }),
       );
       return this.runContextResponseOf(delivered);
@@ -227,24 +257,26 @@ export class AgentConnectorContextExchange {
     return this.dependencies.binding.authenticateCurrentBinding(request, presentedSecret);
   }
 
-  private contextEligibility(agentRegistrationId: string, connectorInstallationId: string, nativeSessionId: string) {
+  private contextEligibility(agentRegistrationId: string, connectorInstallationId: string, nativeSessionId: string, nativeTurnId: string) {
     const userId = this.dependencies.userControl.getState().userId;
-    const sourceId = this.dependencies.sourceEvidence.connectorCapture.findConversationSourceId({
+    const captureScope = this.dependencies.sourceEvidence.connectorCapture.conversationScope({
       userId,
       agentRegistrationId,
       connectorInstallationId,
       nativeSessionId,
+      nativeTurnId,
+    });
+    const { sourceId } = captureScope;
+    const barrier = sourceId === null ? null : this.dependencies.dataLifecycle.deletionBarrierFor('source', sourceId);
+    const context = this.dependencies.dataLifecycle.checkEligibility({
+      useKind: 'CONTEXT_DELIVERY',
+      userId,
+      scope: exactDataUseScope({ agent: agentRegistrationId, ...(sourceId === null ? {} : { source: sourceId }) }),
     });
     return {
-      context: this.dependencies.dataLifecycle.checkEligibility({
-        useKind: 'CONTEXT_DELIVERY',
-        userId,
-        scope: exactDataUseScope({
-          agent: agentRegistrationId,
-          ...(sourceId === null ? {} : { source: sourceId }),
-        }),
-      }),
-      deletionGeneration: sourceId === null ? 0 : (this.dependencies.dataLifecycle.deletionBarrierFor('source', sourceId)?.generation ?? 0),
+      context: { ...context, eligible: captureScope.available && barrier === null && context.eligible },
+      deletionGeneration: barrier?.generation ?? 0,
+      conversationCaptureGeneration: captureScope.conversationCaptureGeneration,
     };
   }
 
@@ -252,6 +284,8 @@ export class AgentConnectorContextExchange {
     readonly agentRegistrationId: string;
     readonly connectorInstallationId: string;
     readonly nativeSessionId: string;
+    readonly nativeTurnId: string;
+    readonly conversationCaptureGeneration: number;
     readonly sessionGeneration: number;
     readonly contextPermissionGeneration: number;
     readonly deletionGenerationObserved: number;
@@ -268,9 +302,10 @@ export class AgentConnectorContextExchange {
     ) {
       return 'STALE_AGENT_SESSION';
     }
-    const facts = this.contextEligibility(expected.agentRegistrationId, expected.connectorInstallationId, expected.nativeSessionId);
+    const facts = this.contextEligibility(expected.agentRegistrationId, expected.connectorInstallationId, expected.nativeSessionId, expected.nativeTurnId);
     return facts.context.eligible &&
       facts.context.generation === expected.contextPermissionGeneration &&
+      facts.conversationCaptureGeneration === expected.conversationCaptureGeneration &&
       facts.deletionGeneration === expected.deletionGenerationObserved
       ? 'ALLOWED'
       : 'REJECTED';

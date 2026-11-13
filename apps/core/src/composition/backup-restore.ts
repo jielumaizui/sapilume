@@ -13,8 +13,8 @@ import {
   restorableDatabaseStateIssue,
 } from '../adapters/sqlite/backup-restore-support.js';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
-import { databaseFileIntegrityOk, databaseIntegrityCheckDeadlineMs } from '../adapters/sqlite/database-integrity.js';
-import { highestAvailableMigrationVersion, runMigrations } from '../adapters/sqlite/migrations.js';
+import { databaseFileIntegrityOk, databaseIntegrityCheckDeadlineMs, pendingDatabaseChildren } from '../adapters/sqlite/database-integrity.js';
+import { highestAvailableMigrationVersion, runMigrations, validatedRuntimeSchemaVersion } from '../adapters/sqlite/migrations.js';
 import { config } from '../config.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
@@ -31,6 +31,7 @@ import {
   writeBackupArchive,
 } from './backup-archive.js';
 import { baselineDatabasePlatformPolicy, type DatabasePlatformPolicy } from './database-platform-policy.js';
+import { type AdoptedDatabaseCommit, BackupFileRetirementFailed, databaseFileRollbackBlocked } from './database-switch-contract.js';
 import {
   createManagedDestination,
   ensureFreeSpace,
@@ -191,6 +192,16 @@ function databaseFileSetPaths(basePath: string): string[] {
   return ['', '-wal', '-shm'].map((suffix) => `${basePath}${suffix}`);
 }
 
+function databaseFileSetExists(basePath: string): boolean {
+  return databaseFileSetPaths(basePath).some((path) => existsSync(path));
+}
+
+function assertDatabaseFileSetHasMain(basePath: string): void {
+  if (databaseFileSetExists(basePath) && !existsSync(basePath)) {
+    throw Object.assign(new Error(`database file set has sidecars without its main file: ${basePath}`), { databaseFileRollbackSafe: false });
+  }
+}
+
 function removeDatabaseFileSet(basePath: string): void {
   for (const path of databaseFileSetPaths(basePath)) rmSync(path, { force: true });
 }
@@ -201,16 +212,28 @@ async function removeDatabaseFileSetAsync(basePath: string): Promise<void> {
 
 function moveDatabaseFileSet(source: string, target: string): void {
   if (!existsSync(source)) throw new Error(`database file is missing: ${source}`);
+  if (databaseFileSetExists(target)) {
+    throw Object.assign(new Error(`database move target is occupied: ${target}`), { databaseFileRollbackSafe: false });
+  }
   const moved: string[] = [];
   try {
-    for (const suffix of ['', '-wal', '-shm']) {
+    // The main file is published last, so a partial move cannot look complete.
+    for (const suffix of ['-wal', '-shm', '']) {
       if (!existsSync(`${source}${suffix}`)) continue;
       renameSync(`${source}${suffix}`, `${target}${suffix}`);
       moved.push(suffix);
     }
   } catch (error) {
-    for (const suffix of moved.reverse()) renameSync(`${target}${suffix}`, `${source}${suffix}`);
-    throw error;
+    const failures: unknown[] = [error];
+    for (const suffix of moved.reverse()) {
+      try {
+        renameSync(`${target}${suffix}`, `${source}${suffix}`);
+      } catch (rollbackError) {
+        failures.push(rollbackError);
+      }
+    }
+    if (failures.length === 1) throw error;
+    throw Object.assign(new AggregateError(failures, 'database file-set move and rollback both failed'), { databaseFileRollbackSafe: false });
   }
 }
 
@@ -300,6 +323,7 @@ export async function createAuthenticatedRollbackBackup(input: {
       } catch (primary) {
         return databasePolicy.rethrowValidationFailure({
           database: snapshot,
+          databasePath: snapshotPath,
           primary,
           closeAttempted: snapshotCloseAttempted,
           failureCleanups: [
@@ -327,7 +351,7 @@ export async function createAuthenticatedRollbackBackup(input: {
     }
     return Object.freeze({ manifest });
   } catch (error) {
-    cleanupRetainedByDatabase = databasePolicy.backupCleanupRetained(error);
+    cleanupRetainedByDatabase = databasePolicy.backupCleanupRetained(error) || pendingDatabaseChildren(error).length > 0;
     primaryFailure = error;
     failed = true;
     throw error;
@@ -407,6 +431,7 @@ export async function createBackup(
     } catch (primary) {
       databasePolicy.rethrowValidationFailure({
         database: snapshot,
+        databasePath: snapshotPath,
         primary,
         closeAttempted: snapshotCloseAttempted,
         failureCleanups: [
@@ -444,7 +469,7 @@ export async function createBackup(
     if (destination.managed) pruneManagedBackups(deps.dataDir);
     return { path: destination.path, createdAtMs, sizeBytes: publishedFile.size };
   } catch (error) {
-    cleanupRetainedByDatabase = databasePolicy.backupCleanupRetained(error);
+    cleanupRetainedByDatabase = databasePolicy.backupCleanupRetained(error) || pendingDatabaseChildren(error).length > 0;
     primaryFailure = error;
     failed = true;
     throw error;
@@ -473,7 +498,7 @@ export async function stageRestoredDatabase(
   const archiveBytes = statSync(source).size;
   ensureBackupFreeSpace(deps.dataDir, archiveBytes * 2 + 1024 * 1024 * 1024);
   const stagingPath = join(deps.dataDir, `.sapilume-restore-${randomUUID()}.db`);
-  let validationFailureCleanupClaimed = false;
+  let stagingDb: SqliteDatabase | null = null;
   try {
     const key = await readBackupKey(deps.credentials);
     const manifest = await restoreBackupArchiveToFile({
@@ -484,39 +509,35 @@ export async function stageRestoredDatabase(
       onProgress: (processedBytes, totalBytes) => onProgress?.({ phase: 'DECRYPT', processedBytes, totalBytes }),
     });
     onProgress?.({ phase: 'VALIDATE', processedBytes: 0, totalBytes: statSync(stagingPath).size });
-    const stagingDb = databasePolicy.openDatabase(stagingPath, deps.sqliteBusyTimeoutMs);
-    try {
-      runMigrations(stagingDb, deps.migrationsDir);
-      if (backupInventoryDisagrees(stagingDb, manifest.inventory)) {
-        throw new BackupArchiveInvalid('authenticated inventory does not match owner tables');
-      }
-      if (!(await databaseFileIntegrityOk(stagingPath, integrityCheckOptions(stagingPath, signal)))) {
-        throw new BackupArchiveInvalid('restored database failed integrity validation');
-      }
-      const issue = restorableDatabaseStateIssue(stagingDb, manifest.installationId);
-      if (issue !== null) throw new BackupArchiveInvalid(issue);
-      return { stagingPath, stagingDb, preview: previewOf(manifest) };
-    } catch (primary) {
-      return databasePolicy.rethrowValidationFailure({
-        database: stagingDb,
-        primary,
-        closeAttempted: false,
-        failureCleanups: [
-          () => {
-            validationFailureCleanupClaimed = true;
-            deps.physicalFiles.cleanupDatabaseFileSet(stagingPath);
-          },
-        ],
-      });
+    stagingDb = databasePolicy.openDatabase(stagingPath, deps.sqliteBusyTimeoutMs);
+    if (validatedRuntimeSchemaVersion(stagingDb, deps.migrationsDir) !== manifest.schemaVersion)
+      throw new BackupArchiveInvalid('authenticated schema version does not match the runtime ledger');
+    if (backupInventoryDisagrees(stagingDb, manifest.inventory)) {
+      throw new BackupArchiveInvalid('authenticated inventory does not match owner tables');
     }
+    runMigrations(stagingDb, deps.migrationsDir);
+    if (!(await databaseFileIntegrityOk(stagingPath, integrityCheckOptions(stagingPath, signal)))) {
+      throw new BackupArchiveInvalid('restored database failed integrity validation');
+    }
+    const issue = restorableDatabaseStateIssue(stagingDb, manifest.installationId);
+    if (issue !== null) throw new BackupArchiveInvalid(issue);
+    return { stagingPath, stagingDb, preview: previewOf(manifest) };
   } catch (error) {
-    if (validationFailureCleanupClaimed) throw error;
-    databasePolicy.settleOperation({
-      failed: true,
-      primary: error,
-      cleanups: [() => deps.physicalFiles.cleanupDatabaseFileSet(stagingPath)],
-    });
-    throw error;
+    const failures: unknown[] = [error];
+    try {
+      if (stagingDb?.isOpen) stagingDb.close();
+    } catch (closeError) {
+      failures.push(closeError);
+    }
+    if (stagingDb?.isOpen) throw new BackupFileRetirementFailed(stagingPath, stagingDb, failures);
+    if (pendingDatabaseChildren(error).length === 0) {
+      try {
+        deps.physicalFiles.cleanupDatabaseFileSet(stagingPath);
+      } catch (cleanupError) {
+        failures.push(cleanupError);
+      }
+    }
+    throw failures.length === 1 ? error : new AggregateError(failures, 'restore staging validation and cleanup failed');
   }
 }
 
@@ -570,38 +591,88 @@ export async function adoptStagedDatabase(
   stagingPath: string,
   validate: (adoptedPath: string) => void | Promise<void>,
   canRollback: () => boolean = () => true,
-): Promise<void> {
+): Promise<AdoptedDatabaseCommit> {
   const parent = dirname(dbPath);
   const preRestore = `${dbPath}.pre-restore`;
-  await removeDatabaseFileSetAsync(preRestore);
+  const committedRetired = `${dbPath}.pre-restore-committed`;
+  recoverInterruptedSwitch(dbPath);
   const hadCurrent = existsSync(dbPath);
+  let currentMoved = false;
   try {
-    if (hadCurrent) moveDatabaseFileSet(dbPath, preRestore);
+    if (hadCurrent) {
+      moveDatabaseFileSet(dbPath, preRestore);
+      currentMoved = true;
+    }
     moveDatabaseFileSet(stagingPath, dbPath);
     fsyncDirectory(parent);
     await validate(dbPath);
-    await removeDatabaseFileSetAsync(preRestore);
+    if (hadCurrent) moveDatabaseFileSet(preRestore, committedRetired);
+    // This barrier commits the validated generation, including a fresh restore.
     fsyncDirectory(parent);
   } catch (error) {
     // A live candidate still owns these files. Preserve both generations for
     // retirement and the existing interrupted-switch recovery on the next boot.
-    if (!canRollback()) throw error;
+    if (!canRollback()) {
+      throw Object.assign(new Error(`restore candidate is still live: ${error instanceof Error ? error.message : String(error)}`, { cause: error }), {
+        databaseFileRollbackSafe: false,
+      });
+    }
+    if (databaseFileRollbackBlocked(error) || (hadCurrent && !currentMoved)) throw error;
     const failures: unknown[] = [error];
     try {
+      if (hadCurrent) {
+        if (!databaseFileSetExists(preRestore) && databaseFileSetExists(committedRetired)) {
+          assertDatabaseFileSetHasMain(committedRetired);
+          moveDatabaseFileSet(committedRetired, preRestore);
+        }
+        assertDatabaseFileSetHasMain(preRestore);
+        if (!existsSync(preRestore)) throw new Error('restore rollback has no complete previous database');
+      }
       await removeDatabaseFileSetAsync(dbPath);
-      if (hadCurrent && existsSync(preRestore)) moveDatabaseFileSet(preRestore, dbPath);
+      if (hadCurrent) moveDatabaseFileSet(preRestore, dbPath);
       fsyncDirectory(parent);
     } catch (rollbackError) {
       failures.push(rollbackError);
     }
-    throw failures.length === 1 ? error : new AggregateError(failures, 'restore switch rollback failed');
+    throw failures.length === 1 ? error : Object.assign(new AggregateError(failures, 'restore switch rollback failed'), { databaseFileRollbackSafe: false });
   }
+
+  if (!hadCurrent) return { committed: true, cleanupPending: null };
+  let cleanupError: unknown;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      await removeDatabaseFileSetAsync(committedRetired);
+      fsyncDirectory(parent);
+      return { committed: true, cleanupPending: null };
+    } catch (error) {
+      cleanupError = error;
+    }
+  }
+  return { committed: true, cleanupPending: { path: committedRetired, error: cleanupError } };
 }
 
 export function recoverInterruptedSwitch(dbPath: string): void {
   const preRestore = `${dbPath}.pre-restore`;
-  if (!existsSync(preRestore)) return;
-  removeDatabaseFileSet(dbPath);
-  moveDatabaseFileSet(preRestore, dbPath);
-  fsyncDirectory(dirname(dbPath));
+  const committedRetired = `${dbPath}.pre-restore-committed`;
+  try {
+    assertDatabaseFileSetHasMain(dbPath);
+    if (databaseFileSetExists(preRestore)) {
+      assertDatabaseFileSetHasMain(preRestore);
+      if (databaseFileSetExists(committedRetired)) throw new Error('database retirement is split between precommit and committed paths');
+      removeDatabaseFileSet(dbPath);
+      moveDatabaseFileSet(preRestore, dbPath);
+      fsyncDirectory(dirname(dbPath));
+      return;
+    }
+    if (databaseFileSetExists(committedRetired)) {
+      if (!existsSync(dbPath)) throw new Error('committed database is missing while its retired files remain');
+      // A cleanup interrupted after unlinking the old main may leave sidecars.
+      removeDatabaseFileSet(committedRetired);
+      fsyncDirectory(dirname(dbPath));
+    }
+  } catch (error) {
+    throw Object.assign(new Error(`database switch recovery failed: ${error instanceof Error ? error.message : String(error)}`, { cause: error }), {
+      databaseFileRollbackSafe: false,
+    });
+  }
 }

@@ -5,6 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ExternalSearchSettings } from './ExternalSearchSettings';
+import { ApiCommandError } from '../../api/transport';
 
 const mocks = vi.hoisted(() => ({
   externalSearchProfile: vi.fn(),
@@ -135,6 +136,29 @@ describe('ExternalSearchSettings', () => {
         scope: expect.objectContaining({ allowedGapTargetKinds: ['USER_REQUEST'], allowRawUserTerms: false, retentionPolicy: { kind: 'METADATA_ONLY' } }),
       }),
     );
+  });
+
+  it('preserves unsaved input and exposes unrecorded cleanup without claiming a committed profile', async () => {
+    const ref = 'tavily-a875e79a-0bd9-48dd-8428-556d6ce27167-2cf754e3-2949-4b28-ae3e-2793bfd806af';
+    mocks.saveExternalSearchProfile.mockRejectedValue(
+      new ApiCommandError('EXTERNAL_SEARCH_PROFILE_SAVE_CLEANUP_FAILED', 500, {
+        profileSaved: false,
+        cleanup: [{ credentialRef: ref, cleanupRecord: 'NOT_RECORDED' }],
+      }),
+    );
+    await act(async () => root.render(<ExternalSearchSettings locale="en" settings={settings} />));
+    const key = container.querySelector<HTMLInputElement>('input[type="password"]')!;
+    await act(async () => setValue(key, 'tvly-synthetic-unsaved-secret'));
+    const save = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Save profile')!;
+    await act(async () => save.click());
+    expect(container.textContent).toContain('profile was not saved');
+    expect(container.textContent).toContain('without saved cleanup records');
+    expect(container.textContent).toContain(ref);
+    expect(container.textContent).not.toContain('tvly-synthetic-unsaved-secret');
+    expect(key.value).toBe('tvly-synthetic-unsaved-secret');
+    expect(save.disabled).toBe(false);
+    expect(mocks.externalSearchProfile).toHaveBeenCalledTimes(1);
+    expect(mocks.approveExternalSearch).not.toHaveBeenCalled();
   });
 
   it('checks provider allowance only on explicit click and keeps an unknown reset visible', async () => {

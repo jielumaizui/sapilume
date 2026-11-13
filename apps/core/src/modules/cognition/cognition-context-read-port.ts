@@ -1,4 +1,5 @@
-import type { EvidenceBundle, EvidenceReadRequest } from '../source-evidence/source-evidence-contract.js';
+import type { CurrentCognitionRevision } from './cognition-contract.js';
+import type { EvidenceBundle, EvidenceReadRequest, EvidenceSpanView } from '../source-evidence/source-evidence-contract.js';
 import type { AllowedInfluence, ApplicabilityProfile, CognitionType, TemporalValidity } from './cognition-domain-contract.js';
 
 export interface CognitionContextHeadRecord {
@@ -32,4 +33,12 @@ export interface CognitionContextRepository {
 
 export interface CognitionContextEvidencePort {
   read(request: EvidenceReadRequest): EvidenceBundle;
+}
+
+/** The exact current heads and Source-verified evidence from one synchronous read. */
+export interface CognitionContextPackagingPort {
+  readCurrentWithEvidence(revisionIds: readonly string[]): {
+    readonly revisions: readonly CurrentCognitionRevision[];
+    readonly spans: readonly EvidenceSpanView[];
+  };
 }

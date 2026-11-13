@@ -1,14 +1,13 @@
+import { conversationCaptureLogicalIssue } from './source-conversation-capture-integrity.js';
 import { discardRestoredCapabilityWork } from './backup-restore-capability-work.js';
-import { reconcileModelProfiles } from './backup-restore-model-profiles.js';
+import { reconcileModelProfiles, reconcileModelRoleActivation } from './backup-restore-model-profiles.js';
 import { randomUUID } from 'node:crypto';
 import type { BackupInventory } from '../../composition/backup-archive.js';
 import { parseDataUseScopeJson } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { EvolutionConfiguration } from '../../modules/evolution/evolution-configuration.js';
-import { parseModelDestinationJson } from '../../modules/user-control/user-control-contract.js';
-import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
 import { SqliteConfigurationRepository } from './configuration-repository.js';
 import type { SqliteDatabase, SqliteValue } from './database.js';
-import { SqliteEvolutionRepository } from './evolution-repository.js';
+import { retireEvolutionForRestore } from './evolution-repository-recovery.js';
 import { GLOBAL_SCHEMA_FAMILY, GLOBAL_SCHEMA_PAYLOAD_KIND } from './migrations.js';
 import { discardRestoredPortableArchiveOperations } from './portable-archive-operation-repository.js';
 
@@ -112,7 +111,7 @@ export function restorableDatabaseStateIssue(db: SqliteDatabase, expectedInstall
   if (expectedInstallationId && installation[0]?.installation_id !== expectedInstallationId) {
     return 'installation identity does not match the active runtime';
   }
-  return null;
+  return metadata.schema_version >= 64 ? conversationCaptureLogicalIssue(db) : null;
 }
 
 export function restorableDatabaseLogicalIssue(db: SqliteDatabase, expectedInstallationId?: string | null): string | null {
@@ -238,97 +237,6 @@ function reconcileIdentityAndAuthorization(
   }
 }
 
-function reconcileModelRoleActivation(
-  db: SqliteDatabase,
-  current: CurrentSecuritySnapshot | null,
-  credentialPresent: ((credentialRef: string) => boolean) | undefined,
-): void {
-  if (current === null) return;
-  const activation = db.get<{
-    origin: string;
-    manual_base_profile_id: string | null;
-    manual_base_generation: number | null;
-  }>(`SELECT origin, manual_base_profile_id, manual_base_generation FROM uc_model_role_activation WHERE model_role = 'LLM'`);
-  if (activation === undefined) throw new Error('current LLM activation provenance is missing');
-  if (activation.origin === 'MANUAL') return;
-  if (activation.origin !== 'EVOLUTION') throw new Error('current LLM activation provenance is invalid');
-  const active = db.get<{ profile_id: string; generation: number }>(
-    `SELECT profile_id, generation FROM uc_cognition_model_profiles WHERE model_role = 'LLM' AND state = 'active'`,
-  );
-  if (active === undefined) throw new Error('EV model route has no current active profile');
-  if (db.run(`UPDATE uc_cognition_model_profiles SET state = 'retired' WHERE profile_id = ? AND state = 'active'`, active.profile_id).changes !== 1) {
-    throw new Error('EV model route retirement failed');
-  }
-  const base =
-    activation.manual_base_profile_id === null
-      ? undefined
-      : db.get<{
-          profile_id: string;
-          generation: number;
-          state: string;
-          destination_json: string;
-          capability_fingerprint: string | null;
-          credential_ref: string | null;
-        }>(
-          `SELECT profile_id, generation, state, destination_json, capability_fingerprint, credential_ref
-      FROM uc_cognition_model_profiles WHERE profile_id = ? AND model_role = 'LLM'`,
-          activation.manual_base_profile_id,
-        );
-  const grantedPurposes = (profileId: string, generation: number, destinationFingerprint: string) =>
-    rows(db, 'dl_data_use_grants').flatMap((grant) => {
-      if (grant['use_kind'] !== 'MODEL_PROCESSING' || grant['state'] !== 'granted') return [];
-      const scope = parseDataUseScopeJson(String(grant['scope_json']));
-      return scope.processingLocation.mode === 'EXACT' &&
-        scope.processingLocation.value === 'REMOTE' &&
-        scope.provider.mode === 'EXACT' &&
-        scope.provider.value === profileId &&
-        scope.profileGeneration.mode === 'EXACT' &&
-        scope.profileGeneration.value === generation &&
-        scope.modelRole.mode === 'EXACT' &&
-        scope.modelRole.value === 'LLM' &&
-        scope.modelPurpose.mode === 'EXACT' &&
-        scope.destinationFingerprint.mode === 'EXACT' &&
-        scope.destinationFingerprint.value === destinationFingerprint
-        ? [scope.modelPurpose.value]
-        : [];
-    });
-  if (base !== undefined && base.generation === activation.manual_base_generation && base.state === 'retired' && base.capability_fingerprint !== null) {
-    const activeProfile = current.modelProfiles.find((profile) => profile['profile_id'] === active.profile_id);
-    if (activeProfile === undefined) throw new Error('current EV model profile is missing');
-    const activeDestination = modelDestinationFingerprint(parseModelDestinationJson(String(activeProfile['destination_json'])));
-    const baseDestination = modelDestinationFingerprint(parseModelDestinationJson(base.destination_json));
-    const used = grantedPurposes(active.profile_id, active.generation, activeDestination).filter(
-      (purpose) => purpose === 'COGNITION_INTERPRETATION' || purpose === 'COGNITION_CONSOLIDATION' || purpose === 'EVIDENCE_ANSWER',
-    );
-    const eligible = grantedPurposes(base.profile_id, base.generation, baseDestination);
-    const credentialRef = base.credential_ref;
-    let credentialAvailable = credentialRef === null;
-    if (credentialRef !== null && credentialPresent !== undefined) {
-      try {
-        credentialAvailable = credentialPresent(credentialRef);
-      } catch {
-        credentialAvailable = false;
-      }
-    }
-    if (credentialAvailable && used.length > 0 && used.every((purpose) => eligible.includes(purpose))) {
-      if (
-        db.run(
-          `UPDATE uc_cognition_model_profiles SET state = 'active' WHERE profile_id = ? AND state = 'retired' AND generation = ?`,
-          base.profile_id,
-          base.generation,
-        ).changes !== 1
-      )
-        throw new Error('manual model route restoration failed');
-    }
-  }
-  const changed = db.run(
-    `UPDATE uc_model_role_activation SET origin = 'MANUAL', origin_activation_id = NULL,
-       activation_revision = activation_revision + 1, switch_revision = switch_revision + 1
-       WHERE model_role = 'LLM' AND origin = 'EVOLUTION'`,
-  );
-  if (changed.changes !== 1) throw new Error('EV model route provenance normalization failed');
-}
-
 function reconcileDeletionState(db: SqliteDatabase, current: CurrentSecuritySnapshot | null, now: number): void {
   for (const row of current?.deletionGenerations ?? []) {
     const existing = db.get<{ generation: number }>(
@@ -373,6 +281,19 @@ function reconcileDeletionState(db: SqliteDatabase, current: CurrentSecuritySnap
       row['created_at_ms'] ?? now,
     );
   }
+  // Retire only heads whose exact Source is suppressed by the merged tombstones.
+  // The surrounding restore reconciliation transaction owns all these updates.
+  if (
+    db.get(`SELECT 1 FROM se_conversation_heads WHERE generation >= 9007199254740991 AND active_source_id IN (
+    SELECT coalesce(source_id, target_key) FROM dl_deletion_tombstones
+    WHERE source_id IS NOT NULL OR target_type IN ('SOURCE','source')
+  ) LIMIT 1`) !== undefined
+  )
+    throw new Error('Conversation capture generation exhausted during restore');
+  db.run(`UPDATE se_conversation_heads SET generation = generation + 1, active_source_id = NULL WHERE active_source_id IN (
+    SELECT coalesce(source_id, target_key) FROM dl_deletion_tombstones
+    WHERE source_id IS NOT NULL OR target_type IN ('SOURCE','source')
+  )`);
   db.run(`UPDATE se_sources SET lifecycle_state='CONTENT_REMOVED'
     WHERE source_id IN (
       SELECT coalesce(source_id, target_key) FROM dl_deletion_tombstones
@@ -699,7 +620,8 @@ function discardRestoredWorkAndProjections(db: SqliteDatabase, now: number): voi
   db.run(
     `UPDATE app_projection_watermarks SET owner_watermark=0,
     garden_source_count=CASE WHEN projection_kind='SOURCES' THEN (
-      SELECT count(*) FROM se_sources WHERE lifecycle_state='ACTIVE'
+      SELECT count(*) FROM se_sources AS source WHERE lifecycle_state='ACTIVE'
+        AND EXISTS (SELECT 1 FROM se_source_revisions WHERE source_id=source.source_id)
     ) ELSE garden_source_count END,
     readiness=CASE WHEN (SELECT count(*) FROM app_projection_work_receipts w
       WHERE w.projection_kind=app_projection_watermarks.projection_kind
@@ -755,7 +677,7 @@ export function reconcileRestoredDatabase(input: {
   input.staging.transaction(() => {
     reconcileIdentityAndAuthorization(input.staging, input.current, { installationId: input.installationId, controlCenterPort: input.controlCenterPort }, now);
     reconcileDeletionState(input.staging, input.current, now);
-    reconcileModelRoleActivation(input.staging, input.current, input.credentialPresent);
+    reconcileModelRoleActivation(input.staging, input.current?.modelProfiles ?? null, input.credentialPresent);
     if (
       input.staging.run(
         `UPDATE dl_owner_generation_watermarks
@@ -772,7 +694,7 @@ export function reconcileRestoredDatabase(input: {
     )
       throw new Error('staging owner generation metadata missing');
     discardRestoredWorkAndProjections(input.staging, now);
-    new SqliteEvolutionRepository(input.staging, new EvolutionConfiguration(new SqliteConfigurationRepository(input.staging))).retireForRestore(now);
+    retireEvolutionForRestore(input.staging, new EvolutionConfiguration(new SqliteConfigurationRepository(input.staging)), now);
     // Archive owner-work is never current external authority. Restore the
     // verified live cleanup ledger only after archive work has been retired,
     // so an unreferenced current secret never loses its sole durable receipt.

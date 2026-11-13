@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { modelProfileCredentialService } from '@sapilume/contracts/credential-account';
 import { CliProcessRunner } from '../adapters/agent-connector/cli-process-runner.js';
 import { NodePublicWebTransport } from '../adapters/external-search/public-web-transport.js';
@@ -28,7 +29,7 @@ import type { Context } from '../modules/context/context.js';
 import { ContextEvidencePackager } from '../modules/context/context-evidence-packager.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
-import { BASELINE_BEHAVIOR_BUNDLE, behaviorPolicyDigest } from '../modules/evolution/behavior-policy.js';
+import { BASELINE_BEHAVIOR_DIGEST } from '../modules/evolution/behavior-policy.js';
 import { Evolution } from '../modules/evolution/evolution.js';
 import type { ExternalEvidenceSearchWork } from '../modules/source-evidence/external-evidence-work.js';
 import { SourceConnectorCaptureWork } from '../modules/source-evidence/source-connector-capture-work.js';
@@ -80,8 +81,6 @@ import { buildSourceIngestion } from './source-ingestion-composition.js';
 import { SupportBundleService } from './support-bundle.js';
 
 export type { CoreStack } from './core-stack-contract.js';
-
-const BASELINE_BEHAVIOR_DIGEST = behaviorPolicyDigest(BASELINE_BEHAVIOR_BUNDLE);
 
 function prepareOwnerWork(input: {
   readonly dataLifecycle: DataLifecycle;
@@ -424,6 +423,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     userControl,
     dataLifecycle,
     additionalReaders: deps.conversationHistoryReaders ?? [],
+    workBuddyHistorySource: deps.workBuddyHistorySource,
+    workBuddyProfileRoot: deps.workBuddyProfileRoot,
     codexHistorySource: deps.codexHistorySource,
     claudeCodeHistorySource: deps.claudeCodeHistorySource,
     openCodeHistorySource: deps.openCodeHistorySource,
@@ -461,7 +462,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     rerankerCredentialService: modelProfileCredentialService('RERANKER'),
     rerankerAdapterFactory,
   });
-  const contextEvidencePackager = new ContextEvidencePackager({ cognition, sourceEvidence });
+  const contextEvidencePackager = new ContextEvidencePackager({ cognition });
   const evolutionRepository = new SqliteEvolutionRepository(database, evolutionConfiguration, sourceEvidence);
   const { evidenceAnswer, queryInterpreter } = buildContextModels({
     database,
@@ -532,6 +533,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   });
   const agentSessions = new InMemoryAgentSessionStore();
   const capabilities = buildCapabilityStack({
+    runtimeOwnerDirectory: deps.managedInstallLayout === undefined ? deps.requestedDataDir : join(deps.managedInstallLayout.controlRoot, 'runtime'),
     cognition,
     judgmentReviews,
     database,
@@ -563,6 +565,9 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     sourceEvidence,
     agentRuntime,
     dataLifecycle,
+    workBuddyProbe: deps.workBuddyProbe,
+    workBuddyHookProbe: deps.workBuddyHookProbe,
+    workBuddyProfileRoot: deps.workBuddyProfileRoot,
     codexProbe: deps.codexProbe,
     codexPluginProbe: deps.codexPluginProbe,
     claudeCodeProbe: deps.claudeCodeProbe,
@@ -589,7 +594,6 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     cognition,
     nativeCapabilities: capabilities.nativeCapabilities,
   });
-  const { codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter, openClawAdapter } = adapters;
   const readModels = buildReadModelStack({
     database,
     store: readModelStore,
@@ -618,7 +622,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     cognition,
     cognitionQuality,
     lexicalIndex,
-    readModelMaintenance: readModels.maintenance,
+    readModelMaintenance: readModels.readModelMaintenance,
     modelCredentialCleanup,
     externalEvidenceSearchWork,
     cognitionVectorGeneration,
@@ -640,7 +644,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     evolution,
     dataLifecycle,
     lexicalIndex,
-    readModelMaintenance: readModels.maintenance,
+    readModelMaintenance: readModels.readModelMaintenance,
     modelCredentialCleanup,
     externalEvidenceSearchWork,
     admissionGate: deps.admissionGate,
@@ -664,7 +668,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     dataDir: deps.requestedDataDir,
     sqliteBusyTimeoutMs: config.sqliteBusyTimeoutMs.value,
   });
-  const diagnosticsReadModel = new DiagnosticsReadModel(database, activityLog, readModels.status, deps.diagnosticsLifecycle, {
+  const diagnosticsReadModel = new DiagnosticsReadModel(database, activityLog, readModels.readModelStatus, deps.diagnosticsLifecycle, {
     databasePath: deps.databasePath,
     dataDir: deps.requestedDataDir,
     configuration: configurationCatalog,
@@ -699,12 +703,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     modelProfiles: evolutionStack.modelProfiles,
     agentGateway,
     autonomySetup: evolutionStack.autonomySetup,
-    codexAdapter,
-    claudeCodeAdapter,
-    openCodeAdapter,
-    hermesAdapter,
-    clineAdapter,
-    openClawAdapter,
+    ...adapters,
     conversationHistoryDiscovery: history.discovery,
     agentRuntime,
     evolution,
@@ -728,14 +727,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     cognitionConfiguration,
     cognitionLexicalIndex: lexicalIndex,
     cognitionVectorGeneration,
-    sourceLibraryReadModel: readModels.sources,
-    cognitionWorkshopReadModel: readModels.workshop,
-    cognitionHiveReadModel: readModels.hive,
-    cognitionMocReadModel: readModels.moc,
-    globalDiscoveryReadModel: readModels.discovery,
+    ...readModels,
     readModelStore,
-    readModelStatus: readModels.status,
-    readModelMaintenance: readModels.maintenance,
     commandRouter,
     ownerWorkRegistry,
     durableWorkRunner,

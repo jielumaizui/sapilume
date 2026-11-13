@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 const repositoryRoot = fileURLToPath(new URL('..', import.meta.url));
 const allowedTargets = new Set([
   'apps/claude-code-connector/dist',
+  'apps/workbuddy-connector/dist',
   'apps/cline-connector/dist',
   'apps/codex-connector/dist',
   'apps/control-center/dist',

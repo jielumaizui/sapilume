@@ -14,6 +14,7 @@ if (!['startup', 'enabled', 'disabled'].includes(mode) || (mode !== 'startup' &&
 const root = process.cwd();
 const moduleAt = (path) => import(pathToFileURL(join(root, 'apps/core', path)).href);
 const { startCore } = await moduleAt('dist/composition/root.js');
+const { coreRuntimePlatformPolicyFor } = await moduleAt('dist/composition/core-runtime-platform-policy.js');
 const { FakePlatformAdapter } = await moduleAt('dist/platform/platform-adapter.js');
 const { CODEX_AGENT_TYPE } = await moduleAt('dist/modules/user-control/agent-catalog.js');
 const { exactDataUseScope } = await moduleAt('dist/modules/data-lifecycle/data-lifecycle-contract.js');
@@ -48,7 +49,23 @@ writeFileSync(join(uiDir, 'index.html'), '<title>Sapilume</title>');
 if (snapshotPath) copyFileSync(resolve(snapshotPath), join(dataDir, 'sapilume.db'));
 let core;
 try {
-  core = await startCore({ dataDir, uiDir, platform: new FakePlatformAdapter(dataDir), port: await freePort(), autoOpen: false, ...ISOLATED_AGENT_PROBES });
+  core = await startCore({
+    dataDir,
+    uiDir,
+    platform: new FakePlatformAdapter(dataDir),
+    runtimePlatformPolicy: coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform),
+    port: await freePort(),
+    autoOpen: false,
+    ...ISOLATED_AGENT_PROBES,
+  });
+  if (
+    (process.platform === 'darwin' || process.platform === 'win32') &&
+    (core.stack.db.pragmaValue('journal_mode') !== 'wal' ||
+      core.stack.db.pragmaValue('synchronous') !== 2 ||
+      core.stack.db.pragmaValue('wal_autocheckpoint') !== 0)
+  ) {
+    throw new Error('P5 Core probe did not activate the host checkpoint policy');
+  }
   let included = 0;
   const contextSamplesMs = [];
   const contextOutcomes = { PREPARED: 0, EMPTY: 0 };
@@ -74,6 +91,15 @@ try {
     for (let index = 0; index < WARMUPS + CONTEXT_SAMPLES + 1; index += 1) {
       const decisionProbe = index === WARMUPS + CONTEXT_SAMPLES;
       const turnId = randomUUID();
+      const nativeSessionId = `p5-rss-probe-${index}`;
+      const captureScope = core.stack.sourceEvidence.connectorCapture.conversationScope({
+        userId: core.stack.userControl.getState().userId,
+        agentRegistrationId: connection.agentRegistrationId,
+        connectorInstallationId: 'p5-rss-probe',
+        nativeSessionId,
+        nativeTurnId: turnId,
+      });
+      if (!captureScope.available) throw new Error('Core probe capture scope unavailable');
       const started = performance.now();
       const result = await core.stack.agentRuntime.requestContextForRun(
         {
@@ -82,10 +108,11 @@ try {
           agentRegistrationId: connection.agentRegistrationId,
           connectorInstallationId: 'p5-rss-probe',
           agentSessionGeneration: 1,
-          nativeSessionId: `p5-rss-probe-${index}`,
+          nativeSessionId,
           userId: core.stack.userControl.getState().userId,
           contextPermissionGeneration: grant.generation,
           deletionGenerationObserved: core.stack.dataLifecycle.ownerGenerations().deletionGeneration,
+          conversationCaptureGeneration: captureScope.conversationCaptureGeneration,
           taskText: decisionProbe
             ? 'Should I choose production dependency Alpha or Beta? Check maintenance history and exit cost.'
             : 'Summarize the current workspace status.',

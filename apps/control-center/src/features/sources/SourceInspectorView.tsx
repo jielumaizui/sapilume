@@ -1,5 +1,5 @@
-import type { RefObject } from 'react';
 import { SOURCE_IMPORT_ACCEPT } from '@sapilume/core/control-center/sources-contract';
+import type { RefObject } from 'react';
 import { commandErrorText } from '../../api/command-error';
 import { Dialog } from '../../components/Dialog';
 import inspector from '../../components/inspector-content.module.css';
@@ -262,6 +262,16 @@ export function SourceInspectorView(input: {
       )}
       {detail.web === null ? null : (
         <dl className={inspector.factList} aria-label={locale === 'zh' ? '网页来源信息' : 'Web Source details'}>
+          <dt>{locale === 'zh' ? '来源方式' : 'Origin'}</dt>
+          <dd>
+            {detail.web.provenance === 'PORTABLE_UNTRUSTED'
+              ? locale === 'zh'
+                ? '从归档导入，仅供查看；不自动用于认知或 Context'
+                : 'Imported from archive for inspection; not automatically used for cognition or Context'
+              : locale === 'zh'
+                ? '本机获取'
+                : 'Fetched on this installation'}
+          </dd>
           <dt>{locale === 'zh' ? '来源网址' : 'Source URL'}</dt>
           <dd>
             <a href={detail.web.canonicalUrl} target="_blank" rel="noreferrer">
@@ -277,7 +287,15 @@ export function SourceInspectorView(input: {
           <dt>{locale === 'zh' ? '发布方' : 'Publisher'}</dt>
           <dd>{detail.web.publisher ?? '—'}</dd>
           <dt>{locale === 'zh' ? '授权类别' : 'License'}</dt>
-          <dd>{detail.web.licensingClass === 'DECLARED_CC0' ? (locale === 'zh' ? '来源声明 CC0' : 'Source declares CC0') : detail.web.licensingClass}</dd>
+          <dd>
+            {detail.web.licensingClass === 'DECLARED_CC0'
+              ? locale === 'zh'
+                ? '来源声明 CC0'
+                : 'Source declares CC0'
+              : locale === 'zh'
+                ? '导入归档未携带许可声明'
+                : 'License declaration not carried by the archive'}
+          </dd>
           <dt>{locale === 'zh' ? '保留方式' : 'Retention'}</dt>
           <dd>{locale === 'zh' ? '公开可读摘录' : 'Public-readable excerpt'}</dd>
           <dt>{locale === 'zh' ? '到期时间' : 'Expires'}</dt>

@@ -160,12 +160,13 @@ describe('OpenClaw plugin with the real isolated Core', () => {
     const later = { sessionKey: 'agent:main:channel', runId: 'run-2' } as never;
     await api.handlers['agent_turn_prepare']?.({ prompt: 'pending deletion', sessionKey: 'agent:main:channel', runId: 'run-2' } as never, later);
     await core.stack.durableWorkRunner.runDueNow({ lanes: ['CAPTURE'] });
-    const sourceId = core.stack.sourceEvidence.connectorCapture.findConversationSourceId({
+    const sourceId = core.stack.sourceEvidence.connectorCapture.conversationScope({
       userId: core.stack.userControl.getState().userId,
       agentRegistrationId: connection.agentRegistrationId,
       connectorInstallationId: INSTALLATION_ID,
       nativeSessionId: 'agent:main:channel',
-    });
+      nativeTurnId: 'run-2',
+    }).sourceId;
     if (sourceId === null) throw new Error('OpenClaw capture source was not committed');
     const target = core.stack.sourceEvidence.findSourceDeletionTarget(sourceId);
     if (target === null) throw new Error('OpenClaw deletion target was not found');

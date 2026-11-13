@@ -23,6 +23,7 @@
 | 记录 | 内容与定位 |
 | --- | --- |
 | [P6](p6-execution-record.md) | 持续能力学习、自适应与自主运行的施工与验证 |
+| [WorkBuddy Mac 适配器](workbuddy-macos-adapter.md) | 原生接线、落盘时序、保真与当前平台证据边界 |
 | [依赖安全整改](dependency-security-remediation-20261013.md) / [结构化证据](dependency-security-remediation-20261013-evidence.json) | 2026-10-13 依赖整改、上游阻塞及精确候选 Mac 验证 |
 | [P5](p5-execution-record.md) | 判断标准、主动复盘、外部证据与 P5-09 各独立验证轨 |
 | [P4](p4-execution-record.md) | Evolution 与产品成熟度历史事实 |

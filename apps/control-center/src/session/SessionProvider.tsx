@@ -92,11 +92,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       return undefined;
     }
     const cacheVersion = cacheMaintenanceRequest.cacheVersion;
+    const controller = new AbortController();
     let disposed = false;
     void import('../display-cache/read-model-cache')
       .then(async ({ reconcileSessionCache }) => {
         if (disposed || sessionEpoch.current !== cacheMaintenanceRequest.epoch) return;
-        const adoptedVersion = await reconcileSessionCache(cacheMaintenanceRequest.session, cacheVersion);
+        const adoptedVersion = await reconcileSessionCache(cacheMaintenanceRequest.session, cacheVersion, controller.signal);
         if (!disposed && sessionEpoch.current === cacheMaintenanceRequest.epoch) {
           setCacheMaintenanceFailed(adoptedVersion === null);
         }
@@ -108,6 +109,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       });
     return () => {
       disposed = true;
+      controller.abort();
     };
   }, [cacheMaintenanceRequest]);
 

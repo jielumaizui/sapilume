@@ -1,5 +1,23 @@
 export const FILESYSTEM_PLATFORM_MUTATIONS = Object.freeze([
   {
+    order: 221,
+    mutation: [
+      'artifact copy bypasses the injected security session',
+      'apps/core/src/composition/artifact-materializer.ts',
+      'copySecurity = input.copySecurity.begin({ stagingRoot: staging, invalid });',
+      'copySecurity = baselineArtifactCopySecurity.begin({ stagingRoot: staging, invalid });',
+    ],
+  },
+  {
+    order: 222,
+    mutation: [
+      'artifact cleanup omits created-file and directory ownership checks',
+      'apps/core/src/composition/artifact-materializer.ts',
+      '      copySecurity?.assertOwnedTree();\n',
+      '',
+    ],
+  },
+  {
     order: 200,
     mutation: [
       'Windows conditional creation overwrites a competing publisher',

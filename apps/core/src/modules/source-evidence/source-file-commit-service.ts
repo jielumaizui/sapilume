@@ -23,7 +23,7 @@ import { type OfficeParsePort, SourceParserRegistry } from './source-parsers.js'
 
 const SPAN_PREPARATION_SLICE_MS = 4;
 
-async function prepareSpans(canonical: Buffer) {
+async function prepareSpans(canonical: Buffer, canonicalDigest: string) {
   const boundaries = paragraphBoundaries(canonical);
   const spans = [];
   let sliceStartedAt = performance.now();
@@ -32,7 +32,10 @@ async function prepareSpans(canonical: Buffer) {
     spans.push({
       startUtf8Byte: boundary.startByte,
       endUtf8Byte: boundary.endByte,
-      quoteSha256: sourceDigest(canonical.subarray(boundary.startByte, boundary.endByte)),
+      quoteSha256:
+        boundary.startByte === 0 && boundary.endByte === canonical.byteLength
+          ? canonicalDigest
+          : sourceDigest(canonical.subarray(boundary.startByte, boundary.endByte)),
       lineStart: boundary.lineStart,
       lineEnd: boundary.lineEnd,
     });
@@ -61,12 +64,13 @@ export class SourceFileCommitService {
     });
     const parsed = await parser.parse(input.originalBytes, this.officeParser);
     const canonical = parsed.canonicalBytes;
-    const canonicalSha256 = `sha256:${sourceDigest(canonical)}`;
+    const canonicalDigest = sourceDigest(canonical);
+    const canonicalSha256 = `sha256:${canonicalDigest}`;
     // IDENTITY only when the in-process parser preserved every byte; parsed
     // office formats always derive the canonical from the original bytes.
     const originalSha256 = parser.execution === 'IN_PROCESS' && parsed.warnings.length === 0 ? canonicalSha256 : `sha256:${sourceDigest(input.originalBytes)}`;
     const { originalBytes: _originalBytes, ...command } = input;
-    const spans = await prepareSpans(canonical);
+    const spans = await prepareSpans(canonical, canonicalDigest);
     if (parsed.nativeLocators !== null && parsed.nativeLocators.length !== spans.length) {
       // The worker contract is one locator per canonical paragraph block.
       throw new SourceFileParserUnavailable();
@@ -112,6 +116,7 @@ export class SourceFileCommitService {
         )
           throw new SourceFileImportConflict();
         source = this.repository.insertSource({
+          conversationCaptureGeneration: 0,
           userId: input.userId,
           sourceKind: 'FILE',
           stableOriginKey: origin,

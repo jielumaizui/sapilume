@@ -1,14 +1,15 @@
-import { runAllCleanups } from '../support/resource-cleanup.js';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
+import { afterEach, describe, expect, it } from 'vitest';
+import { runAllCleanups } from '../support/resource-cleanup.js';
 import { isolatedPackageUpgradeToken, runIsolatedPackageUpgrade } from '../test-support/isolated-package-upgrade-harness.js';
 import { createPackageUpgradeScenario } from '../test-support/package-upgrade-scenario.js';
-import { applyStableLauncherTransition } from './stable-launcher-store.js';
-import { readStableLauncherStoreFile, writeStableLauncherStoreFile } from './stable-launcher-files.js';
+import { createInstallationFixtureRoot } from '../test-support/temporary-installation-root.js';
 import { acknowledgeStableRollbackBootstrap, attestStableCoreService } from './stable-core-bootstrap.js';
+import { readStableLauncherStoreFile, writeStableLauncherStoreFile } from './stable-launcher-files.js';
+import { applyStableLauncherTransition } from './stable-launcher-store.js';
 
 const roots: string[] = [];
 const pendingCleanup = new Set<() => void>();
@@ -80,8 +81,7 @@ describe('stable cross-version Core bootstrap', () => {
   });
 
   it('acknowledges an E previous pair against a v3 package operation without parsing or rewriting coordinator facts', async () => {
-    const created = mkdtempSync(join(tmpdir(), 'sapilume-e-v3-bootstrap-'));
-    roots.push(created);
+    const created = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-e-v3-bootstrap-'), roots);
     const scenario = createPackageUpgradeScenario(created);
     const closeDatabase = () => scenario.liveDatabase.close();
     pendingCleanup.add(() => scenario.baton.release());

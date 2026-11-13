@@ -171,6 +171,18 @@ export class CognitionOperationStore {
     return row === undefined ? null : operationFromRow(row);
   }
 
+  getOperationInputDigest(operationId: string): string | null {
+    const row = this.db.get<{ input_digest: unknown }>(
+      `SELECT operation.input_digest FROM cg_operations AS operation
+       JOIN cg_triggers AS trigger ON trigger.trigger_id = operation.trigger_id
+       WHERE operation.operation_id = ?`,
+      operationId,
+    );
+    if (row === undefined) return null;
+    if (typeof row.input_digest !== 'string' || row.input_digest.length === 0) throw new CognitionStateCorrupt();
+    return row.input_digest;
+  }
+
   getOperationState(operationId: string): CognitionOperationRecord['state'] | null {
     const row = this.db.get<{ state: string }>('SELECT state FROM cg_operations WHERE operation_id = ?', operationId);
     if (row === undefined) return null;

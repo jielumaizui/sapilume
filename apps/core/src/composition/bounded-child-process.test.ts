@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { type BoundedChildProcessDependencies, boundedChildProcessUnconfirmedPids, runBoundedChildProcess } from './bounded-child-process.js';
 
 const base = {
@@ -43,6 +43,81 @@ function streamFailureChild() {
 }
 
 describe('bounded child process supervisor', () => {
+  it('retains an already spawned process until actual close when ChildProcess emits an error', async () => {
+    const { child, dependencies } = streamFailureChild();
+    child.kill = vi.fn(() => true);
+    let finished = false;
+    const result = runBoundedChildProcess({ ...base, arguments: [], deadlineMs: 1000, stdoutLimitBytes: 1024 }, dependencies).then((value) => {
+      finished = true;
+      return value;
+    });
+    child.emit('error', new Error('synthetic post-spawn process error'));
+    await Promise.resolve();
+    expect(child.kill).toHaveBeenCalledExactlyOnceWith('SIGKILL');
+    expect(finished).toBe(false);
+    child.emit('exit', null, 'SIGKILL');
+    await Promise.resolve();
+    expect(finished).toBe(false);
+    child.emit('close', null, 'SIGKILL');
+    expect(await result).toMatchObject({ status: 'PROCESS_FAILED', terminationConfirmed: true });
+  });
+  it.each([false, true])('keeps exact late-close proof after a bounded timeout (retain owner: %s)', async (retainOwner) => {
+    const { child, dependencies } = streamFailureChild();
+    child.kill = vi.fn(() => true);
+    child.unref = vi.fn();
+    const result = await runBoundedChildProcess(
+      {
+        ...base,
+        arguments: [],
+        deadlineMs: 10,
+        terminationConfirmationMs: 10,
+        stdoutLimitBytes: 1024,
+        retainOnUnconfirmedTermination: retainOwner,
+      },
+      dependencies,
+    );
+    expect(result.status).toBe('TERMINATION_UNCONFIRMED');
+    if (result.status !== 'TERMINATION_UNCONFIRMED') throw new Error('expected retained child');
+    expect(child.kill).toHaveBeenCalledExactlyOnceWith('SIGKILL');
+    expect(child.unref).toHaveBeenCalledTimes(retainOwner ? 0 : 1);
+    let closed = false;
+    void result.settlement.then(() => {
+      closed = true;
+    });
+    child.emit('exit', null, 'SIGKILL');
+    await Promise.resolve();
+    expect(closed).toBe(false);
+    expect(boundedChildProcessUnconfirmedPids()).toContain(child.pid);
+    child.emit('close', null, 'SIGKILL');
+    await result.settlement;
+    expect(closed).toBe(true);
+    expect(boundedChildProcessUnconfirmedPids()).not.toContain(child.pid);
+    expect(child.listenerCount('close')).toBe(0);
+  });
+
+  it('keeps the confirmation deadline and late-close proof when kill itself throws', async () => {
+    const { child, dependencies } = streamFailureChild();
+    const failure = new Error('KILL_REQUEST_FAILED');
+    child.kill = () => {
+      throw failure;
+    };
+    const result = await runBoundedChildProcess(
+      {
+        ...base,
+        arguments: [],
+        deadlineMs: 10,
+        terminationConfirmationMs: 10,
+        stdoutLimitBytes: 1024,
+        retainOnUnconfirmedTermination: true,
+      },
+      dependencies,
+    );
+    expect(result).toMatchObject({ status: 'TERMINATION_UNCONFIRMED', terminationRequestFailure: failure });
+    if (result.status !== 'TERMINATION_UNCONFIRMED') throw new Error('expected retained child');
+    child.emit('exit', null, 'SIGKILL');
+    child.emit('close', null, 'SIGKILL');
+    await result.settlement;
+  });
   it('forcefully terminates a real child at the phase deadline and confirms close', async () => {
     const result = await runBoundedChildProcess({
       ...base,

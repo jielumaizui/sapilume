@@ -504,8 +504,13 @@ function checkPlatformFilesystemDurabilityContract(context) {
   requireText(artifactMaterializer, 'readonly copySecurity: ArtifactCopySecurity;', 'artifact materializer does not require an injected copy-security owner');
   requireText(
     artifactMaterializer,
-    'const copySecurity = input.copySecurity.begin({ stagingRoot: staging, invalid });',
+    'let copySecurity: ArtifactCopySecuritySession | null = null;\n  try {\n    copySecurity = input.copySecurity.begin({ stagingRoot: staging, invalid });',
     'artifact copy bypasses its injected security owner',
+  );
+  requireText(
+    artifactMaterializer,
+    'copySecurity?.assertOwnedTree();\n      removeOwnedArtifactTree(root, parent, input.copySecurity.cleanup);',
+    'artifact cleanup bypasses its copy-session ownership check',
   );
   if (/WindowsArtifactCopyContext|windowsParentIdentity/u.test(artifactMaterializer)) {
     fail('shared artifact materializer retains a Windows copy-security owner');

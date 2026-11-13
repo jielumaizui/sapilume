@@ -1,6 +1,13 @@
-import { existsSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, rmSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { WindowsClosedWriteAheadLogReceipt } from './windows-sqlite-database-contract.js';
+
+export function closedPhysicalFileIdentity(path: string): WindowsClosedWriteAheadLogReceipt['physicalFiles'][number] {
+  const identity = lstatSync(path, { bigint: true });
+  if (!identity.isFile() || identity.isSymbolicLink()) throw new Error('SQLITE_CLOSED_WAL_RECEIPT_INVALID');
+  return Object.freeze({ path, device: identity.dev, inode: identity.ino, bytes: identity.size });
+}
 
 export const WINDOWS_SQLITE_SIDECAR_SUFFIXES = ['-wal', '-shm', '-journal'] as const;
 export const WINDOWS_SQLITE_FILE_SUFFIXES = ['', ...WINDOWS_SQLITE_SIDECAR_SUFFIXES] as const;

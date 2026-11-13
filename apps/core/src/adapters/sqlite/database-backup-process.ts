@@ -1,7 +1,8 @@
 import type { ChildProcess } from 'node:child_process';
 import { databaseBackupEntrypoint } from '../../composition/paths.js';
-import { observeWindowsDatabaseChild, spawnWindowsDatabaseChild } from './database-child-process-supervisor.js';
-import type { WindowsSqliteReservedBackupTarget } from './windows-sqlite-backup-target.js';
+import type { BeforeDatabaseChildOpen } from './database-child-process-contract.js';
+import { observeDatabaseChild, spawnDatabaseChild } from './database-child-process-supervisor.js';
+import type { WindowsSqliteReservedBackupTarget } from './windows-sqlite-database-contract.js';
 
 const BACKUP_PROCESS_TIMEOUT_MS = 10 * 60_000;
 
@@ -84,7 +85,7 @@ export function observeDatabaseBackupProcess(
   settlementGraceMs?: number,
 ): Promise<void> {
   const protocol = databaseBackupProtocol(input);
-  return observeWindowsDatabaseChild({
+  return observeDatabaseChild({
     child,
     owner: 'BACKUP',
     timeoutMs,
@@ -101,6 +102,7 @@ export function backupDatabaseFileOnWindows(input: {
   pagesPerStep: number;
   onProgress: ((progress: { totalPages: number; remainingPages: number }) => void) | undefined;
   onResourceUsage: ((residentBytes: number) => void) | undefined;
+  beforeDatabaseOpen?: BeforeDatabaseChildOpen | undefined;
 }): Promise<void> {
   let targetDev: bigint;
   let targetIno: bigint;
@@ -129,7 +131,7 @@ export function backupDatabaseFileOnWindows(input: {
     return Promise.reject(new Error('SQLITE_BACKUP_PROCESS_ARGUMENT_INVALID'));
   }
   const protocol = databaseBackupProtocol(input);
-  return spawnWindowsDatabaseChild({
+  return spawnDatabaseChild({
     owner: 'BACKUP',
     entrypoint: databaseBackupEntrypoint,
     sourcePath: input.sourcePath,
@@ -144,6 +146,7 @@ export function backupDatabaseFileOnWindows(input: {
       String(input.pagesPerStep),
     ],
     timeoutMs: BACKUP_PROCESS_TIMEOUT_MS,
+    beforeDatabaseOpen: input.beforeDatabaseOpen,
     ...protocol,
   });
 }

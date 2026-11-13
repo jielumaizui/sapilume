@@ -489,6 +489,7 @@ it.each([
   }
   const oldDelivery = await core.stack.agentRuntime.requestContextForRun(
     {
+      conversationCaptureGeneration: 0,
       turnId: 'route-busy-turn',
       nativeTurnId: 'route-busy-turn',
       agentRegistrationId: connection.agentRegistrationId,
@@ -527,6 +528,7 @@ it.each([
   expect(core.stack.evolution.eligibleActiveLlm(b.profileId, b.generation)).toBe(true);
   const staleRefresh = await core.stack.agentRuntime.requestExplicitContext(
     {
+      conversationCaptureGeneration: 0,
       runId: busyRun.runId,
       baseExposureId: oldDelivery.delivery.exposureId,
       requestId: randomUUID(),

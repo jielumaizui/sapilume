@@ -1,3 +1,4 @@
+import { AgentConnectorNativeEventSchema } from '@sapilume/contracts/agent-connector-contract';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
@@ -156,6 +157,7 @@ export type ConversationHistoryRangeReport = z.infer<typeof ConversationHistoryR
 export const ConversationHistoryEventSchema = z
   .object({
     nativeTurnId: utf8String(1, 1_024),
+    nativeEvent: AgentConnectorNativeEventSchema.nullable().optional(),
     eventKind: z.enum(['USER_PROMPT_SUBMITTED', 'ASSISTANT_STOP_OBSERVED']),
     payload: z.string().refine((value) => Buffer.byteLength(value, 'utf8') > 0, 'payload is empty'),
     occurredAtMs: z.number().int().nonnegative().nullable(),
@@ -178,6 +180,7 @@ export function historyEventContentCut(events: readonly ConversationHistoryEvent
   let contentByteLength = 0;
   for (const event of events) {
     lengthPrefixUpdate(hash, event.nativeTurnId);
+    if (event.nativeEvent != null) lengthPrefixUpdate(hash, JSON.stringify(event.nativeEvent));
     lengthPrefixUpdate(hash, event.eventKind);
     lengthPrefixUpdate(hash, event.payload);
     lengthPrefixUpdate(hash, event.occurredAtMs === null ? '' : String(event.occurredAtMs));

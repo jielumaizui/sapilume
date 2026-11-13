@@ -55,7 +55,7 @@ export async function materializeLegacyManagedOutputs(input: {
     schema: 'LEGACY_MANAGED_OUTPUT_INVENTORY_V1',
     files: Object.freeze(files.map(({ sourcePath: _sourcePath, ...file }) => Object.freeze({ ...file, modeClass: 'REGULAR_0644' as const }))),
   });
-  const materialized = materializeArtifactRoot({
+  const materialized = await materializeArtifactRoot({
     parentRoot: input.layout.installationRoot,
     destinationLeaf: 'managed',
     files,

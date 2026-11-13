@@ -95,6 +95,7 @@ export async function verifyContextEvolutionContinuation(input: {
     const delivery = await requestSourceBoundContext(
       core,
       {
+        conversationCaptureGeneration: 0,
         turnId: nativeTurnId,
         nativeTurnId,
         agentRegistrationId: connection.agentRegistrationId,
@@ -200,6 +201,7 @@ export async function verifyContextEvolutionContinuation(input: {
   const nextB = await requestSourceBoundContext(
     core,
     {
+      conversationCaptureGeneration: 0,
       turnId: 'p4-context-second-learned-turn',
       nativeTurnId: 'p4-context-second-learned-turn',
       agentRegistrationId: connection.agentRegistrationId,
@@ -261,6 +263,7 @@ export async function verifyContextEvolutionContinuation(input: {
   });
   const staleRefresh = await core.stack.agentRuntime.requestExplicitContext(
     {
+      conversationCaptureGeneration: 0,
       runId: nextB.record.runId,
       baseExposureId: nextB.delivery.exposureId,
       requestId: randomUUID(),
@@ -282,6 +285,7 @@ export async function verifyContextEvolutionContinuation(input: {
   const resumed = await requestSourceBoundContext(
     core,
     {
+      conversationCaptureGeneration: 0,
       turnId: 'p4-context-previous-restored-turn',
       nativeTurnId: 'p4-context-previous-restored-turn',
       agentRegistrationId: connection.agentRegistrationId,
@@ -304,6 +308,7 @@ export async function verifyContextEvolutionContinuation(input: {
     const delivery = await requestSourceBoundContext(
       core,
       {
+        conversationCaptureGeneration: 0,
         turnId: nativeTurnId,
         nativeTurnId,
         agentRegistrationId: connection.agentRegistrationId,
@@ -421,6 +426,7 @@ export async function verifyContextEvolutionContinuation(input: {
   const afterRenewal = await requestSourceBoundContext(
     core,
     {
+      conversationCaptureGeneration: 0,
       turnId: 'p4-context-after-renewal',
       nativeTurnId: 'p4-context-after-renewal',
       agentRegistrationId: connection.agentRegistrationId,
@@ -452,6 +458,7 @@ export async function verifyContextEvolutionContinuation(input: {
     const delivery = await requestSourceBoundContext(
       core,
       {
+        conversationCaptureGeneration: 0,
         turnId: nativeTurnId,
         nativeTurnId,
         agentRegistrationId: connection.agentRegistrationId,
@@ -552,6 +559,7 @@ export async function verifyContextEvolutionContinuation(input: {
   const afterRequalification = await requestSourceBoundContext(
     core,
     {
+      conversationCaptureGeneration: 0,
       turnId: 'p4-context-after-requalification',
       nativeTurnId: 'p4-context-after-requalification',
       agentRegistrationId: connection.agentRegistrationId,

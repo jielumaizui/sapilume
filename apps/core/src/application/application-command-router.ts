@@ -169,7 +169,12 @@ export class ApplicationCommandRouter {
   }
 
   private toOutcome(view: CognitionCommandView): CognitionCommandOutcome {
-    const userAction = view.finalResult === null ? null : (FINAL_RESULT_USER_ACTIONS[view.finalResult] ?? null);
+    const userAction =
+      view.finalDetailCode === 'JUDGMENT_STANDARD_CORRECTION_REQUIRED'
+        ? { zh: '请使用判断标准编辑器修订这条结构化标准。', en: 'Use the judgment standard editor to revise this structured standard.' }
+        : view.finalResult === null
+          ? null
+          : (FINAL_RESULT_USER_ACTIONS[view.finalResult] ?? null);
     return {
       outcome: view.finalResult === null ? 'PROCESSING' : 'FINAL',
       operationId: view.operationId,
