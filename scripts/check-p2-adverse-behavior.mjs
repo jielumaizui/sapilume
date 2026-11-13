@@ -22,6 +22,7 @@ function testFilesUnder(workspace, root) {
 }
 
 const firstPartyAgentAdapters = [
+  { adapterRoot: 'workbuddy', connectorWorkspace: '@sapilume/workbuddy-connector', connectorRoot: 'apps/workbuddy-connector' },
   { adapterRoot: 'codex', connectorWorkspace: '@sapilume/codex-connector', connectorRoot: 'apps/codex-connector' },
   {
     adapterRoot: 'claude-code',

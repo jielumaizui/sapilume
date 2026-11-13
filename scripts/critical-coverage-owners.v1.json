@@ -323,7 +323,7 @@
     "evidence": [
       {
         "path": "apps/core/src/adapters/sqlite/database-backup.test.ts",
-        "testSourceSha256": "55f773360e5ab2de0c50bdba4dff737a2ffbc1ca1764c0785e4fd9455299c04b",
+        "testSourceSha256": "8bef120360a31012340714150501a8f214590494b6aa5b6835586d22dbc27838",
         "testNamePatterns": [
           "snapshots a live large WAL through the isolated backup owner$"
         ]
@@ -334,7 +334,7 @@
     ],
     "platformSelector": {
       "path": "apps/core/src/composition/database-platform-policy.ts",
-      "sourceSha256": "d1bcbc9c3d8c167a76bb2ab0cde6cdec560058a7248f00e9fd99ec9231ea487a"
+      "sourceSha256": "57219c0de910eb8d8d036f9b6eeab9dd3888f722aca77df9debeaa5ee0f40781"
     }
   },
   "apps/core/src/adapters/sqlite/database-checkpoint-entry.ts": {
@@ -380,13 +380,19 @@
     ]
   },
   "apps/core/src/candidate-attestation-main.ts": {
-    "sourceSha256": "b9ca14b9e26f9b07e31c956ae9555b6c332c8cf82092d8355f51a61559cd7703",
+    "sourceSha256": "46c0bcaa62fc0f164fb890decc624c48eed66d72ea0af4ef518e10a148d441cd",
     "evidence": [
       {
         "path": "apps/core/src/composition/package-candidate-attestation.test.ts",
         "testSourceSha256": "10612f5752f48ef8d23d9df79779d6ef3e871a96d5af9e8331ac81c10d26e049",
         "testNamePatterns": [
           "runs the package new-build process exactly once for MIGRATE and once for read-only ATTEST$"
+        ],
+        "supportingSources": [
+          {
+            "path": "apps/core/src/composition/native-executable-artifact-paths.ts",
+            "sourceSha256": "d6157f9604db15df759c9f1910c19b6c270c7ac3502c95ac21526a2eac4bef5f"
+          }
         ]
       },
       {
@@ -424,13 +430,19 @@
     ]
   },
   "apps/core/src/modules/context/worker/context-worker-entry.ts": {
-    "sourceSha256": "fc9151ef3ff64101223f28ab8bd3069a0c97a0e9ad3b40b0d11b1fc9316b4942",
+    "sourceSha256": "04c91b579bd54d4f3dfdc3886f027453eeae9d7379eccaebfd216c41fdb1d850",
     "evidence": [
       {
         "path": "apps/core/src/modules/context/worker/context-worker-selection.test.ts",
-        "testSourceSha256": "58ff2b0b7bb07170c12d3ec14075478221dcfe156ea12dae5386a9f2506b1099",
+        "testSourceSha256": "c65b12259ec8d89b0257fc53395e9796025266ac3d8084af4ea84e27e7b4d559",
         "testNamePatterns": [
           "runs the compiled production entry against the same WAL database in readonly mode$"
+        ],
+        "supportingSources": [
+          {
+            "path": "apps/core/src/composition/readonly-database-platform-policy.ts",
+            "sourceSha256": "c08d5fac58811b9c560c6a75131a9579dc2169cbbf222314c9fb14fcc6953d78"
+          }
         ]
       }
     ]

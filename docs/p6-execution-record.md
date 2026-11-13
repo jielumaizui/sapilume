@@ -2349,3 +2349,9 @@ WorkBuddy package 覆盖率初跑 13 项功能通过但覆盖率失败（lines 5
 接入表面补查发现离线帮助与 CLI 完成文案仍限定“六个 Agent”，且安装/修复/卸载事前报告漏报 WorkBuddy profile。`85a882cc` 的根检查在前段主动中止以补齐输入，未把中止视为通过。原报告测试新增 WorkBuddy 路径断言先红；修复后现有报告按 Mac/Windows 路径格式显示安装器实际使用的 `.workbuddy` 目录，完成文案与帮助改为当前支持目录的开放表述，安装器/接入状态逻辑不变。AgentsPage 合成目录加入 WorkBuddy DESKTOP，fixture 的 surface kind 直接使用共享合同类型，避免另维护封闭子集。CLI 17 PASS、Agent/帮助界面 5 PASS，构建和根 types 通过；正式最终根门及 Mac 原生桌面仍须后续冻结候选验收。
 
 隔离候选 `b36f72cb` 的完整根测试通过：Core 573 文件通过 / 26 跳过，4976 用例通过 / 355 跳过；Control Center 106 文件、823 用例通过。随后完整 E2E 为 235 PASS / 10 SKIP / 1 FAIL，唯一失败是 F1 双 bridge 重启闭环仍断言 Connector 16，而现役 bridge 返回 17。修正该测试的现役版本断言及标题，保留 binding、原文、认知、Context、重启和去重断言，生产代码不变。定向该文件 7 PASS，构建与根类型检查通过；首次定向调用遗漏 stable-runtime 构建导致的启动失败单独保留。后续完整 coverage/根门与最终 Mac 桌面尚未运行，不将不同候选局部结果拼接为通过。
+
+隔离候选 `fd908782` 的完整根测试和 E2E 通过（E2E 236 PASS / 10 Windows 条件 SKIP），完整 coverage 初跑因 contracts 新增原生消息身份键缺少包内回归而失败。补齐精确身份、分隔符碰撞和空值边界后 contracts 12 PASS、四项 100%。随后串行收齐 11 包覆盖率：9 包通过，shared bridge 与 Claude Code 原阈值不足，所有功能测试通过；没有降阈值或缩分母。
+
+WorkBuddy transcript 文件读取与 Hook 探针增加实际临时文件回归，覆盖原文、子任务归属、范围拒绝、链接拒绝、缺失/损坏文件和配置漂移；Claude Code 增加原生 Hook 入口及 stdout 交付/失败回执测试，原真实编译 CLI 测试保留。shared bridge 293 PASS / 37 SKIP，statements 86.44%、branches 81.66%；Claude Code 55 PASS，statements 90.37%、branches 80.34%；Hook probe 3 PASS，构建、根 types、源码质量通过。
+
+逐文件覆盖门的既有替代证据登记经实际入口和回执复核后更新：Windows-only backup selector 及其现役测试摘要、包含 Mac native checkpoint 的 package attestor、使用独立只读数据库 owner 的 Context worker。保留原 executable test identity、平台限制与当次执行要求；Windows 专属证据仍未在 Mac 代签，最终候选必须重新取得精确执行结果。adverse 行为门补入遗漏的 WorkBuddy adapter/connector 测试，catalog 三处现役数量断言同步 Mac/Windows，关联 32 PASS。该批生产实现未改；后续完整根门及 Mac 桌面仍待冻结候选结算。

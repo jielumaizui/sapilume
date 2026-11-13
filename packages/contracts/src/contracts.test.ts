@@ -11,6 +11,7 @@ import {
   agentConnectorAcceptanceIsSuccessful,
   agentConnectorContextForInjection,
   agentConnectorCapabilityFingerprint,
+  agentConnectorNativeEventKey,
 } from './agent-connector-contract.js';
 import { CLAUDE_CODE_INSTALLATION_ID_PATTERN } from './claude-code-connector-extension-contract.js';
 import { CLINE_INSTALLATION_ID_PATTERN, isClineSyntheticUserMetadata } from './cline-connector-extension-contract.js';
@@ -44,6 +45,22 @@ describe('shared connector contracts', () => {
     expect(first).toBe(agentConnectorCapabilityFingerprint({ agentType: 'codex', surfaceId: 'hook' }));
     expect(first).not.toBe(agentConnectorCapabilityFingerprint({ agentType: 'cline', surfaceId: 'hook' }));
     expect(AGENT_CONNECTOR_CONTRACT_VERSION).toBe(17);
+  });
+
+  it('keeps exact native message identities distinct without delimiter collisions', () => {
+    const event = { messageId: 'message', sessionId: 'a:b', turnId: 'c', parentSessionId: null, parentTurnId: null, role: 'ASSISTANT' } as const;
+    const identities = [
+      event,
+      { ...event, sessionId: 'a', turnId: 'b:c' },
+      { ...event, sessionId: 'other-session' },
+      { ...event, turnId: 'other-turn' },
+      { ...event, messageId: 'other-message' },
+    ].map(agentConnectorNativeEventKey);
+    expect(new Set(identities).size).toBe(5);
+    expect(agentConnectorNativeEventKey({ ...event })).toBe(identities[0]);
+    expect(agentConnectorNativeEventKey(null)).toBe('');
+    expect(agentConnectorNativeEventKey(undefined)).toBe('');
+    expect(identities).not.toContain('');
   });
 
   it('owns the exact two successful connector event acceptance outcomes', () => {
