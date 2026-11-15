@@ -1,7 +1,6 @@
-import { WorkBuddyInstaller } from '../adapters/workbuddy/workbuddy-installation.js';
-import { defaultWorkBuddyBridgeMainPath } from './paths.js';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
+import type { NativeUnlinkIntent } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { ClaudeCodeHookInstaller } from '../adapters/claude-code/claude-code-hook-installer.js';
 import { clineInstallationIdForDataDir } from '../adapters/cline/cline-plugin-definition.js';
 import { ClinePluginInstaller } from '../adapters/cline/cline-plugin-installer.js';
@@ -18,6 +17,7 @@ import { createOpenClawPlatformComposition, openClawPublicConfigPlatform } from 
 import { openClawInstallationIdForDataDir } from '../adapters/openclaw/openclaw-plugin-definition.js';
 import { openCodeInstallationIdForDataDir } from '../adapters/opencode/opencode-plugin-definition.js';
 import { OpenCodePluginInstaller } from '../adapters/opencode/opencode-plugin-installer.js';
+import { WorkBuddyInstaller } from '../adapters/workbuddy/workbuddy-installation.js';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
 import { observeNativeFileDefinition, replaceNativeFileDefinition } from '../support/native-definition-files.js';
 import { type InstallLayout, managedAgentPaths } from './install-layout.js';
@@ -28,6 +28,7 @@ import {
   type LifecycleExternalEffectNativeOwner,
   LifecycleExternalEffectRegistry,
 } from './lifecycle-external-effects.js';
+import { defaultWorkBuddyBridgeMainPath } from './paths.js';
 
 const invalid = (detail: string): Error => new Error(`PRODUCTION_LIFECYCLE_EXTERNAL_EFFECT_INVALID: ${detail}`);
 const digest = (value: unknown): string => `sha256:${createHash('sha256').update(canonicalJsonScj1(value, invalid), 'utf8').digest('hex')}`;
@@ -44,6 +45,7 @@ interface EffectDefinition {
     readonly apply: (snapshot: { readonly definition: unknown; readonly state?: unknown }) => void | Promise<void>;
   };
   readonly remove: () => void | Promise<void>;
+  readonly removeWithNativeIntent?: (intent: NativeUnlinkIntent) => void;
   readonly removeRetired?: (() => void | Promise<void>) | undefined;
 }
 
@@ -101,6 +103,8 @@ function owner(
     remove: async (expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext) => {
       await exact(expected, context).remove();
     },
+    prepareRemovalWithNativeIntent: (expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext) =>
+      exact(expected, context).removeWithNativeIntent ?? null,
     ...(supportsNativePrestate
       ? {
           captureState: async (expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext) => {
@@ -375,6 +379,7 @@ export function createProductionLifecycleExternalEffects(input: {
         apply: () => adapter.applyPluginDefinition(),
         query: () => adapter.queryPluginDefinition(),
         remove: () => adapter.removePluginDefinition(),
+        ...(process.platform === 'darwin' ? { removeWithNativeIntent: (intent: NativeUnlinkIntent) => adapter.removePluginDefinition(intent) } : {}),
       };
     }),
     owner('opencode-installation-identity', (context) => {
@@ -385,6 +390,7 @@ export function createProductionLifecycleExternalEffects(input: {
         apply: () => adapter.applyInstallationIdentity(),
         query: () => adapter.queryInstallationIdentity(),
         remove: () => adapter.removeInstallationIdentity(),
+        ...(process.platform === 'darwin' ? { removeWithNativeIntent: (intent: NativeUnlinkIntent) => adapter.removeInstallationIdentity(intent) } : {}),
       };
     }),
     owner(
@@ -434,6 +440,7 @@ export function createProductionLifecycleExternalEffects(input: {
         apply: () => adapter.applyPluginDefinition(),
         query: () => adapter.queryPluginDefinition(),
         remove: () => adapter.removePluginDefinition(),
+        ...(process.platform === 'darwin' ? { removeWithNativeIntent: (intent: NativeUnlinkIntent) => adapter.removePluginDefinition(intent) } : {}),
       };
     }),
     owner('cline-session-shutdown-hook', (context) => {
@@ -444,6 +451,7 @@ export function createProductionLifecycleExternalEffects(input: {
         apply: () => adapter.applySessionShutdownHook(),
         query: () => adapter.querySessionShutdownHook(),
         remove: () => adapter.removeSessionShutdownHook(),
+        ...(process.platform === 'darwin' ? { removeWithNativeIntent: (intent: NativeUnlinkIntent) => adapter.removeSessionShutdownHook(intent) } : {}),
       };
     }),
     owner('cline-installation-identity', (context) => {
@@ -454,6 +462,7 @@ export function createProductionLifecycleExternalEffects(input: {
         apply: () => adapter.applyInstallationIdentity(),
         query: () => adapter.queryInstallationIdentity(),
         remove: () => adapter.removeInstallationIdentity(),
+        ...(process.platform === 'darwin' ? { removeWithNativeIntent: (intent: NativeUnlinkIntent) => adapter.removeInstallationIdentity(intent) } : {}),
       };
     }),
     owner(

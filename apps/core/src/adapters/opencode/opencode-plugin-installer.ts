@@ -5,6 +5,7 @@ import {
   readUtf8RegularFileNoFollow,
   removeUtf8RegularFileIfExact,
 } from '@sapilume/agent-connector-bridge/safe-files';
+import type { NativeUnlinkIntent } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { OPENCODE_INSTALLATION_ID_FILENAME, OPENCODE_INSTALLATION_ID_PATTERN } from '@sapilume/contracts/opencode-connector-extension-contract';
 import {
   isOpenCodePluginExpectationAbsolute,
@@ -121,16 +122,16 @@ export class OpenCodePluginInstaller {
     return current !== null;
   }
 
-  removePluginDefinition(): void {
+  removePluginDefinition(intent?: NativeUnlinkIntent): void {
     const definition = this.pluginDefinition();
     const current = optionalRegularFile(definition.path, 64 * 1024);
-    if (current !== null) removeUtf8RegularFileIfExact(definition.path, definition.content);
+    if (current !== null) removeUtf8RegularFileIfExact(definition.path, definition.content, intent);
   }
 
-  removeInstallationIdentity(): void {
+  removeInstallationIdentity(intent?: NativeUnlinkIntent): void {
     const definition = this.installationIdentityDefinition();
     const current = optionalRegularFile(definition.path, 4 * 1024);
-    if (current !== null) removeUtf8RegularFileIfExact(definition.path, definition.content);
+    if (current !== null) removeUtf8RegularFileIfExact(definition.path, definition.content, intent);
   }
 
   async installOrRepair(): Promise<string> {

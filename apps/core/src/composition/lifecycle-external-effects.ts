@@ -1,5 +1,8 @@
+import type { NativeUnlinkIntent } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { LIFECYCLE_EXTERNAL_EFFECT_KINDS } from './installation-external-effect-kinds.js';
+
 export { LIFECYCLE_EXTERNAL_EFFECT_KINDS } from './installation-external-effect-kinds.js';
+
 import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 
 export type LifecycleExternalEffect = InstallationLifecyclePayload['coordinatorPayload']['externalEffects'][number];
@@ -48,6 +51,8 @@ export interface LifecycleExternalEffectNativeOwner {
   captureState?(expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext): Promise<string>;
   restoreState?(expected: LifecycleExternalEffect, beforeState: string, context: LifecycleExternalEffectContext): Promise<void>;
   remove(expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext): Promise<void>;
+  /** Only a native implementation that publishes intent inside its actual unlink may expose this. */
+  prepareRemovalWithNativeIntent?(expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext): ((intent: NativeUnlinkIntent) => void) | null;
   /** Removes one journaled retired effect by its exact native identity without requiring current-version bytes. */
   removeRetired?(expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext): Promise<void>;
 }
@@ -441,6 +446,12 @@ export class LifecycleExternalEffectRegistry {
     this.requireSettledProcess();
     const failures = await this.removeAll(expected, context);
     if (failures.length > 0) throw new AggregateError(failures, 'LIFECYCLE_EXTERNAL_EFFECT_CLEANUP_FAILED');
+  }
+
+  prepareRemovalWithNativeIntent(effect: LifecycleExternalEffect, context: LifecycleExternalEffectContext): ((intent: NativeUnlinkIntent) => void) | null {
+    this.requireSettledProcess();
+    const { owner } = this.ownersFor([effect], false)[0]!;
+    return owner.prepareRemovalWithNativeIntent?.(effect, context) ?? null;
   }
 
   private async rollbackEntries(prepared: readonly LifecycleExternalEffectApplyEntry[], context: LifecycleExternalEffectContext): Promise<readonly unknown[]> {

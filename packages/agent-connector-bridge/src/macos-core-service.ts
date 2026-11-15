@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, type ExecFileException } from 'node:child_process';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { CORE_LAUNCH_AGENT_LABEL } from '@sapilume/contracts/runtime-descriptor';
@@ -37,13 +37,24 @@ export interface LaunchctlRunner {
 
 export class LaunchctlFailed extends Error {
   readonly code = 'LAUNCHCTL_FAILED';
+  readonly interrupted: boolean;
+  readonly processSettlement?: Promise<void>;
 
   constructor(
     readonly args: readonly string[],
     readonly detail: string,
+    cause?: ExecFileException,
   ) {
-    super(`launchctl ${args.join(' ')} failed: ${detail}`);
+    super(`launchctl ${args.join(' ')} failed: ${detail}`, { cause });
     this.name = 'LaunchctlFailed';
+    this.interrupted = cause?.killed === true || cause?.signal != null || cause?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
+    if (this.interrupted && args[0] !== 'print') {
+      // Closing the launchctl client does not confirm retirement of a request
+      // already sent to launchd. Reject the existing settlement contract so
+      // lifecycle owners retain their intent/locks; never invent a completion.
+      this.processSettlement = Promise.reject(new Error('LAUNCHCTL_NATIVE_MUTATION_RETIREMENT_UNCONFIRMED', { cause: this }));
+      void this.processSettlement.catch(() => undefined);
+    }
   }
 }
 
@@ -54,7 +65,7 @@ export class ProcessLaunchctlRunner implements LaunchctlRunner {
     return new Promise((resolveRun, rejectRun) => {
       execFile('launchctl', args, { timeout: this.timeoutMs }, (error, stdout, stderr) => {
         if (error) {
-          rejectRun(new LaunchctlFailed(args, stderr.trim() || error.message));
+          rejectRun(new LaunchctlFailed(args, stderr.trim() || error.message, error));
           return;
         }
         resolveRun(stdout);
@@ -157,7 +168,7 @@ ${environment}
     try {
       await this.kickstart();
     } catch (error) {
-      if (!(error instanceof LaunchctlFailed)) throw error;
+      if (!(error instanceof LaunchctlFailed) || error.interrupted) throw error;
       await this.runner.run(['bootstrap', this.domainTarget, this.definitionPath]);
     }
     return true;
@@ -195,7 +206,7 @@ ${environment}
       await this.runner.run(['print', this.serviceTarget]);
       return true;
     } catch (error) {
-      if (error instanceof LaunchctlFailed && /could not find|not found|no such process/i.test(error.detail)) return false;
+      if (error instanceof LaunchctlFailed && !error.interrupted && /could not find|not found|no such process/i.test(error.detail)) return false;
       throw error;
     }
   }
@@ -206,7 +217,7 @@ ${environment}
       const match = /pid = (\d+)/.exec(output);
       return match?.[1] === undefined ? null : Number(match[1]);
     } catch (error) {
-      if (error instanceof LaunchctlFailed && /could not find|not found|no such process/i.test(error.detail)) return null;
+      if (error instanceof LaunchctlFailed && !error.interrupted && /could not find|not found|no such process/i.test(error.detail)) return null;
       throw error;
     }
   }

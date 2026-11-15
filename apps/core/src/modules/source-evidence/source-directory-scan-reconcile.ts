@@ -35,12 +35,12 @@ type MutableCounts = { -readonly [K in keyof DirectoryScanCounts]: number };
 
 const DIRECTORY_RECONCILE_ENTRY_PAGE_SIZE = 256;
 
-async function checkDirectoryGenerations(anchor: DirectoryScanAnchor, canContinue: () => boolean): Promise<'UNCHANGED' | 'CHANGED' | 'STOPPED'> {
+async function checkDirectoryWitnesses(anchor: DirectoryScanAnchor, canContinue: () => boolean): Promise<'UNCHANGED' | 'CHANGED' | 'STOPPED'> {
   let checked = 0;
   for (const directory of anchor.directories.values()) {
     if (!canContinue()) return 'STOPPED';
     try {
-      anchor.assertGenerationUnchanged(directory);
+      anchor.assertDirectoryWitnessUnchanged(directory);
     } catch {
       return 'CHANGED';
     }
@@ -165,6 +165,7 @@ async function loadDirectoryPriors(input: {
  * commits them through the two-phase FILE owner seam. Every entry commit
  * (creation, move, deletion) rechecks the frozen authorization generation;
  * any BLOCKING_GAP suppresses the completion cursor and all MISSING deletes.
+ * Witness drift still delegates root suspension and revocation to the root owner.
  */
 export async function runDirectoryReconcile(
   context: DirectoryReconcileContext,
@@ -588,8 +589,8 @@ export async function runDirectoryReconcile(
     // A move can invalidate any visited directory, not just the old parent.
     // This change veto is not a capability-independent ScanCut.
     if (counts.gap === 0 && (missingCandidates.length > 0 || sourceLessMissingPaths.length > 0)) {
-      const result = await checkDirectoryGenerations(anchor, authorizeNextEffect);
-      if (result === 'CHANGED') finishGap(DIRECTORY_SCAN_ERROR_ENTRY_DRIFT);
+      const result = await checkDirectoryWitnesses(anchor, authorizeNextEffect);
+      if (result === 'CHANGED' && (await authorizeMissingRoot())) finishGap(DIRECTORY_SCAN_ERROR_ENTRY_DRIFT);
       if (result !== 'UNCHANGED') return;
     }
 

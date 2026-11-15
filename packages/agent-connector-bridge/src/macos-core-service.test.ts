@@ -235,6 +235,37 @@ describe('MacosCoreService ownership boundary', () => {
     await expect(runner.run(['kickstart', 'gui/777/com.sapilume.core'])).rejects.toMatchObject({ detail: 'spawn failed' });
   });
 
+  it.each(['isLoaded', 'loadedPid'] as const)('does not turn interrupted print stderr into absence in %s', async (method) => {
+    const service = new MacosCoreService({ definitionPath: join(directory(), 'service.plist'), serviceId: 'synthetic' }, new ProcessLaunchctlRunner(10));
+    childProcess.execFile.mockImplementationOnce((_file, _args, _options, callback) =>
+      callback(Object.assign(new Error('terminated'), { signal: 'SIGTERM' }), '', 'Could not find service'),
+    );
+    await expect(service[method]()).rejects.toMatchObject({ interrupted: true, processSettlement: undefined });
+  });
+
+  it('does not bootstrap after an interrupted kickstart', async () => {
+    const definitionPath = join(directory(), 'service.plist');
+    writeFileSync(definitionPath, 'synthetic');
+    const service = new MacosCoreService({ definitionPath, serviceId: 'synthetic' }, new ProcessLaunchctlRunner(10));
+    childProcess.execFile.mockImplementation((_file, args, _options, callback) => {
+      if (args[0] === 'kickstart') callback(Object.assign(new Error('terminated'), { killed: true }), '', '');
+      else callback(null, '', '');
+    });
+    const error = await service.activateExisting().catch((failure: unknown) => failure);
+    expect(error).toBeInstanceOf(LaunchctlFailed);
+    expect(childProcess.execFile.mock.calls.map((call) => call[1][0])).toEqual(['kickstart']);
+  });
+
+  it.each([{ code: 5 }, { code: 'ENOENT' }])('keeps a completed failure separate from interrupted mutations: %j', async (status) => {
+    const cause = Object.assign(new Error('reported failure'), status);
+    childProcess.execFile.mockImplementationOnce((_file, _args, _options, callback) => callback(cause, '', 'failure detail'));
+    await expect(new ProcessLaunchctlRunner(10).run(['bootout', 'synthetic'])).rejects.toMatchObject({
+      cause,
+      interrupted: false,
+      processSettlement: undefined,
+    });
+  });
+
   it('surfaces a non-regular installed definition instead of treating it as absent', () => {
     const root = directory();
     const definitionPath = join(root, 'definition-directory');

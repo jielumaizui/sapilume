@@ -59,6 +59,18 @@ export interface NativeDirectoryEntrySnapshot {
   readonly ctimeNs: bigint;
 }
 
+/** Issued only inside the pinned, synchronous native unlink on a local APFS mount. */
+export interface NativeLocalUnlinkWitness {
+  readonly kind: 'DARWIN_APFS_UNLINK_V1';
+  readonly path: string;
+  readonly parentDev: string;
+  readonly parentIno: string;
+  readonly fileDev: string;
+  readonly fileIno: string;
+}
+
+export type NativeUnlinkIntent = (witness: NativeLocalUnlinkWitness | null) => void;
+
 interface SecureNativeFiles {
   /** With a parent, name is one relative leaf; otherwise it is an absolute directory path. */
   openDirectoryScan(name: string, dev: bigint, ino: bigint, ...parent: [] | [NativeDirectoryScanHandle]): NativeDirectoryScanHandle;
@@ -101,7 +113,7 @@ interface SecureNativeFiles {
   replaceOwnerOnlyFile(path: string, content: string): void;
   createFileIfMissingOrExact(path: string, content: string, ...parentIdentity: [] | [dev: bigint, ino: bigint]): boolean;
   /** When supplied, verifies the opened parent identity before removing the exact file on either platform. */
-  removeFileIfExact(path: string, content: string, ...parentIdentity: [] | [dev: bigint, ino: bigint]): void;
+  removeFileIfExact(path: string, content: string, ...parentIdentity: [] | [dev: bigint, ino: bigint] | [intent: NativeUnlinkIntent]): void;
   describeDirectory(path: string, ownerOnly: boolean): NativeDirectoryIdentity;
   describePublishDirectory(path: string): NativeDirectoryIdentity;
   ensureOwnerOnlyDirectory(path: string): NativeDirectoryIdentity;

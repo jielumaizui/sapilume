@@ -10,6 +10,19 @@ import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-
 import { fsyncDirectory } from './fs-target-discipline.js';
 
 const Index = z.number().int().nonnegative();
+const NativeLocalUnlink = z
+  .object({
+    kind: z.literal('DARWIN_APFS_UNLINK_V1'),
+    path: z
+      .string()
+      .min(1)
+      .max(32 * 1024),
+    parentDev: z.string().regex(/^\d+$/),
+    parentIno: z.string().regex(/^[1-9]\d*$/),
+    fileDev: z.string().regex(/^\d+$/),
+    fileIno: z.string().regex(/^[1-9]\d*$/),
+  })
+  .strict();
 const ProgressSchema = z
   .object({
     schema: z.literal('INSTALLATION_RESET_PROGRESS_V1'),
@@ -21,7 +34,7 @@ const ProgressSchema = z
     credentialsRemoved: Index,
     pending: z
       .discriminatedUnion('kind', [
-        z.object({ kind: z.literal('EFFECT'), index: Index }).strict(),
+        z.object({ kind: z.literal('EFFECT'), index: Index, retirement: NativeLocalUnlink.optional() }).strict(),
         z.object({ kind: z.literal('SERVICE') }).strict(),
         z.object({ kind: z.literal('CREDENTIAL'), index: Index }).strict(),
       ])

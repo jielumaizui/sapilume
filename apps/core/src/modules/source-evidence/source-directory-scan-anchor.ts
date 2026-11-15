@@ -68,10 +68,12 @@ export class DirectoryScanAnchor {
     if (generation !== null) this.generations.set(node, generation);
   }
 
-  /** A changed or lost witness vetoes deletion; unavailable capabilities prove nothing. */
-  assertGenerationUnchanged(node: ObservedDirectory): void {
+  /** Identity drift vetoes deletion even without a generation capability. Neither proves a complete cut. */
+  assertDirectoryWitnessUnchanged(node: ObservedDirectory): void {
+    const handle = this.parent(node);
+    if (!this.valid()) throw new Error('DIRECTORY_SCAN_DIRECTORY_IDENTITY_CHANGED');
     const before = this.generations.get(node);
-    if (before !== undefined && directoryScan.generation(this.parent(node)) !== before) {
+    if (before !== undefined && directoryScan.generation(handle) !== before) {
       throw new Error('DIRECTORY_SCAN_DIRECTORY_GENERATION_CHANGED');
     }
   }

@@ -3,10 +3,13 @@
 #if defined(__APPLE__)
 
 #include <Security/Security.h>
+#include <Security/cssmapi.h>
+#include <Security/cssmapple.h>
 
 #include <mach-o/dyld.h>
 
 #include <cstdlib>
+#include <cstring>
 #include <limits.h>
 #include <limits>
 #include <mutex>
@@ -156,6 +159,86 @@ bool identifier(napi_env env, napi_value value, const char* name, std::string* o
 }
 
 bool status_error(napi_env env, const char* code, const char* operation, OSStatus status);
+
+// File Keychain deletion removes both the password record and its storage key.
+// Keep those FileDL writes in one transaction; a killed caller must not publish
+// only the first deletion. Other native providers retain their own semantics.
+class FileKeychainDeleteTransaction {
+public:
+  ~FileKeychainDeleteTransaction() {
+    if (!active_)
+      return;
+    if (!settled_ && CSSM_DL_PassThrough(handle_, CSSM_APPLEFILEDL_ROLLBACK, nullptr, nullptr) != CSSM_OK)
+      return; // Do not enable autocommit over unconfirmed staged writes.
+    CSSM_DL_PassThrough(handle_, CSSM_APPLEFILEDL_TOGGLE_AUTOCOMMIT,
+                        reinterpret_cast<const void*>(static_cast<uintptr_t>(CSSM_TRUE)), nullptr);
+  }
+
+  bool begin(napi_env env, SecKeychainItemRef item) {
+    CSSM_DL_DB_HANDLE outer{};
+    CSSM_SUBSERVICE_UID provider{};
+    OSStatus status = SecKeychainItemGetDLDBHandle(item, &outer);
+    if (status != errSecSuccess)
+      return status_error(env, "MACOS_KEYCHAIN_DELETE_FAILED", "credential provider handle", status);
+    CSSM_RETURN result = CSSM_GetSubserviceUIDFromHandle(outer.DLHandle, &provider);
+    if (result != CSSM_OK)
+      return failure(env, "credential provider identity", result);
+    if (std::memcmp(&provider.Guid, &gGuidAppleCSPDL, sizeof(CSSM_GUID)) != 0)
+      return true;
+    result = CSSM_DL_PassThrough(outer, CSSM_APPLECSPDL_DB_GET_HANDLE, nullptr, reinterpret_cast<void**>(&handle_));
+    if (result != CSSM_OK)
+      return failure(env, "underlying credential FileDL handle", result);
+    result = CSSM_GetSubserviceUIDFromHandle(handle_.DLHandle, &provider);
+    if (result != CSSM_OK)
+      return failure(env, "underlying credential provider identity", result);
+    if (std::memcmp(&provider.Guid, &gGuidAppleFileDL, sizeof(CSSM_GUID)) != 0) {
+      throw_error(env, "MACOS_KEYCHAIN_DELETE_FAILED", "credential FileDL provider differs");
+      return false;
+    }
+    CSSM_BOOL previous = CSSM_FALSE;
+    result =
+        CSSM_DL_PassThrough(handle_, CSSM_APPLEFILEDL_TOGGLE_AUTOCOMMIT, nullptr, reinterpret_cast<void**>(&previous));
+    if (result != CSSM_OK)
+      return failure(env, "begin credential delete transaction", result);
+    if (previous != CSSM_TRUE) {
+      throw_error(env, "MACOS_KEYCHAIN_DELETE_FAILED", "credential delete cannot own an existing transaction");
+      return false;
+    }
+    active_ = true;
+    return true;
+  }
+
+  bool finish(napi_env env, bool commit) {
+    if (!active_)
+      return true;
+    const CSSM_RETURN result =
+        CSSM_DL_PassThrough(handle_, commit ? CSSM_APPLEFILEDL_COMMIT : CSSM_APPLEFILEDL_ROLLBACK, nullptr, nullptr);
+    settled_ = result == CSSM_OK;
+    if (!settled_ && commit) {
+      const CSSM_RETURN rollback = CSSM_DL_PassThrough(handle_, CSSM_APPLEFILEDL_ROLLBACK, nullptr, nullptr);
+      if (rollback != CSSM_OK)
+        return failure(env, "rollback failed credential delete commit", rollback);
+      settled_ = true;
+    }
+    if (!settled_)
+      return failure(env, "rollback credential delete", result);
+    const CSSM_RETURN restored =
+        CSSM_DL_PassThrough(handle_, CSSM_APPLEFILEDL_TOGGLE_AUTOCOMMIT,
+                            reinterpret_cast<const void*>(static_cast<uintptr_t>(CSSM_TRUE)), nullptr);
+    if (restored != CSSM_OK)
+      return failure(env, "restore credential autocommit", restored);
+    active_ = false;
+    return result == CSSM_OK || failure(env, "commit credential delete", result);
+  }
+
+private:
+  static bool failure(napi_env env, const char* operation, CSSM_RETURN status) {
+    return status_error(env, "MACOS_KEYCHAIN_DELETE_FAILED", operation, static_cast<OSStatus>(status));
+  }
+  CSSM_DL_DB_HANDLE handle_{};
+  bool active_ = false;
+  bool settled_ = false;
+};
 
 bool canonical_executable_path(const std::string& input, std::string* output) {
   if (input.empty() || input.front() != '/' || input.find('\0') != std::string::npos ||
@@ -655,7 +738,12 @@ napi_value macos_delete_credential(napi_env env, napi_callback_info info) {
   }
   if (status != errSecSuccess)
     return status_error(env, "MACOS_KEYCHAIN_DELETE_FAILED", "credential lookup before delete", status), nullptr;
+  FileKeychainDeleteTransaction transaction;
+  if (!transaction.begin(env, item.get()))
+    return nullptr;
   const OSStatus delete_status = SecKeychainItemDelete(item.get());
+  if (!transaction.finish(env, delete_status == errSecSuccess))
+    return nullptr;
   if (delete_status != errSecSuccess)
     return status_error(env, "MACOS_KEYCHAIN_DELETE_FAILED", "SecKeychainItemDelete", delete_status), nullptr;
   ItemReference remaining;

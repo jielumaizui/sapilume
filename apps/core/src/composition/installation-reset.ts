@@ -27,7 +27,7 @@ import {
   target,
   writePlan,
 } from './installation-reset-files.js';
-import { completeResetMutation } from './installation-reset-native-action.js';
+import { assertResetMutationRecoveryQualified, completeResetMutation } from './installation-reset-native-action.js';
 import { InstallationResetProgress } from './installation-reset-progress.js';
 import { type InstallationResetService, servicePlan } from './installation-reset-service.js';
 import { inventoryLegacyCredentialRefs } from './legacy-credential-census.js';
@@ -380,11 +380,24 @@ async function finishResetNativeCleanup(
     await assertStoppedService();
     await assertCompletedEffectsAbsent();
     if (!(await effects.queryAbsent([effect], context))) {
-      progress.write({ forwardOnly: true, pending: { kind: 'EFFECT', index } });
-      await completeResetMutation(progress, async () => {
-        if (plan.sourceFamily === 'retired-project-family') await effects.removeRetired([effect], context);
-        else await effects.remove([effect], context);
-      });
+      const nativeRemoval = plan.sourceFamily === 'retired-project-family' ? null : effects.prepareRemovalWithNativeIntent(effect, context);
+      if (nativeRemoval !== null) {
+        await completeResetMutation(
+          progress,
+          async () =>
+            nativeRemoval((retirement) => {
+              if (retirement !== null && retirement.path !== effect.objectRef) throw invalid('native unlink target differs from reset plan');
+              progress.write({ forwardOnly: true, pending: { kind: 'EFFECT', index, ...(retirement === null ? {} : { retirement }) } });
+            }),
+          true,
+        );
+      } else {
+        progress.write({ forwardOnly: true, pending: { kind: 'EFFECT', index } });
+        await completeResetMutation(progress, async () => {
+          if (plan.sourceFamily === 'retired-project-family') await effects.removeRetired([effect], context);
+          else await effects.remove([effect], context);
+        });
+      }
       if (!(await effects.queryAbsent([effect], context))) throw invalid('native registration remained after reset removal');
     }
     progress.write({ effectsRemoved: index + 1, pending: null });
@@ -469,7 +482,8 @@ async function resumeInstallationResetCleanup(
         ? undefined
         : InstallationResetProgress.read(recoveryDirectory, planDigest, plan.externalEffects.length, plan.credentialRefs.length);
     if (progress === undefined) assertFilesystemOnlyRecovery(plan);
-    if (progress?.value.pending != null) throw invalid('native mutation retirement is unconfirmed; no further reset writes are allowed');
+    const pending = progress?.value.pending;
+    assertResetMutationRecoveryQualified(pending, plan);
     if (progress !== undefined) {
       if (published === undefined && !progress.value.forwardOnly) {
         const stage = nativeLockDurability.describeDirectory(plan.stagingDirectory, true);
@@ -486,6 +500,13 @@ async function resumeInstallationResetCleanup(
     }
     published ??= recoverArchivedFilesystemOnlyRoot(plan);
     assertEmptyPublishedRoot(dataDir, published);
+    if (pending != null) {
+      // Only the native pinned APFS unlink can publish this qualification.
+      // Reacquiring the original archived Core lock excludes the prior caller
+      // and its in-process syscall. It says nothing about CLI/RPC operations.
+      archivedLock.arbitration.assertHeld();
+      progress!.write({ pending: null });
+    }
     if (
       progress !== undefined &&
       !progress.value.forwardOnly &&

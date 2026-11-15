@@ -1,5 +1,8 @@
 #include "secure_files_directory_scan.h"
 #include "secure_files_posix_internal.h"
+#if defined(__APPLE__)
+#include <sys/mount.h>
+#endif
 
 #ifndef _WIN32
 
@@ -610,16 +613,70 @@ napi_value create_file_if_missing_or_exact(napi_env env, napi_callback_info info
   return result;
 }
 
+static bool publish_unlink_intent(napi_env env, napi_value callback, int parent, int file, const std::string& path,
+                                  const FileSnapshot& snapshot) {
+  napi_value witness;
+  napi_get_null(env, &witness);
+#if defined(__APPLE__)
+  struct statfs parent_fs{}, file_fs{};
+  struct stat parent_stat{};
+  if (fstatfs(parent, &parent_fs) != 0 || fstatfs(file, &file_fs) != 0 || fstat(parent, &parent_stat) != 0) {
+    throw_errno(env, "CONNECTOR_PATH_CHANGED", path);
+    return false;
+  }
+  if ((parent_fs.f_flags & MNT_LOCAL) && (file_fs.f_flags & MNT_LOCAL) &&
+      std::strcmp(parent_fs.f_fstypename, "apfs") == 0 && std::strcmp(file_fs.f_fstypename, "apfs") == 0 &&
+      std::memcmp(&parent_fs.f_fsid, &file_fs.f_fsid, sizeof(fsid_t)) == 0) {
+    napi_create_object(env, &witness);
+    const auto field = [&](const char* key, const std::string& text) {
+      napi_value value;
+      napi_create_string_utf8(env, text.c_str(), text.size(), &value);
+      napi_set_named_property(env, witness, key, value);
+    };
+    field("kind", "DARWIN_APFS_UNLINK_V1");
+    field("path", path);
+    field("parentDev", std::to_string(parent_stat.st_dev));
+    field("parentIno", std::to_string(parent_stat.st_ino));
+    field("fileDev", std::to_string(snapshot.dev));
+    field("fileIno", std::to_string(snapshot.ino));
+  }
+#else
+  (void)parent;
+  (void)file;
+  (void)path;
+  (void)snapshot;
+#endif
+  napi_value receiver, result;
+  napi_get_undefined(env, &receiver);
+  if (napi_call_function(env, receiver, callback, 1, &witness, &result) != napi_ok)
+    return false;
+  napi_valuetype type;
+  if (napi_typeof(env, result, &type) != napi_ok || type != napi_undefined) {
+    throw_error(env, "CONNECTOR_PATH_ARGUMENT_INVALID",
+                "unlink intent must complete synchronously and return undefined");
+    return false;
+  }
+  return true;
+}
+
 napi_value remove_file_if_exact(napi_env env, napi_callback_info info) {
   napi_value args[4];
   size_t count = 0;
   napi_get_cb_info(env, info, &count, nullptr, nullptr, nullptr);
-  if (count != 2 && count != 4) {
+  if (count != 2 && count != 3 && count != 4) {
     throw_error(env, "CONNECTOR_PATH_ARGUMENT_INVALID",
                 "exact file operation requires content and optionally a parent identity");
     return nullptr;
   }
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+  if (count == 3) {
+    napi_valuetype type;
+    if (napi_typeof(env, args[2], &type) != napi_ok || type != napi_function) {
+      throw_error(env, "CONNECTOR_PATH_ARGUMENT_INVALID",
+                  "exact file operation requires content and a synchronous intent or complete parent identity");
+      return nullptr;
+    }
+  }
   std::string path;
   std::string content;
   if (!string_argument(env, args[0], &path) || !content_argument(env, args[1], &content))
@@ -656,6 +713,23 @@ napi_value remove_file_if_exact(napi_env env, napi_callback_info info) {
   if (actual != content) {
     throw_error(env, "CONNECTOR_PATH_CONTENT_MISMATCH", "CONNECTOR_PATH_CONTENT_MISMATCH: " + path);
     return nullptr;
+  }
+  if (count == 3) {
+    if (!publish_unlink_intent(env, args[2], parent.get(), file.get(), path, snapshot))
+      return nullptr;
+    struct stat named{};
+    if (fstatat(parent.get(), leaf.c_str(), &named, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(named.st_mode) ||
+        static_cast<uint64_t>(named.st_dev) != snapshot.dev || static_cast<uint64_t>(named.st_ino) != snapshot.ino ||
+        lseek(file.get(), 0, SEEK_SET) != 0) {
+      throw_error(env, "CONNECTOR_PATH_CHANGED", "CONNECTOR_PATH_CHANGED: " + path);
+      return nullptr;
+    }
+    if (!read_open_file(env, file.get(), path, static_cast<uint32_t>(content.size()), &actual, &snapshot))
+      return nullptr;
+    if (actual != content) {
+      throw_error(env, "CONNECTOR_PATH_CHANGED", "CONNECTOR_PATH_CHANGED: " + path);
+      return nullptr;
+    }
   }
   if (unlinkat(parent.get(), leaf.c_str(), 0) != 0) {
     throw_errno(env, "CONNECTOR_PATH_DELETE_FAILED", path);

@@ -1,4 +1,4 @@
-import { secureNativeFiles } from './secure-native-files.js';
+import { type NativeUnlinkIntent, secureNativeFiles } from './secure-native-files.js';
 
 export class ConnectorPathRejected extends Error {
   constructor(
@@ -121,9 +121,14 @@ export function createUtf8RegularFileIfMissingOrExact(path: string, content: str
 }
 
 /** Deletes only a file that still contains the expected owned bytes. */
-export function removeUtf8RegularFileIfExact(path: string, content: string, expectedParent?: Readonly<{ dev: bigint; ino: bigint }>): void {
+export function removeUtf8RegularFileIfExact(
+  path: string,
+  content: string,
+  expectedParent?: Readonly<{ dev: bigint; ino: bigint }> | NativeUnlinkIntent,
+): void {
   try {
     if (expectedParent === undefined) secureNativeFiles.removeFileIfExact(path, content);
+    else if (typeof expectedParent === 'function') secureNativeFiles.removeFileIfExact(path, content, expectedParent);
     else secureNativeFiles.removeFileIfExact(path, content, expectedParent.dev, expectedParent.ino);
   } catch (error) {
     translateNativePathError(error, path);

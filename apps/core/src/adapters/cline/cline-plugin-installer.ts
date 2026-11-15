@@ -5,14 +5,15 @@ import {
   readUtf8RegularFileNoFollow,
   removeUtf8RegularFileIfExact,
 } from '@sapilume/agent-connector-bridge/safe-files';
+import type { NativeUnlinkIntent } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { CLINE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/cline-connector-extension-contract';
 import {
+  CLINE_PLUGIN_FILENAME,
+  CLINE_SESSION_SHUTDOWN_HOOK_FILENAME,
+  type ClinePluginExpectation,
   clinePluginSource,
   clineSessionShutdownHookSource,
   isClinePluginExpectationAbsolute,
-  type ClinePluginExpectation,
-  CLINE_PLUGIN_FILENAME,
-  CLINE_SESSION_SHUTDOWN_HOOK_FILENAME,
 } from './cline-plugin-definition.js';
 import { FileClinePluginProbe } from './cline-plugin-probe.js';
 
@@ -75,9 +76,9 @@ export class ClinePluginInstaller {
     if (current !== null && current !== definition.content) throw new ClinePluginInstallFailed(`file is not Sapilume-owned: ${definition.path}`);
     return current !== null;
   }
-  private removeDefinition(definition: Readonly<{ path: string; content: string }>, maxBytes: number): void {
+  private removeDefinition(definition: Readonly<{ path: string; content: string }>, maxBytes: number, intent?: NativeUnlinkIntent): void {
     const current = optionalRegularFile(definition.path, maxBytes);
-    if (current !== null) removeUtf8RegularFileIfExact(definition.path, definition.content);
+    if (current !== null) removeUtf8RegularFileIfExact(definition.path, definition.content, intent);
   }
   applyPluginDefinition(): void {
     ensureNonSymlinkDirectory(this.pluginDir);
@@ -100,14 +101,14 @@ export class ClinePluginInstaller {
   queryInstallationIdentity(): boolean {
     return this.queryDefinition(this.installationIdentityDefinition(), 4 * 1024);
   }
-  removePluginDefinition(): void {
-    this.removeDefinition(this.pluginDefinition(), 64 * 1024);
+  removePluginDefinition(intent?: NativeUnlinkIntent): void {
+    this.removeDefinition(this.pluginDefinition(), 64 * 1024, intent);
   }
-  removeSessionShutdownHook(): void {
-    this.removeDefinition(this.sessionShutdownHookDefinition(), 64 * 1024);
+  removeSessionShutdownHook(intent?: NativeUnlinkIntent): void {
+    this.removeDefinition(this.sessionShutdownHookDefinition(), 64 * 1024, intent);
   }
-  removeInstallationIdentity(): void {
-    this.removeDefinition(this.installationIdentityDefinition(), 4 * 1024);
+  removeInstallationIdentity(intent?: NativeUnlinkIntent): void {
+    this.removeDefinition(this.installationIdentityDefinition(), 4 * 1024, intent);
   }
   async installOrRepair(): Promise<string> {
     try {
