@@ -162,9 +162,16 @@ export function observeContext(fixture: PerformanceCore, size?: number) {
       };
     },
     close() {
-      commitSpy.mockRestore();
-      prepareSpy.mockRestore();
-      poolSpy.mockRestore();
+      const errors: unknown[] = [];
+      for (const spy of [commitSpy, prepareSpy, poolSpy]) {
+        try {
+          spy.mockRestore();
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+      if (errors.length === 1) throw errors[0];
+      if (errors.length > 1) throw new AggregateError(errors, 'Context observer cleanup failed');
     },
   };
 }
@@ -187,6 +194,7 @@ export async function measureRetrievalSegment(fixture: PerformanceCore, size: nu
   const receiver = fixture.agents.find((agent) => agent.agentType === 'codex')!;
   const resources = observeResources(childPids);
   let failure: unknown;
+  const errors: unknown[] = [];
   fixture.core.stack.durableWorkRunner.start(250, { initialPass: false });
   try {
     for (let index = -input.warmups; index < input.samples; index++) {
@@ -247,40 +255,52 @@ export async function measureRetrievalSegment(fixture: PerformanceCore, size: nu
     await resources.close();
   } catch (error) {
     failure = error;
+    errors.push(error);
     throw error;
   } finally {
-    await resources.close(false);
-    contentObserver.close();
-    observer.close();
-    writeFileSync(
-      input.output,
-      JSON.stringify(
-        {
-          schemaVersion: 1,
-          identity: input.identity,
-          cell: input.cell,
-          block: input.block,
-          segment: input.segment,
-          platform: process.platform,
-          arch: process.arch,
-          node: process.version,
-          // The completed sample log already owns every full oracle. Rehydrate
-          // it after timing instead of retaining a second history during runs.
-          samples: readFileSync(input.output + '.samples.jsonl', 'utf8')
-            .split('\n')
-            .filter((line) => line.length > 0)
-            .map((line) => JSON.parse(line) as unknown),
-          resources: resources.read(),
-          requestedSamples: input.samples,
-          status: failure === undefined ? 'COMPLETE' : 'FAILED',
-          failure: failure instanceof Error ? failure.message : failure,
-          failureKind: failure instanceof ChildRssLimitError ? 'CHILD_RSS_LIMIT' : failure === undefined ? null : 'OTHER',
-        },
-        null,
-        2,
-      ) + '\n',
-      { flag: 'wx' },
-    );
+    for (const close of [() => resources.close(false), () => contentObserver.close(), () => observer.close()]) {
+      try {
+        await close();
+      } catch (error) {
+        if (errors.length === 0) failure = error;
+        errors.push(error);
+      }
+    }
+    try {
+      writeFileSync(
+        input.output,
+        JSON.stringify(
+          {
+            schemaVersion: 1,
+            identity: input.identity,
+            cell: input.cell,
+            block: input.block,
+            segment: input.segment,
+            platform: process.platform,
+            arch: process.arch,
+            node: process.version,
+            // The completed sample log already owns every full oracle. Rehydrate
+            // it after timing instead of retaining a second history during runs.
+            samples: readFileSync(input.output + '.samples.jsonl', 'utf8')
+              .split('\n')
+              .filter((line) => line.length > 0)
+              .map((line) => JSON.parse(line) as unknown),
+            resources: resources.read(),
+            requestedSamples: input.samples,
+            status: errors.length === 0 ? 'COMPLETE' : 'FAILED',
+            failure: failure instanceof Error ? failure.message : failure,
+            failureKind: failure instanceof ChildRssLimitError ? 'CHILD_RSS_LIMIT' : errors.length === 0 ? null : 'OTHER',
+          },
+          null,
+          2,
+        ) + '\n',
+        { flag: 'wx' },
+      );
+    } catch (error) {
+      errors.push(error);
+    }
+    if (errors.length === 1) throw errors[0];
+    if (errors.length > 1) throw new AggregateError(errors, 'retrieval workload and observer cleanup failed');
   }
 }
 
@@ -329,9 +349,16 @@ export function observeChainCommits(fixture: PerformanceCore) {
     committed,
     executions,
     close() {
-      executeSpy.mockRestore();
-      transactionSpy.mockRestore();
-      runSpy.mockRestore();
+      const errors: unknown[] = [];
+      for (const spy of [executeSpy, transactionSpy, runSpy]) {
+        try {
+          spy.mockRestore();
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+      if (errors.length === 1) throw errors[0];
+      if (errors.length > 1) throw new AggregateError(errors, 'chain observer cleanup failed');
     },
   };
 }

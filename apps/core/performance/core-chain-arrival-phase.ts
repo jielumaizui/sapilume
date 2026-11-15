@@ -8,6 +8,7 @@ export function observeFirstCapturePass(runner: DurableWorkRunner) {
   const descriptor = Object.getOwnPropertyDescriptor(target, 'runLanePass');
   let completedAt: number | undefined;
   let failure: unknown;
+  let failed = false;
   target.runLanePass = function (lane, ...args) {
     const result = original.call(this, lane, ...args);
     if (lane === 'CAPTURE' && completedAt === undefined) {
@@ -16,7 +17,10 @@ export function observeFirstCapturePass(runner: DurableWorkRunner) {
           completedAt ??= performance.now();
         },
         (error: unknown) => {
-          failure = error;
+          if (!failed) {
+            failed = true;
+            failure = error;
+          }
         },
       );
     }
@@ -26,7 +30,7 @@ export function observeFirstCapturePass(runner: DurableWorkRunner) {
     async waitUntilArrival(dueAt: number) {
       const deadline = performance.now() + 30_000;
       while (performance.now() < deadline) {
-        if (failure !== undefined) throw failure;
+        if (failed) throw failure;
         if (completedAt !== undefined && performance.now() >= dueAt) return completedAt;
         await new Promise<void>((resolve) => setTimeout(resolve, Math.max(1, Math.min(2, Math.ceil(dueAt - performance.now())))));
       }

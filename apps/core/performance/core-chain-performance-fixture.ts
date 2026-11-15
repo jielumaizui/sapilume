@@ -1,10 +1,10 @@
-import { verifyPerformanceNativeBeforeSeed } from '../../../scripts/core-chain-native-identity.mjs';
 import { createHash } from 'node:crypto';
 import { appendFileSync, copyFileSync, existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AGENT_BINDING_CREDENTIAL_SERVICE, agentConnectorCapabilityFingerprint } from '@sapilume/contracts/agent-connector-contract';
 import { expect } from 'vitest';
+import { verifyPerformanceNativeBeforeSeed } from '../../../scripts/core-chain-native-identity.mjs';
 import type { ModelTransport } from '../src/adapters/cognition-model/cognition-json-adapter.js';
 import { SqliteCognitionRepository } from '../src/adapters/sqlite/cognition-repository.js';
 import { runMigrations } from '../src/adapters/sqlite/migrations.js';
@@ -98,9 +98,11 @@ export async function createPerformanceCore(
 ) {
   const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-runtime-cross-agent-'));
   let started: Awaited<ReturnType<typeof productionStart>> | undefined;
+  let dataDirRetired = true;
   try {
     if (restoreFrom !== undefined) copyFileSync(restoreFrom, join(dataDir, 'sapilume.db'));
     const seed = openDatabase(join(dataDir, 'sapilume.db'), 1000);
+    dataDirRetired = false;
     let seedError: { value: unknown } | undefined;
     try {
       verifyPerformanceNativeBeforeSeed();
@@ -126,6 +128,7 @@ export async function createPerformanceCore(
     } finally {
       try {
         seed.close();
+        dataDirRetired = true;
       } catch (cleanupError) {
         if (seedError) throw new AggregateError([seedError.value, cleanupError], 'Performance seed setup and close failed');
         throw cleanupError;
@@ -181,6 +184,7 @@ export async function createPerformanceCore(
       },
     };
     const startupStart = performance.now();
+    dataDirRetired = false;
     const core = await productionStart(options);
     const startupMs = performance.now() - startupStart;
     started = core;
@@ -257,14 +261,21 @@ export async function createPerformanceCore(
   } catch (error) {
     const errors: unknown[] = [error];
     try {
-      if (started) await started.close();
+      if (started) {
+        await started.close();
+        dataDirRetired = true;
+      }
     } catch (cleanupError) {
       errors.push(cleanupError);
     }
-    try {
-      rmSync(dataDir, { recursive: true, force: true });
-    } catch (cleanupError) {
-      errors.push(cleanupError);
+    // Failed close/startup does not prove that native users have released SQLite.
+    // Keep the isolated directory as evidence until retirement is confirmed.
+    if (dataDirRetired) {
+      try {
+        rmSync(dataDir, { recursive: true, force: true });
+      } catch (cleanupError) {
+        errors.push(cleanupError);
+      }
     }
     if (errors.length > 1) throw new AggregateError(errors, 'Performance fixture setup and cleanup failed');
     throw error;

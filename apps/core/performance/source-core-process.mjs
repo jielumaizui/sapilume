@@ -1,6 +1,7 @@
 import { monitorEventLoopDelay, PerformanceObserver, performance } from 'node:perf_hooks';
-import { openControlCenter, coreRuntimePlatformPolicyFor, startCore, FakePlatformAdapter } from './build/source-runtime.mjs';
+import { reportBenchmarkError } from '../../../scripts/core-chain-process-lifecycle.mjs';
 import { ISOLATED_AGENT_PROBES } from '../src/test-support/isolated-agent-probes.mjs';
+import { coreRuntimePlatformPolicyFor, FakePlatformAdapter, openControlCenter, startCore } from './build/source-runtime.mjs';
 
 const dataDir = process.env.SAPILUME_PERFORMANCE_DATA_DIR;
 const port = Number(process.env.SAPILUME_PERFORMANCE_PORT);
@@ -9,7 +10,6 @@ if (!dataDir || !Number.isInteger(port) || port < 1) {
 }
 
 const platform = new FakePlatformAdapter(dataDir);
-process.send?.({ kind: 'startup-phase', phase: 'start-core' });
 const runtimePlatformPolicy = coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform);
 
 const EVENT_LOOP_DELAY_RESOLUTION_MS = 10;
@@ -28,24 +28,85 @@ const recordGc = (entries) => {
 const gcObserver = new PerformanceObserver((list) => recordGc(list.getEntries()));
 gcObserver.observe({ entryTypes: ['gc'] });
 eventLoopLag.enable();
-await new Promise((resolve) => setImmediate(resolve));
-const core = await startCore({ dataDir, port, platform, runtimePlatformPolicy, autoOpen: false, ...ISOLATED_AGENT_PROBES });
-process.send?.({ kind: 'startup-phase', phase: 'open-control-center' });
-const opened = await openControlCenter({ runtimeRoot: dataDir }, platform);
-process.send?.({
-  kind: 'ready',
-  canonicalUrl: opened.canonicalUrl,
-  openUrl: opened.openUrl,
+let core;
+let settleStartup;
+const startupSettled = new Promise((resolve) => {
+  settleStartup = resolve;
 });
-
-let closing = false;
-const close = async () => {
-  if (closing) return;
-  closing = true;
-  gcObserver.disconnect();
-  await core.close();
-  process.exit(0);
+let closing;
+const errors = [];
+const close = (primaryErrors = []) => {
+  errors.push(...primaryErrors);
+  if (closing !== undefined) return closing;
+  closing = (async () => {
+    // A disconnect can precede startCore returning its resource owner.
+    await startupSettled;
+    try {
+      eventLoopLag.disable();
+    } catch (error) {
+      errors.push(error);
+    }
+    try {
+      gcObserver.disconnect();
+    } catch (error) {
+      errors.push(error);
+    }
+    try {
+      await core?.close();
+    } catch (error) {
+      errors.push(error);
+    }
+    if (errors.length > 0) {
+      reportBenchmarkError(errors.length === 1 ? errors[0] : new AggregateError(errors, 'Source measurement startup and cleanup failed'));
+    }
+    process.exit(errors.length === 0 ? 0 : 1);
+  })();
+  return closing;
 };
+const interrupted = (reason) => {
+  process.exitCode = 1;
+  void close([new Error(reason)]);
+};
+process.on('SIGINT', () => interrupted('Source measurement interrupted by SIGINT'));
+process.on('SIGTERM', () => interrupted('Source measurement interrupted by SIGTERM'));
+process.on('disconnect', () => interrupted('Source measurement parent disconnected'));
+const send = (message) => {
+  if (closing !== undefined) return;
+  if (!process.connected) {
+    interrupted('Source measurement parent disconnected');
+    return;
+  }
+  try {
+    process.send(message, (error) => {
+      if (error) void close([error]);
+    });
+  } catch (error) {
+    void close([error]);
+  }
+};
+const startupErrors = [];
+try {
+  send({ kind: 'startup-phase', phase: 'start-core', childElapsedMs: performance.now() });
+  await new Promise((resolve) => setImmediate(resolve));
+  core = await startCore({ dataDir, port, platform, runtimePlatformPolicy, autoOpen: false, ...ISOLATED_AGENT_PROBES });
+  if (closing === undefined) {
+    send({ kind: 'startup-phase', phase: 'open-control-center', childElapsedMs: performance.now() });
+    const opened = await openControlCenter({ runtimeRoot: dataDir }, platform);
+    if (closing === undefined)
+      send({
+        kind: 'ready',
+        childElapsedMs: performance.now(),
+        canonicalUrl: opened.canonicalUrl,
+        openUrl: opened.openUrl,
+      });
+  }
+} catch (error) {
+  startupErrors.push(error);
+} finally {
+  settleStartup();
+}
+if (startupErrors.length > 0) await close(startupErrors);
+
 process.on('message', (message) => {
   if (typeof message === 'object' && message !== null && message.kind === 'start-lag') {
     gcObserver.takeRecords();
@@ -55,7 +116,7 @@ process.on('message', (message) => {
     eventLoopLag.disable();
     eventLoopLag.reset();
     eventLoopLag.enable();
-    process.send?.({ kind: 'lag-started', requestId: message.requestId });
+    send({ kind: 'lag-started', requestId: message.requestId });
     return;
   }
   if (typeof message === 'object' && message !== null && message.kind === 'read-lag') {
@@ -71,7 +132,7 @@ process.on('message', (message) => {
       gc,
     };
     measurementStart = null;
-    process.send?.({
+    send({
       kind: 'lag-result',
       requestId: message.requestId,
       p99Ms: Math.max(0, eventLoopLag.percentile(99) / 1_000_000 - EVENT_LOOP_DELAY_RESOLUTION_MS),
@@ -79,11 +140,5 @@ process.on('message', (message) => {
     });
     return;
   }
-  if (typeof message === 'object' && message !== null && message.kind === 'read-rss') {
-    process.send?.({ kind: 'rss-result', requestId: message.requestId, rssBytes: process.memoryUsage.rss() });
-    return;
-  }
   if (message === 'close') void close();
 });
-process.on('SIGINT', () => void close());
-process.on('SIGTERM', () => void close());

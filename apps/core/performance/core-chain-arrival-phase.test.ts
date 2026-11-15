@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { DurableWorkRunner } from '../src/support/durable-work/durable-work-runner.js';
-import { ApplicationAdmissionGate } from '../src/support/request-quiescence.js';
 import { OwnerWorkRegistry } from '../src/support/durable-work/owner-work-registry.js';
+import { ApplicationAdmissionGate } from '../src/support/request-quiescence.js';
 import { observeFirstCapturePass } from './core-chain-arrival-phase.js';
 
 type RunnerSeam = { runLanePass(lane: string): Promise<number> };
@@ -73,4 +73,18 @@ it('requires completion, propagates a failed pass, and does not invoke the runne
   await expect(seam(failed).runLanePass('CAPTURE')).rejects.toBe(error);
   await expect(failedObserver.waitUntilArrival(1)).rejects.toBe(error);
   failedObserver.close();
+});
+
+it.each([undefined, null, false, 0, ''])('retains the first rejected pass even when its reason is %s', async (failure) => {
+  const runLanePass = vi.fn().mockRejectedValueOnce(failure).mockRejectedValueOnce(new Error('later failure'));
+  const runner = { runLanePass } as unknown as DurableWorkRunner;
+  const observer = observeFirstCapturePass(runner);
+  try {
+    await expect(seam(runner).runLanePass('CAPTURE')).rejects.toBe(failure);
+    await expect(seam(runner).runLanePass('CAPTURE')).rejects.toThrow('later failure');
+    await expect(observer.waitUntilArrival(0)).rejects.toBe(failure);
+  } finally {
+    observer.close();
+  }
+  expect(seam(runner).runLanePass).toBe(runLanePass);
 });

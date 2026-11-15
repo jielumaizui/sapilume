@@ -1,12 +1,21 @@
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setImmediate as nextTurn, setTimeout as delay } from 'node:timers/promises';
+import { setTimeout as delay, setImmediate as nextTurn } from 'node:timers/promises';
 import { expect, it, vi } from 'vitest';
-import { observeFirstCapturePass } from './core-chain-arrival-phase.js';
-import { historyEvent, rangeReport, SyntheticHistoryReader } from '../src/test-support/conversation-history-fixture.js';
-import { canonicalDataUseScopeJson, exactDataUseScope } from '../src/modules/data-lifecycle/data-lifecycle-contract.js';
 import type { ModelTransport } from '../src/adapters/cognition-model/cognition-json-adapter.js';
+import { canonicalDataUseScopeJson, exactDataUseScope } from '../src/modules/data-lifecycle/data-lifecycle-contract.js';
+import { historyEvent, rangeReport, SyntheticHistoryReader } from '../src/test-support/conversation-history-fixture.js';
+import { observeFirstCapturePass } from './core-chain-arrival-phase.js';
+import {
+  chainBusinessOracle,
+  measureRetrievalSegment,
+  normalizeDeliveredReferences,
+  observeChainCommits,
+  observeContext,
+  observeResources,
+  segmentInput,
+} from './core-chain-metrics.js';
 import {
   agentTypes,
   allowPerformanceCapture,
@@ -15,19 +24,10 @@ import {
   installPerformanceReranker,
   installPerformanceVectors,
   modelTransport,
+  type PerformanceCore,
   seedPerformanceCorpus,
   settlePerformanceMaintenance,
-  type PerformanceCore,
 } from './core-chain-performance-fixture.js';
-import {
-  chainBusinessOracle,
-  measureRetrievalSegment,
-  observeChainCommits,
-  observeContext,
-  observeResources,
-  normalizeDeliveredReferences,
-  segmentInput,
-} from './core-chain-metrics.js';
 
 const input = segmentInput();
 const agents = agentTypes;
@@ -49,6 +49,7 @@ async function sendEvent(agent: Agent, kind: 'USER_PROMPT_SUBMITTED' | 'ASSISTAN
       ...agent.native,
       nativeTurnId: turn,
       schemaVersion: 2,
+      nativeEvent: null,
       eventKind: kind,
       role: kind === 'USER_PROMPT_SUBMITTED' ? 'USER' : 'ASSISTANT',
       finality: kind === 'USER_PROMPT_SUBMITTED' ? null : 'TERMINAL',
@@ -75,10 +76,14 @@ async function chainSample(
   const { core } = fixture;
   const sender = fixture.agents.find((a) => a.agentType === senderType)!;
   const receiver = fixture.agents.find((a) => a.agentType === receiverType)!;
-  const commits = observeChainCommits(fixture);
-  const contextObserver = observeContext(fixture);
-  const firstCapture = observeFirstCapturePass(core.stack.durableWorkRunner);
+  let commits: ReturnType<typeof observeChainCommits> | undefined;
+  let contextObserver: ReturnType<typeof observeContext> | undefined;
+  let firstCapture: ReturnType<typeof observeFirstCapturePass> | undefined;
+  const chainErrors: unknown[] = [];
   try {
+    commits = observeChainCommits(fixture);
+    contextObserver = observeContext(fixture);
+    firstCapture = observeFirstCapturePass(core.stack.durableWorkRunner);
     const tickStart = performance.now();
     core.stack.durableWorkRunner.start(250, { lanes: ['CAPTURE', 'MAINTENANCE'], initialPass: false });
     await delay(50);
@@ -176,10 +181,19 @@ async function chainSample(
       nativeOutput: 'NOT_OBSERVED',
       oracle: { revision, contextText: normalizeDeliveredReferences(fixture, delivered.contextText) },
     };
+  } catch (error) {
+    chainErrors.push(error);
+    throw error;
   } finally {
-    firstCapture.close();
-    contextObserver.close();
-    commits.close();
+    for (const observer of [firstCapture, contextObserver, commits]) {
+      try {
+        observer?.close();
+      } catch (error) {
+        chainErrors.push(error);
+      }
+    }
+    if (chainErrors.length === 1) throw chainErrors[0];
+    if (chainErrors.length > 1) throw new AggregateError(chainErrors, 'chain sample and observer cleanup failed');
   }
 }
 
@@ -494,6 +508,7 @@ it(input.cell, async () => {
   const canonical = join(root, 'canonical.db');
   const samples: unknown[] = [];
   let failure: unknown;
+  let failed = false;
   const diagnostics: unknown[] = [];
   try {
     if (input.cell !== 'T02') writeFileSync(input.output + '.samples.jsonl', '', { flag: 'wx' });
@@ -662,15 +677,23 @@ it(input.cell, async () => {
     }
   } catch (error) {
     failure = error;
+    failed = true;
     throw error;
   } finally {
-    const finalErrors: unknown[] = failure === undefined ? [] : [failure];
+    const finalErrors: unknown[] = failed ? [failure] : [];
     try {
       rmSync(root, { recursive: true, force: true });
     } catch (error) {
       finalErrors.push(error);
-      failure ??= error;
-      diagnostics.push({ fixtureRemovalError: error instanceof Error ? error.message : String(error) });
+      if (!failed) {
+        failed = true;
+        failure = error;
+      }
+      try {
+        diagnostics.push({ fixtureRemovalError: error instanceof Error ? error.message : String(error) });
+      } catch (diagnosticError) {
+        finalErrors.push(diagnosticError);
+      }
     }
     try {
       if (input.cell !== 'T02')
@@ -685,14 +708,17 @@ it(input.cell, async () => {
             requestedSamples: input.samples,
             diagnostics,
             samples,
-            status: failure === undefined ? 'COMPLETE' : 'FAILED',
+            status: failed ? 'FAILED' : 'COMPLETE',
             failure: failure instanceof Error ? failure.message : failure,
           }) + '\n',
           { flag: 'wx' },
         );
     } catch (error) {
       finalErrors.push(error);
-      failure ??= error;
+      if (!failed) {
+        failed = true;
+        failure = error;
+      }
     }
     if (finalErrors.length === 1) throw finalErrors[0];
     if (finalErrors.length > 1) throw new AggregateError(finalErrors, 'performance workload and final cleanup failed');
