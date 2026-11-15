@@ -1,24 +1,25 @@
-import {
-  ReviewTargetSchema,
-  QuestionIntentSchema,
-  ReviewQuestionSchema,
-  type ReviewTarget,
-  type QuestionIntent,
-  type ReviewQuestion,
-} from '../../modules/cognition/review-question-contract.js';
-import { localReviewQuestion, reviewQuestionIntent } from '../../modules/cognition/review-question-selection.js';
-import {
-  ReviewStateSchema,
-  ReviewFindingItemSchema,
-  type JudgmentReviewOpportunity,
-  type JudgmentReviewFinding,
-  type ReviewFindingItem,
-} from '../../modules/cognition/judgment-review-contract.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import {
+  type JudgmentReviewFinding,
+  type JudgmentReviewOpportunity,
+  type ReviewFindingItem,
+  ReviewFindingItemSchema,
+  ReviewStateSchema,
+} from '../../modules/cognition/judgment-review-contract.js';
+import {
+  type QuestionIntent,
+  QuestionIntentSchema,
+  type ReviewQuestion,
+  ReviewQuestionSchema,
+  type ReviewTarget,
+  ReviewTargetSchema,
+} from '../../modules/cognition/review-question-contract.js';
+import { localReviewQuestion, reviewQuestionIntent } from '../../modules/cognition/review-question-selection.js';
 import { canonicalJsonScj1 } from '../../support/canonical-json.js';
-import type { SqliteDatabase } from './database.js';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
+import type { SqliteDatabase } from './database.js';
+import { currentJudgmentReference } from './judgment-feedback-sql.js';
 
 interface ReviewRow {
   opportunity_id: string;
@@ -48,6 +49,24 @@ interface ReviewRow {
 /** Only Cognition changes review state; Source and renderer facts remain refs. */
 export class SqliteCognitionJudgmentReviewStore {
   constructor(private readonly db: SqliteDatabase) {}
+
+  challengeInterpretationSuperseded(evidenceSpanId: string, revisionId: string): boolean {
+    return (
+      this.db.get(
+        `SELECT 1 FROM cg_user_reference_facts AS reference
+       WHERE reference.user_evidence_span_id = ? AND reference.target_revision_id = ?
+         AND ${currentJudgmentReference('reference')}
+         AND NOT EXISTS (SELECT 1 FROM cg_judgment_signals AS current
+           WHERE current.reference_id = reference.reference_id AND current.kind = 'REJECTS_STANDARD')
+         AND EXISTS (SELECT 1 FROM cg_judgment_signals AS previous
+           WHERE previous.user_evidence_span_id = reference.user_evidence_span_id
+             AND previous.target_revision_id = reference.target_revision_id AND previous.kind = 'REJECTS_STANDARD'
+             AND previous.reference_id <> reference.reference_id)`,
+        evidenceSpanId,
+        revisionId,
+      ) !== undefined
+    );
+  }
 
   ensureChallenge(input: {
     readonly judgmentRevisionId: string;

@@ -70,13 +70,22 @@
     ]
   },
   "apps/control-center/src/api/portable-archive-client.ts": {
-    "sourceSha256": "f5a29e11cd6ccc53a9a13c2d9c48751df86ac31fbe3ae195115cea76d8b017b3",
+    "sourceSha256": "384103f4087e3423245525fa6ea55a38bf48aa09ba144e7c264df840513e9c35",
     "evidence": [
       {
         "path": "tests/e2e/p2-portable-archive.spec.ts",
         "testSourceSha256": "9f7941e188b1d5c34e912c2cafcecb2770c1dcd06fb3e2f0ca1d8d50a908585a",
         "testNamePatterns": [
           "creates one encrypted portable archive through Data & Privacy$"
+        ]
+      },
+      {
+        "path": "tests/e2e/durable-operation-recovery.spec.ts",
+        "testSourceSha256": "00a29ee776b4c0d4db9447fdc3a8cfc1639f74f23e2899e0b4405460be4367dd",
+        "testNamePatterns": [
+          "Portable archive restores a real preparing cut across visibility and remount, then publishes the same operation$",
+          "Portable archive reads a lost preview response and an unexpired cut after Core restart without repeating preview$",
+          "Portable archive checks a newer current cut after an unknown preview first reads an old receipt$"
         ]
       }
     ]
@@ -86,7 +95,7 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-onboarding.spec.ts",
-        "testSourceSha256": "b1ddac9991209865f5313a080008da09c1aca86c1705b5dbbc67b7546aa13d5c",
+        "testSourceSha256": "06dcb78b7b237894d1b524113115c0e7c7159fb87b7843e0f53298ee7718217e",
         "testNamePatterns": [
           "first visit exposes and persists language choices from the bookmark step$",
           "a fresh browser uses persisted locale, and confirmed language changes survive reload$"
@@ -191,7 +200,7 @@
       },
       {
         "path": "tests/e2e/p5-decision-support.spec.ts",
-        "testSourceSha256": "a323ffe62baf87ff4dfc5baf9a559acb7ec16a6251ebddd8569e2b2f8da9fed9",
+        "testSourceSha256": "d110f7a5dae27dadd33e569b85f5cbbcd3a4bf0a039920621cb5e0fa0a68ad44",
         "testNamePatterns": [
           "a real Context Pack reaches Agent handoff, then only the mounted Run Inspector confirms rendering$"
         ]
@@ -225,7 +234,7 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-onboarding.spec.ts",
-        "testSourceSha256": "b1ddac9991209865f5313a080008da09c1aca86c1705b5dbbc67b7546aa13d5c",
+        "testSourceSha256": "06dcb78b7b237894d1b524113115c0e7c7159fb87b7843e0f53298ee7718217e",
         "testNamePatterns": [
           "first visit exposes and persists language choices from the bookmark step$",
           "a fresh browser uses persisted locale, and confirmed language changes survive reload$"
@@ -238,7 +247,7 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-onboarding.spec.ts",
-        "testSourceSha256": "b1ddac9991209865f5313a080008da09c1aca86c1705b5dbbc67b7546aa13d5c",
+        "testSourceSha256": "06dcb78b7b237894d1b524113115c0e7c7159fb87b7843e0f53298ee7718217e",
         "testNamePatterns": [
           "formal routes support deep links, refresh and browser history$"
         ]
@@ -277,7 +286,7 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-onboarding.spec.ts",
-        "testSourceSha256": "b1ddac9991209865f5313a080008da09c1aca86c1705b5dbbc67b7546aa13d5c",
+        "testSourceSha256": "06dcb78b7b237894d1b524113115c0e7c7159fb87b7843e0f53298ee7718217e",
         "testNamePatterns": [
           "formal routes support deep links, refresh and browser history$"
         ]
@@ -301,7 +310,7 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-onboarding.spec.ts",
-        "testSourceSha256": "b1ddac9991209865f5313a080008da09c1aca86c1705b5dbbc67b7546aa13d5c",
+        "testSourceSha256": "06dcb78b7b237894d1b524113115c0e7c7159fb87b7843e0f53298ee7718217e",
         "testNamePatterns": [
           "first visit exposes and persists language choices from the bookmark step$",
           "a fresh browser uses persisted locale, and confirmed language changes survive reload$"
@@ -310,11 +319,11 @@
     ]
   },
   "apps/core/src/adapters/sqlite/database-backup-entry.ts": {
-    "sourceSha256": "23d925b63ec57b38e24a1130c3f1dce576196b36bc316ce5f0449cfb7b1372d0",
+    "sourceSha256": "34c3a54c03f43053d27acc362630cae9192c5c418698e9301cc70f1004874b0f",
     "evidence": [
       {
         "path": "apps/core/src/adapters/sqlite/database-backup.test.ts",
-        "testSourceSha256": "97e96b4130e9eae3dcc0e3fd6b235feac5796bcbe6c66e8d52f19f6c32e5db2b",
+        "testSourceSha256": "8bef120360a31012340714150501a8f214590494b6aa5b6835586d22dbc27838",
         "testNamePatterns": [
           "snapshots a live large WAL through the isolated backup owner$"
         ]
@@ -325,25 +334,28 @@
     ],
     "platformSelector": {
       "path": "apps/core/src/composition/database-platform-policy.ts",
-      "sourceSha256": "2dbc3c61b570b50068b3768cf0f0d9b22bb0fc6a5322428e77789e2ac17996e0"
+      "sourceSha256": "57219c0de910eb8d8d036f9b6eeab9dd3888f722aca77df9debeaa5ee0f40781"
     }
   },
   "apps/core/src/adapters/sqlite/database-checkpoint-entry.ts": {
-    "sourceSha256": "20dadd750fb5c50c68e16728d5806f23fcb3cbe00bc37a17477a16f58363682b",
+    "sourceSha256": "a005e8d7213ac1a0606a0fe5a1bfaecd7de2b3aa1bb935229833b887365fe940",
     "evidence": [
       {
         "path": "apps/core/src/adapters/sqlite/database-checkpoint-process.test.ts",
         "supportingSources": [
           {
             "path": "apps/core/src/test-support/database-checkpoint-process-drain-cases.ts",
-            "sourceSha256": "dfb6fa9d9629369a2f9843c8ad99729f1f93843f2643a7db5d7da1a9cd556f1a"
+            "sourceSha256": "91d55367cabcdd7b1b4ff3ef82d30d993b0c4ad0759c3f1f17ebd0e295b55c6e"
           }
         ],
-        "testSourceSha256": "a3a7295f417c8b840efa22467d627939d51bdc1fa19404d44f91f3773b18752d",
+        "testSourceSha256": "c1124545072446a7908d23cbc646bb896c3d41c9f35130c89be16e379566bf9d",
         "testNamePatterns": [
           "drain settles a deferred small write before authorizing close$",
           "keeps writes fenced after a failed drain and permits an idempotent retry$",
-          "does not respawn a child from retained WAL file size without a new write generation$"
+          "does not respawn a child from retained WAL file size without a new write generation$",
+          "reaps a normal checkpoint child after its sole IPC result$",
+          "reaps a checkpoint entrypoint when its parent disconnects before a result$",
+          "rejects an extra checkpoint entrypoint argument before opening the database$"
         ]
       }
     ],
@@ -351,8 +363,8 @@
       "win32"
     ],
     "platformSelector": {
-      "path": "apps/core/src/composition/database-platform-policy.ts",
-      "sourceSha256": "2dbc3c61b570b50068b3768cf0f0d9b22bb0fc6a5322428e77789e2ac17996e0"
+      "path": "apps/core/src/adapters/sqlite/database-child-process-supervisor.ts",
+      "sourceSha256": "14587a20906fa82d43837699d770877dc4eb4a3d9173c923307ce9199e383a85"
     }
   },
   "apps/core/src/adapters/sqlite/database-integrity-entry.ts": {
@@ -360,7 +372,7 @@
     "evidence": [
       {
         "path": "apps/core/src/adapters/sqlite/database-integrity.test.ts",
-        "testSourceSha256": "83a881d820e7647771281426068bf3d916e2953c2713c7d1e6e378787c5e2ca3",
+        "testSourceSha256": "949dde16b127beaf35ff4c7ebf33ad20d136a1a3afda24137f79877a00f46a93",
         "testNamePatterns": [
           "validates a SQLite file outside the Core event loop$"
         ]
@@ -368,18 +380,24 @@
     ]
   },
   "apps/core/src/candidate-attestation-main.ts": {
-    "sourceSha256": "b9ca14b9e26f9b07e31c956ae9555b6c332c8cf82092d8355f51a61559cd7703",
+    "sourceSha256": "46c0bcaa62fc0f164fb890decc624c48eed66d72ea0af4ef518e10a148d441cd",
     "evidence": [
       {
         "path": "apps/core/src/composition/package-candidate-attestation.test.ts",
-        "testSourceSha256": "7f5cc62a8b4ad0bb8c5d49c2b84afb15acf6dec298977fca11b193e1bc1fc917",
+        "testSourceSha256": "10612f5752f48ef8d23d9df79779d6ef3e871a96d5af9e8331ac81c10d26e049",
         "testNamePatterns": [
           "runs the package new-build process exactly once for MIGRATE and once for read-only ATTEST$"
+        ],
+        "supportingSources": [
+          {
+            "path": "apps/core/src/composition/native-executable-artifact-paths.ts",
+            "sourceSha256": "d6157f9604db15df759c9f1910c19b6c270c7ac3502c95ac21526a2eac4bef5f"
+          }
         ]
       },
       {
         "path": "apps/core/src/composition/package-candidate-permission-adverse.test.ts",
-        "testSourceSha256": "c86cdc19e4217744b0fb1240ee34a89f51132b4ec7008672fd1a9333dfa56eec",
+        "testSourceSha256": "acc6c1c36f70679d5186c051f1afd1f97152f7f9610fc6d77f111f9c1e25e656",
         "testNamePatterns": [
           "actually denies profile/service reads, root-external writes, spawn, worker, addon, links, inherited secrets and extra FDs$"
         ]
@@ -387,11 +405,11 @@
     ]
   },
   "apps/core/src/composition/stable-launcher-attestation.ts": {
-    "sourceSha256": "ad13d69d82da3a418af4da6d63545ae5fc3425100ce0f0554c1a35dc02b32052",
+    "sourceSha256": "9f1fdfcec384adc10654faf9006407e4beb03155894c1ed028c00cfd7399b253",
     "evidence": [
       {
         "path": "apps/core/src/composition/stable-launcher-bundle.integration.test.ts",
-        "testSourceSha256": "36af2542b60ad465cda76037c9cbfd48eb104d57d157287638eecfe5cef54464",
+        "testSourceSha256": "6e4271c612a0f966831d24a1dfd6fa55e2202df9e4a7cf7480922fec9b3a3d85",
         "testNamePatterns": [
           "holds the lifecycle baton while importing the active Core and releases it on exit$"
         ]
@@ -399,25 +417,32 @@
     ]
   },
   "apps/core/src/composition/stable-launcher-main.ts": {
-    "sourceSha256": "e1918f933f605dd12b69558ad2196fedae0a1d1dcc4da72b20e55f4bca23c84e",
+    "sourceSha256": "c6642f9859023715017ab3dc9f583ab8f6686cdd5b99500baa97ce2e08a4f43e",
     "evidence": [
       {
         "path": "apps/core/src/composition/stable-launcher-bundle.integration.test.ts",
-        "testSourceSha256": "36af2542b60ad465cda76037c9cbfd48eb104d57d157287638eecfe5cef54464",
+        "testSourceSha256": "6e4271c612a0f966831d24a1dfd6fa55e2202df9e4a7cf7480922fec9b3a3d85",
         "testNamePatterns": [
-          "holds the lifecycle baton while importing the active Core and releases it on exit$"
+          "holds the lifecycle baton while importing the active Core and releases it on exit$",
+          "releases the lifecycle baton when the actual imported Core fails$"
         ]
       }
     ]
   },
   "apps/core/src/modules/context/worker/context-worker-entry.ts": {
-    "sourceSha256": "fc9151ef3ff64101223f28ab8bd3069a0c97a0e9ad3b40b0d11b1fc9316b4942",
+    "sourceSha256": "04c91b579bd54d4f3dfdc3886f027453eeae9d7379eccaebfd216c41fdb1d850",
     "evidence": [
       {
         "path": "apps/core/src/modules/context/worker/context-worker-selection.test.ts",
-        "testSourceSha256": "06255f95e933694970459c2a763c4cbc7009c39344abb7d0d7453842bb31ad4a",
+        "testSourceSha256": "c65b12259ec8d89b0257fc53395e9796025266ac3d8084af4ea84e27e7b4d559",
         "testNamePatterns": [
           "runs the compiled production entry against the same WAL database in readonly mode$"
+        ],
+        "supportingSources": [
+          {
+            "path": "apps/core/src/composition/readonly-database-platform-policy.ts",
+            "sourceSha256": "c08d5fac58811b9c560c6a75131a9579dc2169cbbf222314c9fb14fcc6953d78"
+          }
         ]
       }
     ]
@@ -435,11 +460,11 @@
     ]
   },
   "apps/core/src/adapters/capability-runtime/quickjs-bootstrap.ts": {
-    "sourceSha256": "4f1ecd513b984a7fabcff5a6039affc15aafe6355622c3e819a72aaa5247ed42",
+    "sourceSha256": "4711ce54ca090b390368b4d6b22dddabf0b71d4f27030fdc0034301a6fa0642c",
     "evidence": [
       {
         "path": "apps/core/src/adapters/capability-runtime/quickjs-bootstrap.test.ts",
-        "testSourceSha256": "8d74010d9d1b262fde57e77e5b3d08a5c79eae9276806081d74e4279924a72f3",
+        "testSourceSha256": "6b0e482ede9fdae902490e79ebb8c02f98cc415d0546412693f088131c9640be",
         "testNamePatterns": [
           "rejects an oversized serialization inside the actual guest before returning it to the host$"
         ]
@@ -447,11 +472,11 @@
     ]
   },
   "apps/core/src/adapters/capability-runtime/quickjs-guest.ts": {
-    "sourceSha256": "6e794985bcbfd90132d0f004062ebeaa6414730779e0290d40dc86052aacdcdc",
+    "sourceSha256": "cbdeed04e1ae9ee1c7116db0b1f5bbea0293ccd712f894b6cd5ab6dcf4148c90",
     "evidence": [
       {
         "path": "apps/core/src/adapters/capability-runtime/quickjs-runtime.test.ts",
-        "testSourceSha256": "0ab2ed543d2933c243065216ef222409a17543d2fe295f9efe45e6fdf677eead",
+        "testSourceSha256": "ec935ca9b7d64be2ecb0c386288fa47b040b9e1aead993407b2a8055d25428d8",
         "testNamePatterns": [
           "computes nested typed JSON and repeats fixed clock/random deterministically$",
           "exposes no process, IO, module loader, callback or network capability$",
@@ -462,15 +487,82 @@
     ]
   },
   "apps/core/src/adapters/capability-runtime/quickjs-child-entry.ts": {
-    "sourceSha256": "5540c159da3f585fad177f82c96b514df4dae9027c0bcf45025797b9f7901186",
+    "sourceSha256": "fa3ebf53782c7f541d37f0259140c384413db03247e10c23b59955d7eef54029",
     "evidence": [
       {
         "path": "apps/core/src/adapters/capability-runtime/quickjs-runtime.test.ts",
-        "testSourceSha256": "0ab2ed543d2933c243065216ef222409a17543d2fe295f9efe45e6fdf677eead",
+        "testSourceSha256": "ec935ca9b7d64be2ecb0c386288fa47b040b9e1aead993407b2a8055d25428d8",
         "testNamePatterns": [
           "computes nested typed JSON and repeats fixed clock/random deterministically$",
           "owns one child, cancels in flight and quiesces before admitting any further work$",
           "interrupts guest work within its two-second deadline before the parent hard stop$"
+        ]
+      }
+    ]
+  },
+  "apps/control-center/src/display-cache/display-cache-transaction.ts": {
+    "sourceSha256": "55dc593c631ba8711c39fdea56a0d792ddea5c84398e9ca5639a00580554f3bc",
+    "evidence": [
+      {
+        "path": "tests/e2e/display-cache-cancellation.spec.ts",
+        "testSourceSha256": "9bf2c4b801a03892a50640d400e50453df302c96cc8f1dcd77353522939f7def",
+        "testNamePatterns": [
+          "(?:^| > )native put settles only at its terminal event: signal$",
+          "(?:^| > )native put settles only at its terminal event: native-abort-then-signal$",
+          "(?:^| > )native put settles only at its terminal event: commit-then-signal$",
+          "(?:^| > )native version cancels queued callbacks and settles at abort with complete storage rollback$",
+          "(?:^| > )native get cancels queued callbacks and settles at abort with complete storage rollback$",
+          "(?:^| > )native latest cancels queued callbacks and settles at abort with complete storage rollback$",
+          "(?:^| > )native touch cancels queued callbacks and settles at abort with complete storage rollback$",
+          "(?:^| > )native reconcile cancels queued callbacks and settles at abort with complete storage rollback$",
+          "(?:^| > )native evict cancels queued callbacks and settles at abort with complete storage rollback$",
+          "(?:^| > )native delete cancels queued callbacks and settles at abort with complete storage rollback$",
+          "(?:^| > )native clear cancels queued callbacks and settles at abort with complete storage rollback$",
+          "(?:^| > )native queued maintenance callback stops after cancellation: put-pointer$",
+          "(?:^| > )native queued maintenance callback stops after cancellation: reconcile-pointer$",
+          "(?:^| > )native queued maintenance callback stops after cancellation: evict-pointer$",
+          "(?:^| > )native queued maintenance callback stops after cancellation: evict-condition$",
+          "(?:^| > )cancellation after native open does not create a new transaction$"
+        ],
+        "supportingSources": [
+          {
+            "path": "tests/e2e/display-cache-browser-fixture.ts",
+            "sourceSha256": "45b9bb328413595a66f0929273ad9851a3e7bc3b2d4fce362aedccb6c1403dca"
+          },
+          {
+            "path": "apps/control-center/src/display-cache/indexed-display-cache.ts",
+            "sourceSha256": "7c136bbb2fc8d63225bcecbc9d0d4f06658b4e235998a898877fad2e5321a83d"
+          },
+          {
+            "path": "apps/control-center/src/display-cache/indexed-display-cache-metadata.ts",
+            "sourceSha256": "7d04acef817b86871a12ed7eb3198c2ada60d31dc2c73376183eb74fd6000593"
+          },
+          {
+            "path": "apps/control-center/src/display-cache/display-cache-policy.ts",
+            "sourceSha256": "da33e43c92e8392d2adf092a781a23c3f4622208e6f5e6bc2352a8d78dfcb6cb"
+          }
+        ]
+      }
+    ]
+  },
+  "apps/core/src/adapters/capability-runtime/quickjs-snapshot-entry.ts": {
+    "sourceSha256": "b523ce9089baea070149ca5d1c7a9a4a70bfbb3c56af46cd39626cb92c8b2612",
+    "evidence": [
+      {
+        "path": "apps/core/src/adapters/capability-runtime/quickjs-packaged-runtime.test.ts",
+        "testSourceSha256": "dcdff76ea0f216266d2fb0fc71ff7e9a841fb3a2de6bd3d22207fe74b5201179",
+        "testNamePatterns": [
+          "runs copied snapshot COMPUTE child and pinned assets without source cwd or node_modules$",
+          "runs copied snapshot GUARD child and pinned assets without source cwd or node_modules$"
+        ]
+      },
+      {
+        "path": "apps/core/src/adapters/capability-runtime/quickjs-runtime.test.ts",
+        "testSourceSha256": "ec935ca9b7d64be2ecb0c386288fa47b040b9e1aead993407b2a8055d25428d8",
+        "testNamePatterns": [
+          "computes nested typed JSON and repeats fixed clock/random deterministically$",
+          "exposes no process, IO, module loader, callback or network capability$",
+          "owns one child, cancels in flight and quiesces before admitting any further work$"
         ]
       }
     ]

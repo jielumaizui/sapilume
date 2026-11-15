@@ -36,15 +36,15 @@ export const mutations = [
         {
           name: 'Windows failed lag startup still settles the RSS sampler',
           target: 'apps/core/performance/read-model-performance-runtime.ts',
-          search: "  if (process.platform !== 'win32') await core.startLagMeasurement();",
-          replacement: '  await core.startLagMeasurement();',
+          search: '      await samplingLoop;',
+          replacement: '      void samplingLoop;',
           suite: 'src/architecture/p2-quality-performance-owner.test.ts',
           testNamePattern: 'settles an in-flight RSS sample after lag startup fails',
         },
         {
           name: 'Windows sampler failure preserves the measurement failure',
           target: 'apps/core/performance/read-model-performance-runtime.ts',
-          search: "      if (process.platform === 'win32' && measurementFailed) {",
+          search: '      if (measurementFailed) {',
           replacement: '      if (false) {',
           suite: 'src/architecture/p2-quality-performance-owner.test.ts',
           testNamePattern: 'settles an in-flight RSS sample after lag startup fails',

@@ -1,3 +1,4 @@
+import { nativeExecutableArtifactPaths } from './native-executable-artifact-paths.js';
 import { createHash } from 'node:crypto';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import type { ArtifactFileV1 } from './artifact-tree.js';
@@ -8,8 +9,8 @@ export const DEVELOPMENT_CANDIDATE_ENTRYPOINT = 'candidate/main.mjs';
 export const DEVELOPMENT_UI_ROOT = 'control-center';
 const DEVELOPMENT_EXECUTABLE_PATH_DECLARATIONS = Object.freeze([DEVELOPMENT_CANDIDATE_ENTRYPOINT, DEVELOPMENT_CORE_ENTRYPOINT]);
 
-export function developmentExecutablePaths(): ReadonlySet<string> {
-  return new Set(DEVELOPMENT_EXECUTABLE_PATH_DECLARATIONS);
+export function developmentExecutablePaths(platform: NodeJS.Platform = process.platform): ReadonlySet<string> {
+  return new Set([...DEVELOPMENT_EXECUTABLE_PATH_DECLARATIONS, ...nativeExecutableArtifactPaths(platform)]);
 }
 
 export class DevelopmentExecutableInvalid extends Error {

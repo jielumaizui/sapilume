@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { TAVILY_SEARCH_ENDPOINT } from '../../modules/user-control/external-search-profile-contract.js';
-import type { PublicWebTransport } from './public-web-transport.js';
+import type { PublicWebSendFact, PublicWebTransport } from './public-web-transport.js';
 
 const TavilyResultSchema = z
   .object({
@@ -28,6 +28,7 @@ export interface TavilySearchResultMetadata {
 }
 
 export type TavilySearchOutcome =
+  | { readonly outcome: 'TRANSPORT_FAILED'; readonly sendFact: PublicWebSendFact; readonly error: unknown }
   | {
       readonly outcome: 'SUCCEEDED';
       readonly providerRequestId: string | null;
@@ -80,7 +81,7 @@ export class TavilySearchAdapter {
   constructor(private readonly transport: PublicWebTransport) {}
 
   async remainingPlanCredits(credential: string, signal: AbortSignal): Promise<{ remainingCredits: number; currentPlan: string }> {
-    const response = await this.transport.request({
+    const result = await this.transport.request({
       url: 'https://api.tavily.com/usage',
       method: 'GET',
       headers: { accept: 'application/json', authorization: `Bearer ${credential}` },
@@ -90,6 +91,8 @@ export class TavilySearchAdapter {
       policy: { allowedPorts: [443], hostAllowlist: ['api.tavily.com'] },
       signal,
     });
+    if (result.outcome === 'FAILED') throw result.error;
+    const response = result.response;
     if (response.statusCode !== 200) throw new Error('TAVILY_USAGE_UNAVAILABLE');
     try {
       const usage = TavilyUsageSchema.parse(JSON.parse(response.body.toString('utf8')));
@@ -125,7 +128,7 @@ export class TavilySearchAdapter {
       }),
       'utf8',
     );
-    const response = await this.transport.request({
+    const result = await this.transport.request({
       url: TAVILY_SEARCH_ENDPOINT,
       method: 'POST',
       headers: {
@@ -139,6 +142,8 @@ export class TavilySearchAdapter {
       policy: { allowedPorts: [443], hostAllowlist: ['api.tavily.com'] },
       signal: input.signal,
     });
+    if (result.outcome === 'FAILED') return { outcome: 'TRANSPORT_FAILED', sendFact: result.sendFact, error: result.error };
+    const response = result.response;
     if (response.statusCode === 401 || response.statusCode === 403) return { outcome: 'FAILED', code: 'AUTH_REQUIRED', retryAfterMs: null };
     if (response.statusCode === 429) return { outcome: 'FAILED', code: 'RATE_LIMITED', retryAfterMs: retryAfterMs(response.headers['retry-after']) };
     if (response.statusCode === 432) return { outcome: 'FAILED', code: 'QUOTA_POOL_EXHAUSTED', retryAfterMs: null };

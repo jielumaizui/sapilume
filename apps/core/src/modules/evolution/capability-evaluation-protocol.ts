@@ -4,8 +4,8 @@ import { ProblemSourceRefSchema } from '../cognition/problem-thread.js';
 import { CapabilityBuildSnapshotSchema } from './capability-build-model.js';
 import type { CapabilityRevision } from './capability-revision.js';
 
-export const CAPABILITY_SELECTOR_VERSION = 'P6_TASK_QUERY_SELECTOR_V2';
-export const CAPABILITY_PROTOCOL_PROMPT_VERSION = 'CAPABILITY_PROTOCOL_METHODS_V3';
+export const CAPABILITY_SELECTOR_VERSION = 'P6_TASK_QUERY_SELECTOR_V3';
+export const CAPABILITY_PROTOCOL_PROMPT_VERSION = 'CAPABILITY_PROTOCOL_METHODS_V4';
 
 export const CapabilityArmSchema = z.enum(['A', 'B', 'C', 'ABLATION']);
 export type CapabilityArm = z.infer<typeof CapabilityArmSchema>;

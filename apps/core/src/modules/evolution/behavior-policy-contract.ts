@@ -37,12 +37,12 @@ export const BehaviorPolicyBundleSchema = z.union([
 export type BehaviorPolicyBundle = z.infer<typeof BehaviorPolicyBundleSchema>;
 export type DecisionSupportDelivery = z.infer<typeof DecisionSupportDeliverySchema>;
 
-export const BASELINE_BEHAVIOR_BUNDLE: BehaviorPolicyBundle = {
-  context: { weightMode: 'EQUAL', route: 'CURRENT', optionalBudgetPercent: 100 },
-  cognition: { guidanceText: '', maxRetryRounds: null },
-  llm: { profileRef: null },
-  nudge: { mode: 'NORMAL' },
-};
+export const BASELINE_BEHAVIOR_BUNDLE: BehaviorPolicyBundle = Object.freeze({
+  context: Object.freeze({ weightMode: 'EQUAL', route: 'CURRENT', optionalBudgetPercent: 100 }),
+  cognition: Object.freeze({ guidanceText: '', maxRetryRounds: null }),
+  llm: Object.freeze({ profileRef: null }),
+  nudge: Object.freeze({ mode: 'NORMAL' }),
+});
 
 export function decisionSupportDelivery(bundle: BehaviorPolicyBundle): DecisionSupportDelivery {
   return 'schemaVersion' in bundle ? bundle.decisionSupportDelivery : { state: 'DISABLED_NO_USER_ENABLEMENT' };

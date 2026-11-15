@@ -73,12 +73,16 @@ async function meaningful(page: Page, kind: RouteKind): Promise<void> {
     await expect(page.locator('[data-garden-hero-metrics]')).toBeVisible();
     return;
   }
-  const surface = page.locator(`[data-read-state="ready-data"][aria-busy="false"]`);
+  const surface = page.locator(kind === 'hive' ? '[data-hive-requested-tile]' : '[data-read-state="ready-data"][aria-busy="false"]');
   await expect(surface).toBeVisible();
   if (kind === 'hive') {
+    await expect(surface).toHaveAttribute('data-read-state', 'ready-data');
+    await expect(surface).toHaveAttribute('aria-busy', 'false');
     await expect(surface.locator('canvas')).toHaveAttribute('aria-busy', 'false');
     await expect.poll(async () => surface.getAttribute('data-hive-rendered-tile')).toBe(await surface.getAttribute('data-hive-requested-tile'));
-    await expect(surface.locator('section ul button').first()).toBeVisible();
+    await expect(
+      page.getByRole('region', { name: 'Cognition list (keyboard and screen-reader equivalent)', exact: true }).locator('ul button').first(),
+    ).toBeVisible();
   } else {
     await expect(surface.getByRole('listitem').first()).toBeVisible();
   }
@@ -375,7 +379,7 @@ async function sampleHivePan(browser: Browser, baseDatabase: string, root: strin
     await installBrowserState(page, core.sessionToken);
     await page.goto(`${core.origin}/hive`);
     await meaningful(page, 'hive');
-    const surface = page.locator('[data-read-state="ready-data"]');
+    const surface = page.locator('[data-hive-requested-tile]');
     const canvas = surface.locator('canvas');
     const samples: number[] = [];
     let maxLongTaskMs = 0;

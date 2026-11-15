@@ -16,7 +16,11 @@ describe('isolated Agent probes', () => {
       'openClawProbe',
       'openCodePluginProbe',
       'openCodeProbe',
+      'workBuddyHookProbe',
+      'workBuddyProbe',
     ]);
+    await expect(ISOLATED_AGENT_PROBES.workBuddyProbe.probeWorkBuddy()).resolves.toMatchObject({ desktop: { version: null }, installationId: null });
+    await expect(ISOLATED_AGENT_PROBES.workBuddyHookProbe.probeWorkBuddyHooks()).resolves.toMatchObject({ configured: false });
     await expect(ISOLATED_AGENT_PROBES.codexProbe.probeCodex()).resolves.toMatchObject({
       cli: { version: null },
       codexInstallationId: null,

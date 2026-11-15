@@ -1,9 +1,7 @@
-import { parseSource } from './typescript-syntax.mjs';
 import { createHash } from 'node:crypto';
 import { extname, posix } from 'node:path';
 import * as ts from 'typescript/unstable/ast';
 import { analyzeContextContract } from './p1-global-context-invariants.mjs';
-import { performanceRuntimeConfig } from './p1-global-performance-runtime.mjs';
 import {
   BASELINE_COGNITION_INHERITANCE,
   BASELINE_FOCUSED_RUNTIME_DEPENDENCIES,
@@ -14,9 +12,11 @@ import {
   BASELINE_SCCS,
   INVARIANT_COMMAND,
 } from './p1-global-invariants-baseline.mjs';
+import { performanceRuntimeConfig } from './p1-global-performance-runtime.mjs';
 import { analyzeReadModelContracts } from './p1-global-read-model-invariants.mjs';
 import { analyzeSourceContract } from './p1-global-source-invariants.mjs';
 import { PRODUCTION_SOURCE_FILE_LINE_LIMIT } from './source-quality-policy.mjs';
+import { parseSource } from './typescript-syntax.mjs';
 
 // Match the retired Project domain authority, not ordinary projection vocabulary
 // or a native Agent filesystem segment passed to node:path.
@@ -145,9 +145,12 @@ function retiredProjectResetClassifier(files, productionPaths) {
     source.includes('[plan.service.programExecutable, ...current.programArguments.slice(1)] } : current');
   const exactEffectDispatch = source.includes("plan.sourceFamily === 'retired-project-family' ? owners.legacyExternalEffects : owners.managedExternalEffects");
   const exactRetiredCleanupDispatch =
-    source.includes("if (planned.sourceFamily === 'retired-project-family')") &&
-    source.includes('await effects.removeRetired(planned.externalEffects, { installationId: planned.installationId })') &&
-    source.includes('await effects.remove(planned.externalEffects, { installationId: planned.installationId })');
+    source.includes("if (plan.sourceFamily === 'retired-project-family') await effects.removeRetired([effect], context);") &&
+    source.includes('else await effects.remove([effect], context);') &&
+    source.includes('const context = { installationId: plan.installationId };') &&
+    source.includes("progress.write({ forwardOnly: true, pending: { kind: 'EFFECT', index } });") &&
+    source.includes('await finishResetNativeCleanup(plan, owners, published, progress ?? createResetProgress(plan, published));') &&
+    source.includes('await finishResetNativeCleanup(planned, input, published, progress);');
   return {
     path: RETIRED_PROJECT_RESET_PATH,
     valid:

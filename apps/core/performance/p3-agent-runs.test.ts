@@ -15,7 +15,8 @@ import { coreRuntimePlatformPolicyFor } from '../src/composition/core-runtime-pl
 import { type RunningCore, startCore } from '../src/composition/root.js';
 import { AgentRuntime, type TransientContextTimeout, type TurnDelivery } from '../src/modules/agent-runtime/agent-runtime.js';
 import { CognitionContextReadFacade } from '../src/modules/cognition/cognition-context-read-facade.js';
-import { ContextDeadlineExceeded, type ContextPackItem, type ContextPort } from '../src/modules/context/context-contract.js';
+import type { ContextPackItem, ContextPort } from '../src/modules/context/context-contract.js';
+import { ContextDeadlineExceeded } from '../src/modules/context/context-errors.js';
 import { ContextEvidencePackager } from '../src/modules/context/context-evidence-packager.js';
 import { contextRequestIdentity } from '../src/modules/context/context-request-identity.js';
 import { exactDataUseScope } from '../src/modules/data-lifecycle/data-lifecycle-contract.js';
@@ -204,6 +205,7 @@ it('meets the bounded Run history, metadata and Context timeout budgets', async 
     eligible: true,
     contextPermissionGeneration: contextGrant.generation,
     deletionGenerationObserved: deletionGeneration,
+    conversationCaptureGeneration: 0,
   });
 
   const seedRuntime = new AgentRuntime(repository, deterministic, CONTEXT_DEADLINE_MS, initialContextEligibility);
@@ -294,7 +296,7 @@ it('meets the bounded Run history, metadata and Context timeout budgets', async 
     );
   }
   const contextReads = new CognitionContextReadFacade({ repository: cognitionRepository, sourceEvidence: core.stack.sourceEvidence });
-  const packager = new ContextEvidencePackager({ cognition: contextReads, sourceEvidence: core.stack.sourceEvidence });
+  const packager = new ContextEvidencePackager({ cognition: contextReads });
   const packaged = packager.package(
     cognitionEvidence.map((_, index) => ({
       cognitionId: `p3-performance-cognition-${index}`,
@@ -325,6 +327,13 @@ it('meets the bounded Run history, metadata and Context timeout budgets', async 
         'SELECT watermark, context_watermark FROM cg_owner_state WHERE owner_id = 1',
       );
       if (owner === undefined) throw new Error('Cognition owner state missing');
+      const decisions = items.map((item) => ({
+        cognitionId: item.cognitionId,
+        revisionId: item.revisionId,
+        outcome: 'INCLUDED' as const,
+        reasonCodes: item.inclusionCodes,
+      }));
+      const renderedContent = 'Sapilume P3 Run performance context.';
       return {
         ...prepared,
         requestIdentity: contextRequestIdentity(request, String(owner.watermark), new SqliteContextRepository(core.stack.db).cacheBinding()),
@@ -340,13 +349,9 @@ it('meets the bounded Run history, metadata and Context timeout budgets', async 
           lexicalCandidateCount: items.length,
         },
         items,
-        decisions: items.map((item) => ({
-          cognitionId: item.cognitionId,
-          revisionId: item.revisionId,
-          outcome: 'INCLUDED' as const,
-          reasonCodes: item.inclusionCodes,
-        })),
-        renderedContent: 'Sapilume P3 Run performance context.',
+        decisions,
+        renderedContent,
+        evidenceOnlyFallback: { ...prepared.evidenceOnlyFallback, items, decisions, renderedContent },
       };
     },
     commit: (prepared, committer) => core.stack.context.commit(prepared, committer),
@@ -370,6 +375,7 @@ it('meets the bounded Run history, metadata and Context timeout budgets', async 
       nativeTurnId: `p3-performance-native-turn-${runIndex}`,
       contextPermissionGeneration: contextGrant.generation,
       deletionGenerationObserved: deletionGeneration,
+      conversationCaptureGeneration: 0,
       currentCwd: '/synthetic/p3-performance',
       signal: new AbortController().signal,
     } as const;
@@ -470,6 +476,7 @@ it('meets the bounded Run history, metadata and Context timeout budgets', async 
       nativeTurnId: 'p3-timeout-native-turn',
       contextPermissionGeneration: contextGrant.generation,
       deletionGenerationObserved: deletionGeneration,
+      conversationCaptureGeneration: 0,
       taskText: 'This transient content must never be retained.',
       currentCwd: null,
       signal: new AbortController().signal,
@@ -596,6 +603,7 @@ it('meets the bounded Run history, metadata and Context timeout budgets', async 
       nativeTurnId: turnId,
       contextPermissionGeneration: contextGrant.generation,
       deletionGenerationObserved: deletionGeneration,
+      conversationCaptureGeneration: 0,
       currentCwd: '/synthetic/p5-mixed-run',
       signal: new AbortController().signal,
     } as const;

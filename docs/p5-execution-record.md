@@ -1845,3 +1845,12 @@ L-01 当前安装旧流计数为零，故本机无旧流迁移对象；其他安
 ### 17.85 L-04 最终候选四页稳定态截图（2026-10-01）
 
 发现 §17.75 的桌面四图拍于早期行为树，不能代签 `aedbe35e` 的精确视觉样本。因此在只含执行记录后继的该候选工作树中，单独重跑现役 `control-center-operations.spec.ts` 的 `desktop layout matrix stays intact for en/dawn`，**1/1 PASS**。该用例仍检查 1024、1280、1440、1512、1728、1920px 布局，并在页面入场动画稳定后保存 Garden、Sources、Workshop、Hive 的 1440px 英文晨光空态图。四图覆盖桌面 `Sapilume-L04-视觉复核-2026-10-01/` 中的旧同名样本；Sources、Workshop、Hive 与旧样本逐字节相同，Garden 新图人工复核未见遮挡/溢出。新图 SHA-256 依次为 `47b37bd5891b281fff29c6171cac6b9244719a46e51920f097f6115be4eb6a2d`、`a01b61e39170d6be33c265e3a8f1af0591cc40bb7c56ab26a6bfc31e80a925fc`、`09a50f5766784eeab40b5aebf9ea91f6a9c2107a00b70b36296db91b6ad3c174`、`a0a6d1f98bde0bf6fb921896e184ec1fd51476fb54b1e8a6de33886058342040`。此证据只覆盖合成空态与布局，不代替当前用户视觉签收或真实内容长时使用。
+
+
+### 2026-10-28 PA-01：portable判断标准最终ID排序修复候选
+
+原Cognition导出repo在同一SQL投影中先将恢复proposal内部identity映射为最终portableStandardId，再按最终SCJ1单元素主键的UTF-8/BINARY顺序迭代。删除按内部带前缀identity排序和排序后JS去前缀；仍为UNION ALL/流式iterator，canonical ID碰撞由原严格codec拒绝，不去重、不放宽排序/ordinal，不改归档版本。USER正文、payload digest、basis/author/applicability及删除过滤保持，v1/v2恢复仍只形成DEFERRED proposal，不恢复active标准、权限或执行。
+
+v184原owner真实排序和codec两例RED、碰撞控制PASS。v183测试payload只读类型接线失败保留；v185新多阶段加密用例包含启动与额外native-only控制而触发默认5秒deadline，已将启动放每例fixture、native-only控制独立保留，未改任何timeout/性能阈值。v186构建、Core测试类型及三个关联文件23例通过，含实际native创建/恢复repository、低高/交错/转义Unicode/prefix边界和真实加密export→SQLite关系索引restore→reexport→再次restore。两轮提案正文/refs/digest一致、无active cognition/grant/ac execution。
+
+新测试已加入原portable/restore显式runner；原变异声明增加最终ID排序反转用例，原分母保留。稳定候选局部质量/行为变异尚待执行；PA-02独立容量修复后共同执行同候选portable/restore关联验收及原性能门。Windows x64原生NOT_RUN，无全平台或采用结论；未提交/推送，未触及真实数据、Keychain、launchd或远程CI。完整前像、diff、结果和历史失败在外部batch-20-pa01及桌面61项记录。

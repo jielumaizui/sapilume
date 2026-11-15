@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { OwnerWorkClaim, OwnerWorkLane, OwnerWorkParticipant } from './owner-work-contract.js';
 import { OwnerWorkRegistry } from './owner-work-registry.js';
 import { DurableWorkRunner } from './durable-work-runner.js';
@@ -336,6 +336,116 @@ describe('DurableWorkRunner scheduling only', () => {
     expect(trace).toEqual(['cg-1', 'ev-1']);
     expect(await work.runDueNow({ lanes: ['MODEL'] })).toBe(2);
     expect(trace).toEqual(['cg-1', 'ev-1', 'cg-2', 'ev-2']);
+  });
+
+  it.each([false, true])('yields after releasing a CAPTURE claim when its time slice expires, including owner failure (%s)', async (fails) => {
+    let elapsedMs = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => elapsedMs);
+    onTestFinished(() => clock.mockRestore());
+    const trace: string[] = [];
+    const gate = new ApplicationAdmissionGate();
+    const leave = vi.spyOn(gate, 'leave');
+    const capture = participant({
+      id: 'capture',
+      lane: 'CAPTURE',
+      work: ['one', 'two'],
+      execute: async (held) => {
+        trace.push(held.workId);
+        elapsedMs = 5;
+        if (held.workId === 'one') {
+          setImmediate(() => {
+            trace.push(leave.mock.calls.some(([id]) => id === 'durable-work:capture:claim-one') ? 'released-loopback' : 'held-loopback');
+          });
+          if (fails) throw new Error('capture failed');
+        }
+      },
+      fail: (held) => trace.push(`failed-${held.workId}`),
+    });
+
+    expect(await runner([capture], undefined, gate).runDueNow({ lanes: ['CAPTURE'] })).toBe(2);
+    // Flush the callback on both implementations so a failing assertion leaves no pending work.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(trace).toEqual(fails ? ['one', 'failed-one', 'released-loopback', 'two'] : ['one', 'released-loopback', 'two']);
+  });
+
+  it('finishes a short CAPTURE batch without yielding after every claim', async () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+    onTestFinished(() => clock.mockRestore());
+    const trace: string[] = [];
+    const work = runner([
+      participant({
+        id: 'capture',
+        lane: 'CAPTURE',
+        work: ['one', 'two'],
+        execute: async (held) => {
+          trace.push(held.workId);
+          if (held.workId === 'one') setImmediate(() => trace.push('loopback'));
+        },
+      }),
+    ]);
+    expect(await work.runDueNow({ lanes: ['CAPTURE'] })).toBe(2);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(trace).toEqual(['one', 'two', 'loopback']);
+  });
+
+  it('honors background CAPTURE stop between already claimed items', async () => {
+    let elapsedMs = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => elapsedMs);
+    onTestFinished(() => clock.mockRestore());
+    const trace: string[] = [];
+    let stopped!: () => void;
+    const stopping = new Promise<void>((resolve) => {
+      stopped = resolve;
+    });
+    const work = runner([
+      participant({
+        id: 'capture',
+        lane: 'CAPTURE',
+        work: ['one', 'two', 'three'],
+        execute: async (held) => {
+          trace.push(held.workId);
+          elapsedMs = 5;
+          if (held.workId === 'one')
+            setImmediate(() => {
+              void work.stop().then(stopped);
+            });
+        },
+        fail: (held) => trace.push(`failed-${held.workId}`),
+      }),
+    ]);
+    work.wake('CAPTURE');
+    await stopping;
+    expect(trace).toEqual(['one']);
+  });
+
+  it('drains the admitted CAPTURE batch before an exclusive cut despite yielding', async () => {
+    let elapsedMs = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => elapsedMs);
+    onTestFinished(() => clock.mockRestore());
+    const trace: string[] = [];
+    let cut: Promise<void> | undefined;
+    const work = runner([
+      participant({
+        id: 'capture',
+        lane: 'CAPTURE',
+        work: ['one', 'two', 'three'],
+        execute: async (held) => {
+          trace.push(held.workId);
+          elapsedMs = 5;
+          if (held.workId === 'one') {
+            setImmediate(() => {
+              trace.push('suspend');
+              cut = work.withClaimsSuspended(async () => {
+                trace.push('cut');
+              });
+            });
+          }
+        },
+      }),
+    ]);
+    expect(await work.runDueNow({ lanes: ['CAPTURE'] })).toBe(3);
+    await cut;
+    expect(trace).toEqual(['one', 'suspend', 'two', 'three', 'cut']);
   });
 
   it('yields between maintenance claims so loopback work can run during a backlog', async () => {

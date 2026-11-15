@@ -6,3 +6,5 @@ import { tmpdir } from 'node:os';
 // Claude Code or Hermes configuration by accident.
 process.env['CLAUDE_CONFIG_DIR'] = join(tmpdir(), 'sapilume-core-test-claude-config');
 process.env['HERMES_HOME'] = join(tmpdir(), 'sapilume-core-test-hermes-home');
+
+process.env['WORKBUDDY_CONFIG_DIR'] = join(tmpdir(), 'sapilume-core-test-workbuddy-profile');

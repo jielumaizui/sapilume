@@ -1,0 +1,20 @@
+/** One ordered vocabulary shared by persisted lifecycle schema and native owners. */
+export const LIFECYCLE_EXTERNAL_EFFECT_KINDS = Object.freeze([
+  'codex-marketplace',
+  'codex-plugin',
+  'claude-code-hooks',
+  'claude-code-installation-identity',
+  'workbuddy-hooks',
+  'workbuddy-installation-identity',
+  'workbuddy-mcp',
+  'opencode-plugin',
+  'opencode-installation-identity',
+  'hermes-plugin',
+  'hermes-installation-identity',
+  'cline-plugin',
+  'cline-session-shutdown-hook',
+  'cline-installation-identity',
+  'openclaw-plugin-root',
+  'openclaw-plugin-registration',
+  'openclaw-installation-identity',
+] as const);

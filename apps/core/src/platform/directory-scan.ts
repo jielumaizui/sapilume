@@ -26,4 +26,7 @@ export const directoryScan = {
   stat(handle: DirectoryScanHandle, leaf: string) {
     return secureNativeFiles.statDirectoryScanEntry(handle.native, leaf);
   },
+  generation(handle: DirectoryScanHandle): number | null {
+    return secureNativeFiles.directoryScanGeneration(handle.native);
+  },
 };

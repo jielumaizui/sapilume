@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { runAllCleanups } from '../support/resource-cleanup.js';
 import { isolatedPackageUpgradeToken, runIsolatedPackageUpgrade } from '../test-support/isolated-package-upgrade-harness.js';
 import { createPackageUpgradeScenario } from '../test-support/package-upgrade-scenario.js';
+import { createInstallationFixtureRoot } from '../test-support/temporary-installation-root.js';
 import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
 import type { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import { attestStableCoreActivation } from './lifecycle-activation.js';
@@ -17,25 +18,21 @@ import { applyStableLauncherTransition } from './stable-launcher-store.js';
 const roots: string[] = [];
 const scenarios: Array<ReturnType<typeof createPackageUpgradeScenario>> = [];
 afterEach(() => {
-  if (process.platform === 'win32') {
-    runAllCleanups('package upgrade fixture cleanup failed', [
-      ...scenarios
-        .splice(0)
-        .reverse()
-        .flatMap((scenario) => [
-          () => {
-            if (scenario.liveDatabase.isOpen) scenario.liveDatabase.close();
-          },
-          () => scenario.baton.release(),
-        ]),
-      ...roots
-        .splice(0)
-        .reverse()
-        .map((root) => () => rmSync(root, { recursive: true, force: true })),
-    ]);
-    return;
-  }
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  runAllCleanups('package upgrade fixture cleanup failed', [
+    ...scenarios
+      .splice(0)
+      .reverse()
+      .flatMap((scenario) => [
+        () => {
+          if (scenario.liveDatabase.isOpen) scenario.liveDatabase.close();
+        },
+        () => scenario.baton.release(),
+      ]),
+    ...roots
+      .splice(0)
+      .reverse()
+      .map((root) => () => rmSync(root, { recursive: true, force: true })),
+  ]);
 });
 
 const utf8Digest = (content: string): string => createHash('sha256').update(Buffer.from(content, 'utf8')).digest('hex');
@@ -149,12 +146,11 @@ describe('package upgrade stable launcher replacement crash recovery', () => {
   });
 });
 
-describe.skipIf(process.platform !== 'win32')('package upgrade stable launcher replacement (Windows)', () => {
+describe('package upgrade stable launcher replacement', () => {
   it('replaces the installation stable launcher with the activated generation artifact on success', { timeout: 30_000 }, async () => {
-    const created = mkdtempSync(join(tmpdir(), 'sapilume-launcher-swap-success-'));
-    roots.push(created);
+    const created = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-launcher-swap-success-'), roots);
     const scenario = createPackageUpgradeScenario(created);
-    if (process.platform === 'win32') scenarios.push(scenario);
+    scenarios.push(scenario);
     const { installationRoot, store, baton, liveDatabase: database } = scenario;
     const launcherPath = join(installationRoot, 'control', 'launcher', 'sapilume-stable-launcher.cjs');
     const previousLauncher = readFileSync(launcherPath, 'utf8');
@@ -195,10 +191,9 @@ describe.skipIf(process.platform !== 'win32')('package upgrade stable launcher r
   });
 
   it('keeps the previous stable launcher byte-exact when the target rolls back', { timeout: 30_000 }, async () => {
-    const created = mkdtempSync(join(tmpdir(), 'sapilume-launcher-swap-rollback-'));
-    roots.push(created);
+    const created = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-launcher-swap-rollback-'), roots);
     const scenario = createPackageUpgradeScenario(created);
-    if (process.platform === 'win32') scenarios.push(scenario);
+    scenarios.push(scenario);
     const { installationRoot, store, baton, liveDatabase: database, previousPair } = scenario;
     const launcherPath = join(installationRoot, 'control', 'launcher', 'sapilume-stable-launcher.cjs');
     const previousLauncher = readFileSync(launcherPath, 'utf8');
@@ -234,10 +229,9 @@ describe.skipIf(process.platform !== 'win32')('package upgrade stable launcher r
   });
 
   it('fails closed on a drifted stable launcher instead of overwriting it', { timeout: 30_000 }, async () => {
-    const created = mkdtempSync(join(tmpdir(), 'sapilume-launcher-swap-foreign-'));
-    roots.push(created);
+    const created = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-launcher-swap-foreign-'), roots);
     const scenario = createPackageUpgradeScenario(created);
-    if (process.platform === 'win32') scenarios.push(scenario);
+    scenarios.push(scenario);
     const { installationRoot, store, baton, liveDatabase: database } = scenario;
     const launcherPath = join(installationRoot, 'control', 'launcher', 'sapilume-stable-launcher.cjs');
     const previousLauncher = readFileSync(launcherPath, 'utf8');

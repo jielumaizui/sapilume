@@ -90,7 +90,6 @@
 .rowMeta { color: color-mix(in srgb, var(--ink) 32%, var(--muted)); font-size: 0.75rem; }
 .muted { color: var(--muted); font-size: 0.75rem; }
 
-.actions,
 .filters,
 .hiveTools {
   display: flex;
@@ -102,9 +101,6 @@
 .filters { display: grid; align-items: stretch; }
 .filters label { display: grid; gap: 6px; }
 .loadMore { margin-top: 14px; }
-
-.stageGrid { display: grid; gap: 14px; }
-.stageGrid article { padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface-soft); }
 
 .hivePage {
   display: grid;

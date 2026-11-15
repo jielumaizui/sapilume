@@ -9,6 +9,7 @@ const PORTABLE_TEST_FILES = Object.freeze([
   'src/architecture/p2-platform-owner-boundaries.test.ts',
   'src/support/canonical-json.test.ts',
   'src/support/request-quiescence.test.ts',
+  'src/support/backup-status-admission.test.ts',
   'src/support/durable-work/durable-work-runner.test.ts',
   'src/composition/application-writer-denominator.test.ts',
   'src/adapters/sqlite/global-schema-current.test.ts',
@@ -19,6 +20,8 @@ const PORTABLE_TEST_FILES = Object.freeze([
   'src/adapters/sqlite/data-lifecycle-portable-export-repository.test.ts',
   'src/adapters/sqlite/source-evidence-portable-export-repository.test.ts',
   'src/adapters/sqlite/cognition-portable-export-repository.test.ts',
+  'src/adapters/sqlite/judgment-standard-portable-order.test.ts',
+  'src/modules/action/action-portable.test.ts',
   'src/modules/data-lifecycle/portable-archive-facts.test.ts',
   'src/composition/portable-export-origins.test.ts',
   'src/composition/portable-owner-registry.test.ts',
@@ -26,6 +29,7 @@ const PORTABLE_TEST_FILES = Object.freeze([
   'src/composition/portable-archive-format.test.ts',
   'src/composition/portable-archive-platform-policy.test.ts',
   'src/composition/portable-archive-semantic.test.ts',
+  'src/composition/portable-archive-metadata-only.test.ts',
   'src/composition/portable-archive-files.test.ts',
   'src/composition/fs-target-discipline.test.ts',
   'src/composition/portable-archive-export.test.ts',
@@ -90,7 +94,10 @@ function main() {
     requireNativeHeaders: true,
     errorCode: 'P2_PORTABLE_GATE_FAILED',
   });
-  if (!runtime.checked(join(REPOSITORY_ROOT, 'scripts', 'check-node-runtime-version.mjs'))) return;
+  if (!runtime.checked(join(REPOSITORY_ROOT, 'scripts', 'check-node-runtime-version.mjs'))) {
+    process.exitCode = 1;
+    return;
+  }
   const passed = process.argv[2] === 'test' ? runTests(runtime) : runPerformance(runtime);
   if (!passed) process.exitCode = 1;
 }

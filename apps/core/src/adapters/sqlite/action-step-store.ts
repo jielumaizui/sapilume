@@ -1,8 +1,32 @@
-import type { FrozenActionExecution } from '../../modules/action/action-persistence-port.js';
-import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
-import type { ProblemAnalysisResult } from '../../modules/action/problem-analysis-model.js';
 import type { ActionMethodPort } from '../../modules/action/action-method-port.js';
+import type { CommittedMethodStep, FrozenActionExecution } from '../../modules/action/action-persistence-port.js';
+import type { ProblemAnalysisResult } from '../../modules/action/problem-analysis-model.js';
+import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
+import { actionStepComputeChargeSql } from './action-computation-sql.js';
 import type { SqliteDatabase } from './database.js';
+
+interface MethodStepRow {
+  result_ref: string | null;
+  attempt_no: number;
+  input_digest: string | null;
+  compute_elapsed_ms: number | null;
+  inference_committed: number;
+}
+
+const METHOD_STEP_COLUMNS = `step.result_ref, step.input_digest, step.compute_elapsed_ms,
+  EXISTS (SELECT 1 FROM ac_model_attempts AS model WHERE model.attempt_id = step.effect_ref
+    AND model.execution_id = step.execution_id AND model.node_id = step.node_id
+    AND model.state = 'RESULT_COMMITTED') AS inference_committed`;
+
+function methodStepReceipt(row: MethodStepRow): CommittedMethodStep {
+  return {
+    ref: row.result_ref,
+    attemptNo: row.attempt_no,
+    inputDigest: row.input_digest,
+    computeElapsedMs: row.compute_elapsed_ms,
+    inferenceCommitted: row.inference_committed === 1,
+  };
+}
 
 /** Intermediate pure results belong to Action steps; the final production body belongs to SE. */
 export abstract class SqliteActionStepStore {
@@ -23,7 +47,7 @@ export abstract class SqliteActionStepStore {
 
   computationElapsedMs(executionId: string): number {
     return this.db.get<{ elapsed: number }>(
-      `SELECT COALESCE(SUM(COALESCE(compute_elapsed_ms,reserved_compute_ms,0)),0) AS elapsed
+      `SELECT COALESCE(SUM(${actionStepComputeChargeSql()}),0) AS elapsed
       FROM ac_execution_steps WHERE execution_id IN (
         SELECT execution_id FROM ev_training_permits WHERE learning_attempt_id = (SELECT learning_attempt_id FROM ev_training_permits WHERE execution_id = ?)
         UNION SELECT ?)`,
@@ -127,7 +151,7 @@ export abstract class SqliteActionStepStore {
     );
   }
 
-  presentation(executionId: string) {
+  presentation(executionId: string, includeMethodReceipts = false) {
     const output = (kind: 'OUTPUT' | 'OBSERVATION') => {
       const row = this.db.get<{ source_id: string; source_revision_id: string; evidence_span_id: string }>(
         `SELECT receipt.source_id, receipt.source_revision_id, receipt.evidence_span_id
@@ -141,16 +165,21 @@ export abstract class SqliteActionStepStore {
       );
       return row === undefined ? null : { sourceId: row.source_id, sourceRevisionId: row.source_revision_id, evidenceSpanId: row.evidence_span_id };
     };
+    const methodSteps = new Map<number, CommittedMethodStep>();
     const steps = this.db
-      .all<{ node_id: number; attempt_no: number; state: 'READY' | 'RESERVED' | 'SENT' | 'RESULT_COMMITTED' | 'FAILED' | 'SENT_RESULT_UNKNOWN' | 'SKIPPED' }>(
-        `SELECT node_id, attempt_no, state FROM ac_execution_steps WHERE execution_id = ?
+      .all<MethodStepRow & { node_id: number; state: 'READY' | 'RESERVED' | 'SENT' | 'RESULT_COMMITTED' | 'FAILED' | 'SENT_RESULT_UNKNOWN' | 'SKIPPED' }>(
+        `SELECT step.node_id, step.attempt_no, step.state${includeMethodReceipts ? `, ${METHOD_STEP_COLUMNS}` : ''}
+        FROM ac_execution_steps AS step WHERE execution_id = ?
         ORDER BY CASE WHEN node_id <= 12 THEN node_id*13 ELSE (1+(node_id-13)/12)*13+(node_id-13)%12+1 END DESC,
           attempt_no DESC LIMIT 312`,
         executionId,
       )
       .reverse()
-      .map((row) => ({ nodeId: row.node_id, attemptNo: row.attempt_no, state: row.state }));
-    return { output: output('OUTPUT'), observation: output('OBSERVATION'), steps };
+      .map((row) => {
+        if (includeMethodReceipts && row.state === 'RESULT_COMMITTED') methodSteps.set(row.node_id, methodStepReceipt(row));
+        return { nodeId: row.node_id, attemptNo: row.attempt_no, state: row.state };
+      });
+    return { output: output('OUTPUT'), observation: output('OBSERVATION'), steps, methodSteps };
   }
 
   stepAttempt(claim: OwnerWorkClaim): number {
@@ -191,5 +220,16 @@ export abstract class SqliteActionStepStore {
         nodeId,
       )?.result_ref ?? null
     );
+  }
+
+  committedMethodStep(executionId: string, nodeId: number): CommittedMethodStep | null {
+    const row = this.db.get<MethodStepRow>(
+      `SELECT step.attempt_no, ${METHOD_STEP_COLUMNS}
+       FROM ac_execution_steps AS step WHERE step.execution_id = ? AND step.node_id = ?
+         AND step.state = 'RESULT_COMMITTED' ORDER BY step.attempt_no DESC LIMIT 1`,
+      executionId,
+      nodeId,
+    );
+    return row === undefined ? null : methodStepReceipt(row);
   }
 }

@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import { type BigIntStats } from 'node:fs';
 import { lstat } from 'node:fs/promises';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
@@ -18,7 +19,7 @@ function matchesObservedFile(stats: BigIntStats, observed: { dev: string; ino: s
     stats.isFile() &&
     String(stats.dev) === observed.dev &&
     String(stats.ino) === observed.ino &&
-    Number(stats.size) === observed.byteLength &&
+    stats.size === BigInt(observed.byteLength) &&
     stats.mtimeNs.toString() === observed.mtimeNs &&
     stats.ctimeNs.toString() === observed.ctimeNs
   );
@@ -35,6 +36,16 @@ export async function readDirectoryFileAtCut(
   afterChunk: (chunkIndex: number) => void = () => undefined,
   platform: NodeJS.Platform = process.platform,
 ): Promise<DirectoryFileReadResult> {
+  input.signal.throwIfAborted();
+  if (Date.now() > input.deadlineAtMs) return { kind: 'DEADLINE' };
+  if (
+    !Number.isSafeInteger(input.maxBytes) ||
+    input.maxBytes < 0 ||
+    !Number.isSafeInteger(input.byteLength) ||
+    input.byteLength < 0 ||
+    input.byteLength > input.maxBytes
+  )
+    return { kind: 'ENTRY_DRIFT' };
   let handle: NoFollowFileHandle;
   try {
     // Hard-link multiplicity is classified by the Source scan owner so the
@@ -46,7 +57,9 @@ export async function readDirectoryFileAtCut(
   }
   try {
     const before = await handle.statBigInt();
-    if (!matchesObservedFile(before, input)) return { kind: 'ENTRY_DRIFT' };
+    input.signal.throwIfAborted();
+    if (Date.now() > input.deadlineAtMs) return { kind: 'DEADLINE' };
+    if (before.size < 0n || before.size > BigInt(input.maxBytes) || !matchesObservedFile(before, input)) return { kind: 'ENTRY_DRIFT' };
     const bytes = Buffer.allocUnsafe(input.byteLength);
     let offset = 0;
     let chunkIndex = 0;
@@ -75,13 +88,15 @@ export async function readDirectoryFileAtCut(
         verified += bytesRead;
       }
     }
+    input.signal.throwIfAborted();
+    if (Date.now() > input.deadlineAtMs) return { kind: 'DEADLINE' };
     await handle.close();
     const after = directoryScan.stat(input.parent, input.leaf);
     if (
       after.kind !== 'FILE' ||
       String(after.dev) !== input.dev ||
       String(after.ino) !== input.ino ||
-      Number(after.size) !== input.byteLength ||
+      after.size !== BigInt(input.byteLength) ||
       (platform !== 'win32' && (String(after.mtimeNs) !== input.mtimeNs || String(after.ctimeNs) !== input.ctimeNs))
     ) {
       return { kind: 'ENTRY_DRIFT' };
@@ -131,6 +146,7 @@ export async function enumerateDirectory(
   rootDev: string,
   rootIno: string,
   signal: AbortSignal,
+  checkpoint: () => void = () => undefined,
 ): Promise<DirectoryEnumeration> {
   const files: ObservedFile[] = [];
   const gaps: string[] = [];
@@ -154,46 +170,60 @@ export async function enumerateDirectory(
     return false;
   };
   const names = async (node: ObservedDirectory): Promise<string[] | null> => {
+    checkpoint();
+    if (!canContinue(node)) return null;
+    let handle: ReturnType<DirectoryScanAnchor['parent']>;
     try {
-      if (!canContinue(node)) return null;
-      const handle = anchor.parent(node);
-      const entries: Array<string | Buffer> = [];
-      for (;;) {
-        const page = directoryScan.page(handle);
-        if (!canContinue(node)) return null;
-        if (page === null) break;
-        for (const name of page) entries.push(name);
-        await yieldToEventLoop();
-        if (!canContinue(node)) return null;
-      }
-      if (!anchor.valid()) throw new Error('DIRECTORY_SCAN_ANCESTOR_CHANGED');
-      if (!canContinue(node)) return null;
-      // libuv sorts POSIX scandir entries by their raw bytes. Windows retains
-      // native order. Sorting decoded UTF-16 names would change the winner of
-      // hardlink and NFC collisions on POSIX.
-      if (process.platform !== 'win32') entries.sort((a, b) => Buffer.compare(a as Buffer, b as Buffer));
-      const decoded: string[] = [];
-      let invalidName = false;
-      for (const name of entries) {
-        const text = typeof name === 'string' ? name : name.toString('utf8');
-        if (/[\uD800-\uDFFF]/u.test(text) || (Buffer.isBuffer(name) && !Buffer.from(text).equals(name))) {
-          // Receipt keys are Unicode text. Lossy encoding must never alias a
-          // different U+FFFD name in SQLite or in a filesystem operation.
-          invalidName = true;
-        } else decoded.push(text);
-      }
-      if (invalidName) gaps.push(node.relativePath || '.');
-      return decoded;
+      handle = anchor.parent(node);
+      anchor.recordGeneration(node);
     } catch {
-      signal.throwIfAborted();
       gaps.push(node.relativePath || '.');
       return null;
     }
+    const entries: Array<string | Buffer> = [];
+    for (;;) {
+      let page: ReturnType<typeof directoryScan.page>;
+      try {
+        page = directoryScan.page(handle);
+      } catch {
+        signal.throwIfAborted();
+        gaps.push(node.relativePath || '.');
+        return null;
+      }
+      if (!canContinue(node)) return null;
+      if (page === null) break;
+      for (const name of page) entries.push(name);
+      await yieldToEventLoop();
+      checkpoint();
+      if (!canContinue(node)) return null;
+    }
+    if (!anchor.valid()) {
+      gaps.push(node.relativePath || '.');
+      return null;
+    }
+    if (!canContinue(node)) return null;
+    // libuv sorts POSIX scandir entries by their raw bytes. Windows retains
+    // native order. Sorting decoded UTF-16 names would change the winner of
+    // hardlink and NFC collisions on POSIX.
+    if (process.platform !== 'win32') entries.sort((a, b) => Buffer.compare(a as Buffer, b as Buffer));
+    const decoded: string[] = [];
+    let invalidName = false;
+    for (const name of entries) {
+      const text = typeof name === 'string' ? name : name.toString('utf8');
+      if (/[\uD800-\uDFFF]/u.test(text) || (Buffer.isBuffer(name) && !isUtf8(name))) {
+        // Receipt keys are Unicode text. Lossy encoding must never alias a
+        // different U+FFFD name in SQLite or in a filesystem operation.
+        invalidName = true;
+      } else decoded.push(text);
+    }
+    if (invalidName) gaps.push(node.relativePath || '.');
+    return decoded;
   };
   type Frame = { node: ObservedDirectory; names: string[]; index: number };
   const stack: Frame[] = [];
   try {
     const rootNames = await names(root);
+    checkpoint();
     if (rootNames !== null) stack.push({ node: root, names: rootNames, index: 0 });
     let sinceYield = 0;
     while (stack.length > 0) {
@@ -231,6 +261,7 @@ export async function enumerateDirectory(
         };
         anchor.directories.set(relativePath, node);
         const childNames = await names(node);
+        checkpoint();
         if (childNames !== null) stack.push({ node, names: childNames, index: 0 });
       } else if (stats.kind === 'FILE') {
         const inodeKey = `${stats.dev}:${stats.ino}`;
@@ -253,6 +284,7 @@ export async function enumerateDirectory(
       if (sinceYield === 256) {
         sinceYield = 0;
         await yieldToEventLoop();
+        checkpoint();
       }
     }
     return { anchor, files, gaps, unsupported, foldDuplicates };

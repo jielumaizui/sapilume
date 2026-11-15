@@ -25,6 +25,7 @@ import { runAllCleanups } from '../src/support/resource-cleanup.js';
 import { isolatedPackageUpgradeToken, runIsolatedPackageUpgrade } from '../src/test-support/isolated-package-upgrade-harness.js';
 import { createPackageUpgradeScenario } from '../src/test-support/package-upgrade-scenario.js';
 import { readSapkgTestFiles, type SapkgTestFile, writeSapkgTestPackage } from '../src/test-support/sapkg-test-package.js';
+import { removeInstallationFixtureRootGate } from '../src/test-support/temporary-installation-root.js';
 
 const roots: string[] = [];
 const databases = new Set<ReturnType<typeof openDatabase>>();
@@ -74,11 +75,18 @@ afterEach(() => {
       ...roots
         .splice(0)
         .reverse()
-        .map((root) => () => rmSync(root, { recursive: true, force: true })),
+        .map((root) => () => {
+          removeInstallationFixtureRootGate(root);
+          rmSync(root, { recursive: true, force: true });
+        }),
     ]);
     return;
   }
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  while (roots.length > 0) {
+    const root = roots.pop()!;
+    removeInstallationFixtureRootGate(root);
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 const invalid = (detail: string): Error => new Error(detail);
 
@@ -195,7 +203,7 @@ describe('P2-06F package upgrade performance', () => {
     const packageVerifyMs = performance.now() - verifyStarted;
     const executableGenerationId = randomUUID();
     const materializeStarted = performance.now();
-    const executable = materializeVerifiedSapkg01({
+    const executable = await materializeVerifiedSapkg01({
       packagePath: built.packagePath,
       verifiedPackage: verified,
       executableGenerationsRoot: join(installation, 'generations', 'executable'),

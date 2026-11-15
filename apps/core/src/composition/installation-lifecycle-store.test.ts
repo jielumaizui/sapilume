@@ -1,26 +1,33 @@
-import { runAllCleanups } from '../support/resource-cleanup.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as canonicalJson from '../support/canonical-json.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import { runAllCleanups } from '../support/resource-cleanup.js';
+import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
+import { createInstallationFixtureRoot } from '../test-support/temporary-installation-root.js';
 import {
-  InstallationLifecyclePayloadV1Schema,
   type InstallationLifecyclePayload,
   type InstallationLifecyclePayloadV1,
+  InstallationLifecyclePayloadV1Schema,
+  InstallationLifecyclePayloadV3Schema,
 } from './installation-lifecycle-contract.js';
-import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
+import {
+  InstallationLifecycleStore,
+  InstallationLifecycleStoreConflict,
+  installationLifecycleStoreCodec,
+  installationLifecycleStoreV3Codec,
+} from './installation-lifecycle-store.js';
 import { nativeLockDurability } from './native-lock-durability.js';
-import { InstallationLifecycleStore, InstallationLifecycleStoreConflict, installationLifecycleStoreCodec } from './installation-lifecycle-store.js';
 
 const roots: string[] = [];
 const batons: ReturnType<typeof acquireInstallationLifecycleLock>[] = [];
 
 function temporaryRoot(): string {
-  const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-store-'));
-  roots.push(root);
+  const root = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-lifecycle-store-'), roots);
   return root;
 }
 
@@ -61,6 +68,41 @@ function v1Bytes(current: InstallationLifecyclePayload, patch?: (value: Installa
 }
 
 describe('InstallationLifecycleStore', () => {
+  it('retains full canonical v2 and v3 envelope bytes with multibyte and escaped payload text', () => {
+    const initial = payload('/isolated/中文😀');
+    const v2 = {
+      ...initial,
+      launcherControl: {
+        ...initial.launcherControl,
+        applicationBarrier: { ...initial.launcherControl.applicationBarrier, reason: '中文😀\n"\\' },
+      },
+    };
+    const v3 = InstallationLifecyclePayloadV3Schema.parse({
+      ...v2,
+      storeVersion: 3,
+      coordinatorPayload: {
+        ...v2.coordinatorPayload,
+        schema: 'INSTALLATION_LIFECYCLE_COORDINATOR_V3',
+        activePackageIdentity: null,
+        packageHighwaters: [],
+        trustHighwater: null,
+      },
+    });
+    const fullEnvelope = (value: unknown): string =>
+      canonicalJsonScj1({
+        schema: 'INSTALLATION_LIFECYCLE_FILE_V1',
+        schemaVersion: 1,
+        payload: value,
+        payloadSha256: createHash('sha256').update(canonicalJsonScj1(value), 'utf8').digest('hex'),
+      });
+    expect(installationLifecycleStoreCodec.encode(v2)).toBe(fullEnvelope(v2));
+    expect(installationLifecycleStoreCodec.decode(fullEnvelope(v2))).toEqual(v2);
+    expect(installationLifecycleStoreV3Codec.encode(v3)).toBe(fullEnvelope(v3));
+    expect(installationLifecycleStoreV3Codec.decode(fullEnvelope(v3))).toEqual(v3);
+    expect(() => installationLifecycleStoreCodec.decode(fullEnvelope({ ...v2, extra: true }))).toThrow('contract failed');
+    expect(() => installationLifecycleStoreV3Codec.decode(fullEnvelope({ ...v3, extra: true }))).toThrow('contract failed');
+  });
+
   it('publishes one exact SCJ1 envelope and performs revision CAS through the same owner', () => {
     const root = temporaryRoot();
     const path = join(root, 'installation-lifecycle.json');
@@ -282,5 +324,49 @@ describe('InstallationLifecycleStore', () => {
     expect(() => store.migrateV1ToV2(0, baton)).toThrow();
     expect(readFileSync(path, 'utf8')).toBe(malformed);
     baton.release();
+  });
+});
+
+describe('current lifecycle read decoding', () => {
+  it.each([2, 3] as const)('parses each freshly read v%s envelope once while retaining digest and revision checks', (version) => {
+    const root = temporaryRoot();
+    const path = join(root, 'installation-lifecycle.json');
+    const initial = payload(root);
+    const value =
+      version === 2
+        ? initial
+        : InstallationLifecyclePayloadV3Schema.parse({
+            ...initial,
+            storeVersion: 3,
+            coordinatorPayload: {
+              ...initial.coordinatorPayload,
+              schema: 'INSTALLATION_LIFECYCLE_COORDINATOR_V3',
+              activePackageIdentity: null,
+              packageHighwaters: [],
+              trustHighwater: null,
+            },
+          });
+    const encode = (next: typeof value): string =>
+      next.storeVersion === 2 ? installationLifecycleStoreCodec.encode(next) : installationLifecycleStoreV3Codec.encode(next);
+    writeFileSync(path, encode(value), { mode: 0o600 });
+    const parse = vi.spyOn(canonicalJson, 'parseCanonicalJsonScj1');
+    const store = new InstallationLifecycleStore(path);
+    try {
+      expect(store.read()).toEqual(value);
+      expect(parse).toHaveBeenCalledTimes(1);
+      parse.mockClear();
+      const changed = { ...value, launcherControl: { ...value.launcherControl, storeRevision: 9 } };
+      writeFileSync(path, encode(changed));
+      expect(store.read()).toEqual(changed);
+      expect(parse).toHaveBeenCalledTimes(1);
+      parse.mockClear();
+      const corrupt = JSON.parse(encode(changed));
+      corrupt.payloadSha256 = '0'.repeat(64);
+      writeFileSync(path, canonicalJsonScj1(corrupt));
+      expect(() => store.read()).toThrow('payload digest does not match');
+      expect(parse).toHaveBeenCalledTimes(1);
+    } finally {
+      parse.mockRestore();
+    }
   });
 });

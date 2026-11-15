@@ -462,11 +462,7 @@ describe('Hermes bridge request boundary', () => {
     );
 
     expect(result).toEqual({ ok: false, error_code: 'BINDING_CONFLICT' });
-    expect(paths).toEqual(
-      process.platform === 'win32'
-        ? ['/health/live', '/health/live', '/internal/v2/connector/bootstrap']
-        : ['/health/live', '/internal/v2/connector/bootstrap'],
-    );
+    expect(paths).toEqual(['/health/live', '/health/live', '/internal/v2/connector/bootstrap']);
     expect(markers).toEqual([expect.objectContaining({ eventKind: 'user-turn', errorCode: 'BINDING_CONFLICT' })]);
     expect(JSON.stringify({ result, markers })).not.toMatch(/private conflicting Hermes prompt|native-session-conflict|native-turn-conflict/u);
   });

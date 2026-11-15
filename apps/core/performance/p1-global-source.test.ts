@@ -23,6 +23,7 @@ import { GARDEN_SUMMARY_SQL, GardenSummaryReadModel } from '../src/support/read-
 import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
 import { runAllCleanups } from '../src/support/resource-cleanup.js';
 import { commitFileFixture } from '../src/test-support/source-evidence-fixture.js';
+import { registerMeasurementCleanupCases } from './measurement-cleanup-cases.js';
 import {
   expectLatency,
   type IsolatedCore,
@@ -78,10 +79,18 @@ interface SourcePerformanceBudgets {
 
 const BASELINE_SOURCE_PERFORMANCE_BUDGETS = Object.freeze<SourcePerformanceBudgets>({
   import: { p95: 1_500, p99: 2_000, max: 2_500, rss: 192 * 1024 * 1024, lag: 75, response: 64 * 1024 },
-  exactIndex: { p95: 45_000, p99: 60_000, max: 60_000, rss: 512 * 1024 * 1024, lag: 50, response: 64 * 1024, bindMax: 1_000 },
-  sources: { p95: 45_000, p99: 60_000, max: 60_000, rss: 512 * 1024 * 1024, lag: 50, response: 64 * 1024, bindMax: 1_000 },
-  joint: { p95: 60_000, p99: 60_000, max: 60_000, rss: 512 * 1024 * 1024, lag: 50, response: 64 * 1024, bindMax: 1_000 },
-  quote: { p95: 100, p99: 200, max: 350, rss: 64 * 1024 * 1024, lag: 25, response: 16 * 1024 },
+  exactIndex: {
+    p95: 45_000 * 1.2,
+    p99: 60_000 * 1.2,
+    max: 60_000 * 1.2,
+    rss: 512 * 1024 * 1024 * 1.2,
+    lag: 50 * 1.2,
+    response: 64 * 1024,
+    bindMax: 1_000 * 1.2,
+  },
+  sources: { p95: 45_000 * 1.2, p99: 60_000 * 1.2, max: 60_000 * 1.2, rss: 512 * 1024 * 1024 * 1.2, lag: 50 * 1.2, response: 64 * 1024, bindMax: 1_000 * 1.2 },
+  joint: { p95: 60_000 * 1.2, p99: 60_000 * 1.2, max: 60_000 * 1.2, rss: 512 * 1024 * 1024 * 1.2, lag: 50 * 1.2, response: 64 * 1024, bindMax: 1_000 * 1.2 },
+  quote: { p95: 100 * 1.2, p99: 200 * 1.2, max: 350 * 1.2, rss: 64 * 1024 * 1024 * 1.2, lag: 25 * 1.2, response: 16 * 1024 },
   cascadePreview: { p95: 1_500, p99: 2_500, max: 3_000, rss: 256 * 1024 * 1024, lag: 75, response: 256 * 1024 },
   cascadeConfirm: { p95: 1_300, p99: 1_600, max: 1_800, rss: 192 * 1024 * 1024, lag: 800, response: 64 * 1024 },
   cascadeSafety: { candidateOverflowMaxMs: 500, receiptOverflowMaxMs: 500, previewPageMaxBytes: 256 * 1024, rejectionMaxBytes: 64 * 1024 },
@@ -89,16 +98,18 @@ const BASELINE_SOURCE_PERFORMANCE_BUDGETS = Object.freeze<SourcePerformanceBudge
 
 const WINDOWS_SOURCE_PERFORMANCE_BUDGETS = Object.freeze<SourcePerformanceBudgets>({
   import: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.import, lag: 150 },
-  exactIndex: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.exactIndex, lag: 75, bindMax: 2_500 },
-  sources: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.sources, p95: 50_000, lag: 75, bindMax: 2_500 },
-  joint: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.joint, lag: 75, bindMax: 2_500 },
-  quote: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.quote, p95: 220, p99: 250, max: 400, rss: 80 * 1024 * 1024, lag: 35 },
+  exactIndex: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.exactIndex, lag: 75 * 1.2, bindMax: 2_500 * 1.2 },
+  sources: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.sources, p95: 50_000 * 1.2, lag: 75 * 1.2, bindMax: 2_500 * 1.2 },
+  joint: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.joint, lag: 75 * 1.2, bindMax: 2_500 * 1.2 },
+  quote: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.quote, p95: 220 * 1.2, p99: 250 * 1.2, max: 400 * 1.2, rss: 80 * 1024 * 1024 * 1.2, lag: 35 * 1.2 },
   cascadePreview: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.cascadePreview, lag: 150 },
   cascadeConfirm: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.cascadeConfirm, p95: 2_500, p99: 2_600, max: 2_800, lag: 1_600 },
   cascadeSafety: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.cascadeSafety, candidateOverflowMaxMs: 600 },
 });
 
 const SOURCE_PERFORMANCE_BUDGETS = process.platform === 'win32' ? WINDOWS_SOURCE_PERFORMANCE_BUDGETS : BASELINE_SOURCE_PERFORMANCE_BUDGETS;
+// 2026-11-11: user authorizes 120% of the original 300k Source time/RSS ceilings.
+// Corpus, samples, response bounds, semantic checks, import and cascade gates are unchanged.
 const SOURCE_PERFORMANCE_BUDGET_RATIONALE =
   process.platform === 'win32'
     ? [
@@ -107,9 +118,12 @@ const SOURCE_PERFORMANCE_BUDGET_RATIONALE =
         'The user-approved 2500ms bind ceiling covers observed first starts of 1962-2084ms; first samples remain included.',
         'The 400ms exact-quote maximum covers one 367.8ms Windows tail while the 960-request P95/P99 stay fixed.',
         'Original corpus, sample counts, semantic proofs, 60-second convergence ceiling,',
-        'and every independently passing resource and response bound remain unchanged.',
+        'and response-size bounds remain unchanged; the dated 2026-11-11 authorization below supersedes the listed historical performance ceilings.',
       ].join(' ')
-    : 'The original Darwin Source and cascade performance ratchets remain unchanged.';
+    : [
+        '2026-11-11 user authorization: 300k exact-index, Sources, joint and quote time/RSS ceilings are 120% of the original values.',
+        'Import and cascade gates, response bounds and all functional assertions are unchanged.',
+      ].join(' ');
 
 function reportSourcePerformanceBudgets(): void {
   process.stdout.write(
@@ -269,17 +283,17 @@ async function waitForSourceDerivation(
   let maxResponseBytes = 0;
   let elapsedMs = 0;
   let sampling = true;
-  const samplingLoop = (async () => {
-    while (sampling) {
-      peakRssBytes = Math.max(peakRssBytes, await isolatedCoreResidentBytes(core));
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-  })();
-  if (process.platform === 'win32') void samplingLoop.catch(() => undefined);
-  if (process.platform !== 'win32') await core.startLagMeasurement();
+  let samplingLoop: Promise<void> | undefined;
   const failures: unknown[] = [];
   try {
-    if (process.platform === 'win32') await core.startLagMeasurement();
+    samplingLoop = (async () => {
+      while (sampling) {
+        peakRssBytes = Math.max(peakRssBytes, await isolatedCoreResidentBytes(core));
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    })();
+    void samplingLoop.catch(() => undefined);
+    await core.startLagMeasurement();
     for (;;) {
       const readiness = await sourceReadinessThroughHttp(core);
       maxResponseBytes = Math.max(maxResponseBytes, readiness.bytes);
@@ -343,7 +357,7 @@ async function waitForSourceDerivation(
     try {
       await samplingLoop;
     } catch (error) {
-      if (process.platform === 'win32' && failures.length > 0) {
+      if (failures.length > 0) {
         throw new AggregateError([...failures, error], 'source convergence and RSS sampler both failed');
       }
       throw error;
@@ -500,6 +514,7 @@ async function measureIsolatedImportSample(
   roots.push(root);
   const dataDir = join(root, 'data');
   const core = await startIsolatedCore(dataDir);
+  const sampleFailures: unknown[] = [];
   try {
     for (let index = 0; index < warmups; index += 1) {
       await importFile(core, payloadFile, `sample-${ordinal}-warmup-${index}`);
@@ -514,47 +529,54 @@ async function measureIsolatedImportSample(
       if (performance.now() >= quiescenceDeadline) throw new Error('Source warmup convergence exceeded 30 seconds');
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
+    // Use the same owned-tree population before and during the import.
     const baselineRss = await isolatedCoreResidentBytes(core);
     let peakRss = baselineRss;
     const healthLatencies: number[] = [];
     let maxHealthResponseBytes = 0;
-    await core.startLagMeasurement();
     let sampling = true;
-    const samplingLoop = (async () => {
-      while (sampling) {
-        const started = performance.now();
-        const [health, rss] = await Promise.all([fetch(`${core.origin}/health/live`), isolatedCoreResidentBytes(core)]);
-        const bytes = Buffer.from(await health.arrayBuffer());
-        expect(health.status).toBe(200);
-        maxHealthResponseBytes = Math.max(maxHealthResponseBytes, bytes.byteLength);
-        healthLatencies.push(performance.now() - started);
-        peakRss = Math.max(peakRss, rss);
-        const remaining = 50 - (performance.now() - started);
-        if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
-      }
-    })();
-    if (process.platform === 'win32') void samplingLoop.catch(() => undefined);
+    let samplingLoop: Promise<void> | undefined;
     let imported: Awaited<ReturnType<typeof importFile>>;
     let elapsedMs: number;
-    const sampleStartedAt = new Date().toISOString();
+    let sampleStartedAt: string;
+    let measurementFailed = false;
+    let measurementError: unknown;
     try {
+      await core.startLagMeasurement();
+      samplingLoop = (async () => {
+        while (sampling) {
+          const started = performance.now();
+          const [health, rss] = await Promise.all([fetch(`${core.origin}/health/live`), isolatedCoreResidentBytes(core)]);
+          const bytes = Buffer.from(await health.arrayBuffer());
+          expect(health.status).toBe(200);
+          maxHealthResponseBytes = Math.max(maxHealthResponseBytes, bytes.byteLength);
+          healthLatencies.push(performance.now() - started);
+          peakRss = Math.max(peakRss, rss);
+          const remaining = 50 - (performance.now() - started);
+          if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
+        }
+      })();
+      void samplingLoop.catch(() => undefined);
+      sampleStartedAt = new Date().toISOString();
       await new Promise((resolve) => setTimeout(resolve, 60));
       const started = performance.now();
       imported = await importFile(core, payloadFile, `sample-${ordinal}-timed`);
       elapsedMs = performance.now() - started;
     } catch (error) {
-      if (process.platform === 'win32') {
-        sampling = false;
-        try {
-          await samplingLoop;
-        } catch (samplingError) {
-          throw new AggregateError([error, samplingError], 'Source import and sampling failed');
-        }
-      }
+      measurementFailed = true;
+      measurementError = error;
       throw error;
+    } finally {
+      sampling = false;
+      try {
+        await samplingLoop;
+      } catch (samplingError) {
+        if (measurementFailed) {
+          throw new AggregateError([measurementError, samplingError], 'Source import and sampling failed');
+        }
+        throw samplingError;
+      }
     }
-    sampling = false;
-    await samplingLoop;
     const lagMs = await core.readLagP99Ms();
     await core.close();
     verifyImportedSpans(dataDir, imported.body.sourceRevisionId, payload);
@@ -580,9 +602,19 @@ async function measureIsolatedImportSample(
       maxHealthLatencyMs: Math.max(...healthLatencies, 0),
       maxHealthResponseBytes,
     };
+  } catch (error) {
+    sampleFailures.push(error);
+    throw error;
   } finally {
-    if (core.child.exitCode === null) await core.close();
-    rmSync(root, { recursive: true, force: true });
+    try {
+      if (core.child.exitCode === null) await core.close();
+      rmSync(root, { recursive: true, force: true });
+    } catch (cleanupError) {
+      if (sampleFailures.length > 0) {
+        throw new AggregateError([...sampleFailures, cleanupError], 'Source import sample and Core cleanup both failed');
+      }
+      throw cleanupError;
+    }
   }
 }
 
@@ -606,6 +638,12 @@ async function measureIsolatedImports(
     maxHealthLatencyMs: Math.max(...measured.map(({ maxHealthLatencyMs }) => maxHealthLatencyMs), 0),
     maxHealthResponseBytes: Math.max(...measured.map(({ maxHealthResponseBytes }) => maxHealthResponseBytes), 0),
   };
+}
+
+// Formal source/cascade runs keep their original measurement denominator.
+// Focused harness tests exercise these same private owners with virtual inputs.
+if (expectedPerformanceCase === undefined) {
+  registerMeasurementCleanupCases({ waitForSourceDerivation, measureIsolatedImportSample });
 }
 
 // Cold import, hot import and large-corpus convergence have independent

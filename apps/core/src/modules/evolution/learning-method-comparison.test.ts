@@ -27,7 +27,7 @@ afterEach(async () => {
 });
 type Fixture = Awaited<ReturnType<typeof startCapabilityLearningHttpFixture>>;
 
-async function comparison(retryOld = false) {
+async function comparison(retryOld = false, initial = 8) {
   let requests = 0;
   const f = await startCapabilityLearningHttpFixture(
       roots,
@@ -47,10 +47,18 @@ async function comparison(retryOld = false) {
     await f.learn(await f.create());
     await f.generate();
   }
+  const configure = (remoteAttemptBudget: number) =>
+    f.core.stack.evolution.configure({
+      commandId: randomUUID(),
+      expectedRevision: f.core.stack.evolution.summary().revision,
+      mode: 'BOUNDED_AUTO',
+      remoteAttemptBudget,
+    });
+  configure(initial);
   const goal = await f.create([], undefined, 'Improve input checks and candidate construction using the independent settled learning attempts.');
   const accepted = await f.post('/api/v1/improvements/capability-learning-attempts', {
     requestId: randomUUID(),
-    evaluationWindowDays: 2000,
+    evaluationWindowDays: initial === 4 ? 1000 : 2000,
     target: {
       kind: 'LEARNING_METHOD',
       problemId: goal.problemId,
@@ -59,6 +67,7 @@ async function comparison(retryOld = false) {
   });
   expect(accepted.status, accepted.body).toBe(202);
   const id = (JSON.parse(accepted.body) as { learningAttemptId: string }).learningAttemptId;
+  if (initial === 4) configure(20);
   await f.generate();
   const outer = db.get<{ evaluation_id: string; candidate_id: string }>(
       'SELECT evaluation_id,candidate_id FROM ev_learning_attempts WHERE learning_attempt_id = ?',
@@ -123,98 +132,190 @@ async function tick(f: Fixture) {
   }
 }
 
-it(
-  'MOCK_SCORER_ENGINEERING_ONLY: completes six training leaves and the fixed 24 independent L2 comparisons through EV and Action',
-  async () => {
-    const { f, id, outer, protocol } = await comparison(true),
-      db = f.core.stack.db;
-    const sourceCount = db.get('SELECT count(*) AS count FROM se_sources');
-    let lastCount = 0;
-    for (let quantum = 0; quantum < 18000; quantum++) {
-      await tick(f);
-      const count = db.get<{ count: number }>(
-        `SELECT count(DISTINCT root_learning_attempt_id) AS count
-        FROM ev_learning_attempts WHERE orchestrator_evaluation_id = ?`,
-        outer.evaluation_id,
-      )!.count;
-      if (count !== lastCount) {
-        console.info('SYNTHETIC_L3_ROOT_PROGRESS', count);
-        lastCount = count;
-      }
-      const state = db.get<{ state: string }>('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', outer.evaluation_id)!.state;
-      if (!['QUEUED', 'RUNNING'].includes(state)) break;
-    }
-    const result = db.get<{ state: string; result_json: string }>('SELECT state,result_json FROM ev_evaluations WHERE evaluation_id = ?', outer.evaluation_id)!;
-    expect(result.state, result.result_json).toBe('PASS');
-    expect(JSON.parse(result.result_json)).toMatchObject({
-      state: 'QUALIFIED',
-      metrics: { completedAttempts: 24, independentGaps: 6, successGain: 0, reworkReduction: 1 },
+function occupySlots(f: Fixture, outerId: string, free: number) {
+  const ids: string[] = [],
+    db = f.core.stack.db;
+  while (db.get<{ n: number }>("SELECT 100-count(*) AS n FROM ev_evaluations WHERE retention_class='MATERIALIZED'")!.n > free) {
+    const id = randomUUID();
+    ids.push(id);
+    db.run(
+      `INSERT INTO ev_evaluations (evaluation_id,programme_id,mode,intent,target,state,metric_version,valid_until_ms,
+      restore_epoch,activation_precondition_json,execution_binding_json,input_validity_json,created_at_ms,updated_at_ms)
+      SELECT ?,programme_id,'OFFLINE','NEW_CANDIDATE','CONTEXT_SELECTION_V1','NO_CANDIDATE','SYNTHETIC_SLOT',valid_until_ms,
+      restore_epoch,'{}','{}','{}',created_at_ms,updated_at_ms FROM ev_evaluations WHERE evaluation_id=?`,
+      id,
+      outerId,
+    );
+  }
+  return ids;
+}
+
+async function verifyComparison(initial: number) {
+  const { f, id, outer, protocol } = await comparison(true, initial),
+    db = f.core.stack.db;
+  const frozen = db.get<{ execution_binding_json: string }>(
+    'SELECT execution_binding_json FROM ev_evaluations WHERE evaluation_id = ?',
+    outer.evaluation_id,
+  )!.execution_binding_json;
+  expect(protocol.budget.evidenceAvailability).toBe(initial === 4 ? 'EVIDENCE_UNAVAILABLE' : 'AVAILABLE');
+  const sourceCount = db.get('SELECT count(*) AS count FROM se_sources');
+  const configure = (remoteAttemptBudget: number) =>
+    f.core.stack.evolution.configure({
+      commandId: randomUUID(),
+      expectedRevision: f.core.stack.evolution.summary().revision,
+      mode: 'BOUNDED_AUTO',
+      remoteAttemptBudget,
     });
-    const leaves = db.all<{ evaluationId: string; rootId: string; phase: 'TRAINING' | 'VERIFICATION'; ordinal: number; methodRef: string }>(
-      `SELECT evaluation_id AS evaluationId,root_learning_attempt_id AS rootId,comparison_phase AS phase,comparison_ordinal AS ordinal,
+  const foreign: string[] = [];
+  let lastCount = 0,
+    resumedMidway = false,
+    pureEndpoint = false;
+  for (let quantum = 0; quantum < 18000; quantum++) {
+    if (
+      initial === 4 &&
+      lastCount === 1 &&
+      !resumedMidway &&
+      db.get(
+        `SELECT 1 FROM ev_learning_attempts AS learning
+      JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id=learning.evaluation_id
+      WHERE learning.orchestrator_evaluation_id=? AND evaluation.state='PASS'`,
+        outer.evaluation_id,
+      )
+    ) {
+      const fees = db.all('SELECT * FROM ev_model_attempts ORDER BY attempt_id');
+      configure(4);
+      const work = f.core.stack.capabilityEvaluationWork,
+        claim = work.claimDue(Date.now(), 1)[0]!;
+      await work.executeClaim(claim, new AbortController().signal);
+      expect(db.get('SELECT state FROM ev_work WHERE work_id=?', claim.workId)).toEqual({ state: 'PENDING' });
+      foreign.push(...occupySlots(f, outer.evaluation_id, 86));
+      configure(20);
+      await work.executeClaim(work.claimDue(Date.now(), 1)[0]!, new AbortController().signal);
+      expect(db.get('SELECT wait_reason FROM ev_work WHERE work_id=?', claim.workId)).toEqual({ wait_reason: 'BUDGET_CONFIGURATION_REQUIRED' });
+      // One completed root needs only 87 future slots, including maximum retries of all uncreated roots.
+      db.run("UPDATE ev_evaluations SET state='INVALIDATED',retention_class='IDENTITY_ONLY' WHERE evaluation_id=?", foreign.pop()!);
+      configure(20);
+      expect(db.all('SELECT * FROM ev_model_attempts ORDER BY attempt_id')).toEqual(fees);
+      resumedMidway = true;
+    }
+    if (
+      initial === 4 &&
+      lastCount === 30 &&
+      !pureEndpoint &&
+      !db.get(
+        `SELECT 1 FROM ev_learning_attempts AS learning
+      JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id=learning.evaluation_id
+      WHERE learning.orchestrator_evaluation_id=? AND evaluation.state IN ('PROPOSING','QUEUED','RUNNING','AWAITING_JUDGMENT')`,
+        outer.evaluation_id,
+      )
+    ) {
+      configure(0);
+      foreign.push(...occupySlots(f, outer.evaluation_id, 0));
+      pureEndpoint = true;
+    }
+    await tick(f);
+    const count = db.get<{ count: number }>(
+      `SELECT count(DISTINCT root_learning_attempt_id) AS count
+        FROM ev_learning_attempts WHERE orchestrator_evaluation_id = ?`,
+      outer.evaluation_id,
+    )!.count;
+    if (count !== lastCount) {
+      console.info('SYNTHETIC_L3_ROOT_PROGRESS', count);
+      lastCount = count;
+    }
+    const state = db.get<{ state: string }>('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', outer.evaluation_id)!.state;
+    if (!['QUEUED', 'RUNNING'].includes(state)) break;
+  }
+  const result = db.get<{ state: string; result_json: string }>('SELECT state,result_json FROM ev_evaluations WHERE evaluation_id = ?', outer.evaluation_id)!;
+  expect(result.state, result.result_json).toBe('PASS');
+  if (initial === 4) {
+    expect(resumedMidway).toBe(true);
+    expect(pureEndpoint).toBe(true);
+  }
+  expect(JSON.parse(result.result_json)).toMatchObject({
+    state: 'QUALIFIED',
+    metrics: { completedAttempts: 24, independentGaps: 6, successGain: 0, reworkReduction: 1 },
+  });
+  const leaves = db.all<{ evaluationId: string; rootId: string; phase: 'TRAINING' | 'VERIFICATION'; ordinal: number; methodRef: string }>(
+    `SELECT evaluation_id AS evaluationId,root_learning_attempt_id AS rootId,comparison_phase AS phase,comparison_ordinal AS ordinal,
       method_ref_json AS methodRef FROM ev_learning_attempts WHERE orchestrator_evaluation_id = ?
       AND NOT EXISTS (SELECT 1 FROM ev_learning_attempts AS next WHERE next.retry_of_learning_attempt_id = ev_learning_attempts.learning_attempt_id)
       ORDER BY comparison_phase,comparison_ordinal`,
-      outer.evaluation_id,
+    outer.evaluation_id,
+  );
+  expect(leaves.filter((row) => row.phase === 'TRAINING')).toHaveLength(6);
+  expect(leaves.filter((row) => row.phase === 'VERIFICATION')).toHaveLength(24);
+  expect(new Set(leaves.map((row) => row.rootId)).size).toBe(30);
+  for (const leaf of leaves) {
+    const step = learningMethodSequence(protocol, leaf.phase)[leaf.ordinal]!;
+    expect(JSON.parse(leaf.methodRef).kind).toBe(step.arm === 'OLD' ? 'BUILTIN_LEARNER' : 'LEARNED');
+    const cases = db.all<{ split: string; count: number }>(
+      'SELECT split,count(*) AS count FROM ev_capability_cases WHERE evaluation_id = ? GROUP BY split ORDER BY split',
+      leaf.evaluationId,
     );
-    expect(leaves.filter((row) => row.phase === 'TRAINING')).toHaveLength(6);
-    expect(leaves.filter((row) => row.phase === 'VERIFICATION')).toHaveLength(24);
-    expect(new Set(leaves.map((row) => row.rootId)).size).toBe(30);
-    for (const leaf of leaves) {
-      const step = learningMethodSequence(protocol, leaf.phase)[leaf.ordinal]!;
-      expect(JSON.parse(leaf.methodRef).kind).toBe(step.arm === 'OLD' ? 'BUILTIN_LEARNER' : 'LEARNED');
-      const cases = db.all<{ split: string; count: number }>(
-        'SELECT split,count(*) AS count FROM ev_capability_cases WHERE evaluation_id = ? GROUP BY split ORDER BY split',
-        leaf.evaluationId,
-      );
-      expect(cases).toEqual([
-        { split: 'CONFIRMATION', count: 10 },
-        { split: 'TRAINING', count: 8 },
-        { split: 'VERIFICATION', count: 20 },
-      ]);
-      expect(db.get<{ result_json: string }>('SELECT result_json FROM ev_evaluations WHERE evaluation_id = ?', leaf.evaluationId)!.result_json).toContain(
-        leaf.phase === 'TRAINING' ? 'TRAINING_ONLY' : 'QUALIFIED',
-      );
-      const library = db.get<{ protocol_json: string }>(
-        'SELECT protocol_json FROM ev_capability_protocols WHERE evaluation_id = ?',
-        leaf.evaluationId,
-      )!.protocol_json;
-      expect(JSON.parse(library).initialLibrary).toEqual([]);
-    }
-    expect(db.get('SELECT count(*) AS count FROM se_sources')).toEqual(sourceCount);
-    expect(db.get('SELECT count(*) AS count FROM cg_problem_episodes')).toEqual({ count: 0 });
-    expect(db.get("SELECT count(*) AS count FROM ev_work WHERE state = 'CLAIMED'")).toEqual({ count: 0 });
-    expect(
-      (await f.read(id)).learningMethod,
-      JSON.stringify({
-        frozenRuntime: protocol.runtimeDigest,
-        currentRuntime: capabilityRuntimeFingerprint(),
-        frozenSchema: protocol.schemaVersion,
-        currentSchema: db.get('SELECT schema_version FROM sl_schema_metadata'),
-        budget: protocol.budget,
-      }),
-    ).toMatchObject({
-      state: 'QUALIFIED',
-      completedTrainingAttempts: 6,
-      completedAttempts: 24,
-      activation: { active: false, candidateId: outer.candidate_id },
-    });
-    const activated = await f.post(`/api/v1/improvements/learning-methods/${outer.candidate_id}/activate`, {
-      commandId: randomUUID(),
-      evaluationId: outer.evaluation_id,
-      expectedSlotRevision: 0,
-    });
-    expect(activated.status, activated.body).toBe(200);
-    const next = await f.learn(await f.create());
-    expect(next.attempt.methodRef).toMatchObject({ kind: 'LEARNED', capabilityRevisionId: outer.candidate_id });
-    const rollback = { commandId: randomUUID(), expectedSlotRevision: 1 },
-      rolled = await f.post('/api/v1/improvements/learning-methods/rollback', rollback);
-    expect(rolled.status, rolled.body).toBe(200);
-    expect(JSON.parse(rolled.body)).toMatchObject({ slotRevision: 2, currentMethod: { kind: 'BUILTIN_LEARNER' } });
-    expect((await f.post('/api/v1/improvements/learning-methods/rollback', rollback)).body).toBe(rolled.body);
-    expect((await f.read(next.attempt.learningAttemptId)).methodRef).toEqual(next.attempt.methodRef);
-    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
-  },
+    expect(cases).toEqual([
+      { split: 'CONFIRMATION', count: 10 },
+      { split: 'TRAINING', count: 8 },
+      { split: 'VERIFICATION', count: 20 },
+    ]);
+    expect(db.get<{ result_json: string }>('SELECT result_json FROM ev_evaluations WHERE evaluation_id = ?', leaf.evaluationId)!.result_json).toContain(
+      leaf.phase === 'TRAINING' ? 'TRAINING_ONLY' : 'QUALIFIED',
+    );
+    const library = db.get<{ protocol_json: string }>(
+      'SELECT protocol_json FROM ev_capability_protocols WHERE evaluation_id = ?',
+      leaf.evaluationId,
+    )!.protocol_json;
+    expect(JSON.parse(library).initialLibrary).toEqual([]);
+  }
+  expect(db.get('SELECT count(*) AS count FROM se_sources')).toEqual(sourceCount);
+  expect(db.get('SELECT count(*) AS count FROM cg_problem_episodes')).toEqual({ count: 0 });
+  expect(db.get("SELECT count(*) AS count FROM ev_work WHERE state = 'CLAIMED'")).toEqual({ count: 0 });
+  expect(
+    (await f.read(id)).learningMethod,
+    JSON.stringify({
+      frozenRuntime: protocol.runtimeDigest,
+      currentRuntime: capabilityRuntimeFingerprint(),
+      frozenSchema: protocol.schemaVersion,
+      currentSchema: db.get('SELECT schema_version FROM sl_schema_metadata'),
+      budget: protocol.budget,
+    }),
+  ).toMatchObject({
+    state: 'QUALIFIED',
+    completedTrainingAttempts: 6,
+    completedAttempts: 24,
+    activation: { active: false, candidateId: outer.candidate_id },
+  });
+  const activated = await f.post(`/api/v1/improvements/learning-methods/${outer.candidate_id}/activate`, {
+    commandId: randomUUID(),
+    evaluationId: outer.evaluation_id,
+    expectedSlotRevision: 0,
+  });
+  expect(activated.status, activated.body).toBe(200);
+  for (const foreignId of foreign) db.run("UPDATE ev_evaluations SET state='INVALIDATED',retention_class='IDENTITY_ONLY' WHERE evaluation_id=?", foreignId);
+  configure(initial === 4 ? 20 : initial);
+  const next = await f.learn(await f.create());
+  expect(next.attempt.methodRef).toMatchObject({ kind: 'LEARNED', capabilityRevisionId: outer.candidate_id });
+  const rollback = { commandId: randomUUID(), expectedSlotRevision: 1 },
+    rolled = await f.post('/api/v1/improvements/learning-methods/rollback', rollback);
+  expect(rolled.status, rolled.body).toBe(200);
+  expect(JSON.parse(rolled.body)).toMatchObject({ slotRevision: 2, currentMethod: { kind: 'BUILTIN_LEARNER' } });
+  expect((await f.post('/api/v1/improvements/learning-methods/rollback', rollback)).body).toBe(rolled.body);
+  expect((await f.read(next.attempt.learningAttemptId)).methodRef).toEqual(next.attempt.methodRef);
+  expect(
+    db.get<{ execution_binding_json: string }>('SELECT execution_binding_json FROM ev_evaluations WHERE evaluation_id = ?', outer.evaluation_id)!
+      .execution_binding_json,
+  ).toBe(frozen);
+  expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+}
+
+it(
+  'MOCK_SCORER_ENGINEERING_ONLY: completes six training leaves and the fixed 24 independent L2 comparisons through EV and Action',
+  () => verifyComparison(8),
+  process.platform === 'win32' ? 900000 : 600000,
+);
+it(
+  'MOCK_SCORER_ENGINEERING_ONLY: resumes frozen daily4 at20 through all6 training and24 comparisons, activation and rollback',
+  () => verifyComparison(4),
   process.platform === 'win32' ? 900000 : 600000,
 );
 

@@ -4,17 +4,18 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorkshopResponse } from '@sapilume/core/control-center/workshop-contract';
+import { cacheProtection } from '../display-cache/read-model-cache';
 import { sessionFixture } from '../test-support/session-fixture';
 import CognitionWorkshopPage from './CognitionWorkshopPage';
 
-const mocks = vi.hoisted(() => ({ cognitionOperations: vi.fn(), openInspector: vi.fn() }));
+const mocks = vi.hoisted(() => ({ cognitionOperations: vi.fn(), readCachedResponse: vi.fn(), openInspector: vi.fn() }));
 let currentSession = sessionFixture();
 vi.mock('../session/SessionProvider', () => ({ useSession: () => ({ session: currentSession }) }));
 vi.mock('../inspector/InspectorProvider', () => ({ useInspector: () => ({ openInspector: mocks.openInspector }) }));
 vi.mock('../api/workshop-client', () => ({ workshopClient: { cognitionOperations: mocks.cognitionOperations } }));
 vi.mock('../display-cache/read-model-cache', async (original) => ({
   ...(await original<typeof import('../display-cache/read-model-cache')>()),
-  readCachedResponse: async () => null,
+  readCachedResponse: mocks.readCachedResponse,
   cacheResponse: async () => undefined,
 }));
 vi.mock('../features/cognition-workshop/ProblemAnalysisPanel', () => ({ ProblemAnalysisPanel: () => null }));
@@ -47,6 +48,7 @@ describe('Workshop continuous pagination ownership', () => {
   let root: Root;
   beforeEach(() => {
     currentSession = sessionFixture();
+    mocks.readCachedResponse.mockReset().mockImplementation(async () => ({ protection: cacheProtection(currentSession, 'workshop'), value: null }));
     mocks.cognitionOperations.mockReset();
     mocks.openInspector.mockReset();
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -109,6 +111,72 @@ describe('Workshop continuous pagination ownership', () => {
       });
     }
   });
+
+  it('retains newly protected Workshop rows across repeated confirmation while Provider stays old', async () => {
+    vi.useFakeTimers();
+    const first = page(1, null);
+    const next = {
+      ...first,
+      readModel: {
+        ...first.readModel,
+        permissionGeneration: currentSession.readModels.workshop.permissionGeneration + 1,
+        readiness: 'UPDATING' as const,
+        backlogCount: 1,
+      },
+    };
+    let release!: (value: typeof first) => void;
+    const pending = new Promise<typeof first>((resolve) => {
+      release = resolve;
+    });
+    mocks.cognitionOperations.mockResolvedValueOnce(next).mockReturnValue(pending);
+    mocks.readCachedResponse.mockResolvedValue({
+      protection: { ...cacheProtection(currentSession, 'workshop'), permissionGeneration: currentSession.readModels.workshop.permissionGeneration + 1 },
+      value: null,
+    });
+    try {
+      await act(async () => renderPage());
+      expect(container.querySelectorAll('[role="listitem"]')).toHaveLength(1);
+      await act(async () => vi.advanceTimersByTime(250));
+      expect(mocks.cognitionOperations).toHaveBeenCalledTimes(2);
+      expect(container.querySelectorAll('[role="listitem"]')).toHaveLength(1);
+    } finally {
+      await act(async () => release({ ...next, readModel: { ...next.readModel, readiness: 'CURRENT', backlogCount: 0 } }));
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['permissionGeneration', 'deletionGeneration', 'schemaVersion', 'identity', 'unconfirmed'] as const)(
+    'clears old rows on a fresh %s confirmation while Provider is unchanged',
+    async (change) => {
+      vi.useFakeTimers();
+      const first = page(1, null);
+      const updating = { ...first, readModel: { ...first.readModel, readiness: 'UPDATING' as const, backlogCount: 1 } };
+      let release!: (value: typeof first) => void;
+      const pending = new Promise<typeof first>((resolve) => {
+        release = resolve;
+      });
+      mocks.cognitionOperations.mockResolvedValueOnce(updating).mockReturnValue(pending);
+      try {
+        await act(async () => renderPage());
+        expect(container.querySelectorAll('[role="listitem"]')).toHaveLength(1);
+        if (change === 'unconfirmed') mocks.readCachedResponse.mockRejectedValueOnce(new Error('SESSION_UNCONFIRMED'));
+        else
+          mocks.readCachedResponse.mockResolvedValueOnce({
+            protection: {
+              ...cacheProtection(currentSession, 'workshop'),
+              ...(change === 'identity' ? { sessionId: 'replaced-session' } : { [change]: currentSession.readModels.workshop[change] + 1 }),
+            },
+            value: null,
+          });
+        await act(async () => vi.advanceTimersByTime(250));
+        expect(container.querySelectorAll('[role="listitem"]')).toHaveLength(0);
+        expect(mocks.cognitionOperations).toHaveBeenCalledTimes(change === 'identity' || change === 'unconfirmed' ? 1 : 2);
+      } finally {
+        await act(async () => release({ ...first, rows: [], totalCount: 0 }));
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it('loads the final End item and retains the operation identity used to open it', async () => {
     mocks.cognitionOperations.mockImplementation((input: { cursor?: string }) =>

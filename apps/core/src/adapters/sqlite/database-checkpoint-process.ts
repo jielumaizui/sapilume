@@ -1,6 +1,6 @@
 import type { ChildProcess } from 'node:child_process';
 import { databaseCheckpointEntrypoint } from '../../composition/paths.js';
-import { observeWindowsDatabaseChild, spawnWindowsDatabaseChild } from './database-child-process-supervisor.js';
+import { observeDatabaseChild, spawnDatabaseChild } from './database-child-process-supervisor.js';
 
 const CHECKPOINT_PROCESS_TIMEOUT_MS = 60_000;
 const CHECKPOINT_PROCESS_SETTLEMENT_GRACE_MS = 5_000;
@@ -70,7 +70,7 @@ export function observeDatabaseCheckpointProcess(
   timeoutMs = CHECKPOINT_PROCESS_TIMEOUT_MS,
   settlementGraceMs = CHECKPOINT_PROCESS_SETTLEMENT_GRACE_MS,
 ): Promise<DatabaseCheckpointResult> {
-  return observeWindowsDatabaseChild({
+  return observeDatabaseChild({
     child,
     owner: 'CHECKPOINT',
     timeoutMs,
@@ -79,11 +79,11 @@ export function observeDatabaseCheckpointProcess(
   });
 }
 
-export function checkpointDatabaseFileOnWindows(sourcePath: string, busyTimeoutMs: number, mode: 'PASSIVE' | 'TRUNCATE'): Promise<DatabaseCheckpointResult> {
+export function checkpointDatabaseFile(sourcePath: string, busyTimeoutMs: number, mode: 'PASSIVE' | 'TRUNCATE'): Promise<DatabaseCheckpointResult> {
   if (sourcePath.length === 0 || !Number.isSafeInteger(busyTimeoutMs) || busyTimeoutMs < 0) {
     return Promise.reject(new Error('SQLITE_CHECKPOINT_PROCESS_ARGUMENT_INVALID'));
   }
-  return spawnWindowsDatabaseChild({
+  return spawnDatabaseChild({
     owner: 'CHECKPOINT',
     entrypoint: databaseCheckpointEntrypoint,
     sourcePath,

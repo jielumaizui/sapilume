@@ -7,9 +7,6 @@ interface WebSessionRow {
   secret_hash: string;
   csrf_token_hash: string;
   expires_at_ms: number;
-}
-
-interface WindowsWebSessionRow extends WebSessionRow {
   last_seen_at_ms: number;
 }
 
@@ -64,22 +61,7 @@ export class SqliteWebSessionRepository implements WebSessions {
     }
     const sessionId = sessionToken.slice(0, separator);
     const secret = sessionToken.slice(separator + 1);
-    if (process.platform !== 'win32') {
-      const row = this.db.get<WebSessionRow>(
-        'SELECT session_id, secret_hash, csrf_token_hash, expires_at_ms FROM app_web_sessions WHERE session_id = ?',
-        sessionId,
-      );
-      if (!row || row.expires_at_ms <= Date.now() || row.secret_hash !== sha256(secret)) {
-        return null;
-      }
-      this.db.run('UPDATE app_web_sessions SET last_seen_at_ms = ? WHERE session_id = ?', Date.now(), sessionId);
-      const derivedCsrfToken = csrfToken(sessionId, secret);
-      if (row.csrf_token_hash !== sha256(derivedCsrfToken)) {
-        return null;
-      }
-      return { sessionId, csrfToken: derivedCsrfToken };
-    }
-    const row = this.db.get<WindowsWebSessionRow>(
+    const row = this.db.get<WebSessionRow>(
       'SELECT session_id, secret_hash, csrf_token_hash, expires_at_ms, last_seen_at_ms FROM app_web_sessions WHERE session_id = ?',
       sessionId,
     );
@@ -87,12 +69,12 @@ export class SqliteWebSessionRepository implements WebSessions {
     if (!row || row.expires_at_ms <= nowMs || row.secret_hash !== sha256(secret)) {
       return null;
     }
-    if (nowMs - row.last_seen_at_ms >= WINDOWS_LAST_SEEN_WRITE_INTERVAL_MS) {
-      this.db.run('UPDATE app_web_sessions SET last_seen_at_ms = ? WHERE session_id = ?', nowMs, sessionId);
-    }
     const derivedCsrfToken = csrfToken(sessionId, secret);
     if (row.csrf_token_hash !== sha256(derivedCsrfToken)) {
       return null;
+    }
+    if (process.platform === 'win32' ? nowMs - row.last_seen_at_ms >= WINDOWS_LAST_SEEN_WRITE_INTERVAL_MS : nowMs !== row.last_seen_at_ms) {
+      this.db.run('UPDATE app_web_sessions SET last_seen_at_ms = ? WHERE session_id = ?', nowMs, sessionId);
     }
     return { sessionId, csrfToken: derivedCsrfToken };
   }

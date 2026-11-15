@@ -21,6 +21,7 @@ export const RunCoordinationRecordSchema = z
     initialContextEligible: z.boolean(),
     contextPermissionGeneration: z.number().int().nonnegative(),
     deletionGenerationObserved: z.number().int().nonnegative(),
+    conversationCaptureGeneration: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
     refreshLimit: z.number().int().min(0).max(2),
     contextConfigRevision: z.number().int().nonnegative(),
     contextTimeoutMs: z.number().int().min(250).max(1500),
@@ -203,6 +204,7 @@ export interface NewRunRecord {
   readonly initialContextEligible: boolean;
   readonly contextPermissionGeneration: number;
   readonly deletionGenerationObserved: number;
+  readonly conversationCaptureGeneration: number;
   readonly refreshLimit: number;
   readonly contextConfigRevision: number;
   readonly contextTimeoutMs: number;
@@ -232,6 +234,7 @@ export interface BeginTurnInput {
   readonly nativeTurnId: string;
   readonly contextPermissionGeneration: number;
   readonly deletionGenerationObserved: number;
+  readonly conversationCaptureGeneration: number;
   readonly taskText: string;
   readonly currentCwd: string | null;
   readonly signal: AbortSignal;
@@ -247,6 +250,7 @@ export interface EnsureNativeRunInput {
 }
 
 export interface ExplicitContextRequestInput {
+  readonly nativeCallerKey?: string | undefined;
   readonly runId: string;
   readonly baseExposureId: string;
   readonly requestId: string;
@@ -259,6 +263,7 @@ export interface ExplicitContextRequestInput {
   readonly nativeTurnId: string;
   readonly contextPermissionGeneration: number;
   readonly deletionGenerationObserved: number;
+  readonly conversationCaptureGeneration: number;
   readonly currentCwd: string | null;
   readonly signal: AbortSignal;
 }
@@ -267,6 +272,7 @@ export interface InitialContextEligibilitySnapshot {
   readonly eligible: boolean;
   readonly contextPermissionGeneration: number;
   readonly deletionGenerationObserved: number;
+  readonly conversationCaptureGeneration: number;
 }
 
 export interface TurnDelivery {

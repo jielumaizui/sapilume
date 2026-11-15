@@ -19,21 +19,26 @@ import { type BrowserSessionTransport, browserSessionTransport, queryOf } from '
 export class WorkshopClient {
   constructor(private readonly transport: BrowserSessionTransport = browserSessionTransport) {}
 
-  submitCognitionCommand(input: {
-    operation: 'REMEMBER' | 'DISTILL' | 'CORRECT' | 'FORGET';
-    commandText: string;
-    evidenceRefs?: string[] | undefined;
-    exactQuote?: string | undefined;
-    cognitionId?: string | undefined;
-    expectedRevisionId?: string | undefined;
-    useForEvolution?: boolean | undefined;
-    modelPurpose?: 'COGNITION_INTERPRETATION' | 'JUDGMENT_STANDARD_EXTRACTION' | undefined;
-    idempotencyKey: string;
-  }): Promise<BrowserCognitionCommandResponse> {
+  submitCognitionCommand(
+    input: {
+      operation: 'REMEMBER' | 'DISTILL' | 'CORRECT' | 'FORGET';
+      commandText: string;
+      evidenceRefs?: string[] | undefined;
+      exactQuote?: string | undefined;
+      cognitionId?: string | undefined;
+      expectedRevisionId?: string | undefined;
+      useForEvolution?: boolean | undefined;
+      modelPurpose?: 'COGNITION_INTERPRETATION' | 'JUDGMENT_STANDARD_EXTRACTION' | undefined;
+      idempotencyKey: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<BrowserCognitionCommandResponse> {
     return this.transport.enqueueCommand(
       input.cognitionId === undefined ? `cognition-command:${input.idempotencyKey}` : `cognition:${input.cognitionId}`,
-      async () =>
-        BrowserCognitionCommandResponseSchema.parse(
+      async () => {
+        // Cancellation can prevent a queued send, but cannot undo accepted Core work.
+        signal?.throwIfAborted();
+        return BrowserCognitionCommandResponseSchema.parse(
           await this.transport.command('/api/v1/cognition-commands', {
             ...input,
             evidenceRefs: input.evidenceRefs ?? null,
@@ -41,7 +46,8 @@ export class WorkshopClient {
             cognitionId: input.cognitionId ?? null,
             expectedRevisionId: input.expectedRevisionId ?? null,
           }),
-        ),
+        );
+      },
     );
   }
 

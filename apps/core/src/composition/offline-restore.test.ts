@@ -1,28 +1,28 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
-import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
-import { MacosPlatformAdapter } from '../platform/macos-platform.js';
-import { baselineDatabasePhysicalFiles, createBackup } from './backup-restore.js';
 import { canonicalDataUseScopeJson, dataUseScopeAllAny } from '../modules/data-lifecycle/data-lifecycle-contract.js';
-import { restoreOfflineBackup } from './offline-restore.js';
-import { defaultMigrationsDir } from './paths.js';
+import { MacosPlatformAdapter } from '../platform/macos-platform.js';
+import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
+import { createInstallationFixtureRoot } from '../test-support/temporary-installation-root.js';
+import { baselineDatabasePhysicalFiles, createBackup } from './backup-restore.js';
 import { resolveInstallLayout } from './install-layout.js';
-import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
 import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
+import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import { nativeLockDurability } from './native-lock-durability.js';
+import { restoreOfflineBackup } from './offline-restore.js';
+import { defaultMigrationsDir } from './paths.js';
 
 const directories: string[] = [];
 const databases: SqliteDatabase[] = [];
 const batons: InstallationLifecycleLockBaton[] = [];
 function temporaryDirectory() {
-  const directory = mkdtempSync(join(tmpdir(), 'sapilume-offline-global-'));
-  directories.push(directory);
+  const directory = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-offline-global-'), directories);
   return directory;
 }
 afterEach(() => {

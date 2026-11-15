@@ -3,6 +3,37 @@ import { commandErrorText, commandWasDefinitelyRejected } from './command-error'
 import { ApiCommandError, ApiCommandOutcomeUnknown, ApiRequestTimeout } from './transport';
 
 describe('command error presentation', () => {
+  it.each(['zh', 'en'] as const)('distinguishes recorded and unrecorded credential cleanup in %s', (locale) => {
+    const ref = 'tavily-a875e79a-0bd9-48dd-8428-556d6ce27167-2cf754e3-2949-4b28-ae3e-2793bfd806af';
+    const error = (cleanupRecord: string) =>
+      new ApiCommandError('EXTERNAL_SEARCH_PROFILE_SAVE_CLEANUP_FAILED', 500, {
+        profileSaved: false,
+        cleanup: [{ credentialRef: ref, cleanupRecord }],
+      });
+    const recorded = commandErrorText(error('RECORDED'), locale);
+    const unrecorded = commandErrorText(error('NOT_RECORDED'), locale);
+    expect(recorded).toContain(locale === 'zh' ? '清理记录已保存' : 'cleanup records were saved');
+    expect(unrecorded).toContain(locale === 'zh' ? '未能保存其清理记录' : 'without saved cleanup records');
+    expect(unrecorded).toContain(ref);
+    for (const text of [recorded, unrecorded]) {
+      expect(text).toContain(locale === 'zh' ? '搜索配置未保存' : 'profile was not saved');
+      expect(text).not.toMatch(/outcome is unknown|will retry|已完成/u);
+    }
+  });
+
+  it.each([
+    undefined,
+    { profileSaved: true, cleanup: [] },
+    { profileSaved: false, cleanup: [] },
+    { profileSaved: false, cleanup: [{ credentialRef: 'arbitrary secret', cleanupRecord: 'RECORDED' }] },
+    { profileSaved: false, cleanup: [{ credentialRef: 'tavily-' + 'a'.repeat(73), cleanupRecord: 'UNKNOWN' }] },
+    { profileSaved: false, cleanup: Array.from({ length: 4 }, () => ({ credentialRef: 'tavily-' + 'a'.repeat(73), cleanupRecord: 'RECORDED' })) },
+  ])('does not assert a save outcome from malformed cleanup details %j', (details) => {
+    const message = commandErrorText(new ApiCommandError('EXTERNAL_SEARCH_PROFILE_SAVE_CLEANUP_FAILED', 500, details), 'en');
+    expect(message).toContain('command outcome is unknown');
+    expect(message).not.toContain('arbitrary secret');
+  });
+
   it('keeps an unknown Core reason code visible to the user', () => {
     const error = new ApiCommandError('NEW_CORE_REASON', 409, undefined);
 

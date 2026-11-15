@@ -28,8 +28,8 @@ export const COMPOSITION_PLATFORM_MUTATIONS = Object.freeze([
     mutation: [
       'real Core connector test regains ambient Agent probes',
       'apps/opencode-connector/src/plugin-core.integration.test.ts',
-      '      ...ISOLATED_AGENT_PROBES,\n',
-      '',
+      '        platform,\n        ...ISOLATED_AGENT_PROBES,\n        openCodeProbe: OPENCODE_DETECTED,',
+      '        platform,\n        openCodeProbe: OPENCODE_DETECTED,',
     ],
   },
   {
@@ -73,7 +73,7 @@ export const COMPOSITION_PLATFORM_MUTATIONS = Object.freeze([
     mutation: [
       'retained reinstall bypasses exact stable launcher removal',
       'apps/core/src/composition/development-install-artifacts.ts',
-      'removeUtf8RegularFileIfExact(input.path, current.content)',
+      'removeUtf8RegularFileIfExact(input.path, current.content, input.expectedParent)',
       'createUtf8RegularFileIfMissingOrExact(input.path, current.content)',
     ],
   },
@@ -83,15 +83,15 @@ export const COMPOSITION_PLATFORM_MUTATIONS = Object.freeze([
       'retained reinstall loses the previous stable launcher descriptor',
       'apps/core/src/composition/installation-lifecycle-install-preparation.ts',
       [
-        '              return this.dependencies.materializer.prepareRetained({',
-        '                pairId: identities.pairId,',
-        '                executableGenerationId: identities.executableGenerationId,',
-        '                existingStableLauncher: current.launcherControl.stableLauncher,',
+        '            return this.dependencies.materializer.prepareRetained({',
+        '              pairId: identities.pairId,',
+        '              executableGenerationId: identities.executableGenerationId,',
+        '              existingStableLauncher: current.launcherControl.stableLauncher,',
       ].join('\n'),
       [
-        '              return this.dependencies.materializer.prepareRetained({',
-        '                pairId: identities.pairId,',
-        '                executableGenerationId: identities.executableGenerationId,',
+        '            return this.dependencies.materializer.prepareRetained({',
+        '              pairId: identities.pairId,',
+        '              executableGenerationId: identities.executableGenerationId,',
       ].join('\n'),
     ],
   },
@@ -394,6 +394,42 @@ export const COMPOSITION_PLATFORM_MUTATIONS = Object.freeze([
       'apps/core/src/composition/production-lifecycle-external-effects.ts',
       'query: () => adapter.queryRegistrationCleanupState(),',
       'query: () => adapter.queryRegistration(),',
+    ],
+  },
+  {
+    order: 223,
+    mutation: [
+      'macOS runtime selector bypasses its checkpoint owner',
+      'apps/core/src/composition/core-runtime-platform-policy.ts',
+      "if (platformKind === 'macos' || platformKind === 'darwin') return macOSCoreRuntimePlatformPolicy;",
+      "if (platformKind === 'macos' || platformKind === 'darwin') return baselineCoreRuntimePlatformPolicy;",
+    ],
+  },
+  {
+    order: 224,
+    mutation: [
+      'macOS lifecycle drops the checkpoint drain port',
+      'apps/core/src/composition/core-runtime-platform-policy.ts',
+      'createCoreStackLifecycle({ ...input, databasePublication: requireSqliteCheckpointPort(input.database) })',
+      'createCoreStackLifecycle(input)',
+    ],
+  },
+  {
+    order: 225,
+    mutation: [
+      'macOS startup omits automatic checkpoint publication',
+      'apps/core/src/composition/core-runtime-platform-policy.ts',
+      'startDatabasePublication: (database: SqliteDatabase) => requireSqliteCheckpointPort(database).enableAutomaticWriteAheadLogCheckpoints()',
+      'startDatabasePublication: (_database: SqliteDatabase) => undefined',
+    ],
+  },
+  {
+    order: 226,
+    mutation: [
+      'macOS restored stack reverts to synchronous checkpoint database',
+      'apps/core/src/composition/core-runtime-platform-policy.ts',
+      'new BaselineCoreRuntimeComposition(input, macOSDatabasePlatformPolicy.openDatabase)',
+      'new BaselineCoreRuntimeComposition(input)',
     ],
   },
 ]);

@@ -11,6 +11,8 @@ import { resolveInstallLayout, resolveWindowsInstallLayout } from '../../apps/co
 import { attestStableCoreActivation } from '../../apps/core/dist/composition/lifecycle-activation.js';
 import { nativeLockDurability } from '../../apps/core/dist/composition/native-lock-durability.js';
 import { CONNECTOR_BOOTSTRAP_SERVICE, CONTROL_CENTER_BOOTSTRAP_SERVICE } from '../../apps/core/dist/composition/control-center-credential.js';
+import { secureNativeFiles } from '../../packages/agent-connector-bridge/dist/secure-native-files.js';
+import { rootIdentityV1 } from '../../apps/core/dist/composition/root-identity-v1.js';
 import { NODE_VERSION } from '../../scripts/node-toolchain-contract.mjs';
 
 const REPOSITORY_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -129,7 +131,22 @@ export async function acquireE2EInstalledCore({ installationRoot, requestedPort,
         throw new Error('E2E_INSTALL_PORT_REQUIRED');
       }
       const installationId = randomUUID();
-      const prepared = materializer(layout).prepare({
+      // This fixture synthesizes an ACTIVE store; it explicitly owns these test-only parents.
+      const preparedParents = Object.fromEntries(
+        Object.entries({
+          control: layout.controlRoot,
+          executable: join(layout.generationsRoot, 'executable'),
+          data: join(layout.generationsRoot, 'data'),
+          runtime: join(layout.controlRoot, 'runtime'),
+          launcher: join(layout.controlRoot, 'launcher'),
+          operations: join(layout.controlRoot, 'operations'),
+        }).map(([key, path]) => {
+          secureNativeFiles.ensureOwnerOnlyDirectory(path);
+          return [key, rootIdentityV1(path, (detail) => new Error(detail))];
+        }),
+      );
+      const prepared = await materializer(layout).prepare({
+        preparedParents,
         installationId,
         controlCenterPort: requestedPort,
         pairId: randomUUID(),

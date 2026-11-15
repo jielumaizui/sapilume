@@ -11,6 +11,10 @@ export interface PortableSourceOriginFact {
   readonly originAgentRegistrationId: string | null;
   readonly connectorInstallationId: string | null;
   readonly nativeSessionId: string | null;
+  readonly revisionCount: number;
+  readonly acceptedLiveTurnCount: number;
+  readonly acceptedHistoryTurnCount: number;
+  readonly acceptedIdentityMismatchCount: number;
   readonly liveRevisionCount: number;
   readonly historyBackfillRevisionCount: number;
   readonly evidenceCount: number;
@@ -27,7 +31,7 @@ export interface PortableSourceOriginFact {
     readonly surface: string | null;
     readonly readerVersion: number | null;
     readonly captureOrigin: 'LIVE' | 'HISTORY_BACKFILL' | 'MIXED' | null;
-    readonly fidelity: 'LIVE_CAPTURE' | 'UNMAPPED_CURRENT_SCHEMA' | 'CANONICAL';
+    readonly fidelity: 'LIVE_CAPTURE' | 'UNMAPPED_CURRENT_SCHEMA' | 'CANONICAL' | 'ACCEPTED_METADATA_ONLY';
   } | null;
 }
 

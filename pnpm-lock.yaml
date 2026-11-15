@@ -6,7 +6,7 @@ settings:
 
 patchedDependencies:
   better-sqlite3@13.0.3:
-    hash: 38b4a8818b14cc5bef55a0ecc4ebb6b03443a73f09ef121bb4d69b21a889f445
+    hash: 11405a348f43d2bd8f26bbacab92f314f1940580ffefd2f6d92ff54456f79eb1
     path: patches/better-sqlite3@13.0.3.patch
 
 importers:
@@ -16,6 +16,9 @@ importers:
       '@axe-core/playwright':
         specifier: ^4.13.0
         version: 4.13.0(playwright-core@1.64.0)
+      '@babel/parser':
+        specifier: 7.29.9
+        version: 7.29.9
       '@biomejs/biome':
         specifier: ^2.5.15
         version: 2.5.15
@@ -157,7 +160,7 @@ importers:
         version: link:../../packages/contracts
       better-sqlite3:
         specifier: ^13.0.3
-        version: 13.0.3(patch_hash=38b4a8818b14cc5bef55a0ecc4ebb6b03443a73f09ef121bb4d69b21a889f445)
+        version: 13.0.3(patch_hash=11405a348f43d2bd8f26bbacab92f314f1940580ffefd2f6d92ff54456f79eb1)
       fast-xml-parser:
         specifier: ^5.11.2
         version: 5.11.2
@@ -254,6 +257,31 @@ importers:
       '@sapilume/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.5
+        version: 26.6.5
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: ^5.0.4
+        version: 5.0.4(@types/node@26.6.5)(@vitest/coverage-v8@5.0.4)(happy-dom@21.0.1)(vite@8.3.4(@types/node@26.6.5)(esbuild@0.28.2))
+
+  apps/workbuddy-connector:
+    dependencies:
+      '@modelcontextprotocol/sdk':
+        specifier: ^1.32.1
+        version: 1.32.1(zod@4.6.7)
+      '@sapilume/agent-connector-bridge':
+        specifier: workspace:*
+        version: link:../../packages/agent-connector-bridge
+      '@sapilume/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^26.6.5
@@ -2542,7 +2570,7 @@ snapshots:
 
   axe-core@4.13.0: {}
 
-  better-sqlite3@13.0.3(patch_hash=38b4a8818b14cc5bef55a0ecc4ebb6b03443a73f09ef121bb4d69b21a889f445):
+  better-sqlite3@13.0.3(patch_hash=11405a348f43d2bd8f26bbacab92f314f1940580ffefd2f6d92ff54456f79eb1):
     dependencies:
       node-addon-api: 8.9.2
 

@@ -1,21 +1,22 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
-import { createPackageUpgradeScenario } from '../test-support/package-upgrade-scenario.js';
+import { cleanupAndRethrow, productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { isolatedPackageUpgradeToken, runIsolatedPackageUpgrade } from '../test-support/isolated-package-upgrade-harness.js';
+import { createPackageUpgradeScenario } from '../test-support/package-upgrade-scenario.js';
+import { createInstallationFixtureRoot } from '../test-support/temporary-installation-root.js';
+import type { InstallationLifecyclePayloadV3 } from './installation-lifecycle-contract.js';
+import { PackageUpgradeFactsV3Schema, PackageUpgradeFactsV4Schema } from './installation-lifecycle-contract.js';
 import {
   PACKAGE_UPGRADE_MAX_BACKUP_RECEIPT_BYTES,
   PACKAGE_UPGRADE_MAX_CANDIDATE_RECEIPT_BYTES,
   PACKAGE_UPGRADE_MAX_CANDIDATE_RECEIPTS_BYTES,
 } from './installation-lifecycle-limits.js';
 import { installationLifecycleStoreV3Codec } from './installation-lifecycle-store.js';
-import type { InstallationLifecyclePayloadV3 } from './installation-lifecycle-contract.js';
-import { PackageUpgradeFactsV3Schema, PackageUpgradeFactsV4Schema } from './installation-lifecycle-contract.js';
 import * as operationArtifacts from './lifecycle-operation-artifact.js';
-import { cleanupAndRethrow, productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { removeLifecycleExecutable } from './lifecycle-owned-artifact-cleanup.js';
 import { finalizePackageUpgradeRollback } from './package-upgrade-activation.js';
 
@@ -32,8 +33,7 @@ describe('package upgrade lifecycle store contract', () => {
     it.each(['store', 'signed-resume', 'published-before-bind'] as const)(
       'migrates exact legacy facts without changing operation progress or allowing ordinary CAS rebinding (%s)',
       async (entry) => {
-        const created = mkdtempSync(join(tmpdir(), 'sapilume-package-facts-migration-'));
-        roots.push(created);
+        const created = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-package-facts-migration-'), roots);
         const scenario = createPackageUpgradeScenario(created);
         let databaseClosed = false;
         let targetInventory: Uint8Array | undefined;
@@ -265,8 +265,7 @@ describe('package upgrade lifecycle store contract', () => {
   }
 
   it('rejects package rewrites, phase regression and premature package-state publication at the sole CAS owner', async () => {
-    const created = mkdtempSync(join(tmpdir(), 'sapilume-package-store-contract-'));
-    roots.push(created);
+    const created = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-package-store-contract-'), roots);
     const scenario = createPackageUpgradeScenario(created);
     let databaseClosed = false;
     const cleanup = [
@@ -397,8 +396,7 @@ describe('package upgrade lifecycle store contract', () => {
   }, 15_000);
 
   it('proves a maximum-field receipt fixture stays inside the exact 16/24/48/128 KiB budgets', async () => {
-    const created = mkdtempSync(join(tmpdir(), 'sapilume-package-store-budget-'));
-    roots.push(created);
+    const created = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-package-store-budget-'), roots);
     const scenario = createPackageUpgradeScenario(created);
     let databaseClosed = false;
     const cleanup = [

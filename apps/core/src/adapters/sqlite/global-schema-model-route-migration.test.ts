@@ -46,7 +46,9 @@ describe('P4-05 model route migration', () => {
         updatedAt,
       );
     }
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([
+      41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72,
+    ]);
     expect(
       database.get(`SELECT origin, manual_base_profile_id, manual_base_generation
       FROM uc_model_role_activation WHERE model_role='LLM'`),

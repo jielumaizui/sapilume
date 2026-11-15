@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { afterAll, expect, it } from 'vitest';
 import type { SqliteDatabase } from '../src/adapters/sqlite/database.js';
+import { requireSqliteCheckpointPort } from '../src/adapters/sqlite/database-checkpoint-contract.js';
 import { runMigrations } from '../src/adapters/sqlite/migrations.js';
 import { coreRuntimePlatformPolicyFor } from '../src/composition/core-runtime-platform-policy.js';
 import { defaultMigrationsDir } from '../src/composition/paths.js';
@@ -76,20 +77,19 @@ const SERIAL_CLAIM_MIN_RECEIPTS = 25_000;
 
 afterAll(async () => {
   const failures: unknown[] = [];
+  let canRemoveRoots = true;
   while (databases.length > 0) {
     const database = databases.pop()!;
     try {
-      if (process.platform === 'win32') {
-        const retirement = await runtimePlatformPolicy.retireUncomposedStartup(database, { release: () => undefined }, null);
-        failures.push(...retirement.failures);
-      } else {
-        database.close();
-      }
+      if (process.platform === 'darwin') await requireSqliteCheckpointPort(database).drainWriteAheadLogCheckpoint();
+      const retirement = await runtimePlatformPolicy.retireUncomposedStartup(database, { release: () => undefined }, null);
+      failures.push(...retirement.failures);
     } catch (error) {
       failures.push(error);
     }
+    if (database.isOpen) canRemoveRoots = false;
   }
-  while (roots.length > 0) {
+  while (canRemoveRoots && roots.length > 0) {
     try {
       rmSync(roots.pop()!, { recursive: true, force: true });
     } catch (error) {
@@ -160,7 +160,7 @@ it('meets the 250k mixed owner-work 100k claim budget independently', { timeout:
   const claimDatabase = runtimePlatformPolicy.database.openDatabase(claimPath, 5_000);
   databases.push(claimDatabase);
   runMigrations(claimDatabase, defaultMigrationsDir);
-  if (process.platform === 'win32') runtimePlatformPolicy.startDatabasePublication(claimDatabase);
+  runtimePlatformPolicy.startDatabasePublication(claimDatabase);
   const store = new ReadModelStore(claimDatabase);
   const spaces = ['sources', 'workshop', 'hive', 'garden'] as const;
   let created = 0;

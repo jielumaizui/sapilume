@@ -1,4 +1,3 @@
-import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,12 +5,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import type { PreparedContextPack } from '../../modules/context/context-contract.js';
 import { CONTEXT_RENDERER_VERSION } from '../../modules/context/context-contract.js';
+import { ContextStateCorrupt } from '../../modules/context/context-errors.js';
 import { contextRequestIdentity } from '../../modules/context/context-request-identity.js';
 import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
-import { ContextStateCorrupt } from '../../modules/context/context-errors.js';
+import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
+import { SqliteContextRepository } from './context-repository.js';
 import { openDatabase, type SqliteDatabase } from './database.js';
 import { runMigrations } from './migrations.js';
-import { SqliteContextRepository } from './context-repository.js';
 
 const directories: string[] = [];
 const databases: SqliteDatabase[] = [];
@@ -99,7 +99,7 @@ describe('global Context repository', () => {
       `INSERT INTO dl_data_use_grants VALUES ('delivery-grant', 'CONTEXT_DELIVERY', 'user-1', ?, 'granted', 1, '{}', 1, 1)`,
       JSON.stringify(exactDataUseScope({ agent: 'agent-1' })),
     );
-    let prepared: PreparedContextPack = {
+    const initial: Omit<PreparedContextPack, 'evidenceOnlyFallback'> = {
       packId: 'pack-1',
       packIdentity: 'pack-identity-1',
       requestIdentity: 'request-identity-1',
@@ -192,6 +192,16 @@ describe('global Context repository', () => {
       decisions: [],
       renderedContent: '',
       truncated: false,
+    };
+    let prepared: PreparedContextPack = {
+      ...initial,
+      evidenceOnlyFallback: {
+        items: initial.items,
+        decisions: initial.decisions,
+        renderedContent: initial.renderedContent,
+        truncated: initial.truncated,
+        evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OWNER_STALE' },
+      },
     };
     prepared = {
       ...prepared,

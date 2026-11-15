@@ -3,25 +3,42 @@ import { createRequire } from 'node:module';
 
 interface ResidentSnapshot {
   readonly residentBytes: number;
-  readonly startAbstime: bigint;
-  readonly exitAbstime: bigint;
+  readonly birthToken: bigint;
+  readonly exitToken: bigint;
+}
+
+export interface ResidentTreeSnapshot extends ResidentSnapshot {
+  readonly childResidentBytes: number;
+  readonly totalResidentBytes: number;
+  readonly processCount: number;
 }
 
 interface ResidentNative {
   snapshot(pid: number, expectedBirth?: bigint): ResidentSnapshot;
+  treeSnapshot(pid: number, expectedBirth?: bigint): ResidentTreeSnapshot;
 }
 
 export interface BoundResidentReader {
   readonly pid: number;
-  readonly startAbstime: bigint;
+  readonly birthToken: bigint;
   read(signal?: AbortSignal): Promise<number>;
+  readTree(signal?: AbortSignal): Promise<ResidentTreeSnapshot>;
   dispose(): void;
+}
+
+function nativeResidentReader(): ResidentNative {
+  if (process.platform !== 'darwin' && process.platform !== 'win32') throw new Error('Native RSS reader requires macOS or Windows');
+  return createRequire(import.meta.url)('./build/Release/resident_reader.node') as ResidentNative;
+}
+
+/** The current process cannot be recycled while it executes this bounded native read. */
+export function readCurrentResidentTree(): ResidentTreeSnapshot {
+  return nativeResidentReader().treeSnapshot(process.pid);
 }
 
 /** Bind before measurement; each read queries the external process again. */
 export function bindResidentReader(child: ChildProcess): BoundResidentReader {
-  if (process.platform !== 'darwin') throw new Error('Darwin RSS reader requires Darwin');
-  const { snapshot } = createRequire(import.meta.url)('./build/Release/resident_reader.node') as ResidentNative;
+  const { snapshot, treeSnapshot } = nativeResidentReader();
   const pid = child.pid;
   if (pid === undefined) throw new Error('RSS child has no process id');
   let disposed = false;
@@ -31,15 +48,21 @@ export function bindResidentReader(child: ChildProcess): BoundResidentReader {
     if (child.pid !== pid || child.exitCode !== null || child.signalCode !== null) throw new Error('RSS child identity ended');
   };
   assertLive();
-  const { startAbstime } = snapshot(pid);
+  const { birthToken } = snapshot(pid);
   return Object.freeze({
     pid,
-    startAbstime,
+    birthToken,
     async read(signal?: AbortSignal): Promise<number> {
       assertLive(signal);
-      const result = snapshot(pid, startAbstime);
+      const result = snapshot(pid, birthToken);
       assertLive(signal);
       return result.residentBytes;
+    },
+    async readTree(signal?: AbortSignal): Promise<ResidentTreeSnapshot> {
+      assertLive(signal);
+      const result = treeSnapshot(pid, birthToken);
+      assertLive(signal);
+      return result;
     },
     dispose(): void {
       disposed = true;

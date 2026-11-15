@@ -1,4 +1,5 @@
-import { GeneratedLearningMethodSpecSchema, type JsonSchemaSubset } from '../modules/evolution/capability-revision.js';
+import { GeneratedLearningMethodSpecSchema, type JsonSchemaSubset, sealCapabilityGuard } from '../modules/evolution/capability-revision.js';
+import { syntheticCapabilityGuardSource } from './capability-applicability-fixture.js';
 
 const object = (properties: Record<string, JsonSchemaSubset>): JsonSchemaSubset => ({
   type: 'object',
@@ -40,7 +41,12 @@ export function syntheticLearningMethod(repair = false) {
     problemClass: 'LEARNING_METHOD_V1',
     inputSchema: object({ evidence: { type: 'array', maxItems: 22, items: object({ alias: string, role: string, quote: string }) } }),
     outputSchema: learningCandidateRefSchema,
-    applicability: { requiredInputs: ['Current training evidence'], conditions: ['Synthetic mechanism test'], exclusions: ['Independent benefit evidence'] },
+    applicability: {
+      requiredInputs: ['Current training evidence'],
+      conditions: ['Synthetic mechanism test'],
+      exclusions: ['Independent benefit evidence'],
+      guard: sealCapabilityGuard(syntheticCapabilityGuardSource()),
+    },
     workflow,
     programs: [
       {
@@ -61,6 +67,7 @@ export function syntheticLearningMethodBuild(repair = false) {
     kind: 'BUILT',
     specification: {
       ...rest,
+      applicability: { ...rest.applicability, guard: syntheticCapabilityGuardSource(rest.applicability.guard.sourceUtf8) },
       inputSchemaJson: JSON.stringify(inputSchema),
       outputSchemaJson: JSON.stringify(outputSchema),
       workflow: workflow.map((node) => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { windowsVerifiedLoopbackJson } from '../../packages/agent-connector-bridge/dist/core-client.js';
+import { verifiedLoopbackJson } from '../../packages/agent-connector-bridge/dist/core-client.js';
 
 assert.equal(process.platform, 'win32');
 assert.ok(process.versions.bun, 'This fixture must execute in the actual native Agent Bun runtime');
@@ -27,7 +27,7 @@ for (const scenario of ['same-connection', 'wrong-runtime', 'closed-health', 'ov
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
-    const request = windowsVerifiedLoopbackJson({
+    const request = verifiedLoopbackJson({
       port: server.address().port,
       runtimeId: 'native-runtime',
       maxResponseBytes: 256,

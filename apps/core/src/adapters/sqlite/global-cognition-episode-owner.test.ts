@@ -191,6 +191,7 @@ function setup(
     acceptance += 1;
     const accepted = sourceEvidence.connectorCapture.accept(
       {
+        userId: 'user-1',
         agentRegistrationId: 'agent-1',
         connectorInstallationId: 'installation-1',
         nativeSessionId: 'session-1',
@@ -619,7 +620,11 @@ describe('P2-03A Cognition episode owner', () => {
     const episodes = harness.database.all('SELECT * FROM cg_conversation_episodes ORDER BY episode_seq');
     const coverage = harness.database.all('SELECT * FROM cg_coverage_segments ORDER BY segment_id');
     const scan = harness.repository.coverageScanProgress(state.subject_key);
-    harness.database.run(`UPDATE se_connector_turns SET acceptance_seq = -1, acceptance_order_known = 0 WHERE source_revision_id = ?`, prompt.sourceRevisionId);
+    // An unknown legacy acceptance has no command cut frozen by the current owner.
+    harness.database.run(
+      `UPDATE se_connector_turns SET acceptance_seq = -1, acceptance_order_known = 0, hook_target_cut_json = NULL WHERE source_revision_id = ?`,
+      prompt.sourceRevisionId,
+    );
     await harness.drain();
     expect(harness.requests).toEqual([]);
     expect(harness.database.all('SELECT * FROM cg_conversation_episodes ORDER BY episode_seq')).toEqual(episodes);
@@ -720,7 +725,14 @@ describe('P2-03A Cognition episode owner', () => {
     const quote = 'The isolated orchard has exactly three trees.';
     harness.commit('turn-quote', 'USER_PROMPT_SUBMITTED', 'Describe the orchard.');
     harness.commit('turn-quote', 'ASSISTANT_STOP_OBSERVED', quote);
-    const span = harness.sourceEvidence.findLatestRoleSpan('AGENT_GENERATED');
+    const span =
+      harness.sourceEvidence.connectorCapture.nativeTurnEvidence({
+        agentRegistrationId: 'agent-1',
+        connectorInstallationId: 'installation-1',
+        nativeSessionId: 'session-1',
+        nativeTurnId: 'turn-quote',
+        eventKind: 'ASSISTANT_STOP_OBSERVED',
+      })[0] ?? null;
     if (span === null) throw new Error('quote fixture has no eligible span');
     const command = harness.cognition.submit({
       kind: 'REMEMBER',

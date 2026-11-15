@@ -1,3 +1,4 @@
+import { copyFileSync, readdirSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createGlobalSchemaTestHarness, defaultMigrationsDir, join, runMigrations } from '../../test-support/global-schema-test-support.js';
 
@@ -6,9 +7,44 @@ const { databaseAt, temporaryDirectory } = harness;
 afterEach(harness.cleanup);
 
 describe('portable archive operation schema', () => {
+  it('upgrades 0067 receipts atomically with only a current-read index and retains them after a failed publication', () => {
+    const directory = temporaryDirectory();
+    for (const name of readdirSync(defaultMigrationsDir).filter((name) => /^\d{4}_.+\.sql$/u.test(name) && Number(name.slice(0, 4)) <= 67)) {
+      copyFileSync(join(defaultMigrationsDir, name), join(directory, name));
+    }
+    const database = databaseAt(join(temporaryDirectory(), 'portable-current-upgrade.db'));
+    expect(runMigrations(database, directory)).toHaveLength(67);
+    database.run(`INSERT INTO uc_users VALUES ('portable-user', 'en', 'done', 1, 1)`);
+    database.run(`INSERT INTO dl_portable_archive_operations
+      (operation_id,user_id,state,format_version,completed_items,total_items,completed_bytes,total_bytes,
+       cleanup_state,created_at_ms,expires_at_ms,updated_at_ms)
+      VALUES ('retained','portable-user','REQUESTED',1,0,0,0,0,'PENDING',1,100,1)`);
+    const before = database.all('SELECT * FROM dl_portable_archive_operations');
+    database.exec(`CREATE TRIGGER reject_current_publication BEFORE UPDATE OF schema_version ON sl_schema_metadata
+      WHEN NEW.schema_version=68 BEGIN SELECT RAISE(ABORT,'synthetic current index failure'); END`);
+    expect(() => runMigrations(database, defaultMigrationsDir)).toThrow('synthetic current index failure');
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 67 });
+    expect(database.all("SELECT name FROM sqlite_schema WHERE name='dl_portable_archive_operations_current'")).toEqual([]);
+    expect(database.all('SELECT * FROM dl_portable_archive_operations')).toEqual(before);
+    database.exec('DROP TRIGGER reject_current_publication');
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([68, 69, 70, 71, 72]);
+    expect(database.all('SELECT * FROM dl_portable_archive_operations')).toEqual(before);
+    expect(
+      database.all<{ name: string; desc: number }>(
+        `SELECT name, "desc" FROM pragma_index_xinfo('dl_portable_archive_operations_current') WHERE key=1 ORDER BY seqno`,
+      ),
+    ).toEqual([
+      { name: 'user_id', desc: 0 },
+      { name: 'created_at_ms', desc: 1 },
+      { name: 'operation_id', desc: 1 },
+    ]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([]);
+    expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
   it('freezes 0029 as the only durable portable operation and pin owner', () => {
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
-    expect(runMigrations(database, defaultMigrationsDir)).toHaveLength(63);
+    expect(runMigrations(database, defaultMigrationsDir)).toHaveLength(72);
 
     expect(
       database.all<{ name: string; type: string; notnull: number; pk: number }>(

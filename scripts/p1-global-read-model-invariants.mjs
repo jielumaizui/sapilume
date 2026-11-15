@@ -1,3 +1,5 @@
+import { performanceStartupCleanup } from './p1-global-performance-runtime.mjs';
+
 function completePerformanceChain(runner, scripts, nestedChildren = []) {
   const commands = runner
     .split(' && ')
@@ -101,7 +103,7 @@ function exactProjectionOwner(files) {
     !/process\.platform|WindowsReadModel|Epoch|Continuation|createStore|createMaintenance|INSERT INTO|app_cognition_hive_cells|db\.run|runMany/u.test(
       windowsStrategy,
     ) &&
-    readModelStack.includes('maintenance: new ReadModelMaintenance({') &&
+    readModelStack.includes('readModelMaintenance: new ReadModelMaintenance({') &&
     readModelStack.includes('new CognitionHiveReadModel(input.database, input.publication.hiveCellWrite)') &&
     readModelStack.includes('receiptBatchLimits: input.publication.receiptBatchLimits') &&
     coreStack.includes('const readModelStore = new ReadModelStore(database);') &&
@@ -128,6 +130,10 @@ function exactProjectionOwner(files) {
 function analyzeP1R07Contract(files, definition, sourcePerformance) {
   const projectionRunner = definition.scripts?.['test:performance:p1-global:projection'] ?? '';
   const hiveRunner = definition.scripts?.['test:performance:p1-global:hive'] ?? '';
+  const startupRetirement = new RegExp(
+    String.raw`const retirement = await runtimePlatformPolicy\.retireUncomposedStartup\(database, \{ release: \(\) => undefined \}, null\);` +
+      String.raw`\s*failures\.push\(\.\.\.retirement\.failures\);`,
+  );
   const projectionPerformance = files['apps/core/performance/p1-global-projection.test.ts'] ?? '';
   const hivePerformance = files['apps/core/performance/p1-global-hive.test.ts'] ?? '';
   const hiveIncremental = files['apps/core/performance/p1-global-hive-incremental.test.ts'] ?? '';
@@ -168,7 +174,7 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
       String.raw`try \{`,
       String.raw`await samplingLoop;`,
       String.raw`\} catch \(error\) \{`,
-      String.raw`if \(process\.platform === 'win32' && failures\.length > 0\) \{`,
+      String.raw`if \(failures\.length > 0\) \{`,
       String.raw`throw new AggregateError\(\[\.\.\.failures, error\], 'source convergence and RSS sampler both failed'\);`,
       String.raw`\}`,
       String.raw`throw error;`,
@@ -190,7 +196,9 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
     ].join(String.raw`[\s\S]{0,500}`),
     'u',
   );
-  const incrementalRssMeasurementIndex = hiveIncremental.indexOf('rssBytes: process.memoryUsage.rss()');
+  const incrementalRssMeasurementIndex = hiveIncremental.indexOf(
+    "expect.soft(metrics.rssBytes, 'incremental Hive RSS').toBeLessThanOrEqual(512 * 1024 * 1024)",
+  );
   const incrementalOwnerReferenceIndex = hiveIncremental.indexOf('const reference = openDatabase(referencePath, 5_000);');
   return {
     runners:
@@ -224,7 +232,9 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
       /expect\(serialSamples\.length\)\.toBe\(SERIAL_CLAIM_SAMPLE_TARGET\)/.test(projectionPerformance) &&
       /expect\(serialClaimedReceipts\)\.toBeGreaterThanOrEqual\(SERIAL_CLAIM_MIN_RECEIPTS\)/.test(projectionPerformance) &&
       /runtimePlatformPolicy\.database\.openDatabase\(claimPath, 5_000\)/.test(projectionPerformance) &&
-      /process\.platform === 'win32'\) runtimePlatformPolicy\.startDatabasePublication\(claimDatabase\)/.test(projectionPerformance) &&
+      /runMigrations\(claimDatabase, defaultMigrationsDir\);\s*runtimePlatformPolicy\.startDatabasePublication\(claimDatabase\);/.test(projectionPerformance) &&
+      projectionPerformance.includes("if (process.platform === 'darwin') await requireSqliteCheckpointPort(database).drainWriteAheadLogCheckpoint();") &&
+      startupRetirement.test(projectionPerformance) &&
       /if \(!claimExecuted\)/.test(projectionPerformance) &&
       /200_000/.test(hivePerformance) &&
       /100_001/.test(hivePerformance) &&
@@ -237,6 +247,12 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
       /coreRuntimePlatformPolicyFor\(process\.platform === 'win32' \? 'windows' : process\.platform\)\.readModelPublication/.test(hiveIncremental) &&
       /new CognitionHiveReadModel\(database, publication\.hiveCellWrite\)/.test(hiveIncremental) &&
       /receiptBatchLimits: publication\.receiptBatchLimits/.test(hiveIncremental) &&
+      hiveIncremental.includes('const baselineRssBytes = readCurrentResidentTree().totalResidentBytes;') &&
+      hiveIncremental.includes('rssBytes = Math.max(rssBytes, sample.totalResidentBytes);') &&
+      hiveIncremental.includes('const sample = readCurrentResidentTree();') &&
+      hiveIncremental.includes('const rssTimer = setInterval(observeRss, 10);') &&
+      hiveIncremental.includes("expect(metrics.ownedProcessCount, 'incremental checkpoint child included in memory sampling').toBeGreaterThanOrEqual(2)") &&
+      /const metrics = \{[^}]*\brssBytes,/u.test(hiveIncremental) &&
       incrementalRssMeasurementIndex >= 0 &&
       incrementalOwnerReferenceIndex > incrementalRssMeasurementIndex &&
       /elapsedMs = performance\.now\(\) - core\.startedAtMs;\s*} finally \{\s*sampling = false;/.test(hivePerformance) &&
@@ -302,16 +318,22 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
       /return this\.transport\.read\(HiveTileResponseSchema, COGNITION_HIVE_TILE_ROUTE, queryOf\(input\), signal\)/.test(hiveClient) &&
       /permissionGeneration/.test(displayCache) &&
       /deletionGeneration/.test(displayCache) &&
-      /async write<T>\(key: DisplayCacheKey, value: T, expectedVersion: number\): Promise<boolean>/.test(displayCache) &&
+      /async write<T>\(key: DisplayCacheKey, value: T, expectedVersion: number, signal\?: AbortSignal\): Promise<boolean>/.test(displayCache) &&
       /return stored;/.test(displayCache) &&
       /export function sessionCacheRevision[\s\S]{0,240}return \[\s*sessionIdentity\(session\),[\s\S]{0,240}descriptor\.ownerWatermark/.test(sessionState) &&
       /response\.readModel\.readiness !== 'CURRENT'/.test(readModelCache) &&
-      /if \(await displayCache\.write\(key, response, await displayCache\.version\(\)\)\) return;/.test(readModelCache) &&
-      /const version = await displayCache\.version\(\);\s+const confirmed = await systemClient\.loadSession\(\);/.test(readModelCache) &&
-      /const adoptedVersion = await reconcileSessionCache\(confirmed, version\);/.test(readModelCache) &&
+      new RegExp(
+        String.raw`const initialVersion = await displayCache\.version\(signal\);\s*signal\?\.throwIfAborted\(\);` +
+          String.raw`\s*if \(await displayCache\.write\(key, response, initialVersion, signal\)\) return;`,
+      ).test(readModelCache) &&
+      new RegExp(
+        String.raw`const version = await displayCache\.version\(signal\);\s*signal\?\.throwIfAborted\(\);` +
+          String.raw`\s*const confirmed = await systemClient\.loadSession\(\);\s*signal\?\.throwIfAborted\(\);`,
+      ).test(readModelCache) &&
+      /const adoptedVersion = await reconcileSessionCache\(confirmed, version, signal\);\s*signal\?\.throwIfAborted\(\);/.test(readModelCache) &&
       /if \(adoptedVersion === null\) return;/.test(readModelCache) &&
       /sessionIdentity\(confirmed\) !== sessionIdentity\(session\)/.test(readModelCache) &&
-      /await displayCache\.write\(key, response, adoptedVersion\);/.test(readModelCache) &&
+      /await displayCache\.write\(key, response, adoptedVersion, signal\);/.test(readModelCache) &&
       /sameReadModelDescriptor\(confirmed\.readModels\[space\], response\.readModel\)/.test(readModelCache),
   };
 }
@@ -403,7 +425,7 @@ export function analyzeReadModelContracts(files) {
         /httpRequest/.test(performanceRuntime) &&
         /hostname: '127\.0\.0\.1'/.test(performanceRuntime) &&
         /host: canonicalHost/.test(performanceRuntime) &&
-        /catch \(error\) \{[\s\S]{0,120}terminateFailedStartup\(child\)/.test(performanceRuntime) &&
+        performanceStartupCleanup(performanceRuntime) &&
         /EVENT_LOOP_DELAY_RESOLUTION_MS = 10/.test(sourceCoreProcess) &&
         /monitorEventLoopDelay\(\{ resolution: EVENT_LOOP_DELAY_RESOLUTION_MS \}\)/.test(sourceCoreProcess) &&
         /percentile\(99\) \/ 1_000_000 - EVENT_LOOP_DELAY_RESOLUTION_MS/.test(sourceCoreProcess) &&

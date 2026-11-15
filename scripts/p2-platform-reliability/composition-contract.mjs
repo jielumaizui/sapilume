@@ -38,14 +38,16 @@ export function checkPlatformCompositionContract(context) {
   const windowsCoreService = read('packages/agent-connector-bridge/src/windows-core-service.ts');
 
   if (agentAdapterStack.includes("process.env['VITEST']")) fail('Agent adapter production assembly retains a test-only probe fallback');
-  requireCount(rootAgentAdapterTest, '...ISOLATED_AGENT_PROBES', 12, 'root adapter tests bypass the single absent-probe owner');
-  for (const path of [
-    'apps/cline-connector/src/plugin-core.integration.test.ts',
-    'apps/hermes-connector/src/bridge-core.integration.test.ts',
-    'apps/openclaw-connector/src/plugin-core.integration.test.ts',
-    'apps/opencode-connector/src/plugin-core.integration.test.ts',
+  requireCount(rootAgentAdapterTest, '...ISOLATED_AGENT_PROBES', 14, 'root adapter tests bypass the single absent-probe owner');
+  for (const [path, expectedStarts] of [
+    ['apps/cline-connector/src/plugin-core.integration.test.ts', 1],
+    ['apps/hermes-connector/src/bridge-core.integration.test.ts', 1],
+    ['apps/openclaw-connector/src/plugin-core.integration.test.ts', 1],
+    ['apps/opencode-connector/src/plugin-core.integration.test.ts', 2],
   ]) {
-    requireCount(read(path), '...ISOLATED_AGENT_PROBES', 1, `real Core connector test bypasses the single absent-probe owner: ${path}`);
+    const source = read(path);
+    requireCount(source, 'startCore({', expectedStarts, `real Core connector test startup denominator changed: ${path}`);
+    requireCount(source, '...ISOLATED_AGENT_PROBES', expectedStarts, `real Core connector test bypasses the single absent-probe owner: ${path}`);
   }
   for (const path of [
     'apps/core/src/adapters/agent-connector/cli-version-runner.ts',
@@ -378,7 +380,6 @@ export function checkPlatformCompositionContract(context) {
 
   const rootComposition = read('apps/core/src/composition/root.ts');
   const runningCoreLifecycle = read('apps/core/src/composition/running-core-lifecycle.ts');
-  const coreRuntimePolicy = read('apps/core/src/composition/core-runtime-platform-policy.ts');
   const windowsCoreRuntimeComposition = read('apps/core/src/composition/windows-core-runtime-composition.ts');
   const windowsCoreRuntimeRetirement = read('apps/core/src/composition/windows-core-runtime-retirement.ts');
   const databaseSwitchPolicy = read('apps/core/src/composition/database-switch-platform-policy.ts');
@@ -398,16 +399,7 @@ export function checkPlatformCompositionContract(context) {
   ]) {
     requireText(rootComposition, snippet, `root runtime composition bypasses its platform owner: ${snippet}`);
   }
-  requireText(
-    coreRuntimePolicy,
-    "return platformKind === 'windows' ? windowsCoreRuntimePlatformPolicy : baselineCoreRuntimePlatformPolicy;",
-    'Core runtime host selector drifted',
-  );
-  requireText(
-    coreRuntimePolicy,
-    'startDatabasePublication: (database: SqliteDatabase) => requireWindowsSqliteCheckpointPort(database).enableAutomaticWriteAheadLogCheckpoints()',
-    'Windows runtime publication bypasses its SQLite port',
-  );
+  checkCoreRuntimePublicationPolicy(context);
   requireText(
     windowsCoreRuntimeComposition,
     'for (let attempt = 0; attempt < 2 && receipt?.serializationSafe !== true; attempt += 1)',
@@ -432,7 +424,10 @@ export function checkPlatformCompositionContract(context) {
   for (const snippet of [
     'const databaseSwitch = databaseSwitchPlatformPolicyFor(input.platform.kind);',
     'databaseSwitch.recover(dbPath);',
-    'await databaseSwitch.adopt(dbPath, staged.stagingPath, validateAdoptedDatabase);',
+    'adoption = await databaseSwitch.adopt(',
+    'validateAdoptedDatabase,',
+    '() => validator.database === null || !validator.database.isOpen,',
+    'cleanupPending: adoption.cleanupPending !== null',
   ]) {
     requireText(offlineRestore, snippet, `offline restore bypasses its database-switch policy: ${snippet}`);
   }
@@ -493,5 +488,24 @@ export function checkPlatformCompositionContract(context) {
     'ACTIVATE_PREPARED_TARGET_WINDOWS',
     4,
     'Windows prepared-transition token escaped or disappeared from its policy/store owners',
+  );
+}
+
+function checkCoreRuntimePublicationPolicy({ read, requireText }) {
+  const coreRuntimePolicy = read('apps/core/src/composition/core-runtime-platform-policy.ts');
+  for (const snippet of [
+    "if (platformKind === 'windows') return windowsCoreRuntimePlatformPolicy;",
+    "if (platformKind === 'macos' || platformKind === 'darwin') return macOSCoreRuntimePlatformPolicy;",
+    'return baselineCoreRuntimePlatformPolicy;',
+    'createCoreStackLifecycle({ ...input, databasePublication: requireSqliteCheckpointPort(input.database) })',
+    'startDatabasePublication: (database: SqliteDatabase) => requireSqliteCheckpointPort(database).enableAutomaticWriteAheadLogCheckpoints()',
+    'new BaselineCoreRuntimeComposition(input, macOSDatabasePlatformPolicy.openDatabase)',
+  ]) {
+    requireText(coreRuntimePolicy, snippet, `Core runtime host selector or checkpoint owner drifted: ${snippet}`);
+  }
+  requireText(
+    coreRuntimePolicy,
+    'startDatabasePublication: (database: SqliteDatabase) => requireWindowsSqliteCheckpointPort(database).enableAutomaticWriteAheadLogCheckpoints()',
+    'Windows runtime publication bypasses its SQLite port',
   );
 }

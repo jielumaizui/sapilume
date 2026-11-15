@@ -8,12 +8,13 @@ import { DirectorySyncPanel } from './DirectorySyncPanel';
 
 const mocks = vi.hoisted(() => ({
   directoryBindings: vi.fn(),
+  directoryBindingByRoot: vi.fn(),
   directoryBinding: vi.fn(),
   previewDirectoryBinding: vi.fn(),
   bindDirectory: vi.fn(),
   requestDirectoryScan: vi.fn(),
   retireDirectoryBinding: vi.fn(),
-  observeDurableOperation: vi.fn(),
+  scanStatusRead: vi.fn(),
   refresh: vi.fn(),
   replaceDataUses: vi.fn(),
 }));
@@ -21,16 +22,14 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../api/directory-bindings-client', () => ({
   directoryBindingsClient: {
     directoryBindings: mocks.directoryBindings,
-    directoryBinding: mocks.directoryBinding,
+    directoryBindingByRoot: mocks.directoryBindingByRoot,
+    directoryBinding: (id: string, query: { limit?: number }, signal: AbortSignal) =>
+      query.limit === 1 ? mocks.scanStatusRead(id, query, signal) : mocks.directoryBinding(id, query, signal),
     previewDirectoryBinding: mocks.previewDirectoryBinding,
     bindDirectory: mocks.bindDirectory,
     requestDirectoryScan: mocks.requestDirectoryScan,
     retireDirectoryBinding: mocks.retireDirectoryBinding,
   },
-}));
-
-vi.mock('../durable-operation-observation', () => ({
-  observeDurableOperation: mocks.observeDurableOperation,
 }));
 
 vi.mock('../../session/SessionProvider', () => ({
@@ -66,6 +65,16 @@ const binding = (bindingId: string, rootPath: string) => ({
   latestScan: null,
 });
 
+const scan = (state: string, operationId = 'scan-1') => ({
+  operationId,
+  scanGeneration: 1,
+  state,
+  counts: { new: 0, changed: 0, moved: 0, missing: 0, unsupported: 0, gap: 0 },
+  lastErrorCode: null,
+  startedAtMs: 1,
+  finishedAtMs: state === 'RUNNING' || state === 'PENDING' ? null : 2,
+});
+
 const entry = (relativePath: string) => ({
   relativePath,
   identityQuality: 'STABLE' as const,
@@ -98,8 +107,20 @@ describe('DirectorySyncPanel replaceable request ownership', () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     vi.resetAllMocks();
     mocks.refresh.mockResolvedValue(undefined);
+    mocks.directoryBindingByRoot.mockResolvedValue({ bindingId: null });
     mocks.directoryBindings.mockResolvedValue({ bindings: [binding('binding-a', 'C:\\notes-a'), binding('binding-b', 'C:\\notes-b')], nextCursor: null });
-    mocks.observeDurableOperation.mockResolvedValue({ kind: 'PAUSED', reason: 'AUTOMATIC_WINDOW_EXHAUSTED' });
+    mocks.scanStatusRead.mockImplementation(async (id: string) => ({
+      binding: binding(id, `C:\\notes-${id}`),
+      entries: [],
+      nextCursor: null,
+      totalEntries: 0,
+    }));
+    mocks.directoryBinding.mockImplementation(async (id: string) => ({
+      binding: binding(id, `C:\\notes-${id}`),
+      entries: [],
+      nextCursor: null,
+      totalEntries: 0,
+    }));
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -120,9 +141,31 @@ describe('DirectorySyncPanel replaceable request ownership', () => {
       failures.push(error);
     } finally {
       container.remove();
+      vi.restoreAllMocks();
+      vi.useRealTimers();
     }
     if (failures.length > 0) throw new AggregateError(failures, 'directory fixture cleanup failed');
   });
+
+  const submitUncertainBinding = async () => {
+    mocks.previewDirectoryBinding.mockResolvedValue({
+      rootPath: 'canonical-new-root',
+      identityAvailable: true,
+      existingBindingId: null,
+      totalFiles: 1,
+      totalDirectories: 0,
+      supportedFiles: 1,
+      unsupportedFiles: 0,
+      oversizeFiles: 0,
+      unreadableDirectories: 0,
+      truncated: false,
+    });
+    mocks.bindDirectory.mockRejectedValue(new ApiCommandOutcomeUnknown('/api/v1/directory-bindings', new Error('response lost')));
+    await act(async () => root.render(<DirectorySyncPanel locale="en" />));
+    await act(async () => enterPath(container.querySelector<HTMLInputElement>('input[aria-label="Directory path"]')!, 'submitted-alias'));
+    await act(async () => button(container, 'Preview directory').click());
+    await act(async () => button(container, 'Authorize and bind').click());
+  };
 
   it.each(['bind', 'scan'].flatMap((action) => ['success', 'conflict', 'unknown'].map((outcome) => ({ action, outcome }))))(
     'starts no reads or observer after unmount during $action $outcome',
@@ -170,24 +213,24 @@ describe('DirectorySyncPanel replaceable request ownership', () => {
       });
       expect(mocks.directoryBindings).toHaveBeenCalledTimes(1);
       expect(mocks.directoryBinding).not.toHaveBeenCalled();
-      expect(mocks.observeDurableOperation).not.toHaveBeenCalled();
+      expect(mocks.scanStatusRead).not.toHaveBeenCalled();
       expect(mocks.refresh).not.toHaveBeenCalled();
       expect(mocks.replaceDataUses).not.toHaveBeenCalled();
     },
   );
 
-  it('ignores a scan observer FINAL delivered after unmount', async () => {
-    const pending = deferred<{ kind: 'FINAL' }>();
+  it('ignores a terminal scan receipt delivered after unmount', async () => {
+    const pending = deferred<unknown>();
     mocks.requestDirectoryScan.mockResolvedValue({ scan: { operationId: 'scan-1' } });
-    mocks.observeDurableOperation.mockReturnValue(pending.promise);
+    mocks.scanStatusRead.mockReturnValue(pending.promise);
     await act(async () => root.render(<DirectorySyncPanel locale="en" />));
     await act(async () => button(container, 'Scan now').click());
-    expect(mocks.observeDurableOperation).toHaveBeenCalledTimes(1);
-    const signal = mocks.observeDurableOperation.mock.calls[0]?.[0].signal as AbortSignal;
+    expect(mocks.scanStatusRead).toHaveBeenCalledTimes(1);
+    const signal = mocks.scanStatusRead.mock.calls[0]?.[2] as AbortSignal;
     const calls = mocks.directoryBindings.mock.calls.length;
     await act(async () => root.render(null));
     expect(signal.aborted).toBe(true);
-    await act(async () => pending.resolve({ kind: 'FINAL' }));
+    await act(async () => pending.resolve({ binding: { ...binding('binding-a', 'C:\\notes-a'), latestScan: scan('COMPLETED') } }));
     expect(mocks.directoryBindings).toHaveBeenCalledTimes(calls);
     expect(mocks.refresh).not.toHaveBeenCalled();
   });
@@ -322,21 +365,21 @@ describe('DirectorySyncPanel replaceable request ownership', () => {
     const refreshed = binding('binding-a', 'C:\\refreshed');
     const oldPage = deferred<unknown>();
     const refreshPage = deferred<unknown>();
-    const observation = deferred<{ kind: 'FINAL' }>();
+    const observation = deferred<unknown>();
     mocks.directoryBindings
       .mockResolvedValueOnce({ bindings: [first], nextCursor: 'page-2' })
       .mockResolvedValueOnce({ bindings: [first], nextCursor: 'page-2' })
       .mockReturnValueOnce(oldPage.promise)
       .mockReturnValueOnce(refreshPage.promise);
     mocks.requestDirectoryScan.mockResolvedValue({ scan: { operationId: 'scan-1' } });
-    mocks.observeDurableOperation.mockReturnValue(observation.promise);
+    mocks.scanStatusRead.mockReturnValue(observation.promise);
 
     await act(async () => root.render(<DirectorySyncPanel locale="en" />));
     await act(async () => Promise.resolve());
     await act(async () => button(container, 'Scan now').click());
     await act(async () => button(container, 'Load more directories').click());
     const oldSignal = mocks.directoryBindings.mock.calls[2]?.[1] as AbortSignal | undefined;
-    await act(async () => observation.resolve({ kind: 'FINAL' }));
+    await act(async () => observation.resolve({ binding: { ...first, latestScan: scan('COMPLETED') } }));
     await act(async () => vi.waitFor(() => expect(mocks.directoryBindings).toHaveBeenCalledTimes(4)));
     expect(oldSignal?.aborted).toBe(true);
     await act(async () => refreshPage.resolve({ bindings: [refreshed], nextCursor: null }));
@@ -402,21 +445,21 @@ describe('DirectorySyncPanel replaceable request ownership', () => {
     const refreshed = binding('binding-a', 'C:\\refreshed');
     const obsoletePage = deferred<never>();
     const refreshPage = deferred<unknown>();
-    const observation = deferred<{ kind: 'FINAL' }>();
+    const observation = deferred<unknown>();
     mocks.directoryBindings
       .mockResolvedValueOnce({ bindings: [first], nextCursor: 'page-2' })
       .mockResolvedValueOnce({ bindings: [first], nextCursor: 'page-2' })
       .mockReturnValueOnce(obsoletePage.promise)
       .mockReturnValueOnce(refreshPage.promise);
     mocks.requestDirectoryScan.mockResolvedValue({ scan: { operationId: 'scan-1' } });
-    mocks.observeDurableOperation.mockReturnValue(observation.promise);
+    mocks.scanStatusRead.mockReturnValue(observation.promise);
 
     await act(async () => root.render(<DirectorySyncPanel locale="en" />));
     await act(async () => Promise.resolve());
     await act(async () => button(container, 'Scan now').click());
     await act(async () => button(container, 'Load more directories').click());
     const obsoleteSignal = mocks.directoryBindings.mock.calls[2]?.[1] as AbortSignal | undefined;
-    await act(async () => observation.resolve({ kind: 'FINAL' }));
+    await act(async () => observation.resolve({ binding: { ...first, latestScan: scan('COMPLETED') } }));
     await act(async () => vi.waitFor(() => expect(mocks.directoryBindings).toHaveBeenCalledTimes(4)));
     expect(obsoleteSignal?.aborted).toBe(true);
     await act(async () => refreshPage.resolve({ bindings: [refreshed], nextCursor: null }));
@@ -495,5 +538,240 @@ describe('DirectorySyncPanel replaceable request ownership', () => {
     await act(async () => button(container, 'Confirm retire').click());
     await act(async () => vi.waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull()));
     expect(container.querySelector('[role="alertdialog"]')).not.toBeNull();
+  });
+  it.each(['PENDING', 'RUNNING', 'COMPLETED', 'COMPLETED_WITH_GAPS', 'REVOKED', 'FAILED', null])(
+    'recovers only the expanded binding latest %s receipt without starting another scan',
+    async (state) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
+      const selected = { ...binding('binding-a', 'C:\\notes-a'), latestScan: state === null ? null : scan(state) };
+      mocks.directoryBindings.mockResolvedValue({ bindings: [selected, binding('binding-b', 'C:\\notes-b')], nextCursor: null });
+      mocks.scanStatusRead.mockResolvedValue({ binding: selected });
+      await act(async () => root.render(<DirectorySyncPanel locale="en" />));
+      expect(mocks.scanStatusRead).not.toHaveBeenCalled();
+      await act(async () => button(container, 'Show entries').click());
+      expect(mocks.scanStatusRead).toHaveBeenCalledTimes(1);
+      expect(mocks.scanStatusRead.mock.calls[0]?.slice(0, 2)).toEqual(['binding-a', { limit: 1 }]);
+      await act(async () => vi.advanceTimersByTimeAsync(250));
+      expect(mocks.scanStatusRead).toHaveBeenCalledTimes(state === 'PENDING' || state === 'RUNNING' ? 2 : 1);
+      expect(mocks.requestDirectoryScan).not.toHaveBeenCalled();
+      expect(mocks.bindDirectory).not.toHaveBeenCalled();
+      expect(mocks.retireDirectoryBinding).not.toHaveBeenCalled();
+    },
+  );
+
+  it('adopts a newer latest operation and refreshes entries only for the current expansion', async () => {
+    mocks.directoryBindings
+      .mockResolvedValueOnce({ bindings: [binding('binding-a', 'C:\\notes-a')], nextCursor: null })
+      .mockResolvedValue({ bindings: [{ ...binding('binding-a', 'C:\\notes-a'), latestScan: scan('COMPLETED', 'new') }], nextCursor: null });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
+    mocks.scanStatusRead
+      .mockResolvedValueOnce({ binding: { ...binding('binding-a', 'C:\\notes-a'), latestScan: scan('RUNNING', 'old') } })
+      .mockResolvedValue({ binding: { ...binding('binding-a', 'C:\\notes-a'), latestScan: scan('COMPLETED', 'new') } });
+    await act(async () => root.render(<DirectorySyncPanel locale="en" />));
+    await act(async () => button(container, 'Show entries').click());
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    expect(mocks.scanStatusRead).toHaveBeenCalledTimes(2);
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+    expect(mocks.directoryBinding).toHaveBeenCalledTimes(2);
+    expect(mocks.directoryBinding.mock.calls.every(([id]) => id === 'binding-a')).toBe(true);
+    expect(container.querySelector('[data-testid="directory-scan-summary"]')?.textContent).toContain('scan completed');
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(mocks.scanStatusRead).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps exhaustion explicit and rechecks the current receipt after manual continuation', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
+    const receipt = { binding: { ...binding('binding-a', 'C:\\notes-a'), latestScan: scan('RUNNING') } };
+    mocks.scanStatusRead.mockResolvedValue(receipt);
+    await act(async () => root.render(<DirectorySyncPanel locale="en" />));
+    await act(async () => button(container, 'Show entries').click());
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(container.querySelector('[data-testid="directory-observation-paused"]')).not.toBeNull();
+    const calls = mocks.scanStatusRead.mock.calls.length;
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    visibility.mockReturnValue('visible');
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    expect(mocks.scanStatusRead).toHaveBeenCalledTimes(calls);
+    mocks.scanStatusRead.mockResolvedValue({ binding: { ...receipt.binding, latestScan: scan('COMPLETED') } });
+    await act(async () => button(container, 'Check current status').click());
+    expect(mocks.scanStatusRead).toHaveBeenCalledTimes(calls + 1);
+    expect(container.querySelector('[data-testid="directory-observation-paused"]')).toBeNull();
+    expect(mocks.requestDirectoryScan).not.toHaveBeenCalled();
+  });
+  it.each(['selection', 'hidden'] as const)('discards a terminal scan metadata refresh after %s invalidates its observation', async (boundary) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
+    const oldA = { ...binding('binding-a', 'root-a'), latestScan: scan('RUNNING', 'a-1') };
+    const completedA = { ...oldA, latestScan: scan('COMPLETED', 'a-1') };
+    const oldB = { ...binding('binding-b', 'root-b'), latestScan: scan('COMPLETED', 'b-1') };
+    const currentB = { ...oldB, scanGeneration: 2, latestScan: { ...scan('RUNNING', 'b-2'), scanGeneration: 2 } };
+    const obsolete = deferred<unknown>();
+    mocks.directoryBindings.mockResolvedValueOnce({ bindings: [oldA, oldB], nextCursor: null }).mockReturnValue(obsolete.promise);
+    mocks.scanStatusRead.mockImplementation(async (id: string) => ({ binding: id === 'binding-a' ? completedA : currentB }));
+    await act(async () => root.render(<DirectorySyncPanel locale="en" />));
+    await act(async () => button(container, 'Show entries').click());
+    expect(mocks.directoryBindings).toHaveBeenCalledTimes(2);
+    const metadataSignal = mocks.directoryBindings.mock.calls[1]?.[1] as AbortSignal;
+    if (boundary === 'selection') {
+      await act(async () => button(container, 'Show entries').click());
+      expect(container.querySelectorAll('[data-testid="directory-scan-summary"]')[1]?.textContent).toContain('#2');
+    } else {
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+      await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    }
+    await act(async () =>
+      obsolete.resolve({
+        bindings: [boundary === 'selection' ? completedA : { ...oldA, latestScan: { ...scan('RUNNING', 'a-2'), scanGeneration: 2 } }, oldB],
+        nextCursor: null,
+      }),
+    );
+    expect.soft(metadataSignal.aborted).toBe(true);
+    const summaries = container.querySelectorAll('[data-testid="directory-scan-summary"]');
+    if (boundary === 'selection') expect(summaries[1]?.textContent).toContain('#2');
+    else expect(summaries[0]?.textContent).toContain('scan completed');
+    expect(mocks.requestDirectoryScan).not.toHaveBeenCalled();
+  });
+  it('discards a terminal scan entry refresh after the page is hidden', async () => {
+    const obsolete = deferred<unknown>();
+    const old = { ...binding('binding-a', 'root-a'), latestScan: scan('RUNNING') };
+    const current = { ...old, latestScan: scan('COMPLETED') };
+    mocks.directoryBindings.mockResolvedValueOnce({ bindings: [old], nextCursor: null }).mockResolvedValue({ bindings: [current], nextCursor: null });
+    mocks.scanStatusRead.mockResolvedValue({ binding: current });
+    mocks.directoryBinding.mockResolvedValueOnce({ binding: old, entries: [], nextCursor: null, totalEntries: 0 }).mockReturnValue(obsolete.promise);
+    await act(async () => root.render(<DirectorySyncPanel locale="en" />));
+    await act(async () => button(container, 'Show entries').click());
+    expect(mocks.directoryBinding).toHaveBeenCalledTimes(2);
+    const entrySignal = mocks.directoryBinding.mock.calls[1]?.[2] as AbortSignal;
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    await act(async () => obsolete.resolve({ binding: current, entries: [entry('late.md')], nextCursor: null, totalEntries: 1 }));
+    expect.soft(entrySignal.aborted).toBe(true);
+    expect(container.textContent).not.toContain('late.md');
+    expect(mocks.requestDirectoryScan).not.toHaveBeenCalled();
+  });
+  it.each(['lost-response', 'server-error'] as const)('observes the requested binding after a scan %s without replay', async (failure) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
+    mocks.scanStatusRead.mockImplementation(async (id: string) => ({ binding: { ...binding(id, id), latestScan: scan('RUNNING', `scan-${id}`) } }));
+    mocks.requestDirectoryScan.mockRejectedValue(
+      failure === 'lost-response'
+        ? new ApiCommandOutcomeUnknown('/api/v1/directory-bindings/binding-b/scan', new Error('response lost'))
+        : new ApiCommandError('INTERNAL_ERROR', 500, undefined),
+    );
+    await act(async () => root.render(<DirectorySyncPanel locale="en" />));
+    await act(async () => button(container, 'Show entries').click());
+    await act(async () => button(container, 'Scan now', 1).click());
+    expect(mocks.requestDirectoryScan).toHaveBeenCalledExactlyOnceWith('binding-b');
+    expect(mocks.scanStatusRead).toHaveBeenLastCalledWith('binding-b', { limit: 1 }, expect.any(AbortSignal));
+    expect(container.querySelectorAll('[data-testid="directory-binding-row"]')[1]?.textContent).toContain('Hide entries');
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+  });
+  it('retains the selected later-page binding across terminal refresh without duplicating its later page', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
+    const first = binding('binding-a', 'root-a');
+    const selected = { ...binding('binding-b', 'root-b'), latestScan: scan('RUNNING', 'scan-b') };
+    mocks.directoryBindings.mockImplementation(async (query: { cursor?: string }) =>
+      query.cursor === undefined ? { bindings: [first], nextCursor: 'page-b' } : { bindings: [selected], nextCursor: null },
+    );
+    mocks.scanStatusRead.mockResolvedValue({ binding: selected });
+    await act(async () => root.render(<DirectorySyncPanel locale="en" />));
+    await act(async () => button(container, 'Load more directories').click());
+    await act(async () => button(container, 'Show entries', 1).click());
+    mocks.scanStatusRead.mockResolvedValue({ binding: { ...selected, latestScan: scan('COMPLETED', 'scan-b') } });
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    expect(container.querySelectorAll('[data-testid="directory-binding-row"]')).toHaveLength(2);
+    expect(container.querySelectorAll('[data-testid="directory-scan-summary"]')[1]?.textContent).toContain('scan completed');
+    await act(async () => button(container, 'Load more directories').click());
+    expect(container.querySelectorAll('[data-testid="directory-binding-row"]')).toHaveLength(2);
+    expect(container.querySelectorAll('[data-testid="directory-scan-summary"]')[1]?.textContent).toContain('scan completed');
+    expect(mocks.requestDirectoryScan).not.toHaveBeenCalled();
+  });
+  it.each(['lost-response', 'server-error'] as const)('observes the newly bound canonical root after a bind %s without replay', async (failure) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
+    mocks.directoryBindings.mockResolvedValue({ bindings: [binding('binding-a', 'old-root')], nextCursor: 'more-bindings' });
+    mocks.previewDirectoryBinding.mockResolvedValue({
+      rootPath: 'canonical-new-root',
+      identityAvailable: true,
+      existingBindingId: null,
+      totalFiles: 1,
+      totalDirectories: 0,
+      supportedFiles: 1,
+      unsupportedFiles: 0,
+      oversizeFiles: 0,
+      unreadableDirectories: 0,
+      truncated: false,
+    });
+    mocks.bindDirectory.mockRejectedValue(
+      failure === 'lost-response'
+        ? new ApiCommandOutcomeUnknown('/api/v1/directory-bindings', new Error('response lost'))
+        : new ApiCommandError('INTERNAL_ERROR', 500, undefined),
+    );
+    mocks.directoryBindingByRoot.mockResolvedValue({ bindingId: 'new-binding' });
+    mocks.scanStatusRead.mockImplementation(async (id: string) => ({
+      binding: { ...binding(id, id === 'new-binding' ? 'canonical-new-root' : 'old-root'), latestScan: scan('RUNNING', `scan-${id}`) },
+    }));
+    await act(async () => root.render(<DirectorySyncPanel locale="en" />));
+    await act(async () => button(container, 'Show entries').click());
+    await act(async () => enterPath(container.querySelector<HTMLInputElement>('input[aria-label="Directory path"]')!, 'submitted-alias'));
+    await act(async () => button(container, 'Preview directory').click());
+    await act(async () => button(container, 'Authorize and bind').click());
+    expect(mocks.directoryBindingByRoot).toHaveBeenCalledExactlyOnceWith('canonical-new-root', expect.any(AbortSignal));
+    expect(mocks.scanStatusRead).toHaveBeenLastCalledWith('new-binding', { limit: 1 }, expect.any(AbortSignal));
+    const selected = [...container.querySelectorAll('[data-testid="directory-binding-row"]')].find((row) => row.textContent?.includes('canonical-new-root'));
+    expect(selected?.textContent).toContain('Hide entries');
+    expect(mocks.bindDirectory).toHaveBeenCalledExactlyOnceWith({ rootPath: 'submitted-alias' });
+    expect(mocks.requestDirectoryScan).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+  });
+
+  it('keeps an unmatched root unconfirmed and only re-reads it on manual continuation', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
+    await submitUncertainBinding();
+    expect(container.querySelector('[data-testid="directory-binding-unconfirmed"]')?.textContent).toContain('canonical-new-root');
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(mocks.directoryBindingByRoot).toHaveBeenCalledTimes(1);
+    expect(mocks.bindDirectory).toHaveBeenCalledTimes(1);
+    mocks.directoryBindingByRoot.mockResolvedValue({ bindingId: 'binding-b' });
+    await act(async () => button(container, 'Check current status').click());
+    expect(mocks.directoryBindingByRoot).toHaveBeenCalledTimes(2);
+    expect(mocks.scanStatusRead).toHaveBeenLastCalledWith('binding-b', { limit: 1 }, expect.any(AbortSignal));
+    expect(mocks.requestDirectoryScan).not.toHaveBeenCalled();
+  });
+  it('retries a transient root read without repeating the binding command', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
+    mocks.directoryBindingByRoot.mockRejectedValueOnce(new TypeError('temporary read failure')).mockResolvedValue({ bindingId: 'binding-b' });
+    await submitUncertainBinding();
+    expect(mocks.directoryBindingByRoot).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    expect(mocks.directoryBindingByRoot).toHaveBeenCalledTimes(2);
+    expect(mocks.scanStatusRead).toHaveBeenLastCalledWith('binding-b', { limit: 1 }, expect.any(AbortSignal));
+    expect(mocks.bindDirectory).toHaveBeenCalledTimes(1);
+    expect(mocks.requestDirectoryScan).not.toHaveBeenCalled();
+  });
+  it.each(['hidden', 'selection', 'unmount'] as const)('discards a late root lookup after %s invalidates its selection', async (reason) => {
+    const pending = deferred<{ bindingId: string | null }>();
+    mocks.directoryBindingByRoot.mockReturnValue(pending.promise);
+    await submitUncertainBinding();
+    const signal = mocks.directoryBindingByRoot.mock.calls[0]![1] as AbortSignal;
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    if (reason === 'hidden') {
+      visibility.mockReturnValue('hidden');
+      await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    } else if (reason === 'selection') {
+      await act(async () => button(container, 'Show entries').click());
+    } else {
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      await act(async () => root.render(<DirectorySyncPanel locale="en" />));
+    }
+    expect(signal.aborted).toBe(true);
+    await act(async () => pending.resolve({ bindingId: 'late-binding' }));
+    expect(mocks.scanStatusRead.mock.calls.some(([id]) => id === 'late-binding')).toBe(false);
+    expect(mocks.bindDirectory).toHaveBeenCalledTimes(1);
+    if (reason === 'hidden') {
+      mocks.directoryBindingByRoot.mockResolvedValue({ bindingId: 'binding-b' });
+      visibility.mockReturnValue('visible');
+      await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+      expect(mocks.scanStatusRead).toHaveBeenLastCalledWith('binding-b', { limit: 1 }, expect.any(AbortSignal));
+    }
   });
 });

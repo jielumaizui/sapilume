@@ -17,7 +17,7 @@ export const windowsArtifactCopySecurity: ArtifactCopySecurity = Object.freeze({
     let root = input.stagingRoot;
     const chunk = Buffer.allocUnsafe(COPY_CHUNK_BYTES);
     const directories = new Map<string, DirectoryIdentity>([['', root]]);
-    const files = new Map<string, RegularFileIdentity>();
+    const files = new Map<string, RegularFileIdentity | Pick<RegularFileIdentity, 'dev' | 'ino'>>();
     let openFileIdentity: Pick<RegularFileIdentity, 'dev' | 'ino' | 'size'> | null = null;
     const verify = (expected: DirectoryIdentity): DirectoryIdentity => {
       const current = ownerOnlyDirectoryIdentity(expected.path, invalid);
@@ -25,13 +25,13 @@ export const windowsArtifactCopySecurity: ArtifactCopySecurity = Object.freeze({
       return current;
     };
     const parentIdentity = (components: readonly string[]): DirectoryIdentity => {
-      let expected = directories.get('')!;
+      let expected = verify(directories.get('')!);
       for (let depth = 1; depth <= components.length; depth += 1) {
         const path = components.slice(0, depth);
         const key = path.map((component) => component.toLowerCase()).join('/');
         const cached = directories.get(key);
         if (cached !== undefined) {
-          expected = cached;
+          expected = verify(cached);
           continue;
         }
         const child = secureNativeFiles.createOwnerOnlyDirectory(expected.path, BigInt(expected.dev), BigInt(expected.ino), components[depth - 1]!);
@@ -45,6 +45,29 @@ export const windowsArtifactCopySecurity: ArtifactCopySecurity = Object.freeze({
     return {
       parentIdentity(parentComponents) {
         return parentIdentity(parentComponents);
+      },
+      createdFile(path, fd) {
+        const opened = fstatSync(fd, { bigint: true });
+        const parsed = parseArtifactPathV1(relative(root.path, path).replaceAll('\\', '/'), invalid);
+        files.set(parsed.pathComparisonKey, { dev: opened.dev, ino: opened.ino });
+      },
+      assertOwnedTree() {
+        for (const expected of directories.values()) verify(expected);
+        for (const [key, directory] of directories) {
+          for (const name of secureNativeFiles.ownerOnlyDirectoryEntries(directory.path, 100_000)) {
+            const metadata = lstatSync(join(directory.path, name), { bigint: true });
+            if (metadata.isSymbolicLink()) throw invalid('artifact cleanup found an unowned link');
+            const childKey = key.length === 0 ? name.toLowerCase() : `${key}/${name.toLowerCase()}`;
+            if (metadata.isDirectory()) {
+              if (!directories.has(childKey)) throw invalid('artifact cleanup found an unowned directory');
+            } else {
+              const expected = files.get(childKey);
+              if (expected === undefined || !metadata.isFile() || metadata.dev !== expected.dev || metadata.ino !== expected.ino) {
+                throw invalid('artifact cleanup found an unowned file');
+              }
+            }
+          }
+        }
       },
       copyChunk: () => chunk,
       finalizeOpenFile(fd) {
@@ -80,6 +103,18 @@ export const windowsArtifactCopySecurity: ArtifactCopySecurity = Object.freeze({
         for (const expected of directories.values()) verify(expected);
       },
       attestTree(input) {
+        const expectedDirectories = new Map(
+          input.directories.map((path) => {
+            const parsed = parseArtifactPathV1(path, invalid);
+            return [parsed.pathComparisonKey, parsed.path] as const;
+          }),
+        );
+        const expectedFiles = new Map(
+          input.files.map((path) => {
+            const parsed = parseArtifactPathV1(path, invalid);
+            return [parsed.pathComparisonKey, parsed.path] as const;
+          }),
+        );
         const rootBefore = verify(root);
         const actualDirectories = new Map<string, string>();
         const actualFiles = new Map<string, string>();
@@ -102,6 +137,9 @@ export const windowsArtifactCopySecurity: ArtifactCopySecurity = Object.freeze({
               if (expectedDirectory !== undefined && !sameDirectory(currentDirectory, expectedDirectory)) {
                 throw invalid('artifact parent identity changed during materialization');
               }
+              if (!expectedDirectories.has(parsed.pathComparisonKey)) {
+                throw invalid('artifact directory denominator changed during materialization');
+              }
               directories.set(parsed.pathComparisonKey, currentDirectory);
               pending.push({ path, components });
             } else if (metadata.isFile()) {
@@ -113,7 +151,8 @@ export const windowsArtifactCopySecurity: ArtifactCopySecurity = Object.freeze({
               const expectedFile = files.get(parsed.pathComparisonKey);
               if (
                 expectedFile !== undefined &&
-                (currentFile.dev !== expectedFile.dev ||
+                (!('size' in expectedFile) ||
+                  currentFile.dev !== expectedFile.dev ||
                   currentFile.ino !== expectedFile.ino ||
                   currentFile.size !== expectedFile.size ||
                   currentFile.mtimeNs !== expectedFile.mtimeNs ||
@@ -121,27 +160,18 @@ export const windowsArtifactCopySecurity: ArtifactCopySecurity = Object.freeze({
               ) {
                 throw invalid('artifact file identity changed during materialization');
               }
+              if (!expectedFiles.has(parsed.pathComparisonKey)) throw invalid('artifact file denominator changed during materialization');
               files.set(parsed.pathComparisonKey, currentFile);
             } else {
               throw invalid('artifact security attestation found an unsupported object');
             }
           }
         }
-        const expectedDirectories = new Map(
-          input.directories.map((path) => {
-            const parsed = parseArtifactPathV1(path, invalid);
-            return [parsed.pathComparisonKey, parsed.path] as const;
-          }),
-        );
+
         if (actualDirectories.size !== expectedDirectories.size || [...actualDirectories.keys()].some((key) => !expectedDirectories.has(key))) {
           throw invalid('artifact directory denominator changed during materialization');
         }
-        const expectedFiles = new Map(
-          input.files.map((path) => {
-            const parsed = parseArtifactPathV1(path, invalid);
-            return [parsed.pathComparisonKey, parsed.path] as const;
-          }),
-        );
+
         if (actualFiles.size !== expectedFiles.size || [...actualFiles.keys()].some((key) => !expectedFiles.has(key))) {
           throw invalid('artifact file denominator changed during materialization');
         }

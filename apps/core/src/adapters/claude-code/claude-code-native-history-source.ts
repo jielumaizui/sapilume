@@ -148,23 +148,22 @@ function readSnapshot(
     throw new Error('CLAUDE_CODE_TRANSCRIPT_CHANGED');
   }
   const { content: body } = snapshot;
-  const sessions = new Map<string, TranscriptEntry[]>();
-  const ids = new Set<string>();
+  const sessions = new Map<string, Map<string, TranscriptEntry>>();
   for (const line of body.split('\n')) {
     assertLive(input);
     if (line.trim().length === 0) continue;
     const parsed = turnFromLine(line);
     if (parsed === null) continue;
-    const turns = sessions.get(parsed.sessionId) ?? [];
-    const key = `${parsed.sessionId}\0${parsed.turn.turnId}`;
-    if (ids.has(key)) throw new Error('CLAUDE_CODE_TRANSCRIPT_DUPLICATE_ENTRY_ID');
-    ids.add(key);
-    turns.push(parsed);
-    sessions.set(parsed.sessionId, turns);
+    let turns = sessions.get(parsed.sessionId);
+    if (turns === undefined) {
+      turns = new Map();
+      sessions.set(parsed.sessionId, turns);
+    }
+    if (turns.has(parsed.turn.turnId)) throw new Error('CLAUDE_CODE_TRANSCRIPT_DUPLICATE_ENTRY_ID');
+    turns.set(parsed.turn.turnId, parsed);
   }
   if (sessions.size !== 1) throw new Error('CLAUDE_CODE_TRANSCRIPT_SESSION_AMBIGUOUS');
-  const [nativeSessionId, entries] = sessions.entries().next().value as [string, TranscriptEntry[]];
-  const byUuid = new Map(entries.map((entry) => [entry.turn.turnId, entry] as const));
+  const [nativeSessionId, byUuid] = sessions.entries().next().value as [string, Map<string, TranscriptEntry>];
   const resolved = new Map<string, string | null>();
   const promptIdFor = (entry: TranscriptEntry): string | null => {
     const seen = new Set<string>();
@@ -188,7 +187,7 @@ function readSnapshot(
     for (const uuid of path) resolved.set(uuid, promptId);
     return promptId;
   };
-  const turns: ClaudeCodeTranscriptTurn[] = entries.map((entry) => {
+  const turns: ClaudeCodeTranscriptTurn[] = Array.from(byUuid.values(), (entry) => {
     const nativeTurnId = entry.turn.role === 'USER' ? entry.promptId : promptIdFor(entry);
     const missingReason =
       nativeTurnId === null

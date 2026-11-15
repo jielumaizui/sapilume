@@ -1,20 +1,20 @@
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { readSapkgTestFiles, writeSapkgTestPackage } from '../test-support/sapkg-test-package.js';
-import { readVerifiedSapkg01 } from './package-format.js';
-import { materializeVerifiedSapkg01, runPackageCandidateAttestation } from './package-candidate.js';
-import { developmentExecutableContract } from './development-executable-contract.js';
-import { ActivePairSchema } from './installation-lifecycle-contract.js';
-import { rootIdentityV1 } from './fs-target-discipline.js';
-import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
-import { defaultMigrationsDir } from './paths.js';
+import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
+import { readSapkgTestFiles, writeSapkgTestPackage } from '../test-support/sapkg-test-package.js';
+import { developmentExecutableContract } from './development-executable-contract.js';
+import { rootIdentityV1 } from './fs-target-discipline.js';
+import { ActivePairSchema } from './installation-lifecycle-contract.js';
+import { materializeVerifiedSapkg01, runPackageCandidateAttestation } from './package-candidate.js';
+import { readVerifiedSapkg01 } from './package-format.js';
+import { defaultMigrationsDir } from './paths.js';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -32,7 +32,7 @@ afterEach(() => {
 });
 
 describe('verified SAPKG01 candidate', () => {
-  it('publishes only authenticated package ranges through the shared artifact owner', () => {
+  it('publishes only authenticated package ranges through the shared artifact owner', async () => {
     const source = mkdtempSync(join(tmpdir(), 'sapilume-package-source-'));
     roots.push(source);
     const createdInstallation = mkdtempSync(join(tmpdir(), 'sapilume-package-installation-'));
@@ -41,7 +41,7 @@ describe('verified SAPKG01 candidate', () => {
     const built = writeSapkgTestPackage({ root: source });
     const verified = readVerifiedSapkg01({ packagePath: built.packagePath, signerPublicKey: built.publicKey });
 
-    const materialized = materializeVerifiedSapkg01({
+    const materialized = await materializeVerifiedSapkg01({
       packagePath: built.packagePath,
       verifiedPackage: verified,
       executableGenerationsRoot: join(installation, 'generations', 'executable'),
@@ -69,7 +69,9 @@ describe('verified SAPKG01 candidate', () => {
     const repoRoot = resolve(fileURLToPath(new URL('../../../..', import.meta.url)));
     const executableSource = join(repoRoot, 'apps', 'core', 'dist', 'development-executable');
     const files = readSapkgTestFiles(executableSource);
+    if (process.platform === 'darwin') expect(files.find(({ path }) => path === 'core/database-checkpoint')?.modeClass).toBe('EXECUTABLE_0755');
     const migrationPlan = JSON.parse(files.find(({ path }) => path === 'candidate/migration-plan.scj1')!.content.toString('utf8'));
+    expect(migrationPlan).toMatchObject({ family: 'sapilume-global-v1', inputMin: 72, inputMax: 72, output: 72, steps: [] });
     const descriptors = files.map(({ path, content, modeClass }) => ({
       path,
       bytes: content.length,
@@ -89,13 +91,13 @@ describe('verified SAPKG01 candidate', () => {
         arch: process.arch,
         buildIdentity: contract.buildIdentity,
         uiRootRelative: 'control-center',
-        databaseSchema: { family: 'sapilume-global-v1', inputMin: 63, inputMax: 63, output: 63 },
+        databaseSchema: { family: 'sapilume-global-v1', inputMin: 72, inputMax: 72, output: 72 },
         migrationPlan,
       },
     });
     const verified = readVerifiedSapkg01({ packagePath: built.packagePath, signerPublicKey: built.publicKey });
     const executableGenerationId = randomUUID();
-    const executable = materializeVerifiedSapkg01({
+    const executable = await materializeVerifiedSapkg01({
       packagePath: built.packagePath,
       verifiedPackage: verified,
       executableGenerationsRoot: join(installation, 'generations', 'executable'),
@@ -179,7 +181,7 @@ describe('verified SAPKG01 candidate', () => {
       challenge: randomBytes(32).toString('base64url'),
     });
 
-    expect(migrated).toMatchObject({ phase: 'MIGRATE', migration: { fromSchema: 63, toSchema: 63 }, uiSmoke: null });
+    expect(migrated).toMatchObject({ phase: 'MIGRATE', migration: { fromSchema: 72, toSchema: 72 }, uiSmoke: null });
     expect(migrated.restoreEpoch).toBe(5);
     expect(attested).toMatchObject({ phase: 'ATTEST', restoreEpoch: 5, migration: null, uiSmoke: { health: 'PASSED', ui: 'PASSED' } });
     await expect(

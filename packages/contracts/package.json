@@ -47,6 +47,10 @@
     "./agent-connector-version": {
       "types": "./src/agent-connector-version.ts",
       "import": "./dist/agent-connector-version.js"
+    },
+    "./agent-connector-limits": {
+      "types": "./src/agent-connector-limits.ts",
+      "import": "./dist/agent-connector-limits.js"
     }
   },
   "scripts": {

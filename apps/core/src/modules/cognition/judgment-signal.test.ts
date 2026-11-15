@@ -5,6 +5,47 @@ const statement = '选择生产依赖时必须检查维护历史和退出成本'
 const target = { revisionId: 'revision-a', statement, packId: 'pack-a', renderConfirmed: true };
 
 describe('exact judgment feedback interpretation', () => {
+  it('preserves the original complete first-person assertion while excluding the same words inside a quotation', () => {
+    const statement = 'I agree that when choosing a production dependency I check for a counterexample.';
+    const quoted = { ...target, statement };
+    expect(interpretJudgmentFeedback(statement, [quoted])?.kinds).toEqual(['AFFIRMS_STANDARD']);
+    expect(interpretJudgmentFeedback(`“${statement}”`, [quoted])).toBeNull();
+    expect(interpretJudgmentFeedback(`“${statement}” I disagree.`, [quoted])?.kinds).toEqual(['REJECTS_STANDARD']);
+    expect(interpretJudgmentFeedback(`${statement}?`, [{ ...quoted, statement: `${statement}?` }])).toBeNull();
+  });
+  it.each([
+    'I check for a counterexample before choosing a production dependency.',
+    'I avoid a not useful rule when evidence is unsure.',
+    '我会检查反例，剔除没有用且不确定的规则。',
+    'just shown is a label, not evidence of presentation.',
+  ])('excludes the exact target from stance and presentation classification: %s', (statement) => {
+    const quoted = { ...target, statement };
+    expect(interpretJudgmentFeedback(`“${statement}” I agree.`, [quoted])).toMatchObject({ kinds: ['AFFIRMS_STANDARD'], packId: null });
+    expect(interpretJudgmentFeedback(`“${statement}” 我不同意。`, [quoted])).toMatchObject({ kinds: ['REJECTS_STANDARD'], packId: null });
+    expect(interpretJudgmentFeedback(`I saw what you showed: “${statement}”, it was useful.`, [quoted])).toMatchObject({
+      kinds: ['REPORTS_USEFUL'],
+      packId: 'pack-a',
+    });
+    expect(interpretJudgmentFeedback(`“${statement}” Here is a counterexample.`, [quoted])?.kinds).toEqual(['PROVIDES_COUNTEREXAMPLE']);
+    expect(interpretJudgmentFeedback(`“${statement}” Maybe I agree?`, [quoted])).toBeNull();
+    expect(interpretJudgmentFeedback(`“${statement}” This is not a counterexample.`, [quoted])).toBeNull();
+  });
+
+  it('maps Unicode case expansion, astral characters and collapsed whitespace back to the original interval', () => {
+    const quoted = { ...target, statement: 'İ compare 😀 counterexample evidence' };
+    expect(interpretJudgmentFeedback('“İ\ncompare\t😀  counterexample evidence” I   agree.', [quoted])?.kinds).toEqual(['AFFIRMS_STANDARD']);
+    expect(interpretJudgmentFeedback('“ΟΣ counterexample” I agree.', [{ ...target, statement: 'ος counterexample' }])?.kinds).toEqual(['AFFIRMS_STANDARD']);
+  });
+
+  it('keeps repeated or nested references non-directional and multiple targets unattributed', () => {
+    for (const text of [`“${statement}” “${statement}” I agree.`, `“He said ‘${statement}’ and I agree”`, `“${statement} I agree”`, `“${statement} I agree`]) {
+      expect(interpretJudgmentFeedback(text, [target])).toMatchObject({ revisionId: target.revisionId, packId: null, kinds: [] });
+    }
+    expect(
+      interpretJudgmentFeedback(`“${statement}” and “another rule” I agree`, [target, { ...target, revisionId: 'other', statement: 'another rule' }]),
+    ).toBeNull();
+  });
+
   it('attributes an explicit quoted standard without claiming a presentation', () => {
     expect(interpretJudgmentFeedback(`“${statement}”这条规则有用`, [target])).toEqual({
       revisionId: 'revision-a',

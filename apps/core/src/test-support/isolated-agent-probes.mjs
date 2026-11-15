@@ -4,6 +4,12 @@
  * only that probe; no ordinary test may fall through to a user's profile.
  */
 export const ISOLATED_AGENT_PROBES = {
+  workBuddyProbe: {
+    probeWorkBuddy: async () => ({ desktop: { version: null, error: null }, installationId: null, installationIdError: null }),
+  },
+  workBuddyHookProbe: {
+    probeWorkBuddyHooks: async () => ({ configured: false, definitionDigest: null, error: null }),
+  },
   codexProbe: {
     probeCodex: () =>
       Promise.resolve({

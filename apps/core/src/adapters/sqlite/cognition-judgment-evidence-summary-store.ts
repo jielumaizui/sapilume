@@ -1,8 +1,9 @@
-import { canonicalJsonScj1 } from '../../support/canonical-json.js';
-import { JudgmentStandardPayloadV1Schema } from '../../modules/cognition/judgment-standard-contract.js';
-import { foldJudgmentEvidenceSummary, type JudgmentEvidenceSummary } from '../../modules/cognition/judgment-evidence-summary.js';
 import type { DeliveredDecisionSituation } from '../../modules/cognition/judgment-evidence-delivery.js';
+import { foldJudgmentEvidenceSummary, type JudgmentEvidenceSummary } from '../../modules/cognition/judgment-evidence-summary.js';
+import { JudgmentStandardPayloadV1Schema } from '../../modules/cognition/judgment-standard-contract.js';
+import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 import type { SqliteDatabase } from './database.js';
+import { currentJudgmentReference } from './judgment-feedback-sql.js';
 
 interface RequirementGapRow {
   requirement_ordinal: number;
@@ -46,13 +47,17 @@ export class SqliteJudgmentEvidenceSummaryStore {
     );
     const signals = this.db.all<{ signal_id: string; kind: string }>(
       `SELECT signal.signal_id, signal.kind FROM cg_judgment_signals AS signal
+       JOIN cg_user_reference_facts AS reference ON reference.reference_id = signal.reference_id
        JOIN se_evidence_spans AS span ON span.evidence_span_id = signal.user_evidence_span_id
        JOIN se_evidence AS evidence ON evidence.evidence_id = span.evidence_id
        JOIN se_source_revisions AS revision ON revision.source_revision_id = evidence.source_revision_id
        JOIN se_sources AS source ON source.source_id = revision.source_id
        WHERE signal.target_revision_id = ? AND signal.created_at_ms <= ? AND source.lifecycle_state = 'ACTIVE'
+         AND ${currentJudgmentReference('reference', '?')}
        ORDER BY signal.signal_id`,
       revisionId,
+      cutAtMs,
+      cutAtMs,
       cutAtMs,
     );
     const failures = this.db.all<{ checkpoint_id: string }>(

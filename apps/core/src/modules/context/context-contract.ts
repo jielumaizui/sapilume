@@ -18,7 +18,7 @@ import type {
   EvidenceQaQualificationStatus,
 } from './evidence-answer-contract.js';
 
-export const CONTEXT_RENDERER_VERSION = 'global-context-v5';
+export const CONTEXT_RENDERER_VERSION = 'global-context-v6';
 export const CONTEXT_HARD_TIMEOUT_MS_DEFAULT = 1500;
 export const CONTEXT_OUTPUT_BUDGET_CHARS_DEFAULT = 2200;
 export const CONTEXT_MAX_ITEMS_DEFAULT = 20;
@@ -98,6 +98,96 @@ export interface ContextRequest {
   /** The Run-frozen policy binding; omitted only for the baseline policy. */
   readonly policyPayloadDigest?: string;
 }
+
+export interface DecisionSupportDeliveryPolicySnapshot {
+  readonly cadence: 'QUIET' | 'NORMAL';
+  readonly expressionDepth: 'COMPACT' | 'EXPANDED';
+  readonly candidateId: string | null;
+  readonly evaluationId: string | null;
+  readonly policyRevision: number;
+  readonly bundleDigest: string | null;
+  readonly targetDigest: string;
+}
+
+export interface PreparedContextPack {
+  readonly packId: string;
+  readonly packIdentity: string;
+  /** Query and dependency digests, with no copied task text or cwd. */
+  readonly requestIdentity: string;
+  readonly runId: string;
+  readonly request: Omit<ContextRequest, 'taskText' | 'currentCwd' | 'deadlineMs' | 'signal'>;
+  /** One frozen domain-time coordinate used for every eligibility decision. */
+  readonly evaluatedAtMs: number;
+  /** Transient build deadline; repository adapters must never persist it. */
+  readonly deadlineMs: number;
+  readonly cognitionWatermark: string;
+  readonly contextWatermark: number;
+  readonly retrievalTrace: LiveRetrievalTrace;
+  readonly evidenceAnswer: EvidenceAnswer;
+  readonly rendererVersion: string;
+  readonly items: readonly ContextPackItem[];
+  readonly decisions: readonly {
+    readonly cognitionId: string | null;
+    readonly revisionId: string | null;
+    readonly outcome: 'INCLUDED' | 'EXCLUDED';
+    readonly reasonCodes: readonly ContextReasonCode[];
+  }[];
+  readonly selectionFrame?: {
+    readonly candidates: readonly {
+      readonly cognitionId: string;
+      readonly revisionId: string;
+      readonly rank: number;
+      readonly lexicalRank: number | null;
+      readonly vectorRank: number | null;
+      readonly relationRank: number | null;
+      readonly continuousRank: number | null;
+      readonly lineChars: number;
+      readonly protected: boolean;
+      readonly selected: boolean;
+      readonly renderedLine: boolean;
+      readonly usedForQa: boolean;
+      readonly reasonCodes: readonly ContextReasonCode[];
+    }[];
+    readonly queryBinding: ContextQueryBinding;
+    readonly maxItems: number;
+    readonly outputBudgetChars: number;
+    readonly evaluatedAtMs: number;
+    readonly cognitionWatermark: string;
+    readonly contextWatermark: number;
+    readonly rendererVersion: string;
+    readonly qaListOnlyByUserChoice: boolean;
+  };
+  readonly renderedContent: string;
+  readonly truncated: boolean;
+  readonly decisionSupport?: {
+    readonly situation: Omit<DecisionSituation, 'subject'>;
+    readonly reason: DecisionSupportSelection['reason'] | 'DISABLED_BY_USER' | 'P5_UNAVAILABLE' | 'POLICY_CHANGED' | 'STANDARD_STALE' | 'BUDGET_EXHAUSTED';
+    readonly block: DecisionSupportBlock | null;
+    readonly shortlistRevisionIds: readonly string[];
+    readonly budgetChars: number;
+    readonly p5Revision: number;
+    readonly decisionSupportRevision: number;
+    readonly deliveryPolicy: DecisionSupportDeliveryPolicySnapshot | null;
+    readonly blockStart: number | null;
+    readonly blockLength: number | null;
+  };
+  /** Canonical output frozen during prepare; never persisted as a second Pack. */
+  readonly evidenceOnlyFallback: PreparedContextOutput;
+  readonly ordinaryFallback?: PreparedContextAlternative;
+}
+
+export type PreparedContextOutput = Pick<
+  PreparedContextPack,
+  'items' | 'decisions' | 'evidenceAnswer' | 'renderedContent' | 'truncated' | 'selectionFrame' | 'decisionSupport'
+>;
+
+export type PreparedContextAlternative = PreparedContextOutput & { readonly evidenceOnlyFallback: PreparedContextOutput };
+
+/** Owner facts available both during QA and at final commit. */
+export type ContextRecheck = Pick<
+  PreparedContextPack,
+  'cognitionWatermark' | 'contextWatermark' | 'retrievalTrace' | 'request' | 'requestIdentity' | 'items' | 'selectionFrame' | 'decisionSupport'
+>;
 
 export interface WorkshopContextRequest {
   readonly executionNodeId: number;
@@ -387,82 +477,6 @@ export interface ContextEvidencePackagerPort {
   package(candidateRefs: readonly { readonly revisionId: string; readonly cognitionId: string }[]): readonly PackagedContextCandidate[];
 }
 
-export interface DecisionSupportDeliveryPolicySnapshot {
-  readonly cadence: 'QUIET' | 'NORMAL';
-  readonly expressionDepth: 'COMPACT' | 'EXPANDED';
-  readonly candidateId: string | null;
-  readonly evaluationId: string | null;
-  readonly policyRevision: number;
-  readonly bundleDigest: string | null;
-  readonly targetDigest: string;
-}
-
-export interface PreparedContextPack {
-  readonly packId: string;
-  readonly packIdentity: string;
-  /** Query and dependency digests, with no copied task text or cwd. */
-  readonly requestIdentity: string;
-  readonly runId: string;
-  readonly request: Omit<ContextRequest, 'taskText' | 'currentCwd' | 'deadlineMs' | 'signal'>;
-  /** One frozen domain-time coordinate used for every eligibility decision. */
-  readonly evaluatedAtMs: number;
-  /** Transient build deadline; repository adapters must never persist it. */
-  readonly deadlineMs: number;
-  readonly cognitionWatermark: string;
-  readonly contextWatermark: number;
-  readonly retrievalTrace: LiveRetrievalTrace;
-  readonly evidenceAnswer: EvidenceAnswer;
-  readonly rendererVersion: string;
-  readonly items: readonly ContextPackItem[];
-  readonly decisions: readonly {
-    readonly cognitionId: string | null;
-    readonly revisionId: string | null;
-    readonly outcome: 'INCLUDED' | 'EXCLUDED';
-    readonly reasonCodes: readonly ContextReasonCode[];
-  }[];
-  readonly selectionFrame?: {
-    readonly candidates: readonly {
-      readonly cognitionId: string;
-      readonly revisionId: string;
-      readonly rank: number;
-      readonly lexicalRank: number | null;
-      readonly vectorRank: number | null;
-      readonly relationRank: number | null;
-      readonly continuousRank: number | null;
-      readonly lineChars: number;
-      readonly protected: boolean;
-      readonly selected: boolean;
-      readonly renderedLine: boolean;
-      readonly usedForQa: boolean;
-      readonly reasonCodes: readonly ContextReasonCode[];
-    }[];
-    readonly queryBinding: ContextQueryBinding;
-    readonly maxItems: number;
-    readonly outputBudgetChars: number;
-    readonly evaluatedAtMs: number;
-    readonly cognitionWatermark: string;
-    readonly contextWatermark: number;
-    readonly rendererVersion: string;
-    readonly qaListOnlyByUserChoice: boolean;
-  };
-  readonly renderedContent: string;
-  readonly truncated: boolean;
-  readonly decisionSupport?: {
-    readonly situation: Omit<DecisionSituation, 'subject'>;
-    readonly reason: DecisionSupportSelection['reason'] | 'DISABLED_BY_USER' | 'P5_UNAVAILABLE' | 'POLICY_CHANGED' | 'STANDARD_STALE' | 'BUDGET_EXHAUSTED';
-    readonly block: DecisionSupportBlock | null;
-    readonly shortlistRevisionIds: readonly string[];
-    readonly budgetChars: number;
-    readonly p5Revision: number;
-    readonly decisionSupportRevision: number;
-    readonly deliveryPolicy: DecisionSupportDeliveryPolicySnapshot | null;
-    readonly blockStart: number | null;
-    readonly blockLength: number | null;
-  };
-  /** Request-local ordinary fallback, never persisted as a second Pack. */
-  readonly ordinaryFallback?: PreparedContextPack;
-}
-
 export interface ContextPackSnapshot {
   readonly packIdentity: string;
   readonly content: string;
@@ -618,7 +632,7 @@ export interface ContextRepository extends ContextModelCallStore {
     readonly expiresAtMs: number;
   } | null;
   packIdForIdentity(packIdentity: string, runId: string): string | null;
-  finalRecheck(prepared: PreparedContextPack, committedAtMs: number): 'OK' | 'INDEX_STALE' | 'REJECTED';
+  finalRecheck(prepared: ContextRecheck, committedAtMs: number): 'OK' | 'INDEX_STALE' | 'REJECTED';
   persist(prepared: PreparedContextPack, retentionDays: number): void;
   readFrozen(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextPackSnapshot | null;
   explanationSummary(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextExplanationSummary | null;
@@ -757,38 +771,4 @@ export interface ContextDependencies {
   readonly nowMs: () => number;
   /** Monotonic clock in the same coordinate system as ContextRequest.deadlineMs. */
   readonly deadlineNowMs: () => number;
-}
-
-/** Cooperative Context deadline crossed before a Pack could be committed. */
-export class ContextDeadlineExceeded extends Error {
-  readonly code = 'CONTEXT_DEADLINE_EXCEEDED';
-
-  constructor() {
-    super('The Context build exceeded its absolute deadline');
-    this.name = 'ContextDeadlineExceeded';
-  }
-}
-
-export class ContextIndexStale extends Error {
-  readonly code = 'CONTEXT_INDEX_STALE';
-  constructor() {
-    super('The Context index is behind the Cognition owner watermark');
-    this.name = 'ContextIndexStale';
-  }
-}
-
-export class ContextSelectionRejected extends Error {
-  readonly code = 'CONTEXT_SELECTION_REJECTED';
-  constructor() {
-    super('The receiving Agent no longer has an exact Context delivery grant');
-    this.name = 'ContextSelectionRejected';
-  }
-}
-
-export class ContextSelectionUnavailable extends Error {
-  readonly code = 'CONTEXT_SELECTION_UNAVAILABLE';
-  constructor(cause?: unknown) {
-    super('The Context child-process selector is unavailable', { cause });
-    this.name = 'ContextSelectionUnavailable';
-  }
 }

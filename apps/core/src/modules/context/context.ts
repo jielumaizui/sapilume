@@ -1,37 +1,40 @@
-import { taskRequiresSynthesis } from './retrieval-shortcut.js';
-import { buildTaskQuery } from './task-query.js';
-import { applyTaskQueryInterpretation } from './task-query-model.js';
-import { contextRequestIdentity } from './context-request-identity.js';
-import { readCurrentFrozenContext } from './context-frozen-current.js';
-import { ContextCommitRejected, ContextStateCorrupt } from './context-errors.js';
-import { prepareWorkshopContext } from './workshop-context-consumer.js';
 import { randomUUID } from 'node:crypto';
 import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
 import type { AgentRunDeletionOperation } from '../data-lifecycle/data-lifecycle.js';
 import type {
-  ContextDependencies,
   ContextCandidateSelection,
+  ContextDependencies,
   ContextExplanationSummary,
   ContextPackExplanation,
   ContextPackSnapshot,
   ContextPort,
   ContextRequest,
   ContextSuggestionEvidenceIssue,
+  PreparedContextAlternative,
+  PreparedContextOutput,
   PreparedContextPack,
-  WorkshopContextRequest,
   WorkshopContextPack,
+  WorkshopContextRequest,
 } from './context-contract.js';
-import { CONTEXT_RENDERER_VERSION, ContextDeadlineExceeded, ContextIndexStale } from './context-contract.js';
-import { compareContextSamePool, isProtectedContextCandidate, selectContextLines, type ContextSamePoolComparison } from './context-policy-selection.js';
-import { type EvidenceAnswerModelIdentityKind, type EvidenceQaQualificationStatus } from './evidence-answer-contract.js';
-import { extractRetrievalTerms } from './retrieval-terms.js';
-import { contextModelCallObserver } from './context-model-call-observer.js';
-import { renderContextContent, renderContextLine, renderContextList, renderContextSelection } from './context-selection-renderer.js';
-import { ContextEvaluationRunner } from './context-evaluation-preview.js';
-import { interpretDecisionSituation } from './decision-situation.js';
-import { selectDecisionSupport, type DecisionEvidenceRef, type DecisionSupportSelection } from './decision-support-selection.js';
-import { recordDecisionRender } from './context-decision-render.js';
+import { CONTEXT_RENDERER_VERSION } from './context-contract.js';
 import { decisionStillCurrent } from './context-decision-current.js';
+import { recordDecisionRender } from './context-decision-render.js';
+import { ContextCommitRejected, ContextDeadlineExceeded, ContextIndexStale, ContextStateCorrupt } from './context-errors.js';
+
+import { ContextEvaluationRunner } from './context-evaluation-preview.js';
+import { readCurrentFrozenContext } from './context-frozen-current.js';
+import { contextModelCallObserver } from './context-model-call-observer.js';
+import { type ContextSamePoolComparison, compareContextSamePool, isProtectedContextCandidate, selectContextLines } from './context-policy-selection.js';
+import { contextRequestIdentity } from './context-request-identity.js';
+import { renderContextContent, renderContextLine, renderContextList, renderContextSelection } from './context-selection-renderer.js';
+import { interpretDecisionSituation } from './decision-situation.js';
+import { type DecisionEvidenceRef, type DecisionSupportSelection, selectDecisionSupport } from './decision-support-selection.js';
+import { type EvidenceAnswerModelIdentityKind, type EvidenceQaQualificationStatus } from './evidence-answer-contract.js';
+import { taskRequiresSynthesis } from './retrieval-shortcut.js';
+import { extractRetrievalTerms } from './retrieval-terms.js';
+import { buildTaskQuery } from './task-query.js';
+import { applyTaskQueryInterpretation } from './task-query-model.js';
+import { prepareWorkshopContext } from './workshop-context-consumer.js';
 
 export type ContextSamePoolResult =
   | Extract<ContextSamePoolComparison, { state: 'INPUT_UNAVAILABLE' | 'HARD_FAILURE' }>
@@ -460,7 +463,7 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
         decisionText = '';
       }
     }
-    const { items, includedCandidates, evidenceList, truncated } = selected;
+    const { items, includedCandidates } = selected;
     const decisionsFor = (selectionResult: ReturnType<typeof renderContextSelection>, hasBlock: boolean): PreparedContextPack['decisions'] => [
       ...selectionResult.decisions,
       ...structured.map(({ revision }) => ({
@@ -475,7 +478,6 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
       })),
       ...(taskQuery.truncated ? [{ cognitionId: null, revisionId: null, outcome: 'EXCLUDED' as const, reasonCodes: ['QUERY_TRUNCATED' as const] }] : []),
     ];
-    const decisions = decisionsFor(selected, decisionBlock !== null);
     this.assertBeforeDeadline(request.deadlineMs);
     const {
       taskText: _taskText,
@@ -485,7 +487,7 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
       policyPayloadDigest: _policyPayloadDigest,
       ...identity
     } = request;
-    const base: PreparedContextPack = {
+    const base = {
       packId: randomUUID(),
       packIdentity: randomUUID(),
       requestIdentity: contextRequestIdentity(request, ownerWatermark, dependencyDigest),
@@ -496,12 +498,8 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
       cognitionWatermark: ownerWatermark,
       contextWatermark: selection.contextWatermark,
       retrievalTrace: selection.retrievalTrace,
-      evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'NO_EVIDENCE' },
       rendererVersion: CONTEXT_RENDERER_VERSION,
       items,
-      decisions,
-      renderedContent: evidenceList,
-      truncated,
       decisionSupport: {
         situation: situationReceipt,
         reason: decisionReason,
@@ -530,16 +528,6 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
         ),
     });
     this.assertBeforeDeadline(request.deadlineMs);
-    const protectedList = includedCandidates
-      .filter(({ revision }) => isProtectedContextCandidate(revision))
-      .map(({ revision }) => renderContextLine(revision))
-      .join('');
-    const rendered = renderContextContent(
-      evidenceAnswer,
-      evidenceList,
-      protectedList.length === 0 ? '' : `Sapilume cognition:\n${protectedList}`,
-      request.outputBudgetChars - Buffer.byteLength(decisionText, 'utf8'),
-    );
     const frameFor = (selectionResult: ReturnType<typeof renderContextSelection>, content: ReturnType<typeof renderContextContent>, hasBlock: boolean) => ({
       candidates: candidateRefs.flatMap((ref, rank) => {
         if (!selectionResult.candidates.some(({ revision }) => revision.revisionId === ref.revisionId)) return [];
@@ -575,44 +563,47 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
       rendererVersion: CONTEXT_RENDERER_VERSION,
       qaListOnlyByUserChoice: !hasBlock && this.dependencies.evidenceAnswer.listOnlyByUserChoice(this.dependencies.querySourceIds?.(queryBinding) ?? []),
     });
-    const ordinaryProtectedList = ordinarySelection.includedCandidates
-      .filter(({ revision }) => isProtectedContextCandidate(revision))
-      .map(({ revision }) => renderContextLine(revision))
-      .join('');
-    const ordinaryRendered =
-      decisionBlock === null
-        ? rendered
-        : renderContextContent(
-            evidenceAnswer,
-            ordinarySelection.evidenceList,
-            ordinaryProtectedList.length === 0 ? '' : `Sapilume cognition:\n${ordinaryProtectedList}`,
-            request.outputBudgetChars,
-          );
-    const ordinaryFallback: PreparedContextPack | undefined =
-      decisionBlock === null
-        ? undefined
-        : {
-            ...base,
-            items: ordinarySelection.items,
-            decisions: decisionsFor(ordinarySelection, false),
-            evidenceAnswer: ordinaryRendered.answer,
-            renderedContent: ordinaryRendered.content,
-            truncated: ordinarySelection.truncated || ordinaryRendered.truncated,
-            decisionSupport: { ...base.decisionSupport!, reason: 'P5_UNAVAILABLE', block: null, blockStart: null, blockLength: null },
-            selectionFrame: frameFor(ordinarySelection, ordinaryRendered, false),
-          };
+    const outputFor = (
+      selectionResult: ReturnType<typeof renderContextSelection>,
+      answer: PreparedContextPack['evidenceAnswer'],
+      hasBlock: boolean,
+    ): PreparedContextOutput => {
+      this.assertBeforeDeadline(request.deadlineMs);
+      const protectedList = selectionResult.includedCandidates
+        .filter(({ revision }) => isProtectedContextCandidate(revision))
+        .map(({ revision }) => renderContextLine(revision))
+        .join('');
+      const blockText = hasBlock ? decisionText : '';
+      const rendered = renderContextContent(
+        answer,
+        selectionResult.evidenceList,
+        protectedList.length === 0 ? '' : `Sapilume cognition:\n${protectedList}`,
+        request.outputBudgetChars - Buffer.byteLength(blockText, 'utf8'),
+      );
+      return {
+        items: selectionResult.items,
+        decisions: decisionsFor(selectionResult, hasBlock),
+        evidenceAnswer: rendered.answer,
+        renderedContent: rendered.content + blockText,
+        truncated: selectionResult.truncated || rendered.truncated,
+        decisionSupport: {
+          ...base.decisionSupport!,
+          reason: hasBlock || decisionBlock === null ? decisionReason : 'P5_UNAVAILABLE',
+          block: hasBlock ? decisionBlock : null,
+          blockStart: hasBlock ? rendered.content.length : null,
+          blockLength: hasBlock ? blockText.length : null,
+        },
+        selectionFrame: frameFor(selectionResult, rendered, hasBlock),
+      };
+    };
+    const alternativeFor = (selectionResult: ReturnType<typeof renderContextSelection>, hasBlock: boolean): PreparedContextAlternative => ({
+      ...outputFor(selectionResult, evidenceAnswer, hasBlock),
+      evidenceOnlyFallback: outputFor(selectionResult, { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OWNER_STALE' }, hasBlock),
+    });
     return {
       ...base,
-      evidenceAnswer: rendered.answer,
-      renderedContent: rendered.content + decisionText,
-      truncated: truncated || rendered.truncated,
-      decisionSupport: {
-        ...base.decisionSupport!,
-        blockStart: decisionBlock === null ? null : rendered.content.length,
-        blockLength: decisionBlock === null ? null : decisionText.length,
-      },
-      selectionFrame: frameFor(selected, rendered, decisionBlock !== null),
-      ...(ordinaryFallback === undefined ? {} : { ordinaryFallback }),
+      ...alternativeFor(selected, decisionBlock !== null),
+      ...(decisionBlock === null ? {} : { ordinaryFallback: alternativeFor(ordinarySelection, false) }),
     };
   }
 
@@ -646,17 +637,19 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
           }
           if (!permitted) {
             if (prepared.ordinaryFallback === undefined) throw new ContextStateCorrupt();
+            const decisionSupport = { ...prepared.ordinaryFallback.decisionSupport!, reason: fallbackReason };
             candidate = {
+              ...prepared,
               ...prepared.ordinaryFallback,
-              decisionSupport: {
-                ...prepared.ordinaryFallback.decisionSupport!,
-                reason: fallbackReason,
-              },
+              decisionSupport,
+              evidenceOnlyFallback: { ...prepared.ordinaryFallback.evidenceOnlyFallback, decisionSupport },
             };
           }
         }
         if (!this.evidenceStillCurrent(candidate.items)) throw new ContextIndexStale();
-        const current = this.dependencies.evidenceAnswer.isCurrent(candidate.evidenceAnswer, policyPayloadDigest) ? candidate : downgradeStaleAnswer(candidate);
+        const current = this.dependencies.evidenceAnswer.isCurrent(candidate.evidenceAnswer, policyPayloadDigest)
+          ? candidate
+          : { ...candidate, ...candidate.evidenceOnlyFallback };
         const recheck = this.dependencies.repository.finalRecheck(current, this.dependencies.nowMs());
         if (recheck === 'INDEX_STALE') throw new ContextIndexStale();
         if (recheck === 'REJECTED') throw new ContextCommitRejected();
@@ -749,36 +742,4 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
     this.dependencies.repository.invalidateSource(operation.sourceId, Date.now());
     return true;
   }
-}
-
-function downgradeStaleAnswer(prepared: PreparedContextPack): PreparedContextPack {
-  const evidenceList =
-    prepared.items.length === 0
-      ? ''
-      : `Sapilume cognition:\n${prepared.items.map((item) => `- [${item.type}; ${item.applicabilitySummary}] ${item.statement}\n`).join('')}`;
-  const decision = prepared.decisionSupport;
-  const blockText =
-    decision?.block !== null && decision?.block !== undefined && decision.blockStart !== null && decision.blockLength !== null
-      ? prepared.renderedContent.slice(decision.blockStart, decision.blockStart + decision.blockLength)
-      : '';
-  return {
-    ...prepared,
-    evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OWNER_STALE' },
-    renderedContent: evidenceList + blockText,
-    ...(blockText === '' ? {} : { decisionSupport: { ...decision!, blockStart: evidenceList.length } }),
-    truncated: prepared.decisions.some(
-      (decision) => decision.reasonCodes.includes('EXCLUDED_TRUNCATED_BY_BUDGET') || decision.reasonCodes.includes('EXCLUDED_PROTECTED_BUDGET'),
-    ),
-    ...(prepared.selectionFrame === undefined
-      ? {}
-      : {
-          selectionFrame: {
-            ...prepared.selectionFrame,
-            candidates: prepared.selectionFrame.candidates.map((candidate) => ({
-              ...candidate,
-              renderedLine: candidate.selected,
-            })),
-          },
-        }),
-  };
 }

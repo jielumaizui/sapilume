@@ -97,6 +97,7 @@ function surface(surfaceId: AgentSurfaceId, kind: AgentNativeSurface, evidence: 
   return { surfaceId, kind, evidence };
 }
 
+export const WORKBUDDY_AGENT_TYPE = agentTypeId('workbuddy');
 export const CODEX_AGENT_TYPE = agentTypeId('codex');
 export const CLAUDE_CODE_AGENT_TYPE = agentTypeId('claude-code');
 export const HERMES_AGENT_TYPE = agentTypeId('hermes');
@@ -105,6 +106,29 @@ export const CLINE_AGENT_TYPE = agentTypeId('cline');
 export const OPENCLAW_AGENT_TYPE = agentTypeId('openclaw');
 
 export const SUPPORTED_AGENT_CATALOG = createSupportedAgentCatalog([
+  ...(process.platform === 'darwin' || process.platform === 'win32'
+    ? [
+        {
+          agentType: WORKBUDDY_AGENT_TYPE,
+          displayName: 'WorkBuddy',
+          surfaces: [
+            surface(
+              'desktop',
+              'DESKTOP',
+              exactEvidence(
+                '5.9.3',
+                'IMPLEMENTED_VERIFICATION_PENDING',
+                process.platform === 'win32' ? WINDOWS : [MACOS[0]!],
+                process.platform === 'win32'
+                  ? ['WINDOWS_REAL_VALIDATION_PENDING', 'SESSION_LIFECYCLE_PARTIAL']
+                  : ['FULL_ADAPTER_PENDING', 'SESSION_LIFECYCLE_PARTIAL'],
+                String(AGENT_CONNECTOR_CONTRACT_VERSION),
+              ),
+            ),
+          ],
+        },
+      ]
+    : []),
   {
     agentType: CLAUDE_CODE_AGENT_TYPE,
     displayName: 'Claude Code',
@@ -131,7 +155,13 @@ export const SUPPORTED_AGENT_CATALOG = createSupportedAgentCatalog([
     displayName: 'OpenClaw',
     surfaces: [
       surface('im-gateway', 'IM_GATEWAY', [
-        ...exactEvidence('2026.9.9', 'IMPLEMENTED_VERIFICATION_PENDING', [MACOS[0]!], ['USER_NOTICE_MODEL_MEDIATED'], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
+        ...exactEvidence(
+          '2026.9.9',
+          'IMPLEMENTED_VERIFICATION_PENDING',
+          process.platform === 'win32' ? WINDOWS : [MACOS[0]!],
+          ['USER_NOTICE_MODEL_MEDIATED'],
+          String(AGENT_CONNECTOR_CONTRACT_VERSION),
+        ),
         ...exactEvidence('2026.9.9', 'IMPLEMENTED_VERIFICATION_PENDING', [MACOS[1]!], ['USER_NOTICE_MODEL_MEDIATED'], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
         ...exactEvidence(
           '2026.9.9',
@@ -148,7 +178,13 @@ export const SUPPORTED_AGENT_CATALOG = createSupportedAgentCatalog([
     displayName: 'Hermes',
     surfaces: [
       surface('tui', 'TUI', [
-        ...exactEvidence('0.22.0', 'IMPLEMENTED_VERIFICATION_PENDING', [MACOS[0]!], [], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
+        ...exactEvidence(
+          '0.22.0',
+          'IMPLEMENTED_VERIFICATION_PENDING',
+          process.platform === 'win32' ? WINDOWS : [MACOS[0]!],
+          [],
+          String(AGENT_CONNECTOR_CONTRACT_VERSION),
+        ),
         ...exactEvidence('0.22.0', 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED', [MACOS[1]!], [], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
         ...exactEvidence(
           '0.22.0',
@@ -165,7 +201,13 @@ export const SUPPORTED_AGENT_CATALOG = createSupportedAgentCatalog([
     displayName: 'OpenCode',
     surfaces: [
       surface('tui', 'TUI', [
-        ...exactEvidence('1.18.18', 'NATIVE_TUI_CONTEXT_AND_HOST_NOTICE_VERIFIED', [MACOS[0]!], [], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
+        ...exactEvidence(
+          '1.18.18',
+          'NATIVE_TUI_CONTEXT_AND_HOST_NOTICE_VERIFIED',
+          process.platform === 'win32' ? WINDOWS : [MACOS[0]!],
+          [],
+          String(AGENT_CONNECTOR_CONTRACT_VERSION),
+        ),
         ...exactEvidence('1.18.18', 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED', [MACOS[1]!, ...LINUX], [], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
         ...exactEvidence(
           '1.18.18',
@@ -182,7 +224,13 @@ export const SUPPORTED_AGENT_CATALOG = createSupportedAgentCatalog([
     displayName: 'Cline',
     surfaces: [
       surface('tui', 'TUI', [
-        ...exactEvidence('3.0.61', 'IMPLEMENTED_VERIFICATION_PENDING', [MACOS[0]!], ['USER_NOTICE_MODEL_MEDIATED'], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
+        ...exactEvidence(
+          '3.0.61',
+          'IMPLEMENTED_VERIFICATION_PENDING',
+          process.platform === 'win32' ? WINDOWS : [MACOS[0]!],
+          ['USER_NOTICE_MODEL_MEDIATED'],
+          String(AGENT_CONNECTOR_CONTRACT_VERSION),
+        ),
         ...exactEvidence(
           '3.0.61',
           'IMPLEMENTED_VERIFICATION_PENDING',

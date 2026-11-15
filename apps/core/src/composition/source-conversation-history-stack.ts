@@ -1,3 +1,5 @@
+import { createWorkBuddyHistoryIntegration } from '../adapters/workbuddy/workbuddy-history-integration.js';
+import type { WorkBuddyHistorySource } from '../adapters/workbuddy/workbuddy-history.js';
 import type { CliProcessRunner } from '../adapters/agent-connector/cli-process-runner.js';
 import type { ClaudeCodeHistorySource } from '../adapters/claude-code/claude-code-conversation-history-reader.js';
 import { createClaudeCodeHistoryIntegration } from '../adapters/claude-code/claude-code-history-integration.js';
@@ -54,6 +56,7 @@ function registrationFor(
 
 /** The registered native-history integrations and their single routing port. */
 export interface ConversationHistoryStack {
+  readonly workBuddy: AgentConversationHistoryIntegration;
   readonly codex: AgentConversationHistoryIntegration;
   readonly claudeCode: AgentConversationHistoryIntegration;
   readonly openCode: AgentConversationHistoryIntegration;
@@ -70,6 +73,8 @@ export function buildConversationHistoryStack(input: {
   readonly additionalReaders: readonly ConversationHistoryReader[];
   readonly processes?: CliProcessRunner | undefined;
   readonly readerCancellationSettlementMs?: number | undefined;
+  readonly workBuddyHistorySource?: WorkBuddyHistorySource | undefined;
+  readonly workBuddyProfileRoot?: string | undefined;
   readonly codexHistorySource?: CodexHistorySource | undefined;
   readonly claudeCodeHistorySource?: ClaudeCodeHistorySource | undefined;
   readonly openCodeHistorySource?: OpenCodeHistorySource | undefined;
@@ -82,6 +87,13 @@ export function buildConversationHistoryStack(input: {
   readonly inboxLimits: ConversationHistoryPorts['inboxLimits'];
   readonly onTerminalFailure: NonNullable<ConversationHistoryPorts['onTerminalFailure']>;
 }): ConversationHistoryStack {
+  const workBuddy = createWorkBuddyHistoryIntegration({
+    history: input.sourceEvidence.conversationHistory,
+    userId: () => input.userControl.getState().userId,
+    source: input.workBuddyHistorySource,
+    profileRoot: input.workBuddyProfileRoot,
+    registration: (id) => registrationFor(input.userControl, id),
+  });
   const codex = createCodexHistoryIntegration({
     history: input.sourceEvidence.conversationHistory,
     userId: () => input.userControl.getState().userId,
@@ -123,6 +135,7 @@ export function buildConversationHistoryStack(input: {
     registration: (agentRegistrationId) => registrationFor(input.userControl, agentRegistrationId),
   });
   const integrations = new Map<string, AgentConversationHistoryIntegration>([
+    [workBuddy.agentType, workBuddy],
     [codex.agentType, codex],
     [claudeCode.agentType, claudeCode],
     [openCode.agentType, openCode],
@@ -131,7 +144,16 @@ export function buildConversationHistoryStack(input: {
     [openClaw.agentType, openClaw],
   ]);
   const readers = new Map<string, ConversationHistoryReader>();
-  for (const reader of [codex.reader, claudeCode.reader, openCode.reader, hermes.reader, cline.reader, openClaw.reader, ...input.additionalReaders]) {
+  for (const reader of [
+    workBuddy.reader,
+    codex.reader,
+    claudeCode.reader,
+    openCode.reader,
+    hermes.reader,
+    cline.reader,
+    openClaw.reader,
+    ...input.additionalReaders,
+  ]) {
     const key = `${reader.readerId}@${reader.readerVersion}`;
     if (readers.has(key)) throw new Error(`duplicate ConversationHistoryReader: ${key}`);
     readers.set(key, reader);
@@ -174,5 +196,5 @@ export function buildConversationHistoryStack(input: {
       return integration.discoverSessions(request);
     },
   };
-  return { codex, claudeCode, openCode, hermes, cline, openClaw, discovery };
+  return { workBuddy, codex, claudeCode, openCode, hermes, cline, openClaw, discovery };
 }

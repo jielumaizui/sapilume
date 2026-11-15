@@ -4,9 +4,9 @@ import { join } from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { afterAll, expect, it } from 'vitest';
 import type { SqliteDatabase } from '../src/adapters/sqlite/database.js';
-import { requireWindowsSqliteCheckpointPort } from '../src/adapters/sqlite/windows-sqlite-database.js';
-import { openDatabase } from '../src/composition/database-platform-policy.js';
+import { requireSqliteCheckpointPort } from '../src/adapters/sqlite/database-checkpoint-contract.js';
 import { coreRuntimePlatformPolicyFor } from '../src/composition/core-runtime-platform-policy.js';
+import { openDatabase } from '../src/composition/database-platform-policy.js';
 import { NeedsAttention } from '../src/support/needs-attention.js';
 import { CognitionHiveReadModel } from '../src/support/read-models/cognition-hive-read-model.js';
 import { CognitionMocReadModel } from '../src/support/read-models/cognition-moc-read-model.js';
@@ -16,7 +16,8 @@ import { ReadModelMaintenance } from '../src/support/read-models/read-model-main
 import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
 import { SourceLibraryReadModel } from '../src/support/read-models/source-library-read-model.js';
 import { appendCanonicalHiveComponent, buildCanonicalHiveCorpus, canonicalHiveOwnerDigest } from './hive-performance-fixture.js';
-import { percentile, startIsolatedCore, type IsolatedCore } from './read-model-performance-harness.js';
+import { readCurrentResidentTree } from './native/resident-reader.js';
+import { type IsolatedCore, percentile, startIsolatedCore } from './read-model-performance-harness.js';
 
 const SAMPLES = 30;
 const COMPONENT_SIZE = 64;
@@ -29,7 +30,7 @@ let executed = false;
 afterAll(async () => {
   await core?.close();
   for (const database of databases.reverse()) {
-    if (process.platform === 'win32') await requireWindowsSqliteCheckpointPort(database).drainWriteAheadLogCheckpoint();
+    if (process.platform === 'darwin' || process.platform === 'win32') await requireSqliteCheckpointPort(database).drainWriteAheadLogCheckpoint();
     database.close();
   }
   for (const root of roots.reverse()) rmSync(root, { recursive: true, force: true });
@@ -95,16 +96,33 @@ it('measures 30 canonical Hive increments in a fresh stage after 200k projection
   const referencePath = join(root, 'owner-reference.db');
   copyFileSync(databasePath, referencePath);
   // Exercise the host's production checkpoint owner during measured writes.
-  // The baseline adapter would synchronously checkpoint on Windows instead.
   coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform).startDatabasePublication(database);
   if (process.platform === 'win32') {
     expect(database.pragmaValue<number>('wal_autocheckpoint')).toBe(0);
     expect(database.pragmaValue<number>('synchronous')).toBe(2);
   }
-  const baselineRssBytes = process.memoryUsage.rss();
+  const baselineRssBytes = readCurrentResidentTree().totalResidentBytes;
+  let rssBytes = baselineRssBytes;
+  let childRssBytes = 0;
+  let ownedProcessCount = 1;
+  let rssFailure: unknown;
+  const observeRss = (): void => {
+    if (rssFailure !== undefined) return;
+    try {
+      const sample = readCurrentResidentTree();
+      rssBytes = Math.max(rssBytes, sample.totalResidentBytes);
+      childRssBytes = Math.max(childRssBytes, sample.childResidentBytes);
+      ownedProcessCount = Math.max(ownedProcessCount, sample.processCount);
+    } catch (error) {
+      rssFailure = error;
+    }
+  };
+  const phaseStartedAt = performance.now();
+  let checkpointDrainMs = 0;
   const samples: number[] = [];
   const lag = monitorEventLoopDelay({ resolution: 1 });
   lag.enable();
+  const rssTimer = setInterval(observeRss, 10);
   try {
     for (let sample = 0; sample < SAMPLES; sample += 1) {
       const started = performance.now();
@@ -113,9 +131,17 @@ it('measures 30 canonical Hive increments in a fresh stage after 200k projection
       if (claim === undefined) throw new Error('incremental Hive receipt was not claimable');
       await maintenance.executeClaim(claim, new AbortController().signal);
       samples.push(performance.now() - started);
+      observeRss();
+      if (rssFailure !== undefined) throw rssFailure;
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
+    const drainStartedAt = performance.now();
+    if (process.platform === 'darwin' || process.platform === 'win32') await requireSqliteCheckpointPort(database).drainWriteAheadLogCheckpoint();
+    checkpointDrainMs = performance.now() - drainStartedAt;
+    observeRss();
+    if (rssFailure !== undefined) throw rssFailure;
   } finally {
+    clearInterval(rssTimer);
     lag.disable();
   }
   const metrics = {
@@ -126,7 +152,12 @@ it('measures 30 canonical Hive increments in a fresh stage after 200k projection
     p99: percentile(samples, 0.99),
     max: Math.max(...samples),
     baselineRssBytes,
-    rssBytes: process.memoryUsage.rss(),
+    rssBytes,
+    parentRssBytes: process.memoryUsage.rss(),
+    childRssBytes,
+    ownedProcessCount,
+    checkpointDrainMs,
+    measuredPhaseWithDrainMs: performance.now() - phaseStartedAt,
     lagP99Ms: lag.percentile(99) / 1_000_000,
   };
   console.info(`Hive incremental component: ${JSON.stringify(metrics)}`);
@@ -134,6 +165,7 @@ it('measures 30 canonical Hive increments in a fresh stage after 200k projection
   expect.soft(metrics.p99, 'incremental Hive p99').toBeLessThanOrEqual(200);
   expect.soft(metrics.max, 'incremental Hive max').toBeLessThanOrEqual(350);
   expect.soft(metrics.rssBytes, 'incremental Hive RSS').toBeLessThanOrEqual(512 * 1024 * 1024);
+  expect(metrics.ownedProcessCount, 'incremental checkpoint child included in memory sampling').toBeGreaterThanOrEqual(2);
   expect.soft(metrics.lagP99Ms, 'incremental Hive event-loop lag p99').toBeLessThanOrEqual(INCREMENTAL_LAG_P99_MAX_MS);
   expect(hive.cell('cold-cognition-000000')).toMatchObject({
     axialQ: stableHub.axialQ,

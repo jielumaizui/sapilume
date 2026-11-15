@@ -1,3 +1,4 @@
+import { conversationHistoryHarness, driveHistoryImport } from '../../test-support/conversation-history-fixture.js';
 import { describe, expect, it } from 'vitest';
 import { CodexConversationHistoryReader } from './codex-conversation-history-reader.js';
 import {
@@ -366,4 +367,52 @@ describe('CodexNativeHistorySource', () => {
     );
     await expect(duplicateTurns.read(input)).rejects.toThrow('CODEX_THREAD_READ_INVALID');
   });
+});
+
+it('imports an assistant-only native thread turn without fabricating a USER', async () => {
+  const { database, history, readers } = conversationHistoryHarness();
+  const fallback = rollout();
+  let fallbackReads = 0;
+  fallback.read = async () => {
+    fallbackReads += 1;
+    throw new Error('unexpected rollout fallback');
+  };
+  const source = new CodexNativeHistorySource(
+    threadClient(async () => ({
+      thread: {
+        id: 'session-1',
+        cliVersion: '0.147.0',
+        turns: [
+          {
+            id: 'assistant-only-turn',
+            items: [{ id: 'answer-1', type: 'agentMessage', phase: 'final_answer', text: 'native answer only' }],
+          },
+        ],
+      },
+    })),
+    fallback,
+  );
+  const reader = new CodexConversationHistoryReader(source);
+  readers.set(`${reader.readerId}@${reader.readerVersion}`, reader);
+  const stream = history.registerHistoryStream({
+    userId: 'user-1',
+    agentRegistrationId: 'agent-1',
+    connectorInstallationId: 'installation-1',
+    surfaceId: 'tui',
+    nativeSessionId: 'session-1',
+    readerId: reader.readerId,
+    readerVersion: reader.readerVersion,
+  });
+  await history.discoverHistoryRanges({ historyStreamId: stream.historyStreamId, restart: false });
+  const ranges = history.listHistoryRanges(stream.historyStreamId);
+  expect(ranges).toEqual([expect.objectContaining({ nativeRangeKey: 'turn:assistant-only-turn', fidelity: 'ORIGINAL_COMPLETE', plannedEventCount: 1 })]);
+  const operation = history.requestHistoryImport({ userId: 'user-1', historyStreamId: stream.historyStreamId, historyRangeIds: [ranges[0]!.historyRangeId] });
+  await driveHistoryImport(history);
+  expect(history.historyImportOperation(operation.operationId)).toMatchObject({ state: 'COMPLETED', importedEventCount: 1, lastErrorCode: null });
+  expect(database.all('SELECT native_turn_id, event_kind, origin FROM se_connector_turns')).toEqual([
+    { native_turn_id: 'assistant-only-turn', event_kind: 'ASSISTANT_STOP_OBSERVED', origin: 'HISTORY_BACKFILL' },
+  ]);
+  expect(database.get('SELECT count(*) AS n FROM se_source_revisions')).toEqual({ n: 1 });
+  expect(database.get("SELECT count(*) AS n FROM se_evidence WHERE role='USER'")).toEqual({ n: 0 });
+  expect(fallbackReads).toBe(0);
 });

@@ -1,22 +1,23 @@
-import { isSupportedNodeVersion } from './node-runtime-policy.js';
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CodexAppServerClient } from '../adapters/codex/codex-app-server-client.js';
 import { ProcessCodexCliRunner } from '../adapters/codex/codex-cli-process.js';
+import type { CodexMarketplaceConfiguration } from '../adapters/codex/codex-marketplace-configuration.js';
 import { createCodexPlatformPolicy } from '../adapters/codex/codex-platform-policy.js';
 import { ProcessHermesCliRunner } from '../adapters/hermes/hermes-cli.js';
 import { config } from '../config.js';
-import type { InstallLifecyclePlatformAdapter } from '../platform/platform-adapter.js';
+import type { CoreLauncher, InstallLifecyclePlatformAdapter } from '../platform/platform-adapter.js';
+import { controlCenterCandidatePorts, selectAvailableControlCenterPort } from './control-center-port-selection.js';
 import { DevelopmentFreshInstallMaterializer } from './development-fresh-install-materializer.js';
 import type { InstallLayout } from './install-layout.js';
 import { InstallationLifecycleCoordinator } from './installation-lifecycle-coordinator.js';
-import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
-import { corePackageDir, defaultMigrationsDir } from './paths.js';
-import { createProductionLifecycleExternalEffects } from './production-lifecycle-external-effects.js';
-import { controlCenterCandidatePorts, selectAvailableControlCenterPort } from './control-center-port-selection.js';
 import type { LifecycleDeleteDataPlan } from './installation-lifecycle-delete-data.js';
 import { InstallationLifecycleDeleteData } from './installation-lifecycle-delete-data.js';
-import type { CoreLauncher } from '../platform/platform-adapter.js';
+import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
+import { previewInstallationUpgrade } from './installation-upgrade-preview.js';
+import { isSupportedNodeVersion } from './node-runtime-policy.js';
+import { corePackageDir, defaultMigrationsDir } from './paths.js';
+import { createProductionLifecycleExternalEffects } from './production-lifecycle-external-effects.js';
 
 const invalid = (detail: string): Error => new Error(`PRODUCTION_INSTALLATION_LIFECYCLE_INVALID: ${detail}`);
 
@@ -86,6 +87,11 @@ export function createProductionLifecycleExternalEffectRegistries(layout: Instal
   const shared = {
     layout,
     codexRunner: new ProcessCodexCliRunner(cliTimeoutMs),
+    codexMarketplaceConfigurationRestorer: async (codexHome: string, value: CodexMarketplaceConfiguration): Promise<void> => {
+      const deadlineAtMs = Date.now() + cliTimeoutMs;
+      const client = new CodexAppServerClient({ codexHome, processLifecycle: codexPlatformPolicy.processLifecycle });
+      await client.restoreMarketplaceConfiguration({ value, deadlineAtMs, signal: AbortSignal.timeout(cliTimeoutMs) });
+    },
     codexPluginConfigurationRestorer: async (codexHome: string, value: { readonly enabled?: boolean } | null): Promise<void> => {
       const deadlineAtMs = Date.now() + cliTimeoutMs;
       const client = new CodexAppServerClient({ codexHome, processLifecycle: codexPlatformPolicy.processLifecycle });
@@ -115,6 +121,10 @@ export class ProductionInstallationLifecycle {
   }
 
   private readonly platform: InstallLifecyclePlatformAdapter;
+
+  planUpgrade() {
+    return previewInstallationUpgrade(this.layout, defaultMigrationsDir);
+  }
 
   private coordinator(): InstallationLifecycleCoordinator {
     const effects = createProductionLifecycleExternalEffectRegistries(this.layout);

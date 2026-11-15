@@ -163,11 +163,11 @@ export function CapabilityLearningDetail({ id, locale }: { readonly id: string; 
           {comparison.minimumDays === null ? null : (
             <p>
               {locale === 'zh'
-                ? `按冻结预算，最坏情况至少需要 ${comparison.minimumDays} 天。`
-                : `The frozen budget requires at least ${comparison.minimumDays} days in the worst case.`}
+                ? `创建时的预算估计：${comparison.minimumDays} 天；执行会按当前预算和剩余工作重新检查。`
+                : `Initial budget estimate: ${comparison.minimumDays} days. Execution checks the current budget and remaining work.`}
             </p>
           )}
-          {comparison.budgetWait ? <p>{locale === 'zh' ? '等待下一预算窗口' : 'Waiting for the next budget window'}</p> : null}
+          {comparison.budgetWait ? <p>{locale === 'zh' ? '等待预算或评估容量可用后继续' : 'Waiting for budget or evaluation capacity to continue'}</p> : null}
           <p>
             {locale === 'zh'
               ? `模型调用：${comparison.modelCalls}；token：${comparison.tokens ?? '未知'}`

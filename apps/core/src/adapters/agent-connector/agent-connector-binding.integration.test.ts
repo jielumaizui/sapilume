@@ -1,9 +1,17 @@
+import { randomUUID } from 'node:crypto';
+import Fastify from 'fastify';
+import { registerAgentConnectorRoutes } from '../loopback-http/agent-connector-routes.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentConnectorBinding } from './agent-connector-binding.js';
-import { AGENT_BINDING_CREDENTIAL_SERVICE, agentConnectorCapabilityFingerprint } from '@sapilume/contracts/agent-connector-contract';
+import {
+  AGENT_BINDING_CREDENTIAL_SERVICE,
+  AGENT_CONNECTOR_CONTRACT_VERSION,
+  AgentConnectorAcceptanceSchema,
+  agentConnectorCapabilityFingerprint,
+} from '@sapilume/contracts/agent-connector-contract';
 import { openDatabase, type SqliteDatabase } from '../sqlite/database.js';
 import { runMigrations } from '../sqlite/migrations.js';
 import { SqliteAgentRuntimeRepository } from '../sqlite/agent-runtime-repository.js';
@@ -35,18 +43,21 @@ const IDENTITY = {
 } as const;
 
 function eligibilitySnapshot(dataLifecycle: DataLifecycle, sourceEvidence: SourceEvidence, userControl: UserControl) {
-  return (input: { agentRegistrationId: string; connectorInstallationId: string; nativeSessionId: string }) => {
+  return (input: { agentRegistrationId: string; connectorInstallationId: string; nativeSessionId: string; nativeTurnId: string }) => {
     const userId = userControl.getState().userId;
-    const sourceId = sourceEvidence.connectorCapture.findConversationSourceId({ userId, ...input });
+    const captureScope = sourceEvidence.connectorCapture.conversationScope({ userId, ...input });
+    const { sourceId } = captureScope;
+    const barrier = sourceId === null ? null : dataLifecycle.deletionBarrierFor('source', sourceId);
     const context = dataLifecycle.checkEligibility({
       useKind: 'CONTEXT_DELIVERY',
       userId,
       scope: exactDataUseScope({ agent: input.agentRegistrationId, ...(sourceId === null ? {} : { source: sourceId }) }),
     });
     return {
-      eligible: context.eligible,
+      eligible: captureScope.available && barrier === null && context.eligible,
+      conversationCaptureGeneration: captureScope.conversationCaptureGeneration,
       contextPermissionGeneration: context.generation,
-      deletionGenerationObserved: sourceId === null ? 0 : (dataLifecycle.deletionBarrierFor('source', sourceId)?.generation ?? 0),
+      deletionGenerationObserved: barrier?.generation ?? 0,
     };
   };
 }
@@ -115,6 +126,8 @@ describe('shared Agent connector binding', () => {
   let sessions: InMemoryAgentSessionStore;
   let dataLifecycle: DataLifecycle;
   let agentRuntime: AgentRuntime;
+  let sourceEvidence: SourceEvidence;
+  let contextPort: DeterministicContextPort;
 
   const connector = () => adapter.connectorPort();
   const bootstrap = (nativeSessionId = 'native-session-1', installationId: string = IDENTITY.connectorInstallationId) =>
@@ -145,13 +158,10 @@ describe('shared Agent connector binding', () => {
     credentials = new ControllableCredentialStore();
     sessions = new InMemoryAgentSessionStore();
     dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db, new ReadModelStore(db)));
-    const sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)), dataLifecycle);
-    agentRuntime = new AgentRuntime(
-      new SqliteAgentRuntimeRepository(db),
-      new DeterministicContextPort(),
-      1_500,
-      eligibilitySnapshot(dataLifecycle, sourceEvidence, userControl),
-    );
+    sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)), dataLifecycle);
+    dataLifecycle.attachSourceDeletion({ participants: [sourceEvidence], retryPolicy: { maxAttempts: 3, delayMs: () => 1 }, claimLeaseMs: 1_000 });
+    contextPort = new DeterministicContextPort();
+    agentRuntime = new AgentRuntime(new SqliteAgentRuntimeRepository(db), contextPort, 1_500, eligibilitySnapshot(dataLifecycle, sourceEvidence, userControl));
     adapter = new CodexAgentAdapter({
       probes: {
         installation: { probeCodex: () => Promise.resolve(DETECTED) },
@@ -314,6 +324,7 @@ describe('shared Agent connector binding', () => {
     const repository = new SqliteAgentRuntimeRepository(db);
     const begun = repository.beginInitialExposure(
       {
+        conversationCaptureGeneration: 0,
         runId: 'restart-run',
         turnId: 'restart-turn',
         agentRegistrationId: registrationId(),
@@ -652,6 +663,7 @@ describe('shared Agent connector binding', () => {
       connector().exchangeEvent(
         {
           schemaVersion: 2,
+          nativeEvent: null,
           ...IDENTITY,
           nativeSessionId: 'native-session-1',
           nativeTurnId,
@@ -821,6 +833,7 @@ describe('shared Agent connector binding', () => {
       connector().exchangeEvent(
         {
           schemaVersion: 2,
+          nativeEvent: null,
           ...IDENTITY,
           nativeSessionId: 'native-session-1',
           nativeTurnId: 'turn-with-gap',
@@ -853,5 +866,338 @@ describe('shared Agent connector binding', () => {
       kind: 'SOURCE_TURN',
       native_turn_id: 'turn-with-gap',
     });
+  });
+  async function generationScenario() {
+    const handshake = await bootstrap();
+    const secret = (await credentials.read(AGENT_BINDING_CREDENTIAL_SERVICE, handshake.bindingKeychainAccount!)) ?? undefined;
+    const userId = userControl.getState().userId;
+    for (const useKind of ['CONTEXT_DELIVERY', 'NEW_CONVERSATION_CAPTURE'] as const)
+      dataLifecycle.grantUse({ useKind, userId, scope: exactDataUseScope({ agent: registrationId() }) });
+    const ctx = 'context-without-capture';
+    const scopeOf = (nativeTurnId = ctx) =>
+      sourceEvidence.connectorCapture.conversationScope({
+        userId,
+        agentRegistrationId: registrationId(),
+        connectorInstallationId: IDENTITY.connectorInstallationId,
+        nativeSessionId: 'native-session-1',
+        nativeTurnId,
+      });
+    const deliver = (nativeTurnId = ctx) =>
+      connector().deliverContext(
+        { ...IDENTITY, nativeSessionId: 'native-session-1', nativeTurnId, taskText: 'synthetic DS01 Context', cwdHint: null },
+        secret,
+        new AbortController().signal,
+      );
+    const capture = async (nativeTurnId: string) => {
+      const accepted = await connector().exchangeEvent(
+        {
+          schemaVersion: 2,
+          nativeEvent: null,
+          ...IDENTITY,
+          nativeSessionId: 'native-session-1',
+          nativeTurnId,
+          eventKind: 'USER_PROMPT_SUBMITTED',
+          role: 'USER',
+          finality: null,
+          bridgeRequestId: `bridge:${nativeTurnId}`,
+          cursor: null,
+          gap: null,
+          cwdHint: null,
+          payload: `synthetic:${nativeTurnId}`,
+          occurredAtMs: null,
+          capturedAtMs: Date.now(),
+        },
+        secret,
+      );
+      expect(accepted.outcome).toBe('ACCEPTED');
+      if (accepted.inboxId === null) throw new Error('accepted inbox missing');
+      expect(gateway.drainInboxEvent(accepted.inboxId)).toBe('committed');
+      return sourceEvidence.connectorCapture.inbox(accepted.inboxId)!.captureSourceId;
+    };
+    const retire = (sourceId: string) => {
+      const target = sourceEvidence.findSourceDeletionTarget(sourceId)!;
+      const operation = db.transaction(() => {
+        const pending = sourceEvidence.markSourceDeletePending(sourceId, target.sourceGeneration);
+        return dataLifecycle.beginSourceDeletion(sourceId, pending.sourceGeneration);
+      });
+      dataLifecycle.driveSourceDeletion(operation.operationId);
+      expect(sourceEvidence.readSourceRecord(sourceId)?.lifecycleState).toBe('CONTENT_REMOVED');
+      return operation;
+    };
+    const advanceHead = async () => {
+      const before = eligibilitySnapshot(
+        dataLifecycle,
+        sourceEvidence,
+        userControl,
+      )({
+        agentRegistrationId: registrationId(),
+        connectorInstallationId: IDENTITY.connectorInstallationId,
+        nativeSessionId: 'native-session-1',
+        nativeTurnId: ctx,
+      });
+      const source0 = await capture('capture-generation-zero');
+      expect(scopeOf()).toEqual({ sourceId: source0, conversationCaptureGeneration: 0, available: true });
+      retire(source0);
+      expect(scopeOf()).toEqual({ sourceId: null, conversationCaptureGeneration: 1, available: true });
+      const source1 = await capture('capture-generation-one');
+      expect(source1).not.toBe(source0);
+      expect(scopeOf()).toEqual({ sourceId: source1, conversationCaptureGeneration: 1, available: true });
+      const after = eligibilitySnapshot(
+        dataLifecycle,
+        sourceEvidence,
+        userControl,
+      )({
+        agentRegistrationId: registrationId(),
+        connectorInstallationId: IDENTITY.connectorInstallationId,
+        nativeSessionId: 'native-session-1',
+        nativeTurnId: ctx,
+      });
+      expect(after).toEqual({ ...before, conversationCaptureGeneration: 1 });
+    };
+    const refresh = (runId: string, baseExposureId: string, requestId: string) =>
+      connector().requestRunContext(
+        { ...IDENTITY, runId, baseExposureId, requestId, queryText: 'synthetic exact refresh' },
+        secret,
+        new AbortController().signal,
+      );
+    const exposure = (exposureId: string) => db.get('SELECT * FROM ar_context_delivery_results WHERE exposure_id = ?', exposureId);
+    const exposures = (runId: string) => db.all('SELECT * FROM ar_context_delivery_results WHERE run_id = ? ORDER BY attempt_no', runId);
+    const noCaptureRows = () => {
+      for (const table of ['se_sources', 'se_conversation_heads', 'se_connector_turns']) expect(db.get(`SELECT count(*) AS n FROM ${table}`)).toEqual({ n: 0 });
+    };
+    return { secret, ctx, scopeOf, deliver, capture, retire, advanceHead, refresh, exposure, exposures, noCaptureRows };
+  }
+
+  it('rejects an unrequested old initial generation and permits a new explicit request on the same Context-only Run', async () => {
+    const f = await generationScenario();
+    const start = connector().observeRunBoundary(
+      { ...IDENTITY, nativeSessionId: 'native-session-1', nativeTurnId: f.ctx, eventId: 'ds01-context-start', boundary: 'START', observedAtMs: Date.now() },
+      f.secret,
+    );
+    expect(start).toMatchObject({ outcome: 'RECORDED', runId: expect.any(String) });
+    const runId = start.runId!;
+    f.noCaptureRows();
+    expect(f.exposures(runId)).toEqual([]);
+    await f.advanceHead();
+    const prepare = vi.spyOn(contextPort, 'prepare');
+    const read = vi.spyOn(contextPort, 'readFrozen');
+    const rejected = await f.deliver();
+    expect(rejected).toMatchObject({ outcome: 'REJECTED', runId, contextText: null, contextPackIdentity: null });
+    expect(f.exposure(rejected.exposureId!)).toMatchObject({
+      status: 'SETTLED',
+      outcome: 'REJECTED',
+      detail_code: 'AUTHORIZATION_CHANGED',
+      conversation_capture_generation: 0,
+    });
+    expect(prepare).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    const fresh = await f.refresh(runId, rejected.exposureId!, randomUUID());
+    expect(fresh).toMatchObject({ outcome: 'EMPTY', runId, contextText: '', contextPackIdentity: expect.any(String) });
+    expect(f.exposure(fresh.exposureId!)).toMatchObject({ attempt_no: 2, conversation_capture_generation: 1 });
+    expect(agentRuntime.findRun(runId)).toMatchObject({ conversationCaptureGeneration: 0 });
+  });
+
+  it('denies old settled Context and same-ID replay without rewriting history, then persists a new explicit generation', async () => {
+    const f = await generationScenario();
+    const initial = await f.deliver();
+    const requestId = randomUUID();
+    const oldRefresh = await f.refresh(initial.runId!, initial.exposureId!, requestId);
+    expect(oldRefresh).toMatchObject({ outcome: 'EMPTY' });
+    f.noCaptureRows();
+    const before = f.exposures(initial.runId!);
+    await f.advanceHead();
+    const prepare = vi.spyOn(contextPort, 'prepare');
+    const read = vi.spyOn(contextPort, 'readFrozen');
+    await expect(f.deliver()).resolves.toMatchObject({ outcome: 'REJECTED', exposureId: initial.exposureId, contextText: null, contextPackIdentity: null });
+    for (const exposureId of [initial.exposureId!, oldRefresh.exposureId!])
+      await expect(
+        connector().replayContext({ ...IDENTITY, nativeSessionId: 'native-session-1', nativeTurnId: f.ctx, runId: initial.runId!, exposureId }, f.secret),
+      ).resolves.toMatchObject({ outcome: 'REJECTED', contextText: null, contextPackIdentity: null });
+    await expect(f.refresh(initial.runId!, initial.exposureId!, requestId)).resolves.toMatchObject({
+      outcome: 'REJECTED',
+      exposureId: oldRefresh.exposureId,
+      contextText: null,
+      contextPackIdentity: null,
+    });
+    expect(f.exposures(initial.runId!)).toEqual(before);
+    expect(prepare).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    const fresh = await f.refresh(initial.runId!, oldRefresh.exposureId!, randomUUID());
+    expect(fresh).toMatchObject({ outcome: 'EMPTY', contextPackIdentity: expect.any(String) });
+    expect(f.exposure(fresh.exposureId!)).toMatchObject({ attempt_no: 3, conversation_capture_generation: 1 });
+    db.close();
+    db = openDatabase(join(dir, 'test.db'), 5_000);
+    runMigrations(db, defaultMigrationsDir);
+    expect(new SqliteAgentRuntimeRepository(db).findRunById(initial.runId!)).toMatchObject({ conversationCaptureGeneration: 0 });
+    expect(f.exposures(initial.runId!).slice(0, 2)).toEqual(before);
+    expect(f.exposure(fresh.exposureId!)).toMatchObject({ conversation_capture_generation: 1 });
+  });
+
+  it.each(['INITIAL', 'EXPLICIT_REFRESH'] as const)('does not join a preparing old %s after the real conversation head advances', async (kind) => {
+    const f = await generationScenario();
+    const initial = kind === 'INITIAL' ? null : await f.deliver();
+    const initialRow = initial === null ? null : f.exposure(initial.exposureId!);
+    const requestId = randomUUID();
+    let entered!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const permit = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const prepare = contextPort.prepare.bind(contextPort);
+    const spy = vi.spyOn(contextPort, 'prepare').mockImplementationOnce(async (request) => {
+      entered();
+      await permit;
+      return prepare(request);
+    });
+    const request = () => (kind === 'INITIAL' ? f.deliver() : f.refresh(initial!.runId!, initial!.exposureId!, requestId));
+    const pending = request();
+    const drained = pending.catch(() => undefined);
+    let duplicate: ReturnType<typeof request> | undefined;
+    try {
+      await started;
+      const preparing = db.get<{ run_id: string; exposure_id: string }>(
+        `SELECT run.run_id, exposure.exposure_id FROM ar_run_coordination_records AS run
+        JOIN ar_context_delivery_results AS exposure USING (run_id) WHERE run.native_turn_id = ? AND exposure.status='PREPARING'`,
+        f.ctx,
+      )!;
+      expect(f.exposure(preparing.exposure_id)).toMatchObject({ conversation_capture_generation: 0 });
+      await f.advanceHead();
+      duplicate = request();
+      let observed: unknown;
+      void duplicate.then(
+        (value) => {
+          observed = value;
+        },
+        (error) => {
+          observed = error;
+        },
+      );
+      await vi.waitFor(() =>
+        expect(observed).toMatchObject({ outcome: 'REJECTED', runId: preparing.run_id, exposureId: preparing.exposure_id, contextPackIdentity: null }),
+      );
+      expect(f.exposure(preparing.exposure_id)).toMatchObject({
+        status: 'SETTLED',
+        outcome: 'REJECTED',
+        detail_code: 'AUTHORIZATION_CHANGED',
+        context_pack_identity: null,
+      });
+      expect(spy).toHaveBeenCalledTimes(1);
+      release();
+      await expect(pending).resolves.toMatchObject({ outcome: 'REJECTED', exposureId: preparing.exposure_id, contextText: null, contextPackIdentity: null });
+      if (initial !== null) expect(f.exposure(initial.exposureId!)).toEqual(initialRow);
+      expect(f.exposures(preparing.run_id)).toHaveLength(kind === 'INITIAL' ? 1 : 2);
+      const fresh = await f.refresh(preparing.run_id, preparing.exposure_id, randomUUID());
+      expect(fresh).toMatchObject({ outcome: 'EMPTY', contextPackIdentity: expect.any(String) });
+      expect(f.exposure(fresh.exposureId!)).toMatchObject({ conversation_capture_generation: 1, attempt_no: kind === 'INITIAL' ? 2 : 3 });
+    } finally {
+      release();
+      await drained;
+      await duplicate?.catch(() => undefined);
+    }
+  });
+
+  it('keeps a captured deleted family rejected while a new turn in the same session remains usable', async () => {
+    const f = await generationScenario();
+    const oldSource = await f.capture(f.ctx);
+    const initial = await f.deliver();
+    const history = f.exposures(initial.runId!);
+    f.retire(oldSource);
+    const newSource = await f.capture('fresh-bound-turn');
+    expect(f.scopeOf()).toEqual({ sourceId: oldSource, conversationCaptureGeneration: 0, available: false });
+    expect(f.scopeOf('fresh-bound-turn')).toEqual({ sourceId: newSource, conversationCaptureGeneration: 1, available: true });
+    await expect(f.refresh(initial.runId!, initial.exposureId!, randomUUID())).resolves.toMatchObject({
+      outcome: 'REJECTED',
+      detailCode: 'CONTEXT_DELIVERY_DENIED',
+      contextText: null,
+      contextPackIdentity: null,
+    });
+    expect(f.exposures(initial.runId!)).toEqual(history);
+    const fresh = await f.deliver('fresh-bound-turn');
+    expect(fresh).toMatchObject({ outcome: 'EMPTY' });
+    expect(f.exposure(fresh.exposureId!)).toMatchObject({ conversation_capture_generation: 1 });
+  });
+  it('keeps queued and repeated HTTP events bound through two real same-session Source deletions', async () => {
+    const f = await generationScenario();
+    const server = Fastify();
+    registerAgentConnectorRoutes({
+      app: server,
+      options: {
+        connectorBootstrapCredential: 'synthetic-bootstrap',
+        connectorFor: (type) => (type === IDENTITY.agentType ? connector() : null),
+        retireSessionObservation: () => Promise.resolve(),
+      },
+      requestSignal: () => new AbortController().signal,
+      sendError: (reply, statusCode, code) => reply.code(statusCode).send({ error: { code } }),
+    });
+    const post = async (nativeTurnId: string, assistant = false, replay = false) => {
+      const response = await server.inject({
+        method: 'POST',
+        url: '/internal/v2/connector/events',
+        headers: { 'x-sapilume-contract-version': String(AGENT_CONNECTOR_CONTRACT_VERSION), 'x-sapilume-agent-binding': f.secret! },
+        payload: {
+          schemaVersion: 2,
+          nativeEvent: null,
+          ...IDENTITY,
+          nativeSessionId: 'native-session-1',
+          nativeTurnId,
+          eventKind: assistant ? 'ASSISTANT_STOP_OBSERVED' : 'USER_PROMPT_SUBMITTED',
+          role: assistant ? 'ASSISTANT' : 'USER',
+          finality: assistant ? 'TERMINAL' : null,
+          bridgeRequestId: `${nativeTurnId}:${assistant}:${replay}`,
+          cursor: null,
+          gap: null,
+          cwdHint: null,
+          payload: `synthetic:${nativeTurnId}:${assistant}`,
+          occurredAtMs: null,
+          capturedAtMs: Date.now(),
+        },
+      });
+      expect(response.statusCode).toBe(200);
+      return AgentConnectorAcceptanceSchema.parse(response.json());
+    };
+    try {
+      const oldUser = await post('queued-old');
+      const oldAssistant = await post('queued-old', true);
+      expect(oldUser.outcome).toBe('ACCEPTED');
+      expect(oldAssistant.outcome).toBe('ACCEPTED');
+      const oldId = sourceEvidence.connectorCapture.inbox(oldUser.inboxId!)!.captureSourceId;
+      const deletion = f.retire(oldId);
+      expect(gateway.drainInboxEvent(oldUser.inboxId!)).toBe('discarded');
+      expect(gateway.drainInboxEvent(oldAssistant.inboxId!)).toBe('discarded');
+      for (const assistant of [false, true])
+        expect(await post('queued-old', assistant, true)).toMatchObject({
+          outcome: 'NO_CHANGE_IDEMPOTENT',
+          inboxId: assistant ? oldAssistant.inboxId : oldUser.inboxId,
+        });
+      expect(db.get('SELECT count(*) AS n FROM se_source_revisions')).toEqual({ n: 0 });
+      const freshUser = await post('fresh-one');
+      const freshAssistant = await post('fresh-one', true);
+      expect(freshUser.outcome).toBe('ACCEPTED');
+      expect(freshAssistant.outcome).toBe('ACCEPTED');
+      expect(gateway.drainInboxEvent(freshUser.inboxId!)).toBe('committed');
+      expect(gateway.drainInboxEvent(freshAssistant.inboxId!)).toBe('committed');
+      const newId = sourceEvidence.connectorCapture.inbox(freshUser.inboxId!)!.captureSourceId;
+      expect(newId).not.toBe(oldId);
+      expect(sourceEvidence.connectorCapture.inbox(freshAssistant.inboxId!)!.captureSourceId).toBe(newId);
+      expect(db.get('SELECT count(*) AS n FROM ar_run_fact_links WHERE source_id=?', newId)).toEqual({ n: 2 });
+      const head = db.get('SELECT generation,active_source_id FROM se_conversation_heads');
+      dataLifecycle.driveSourceDeletion(deletion.operationId);
+      expect(db.get('SELECT generation,active_source_id FROM se_conversation_heads')).toEqual(head);
+      f.retire(newId);
+      const newest = await post('fresh-two');
+      expect(newest.outcome).toBe('ACCEPTED');
+      expect(gateway.drainInboxEvent(newest.inboxId!)).toBe('committed');
+      expect(sourceEvidence.readSourceRecord(sourceEvidence.connectorCapture.inbox(newest.inboxId!)!.captureSourceId)).toMatchObject({
+        conversationCaptureGeneration: 2,
+        lifecycleState: 'ACTIVE',
+      });
+      expect(db.get('SELECT count(*) AS n FROM se_connector_turns')).toEqual({ n: 5 });
+      expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+    } finally {
+      await server.close();
+    }
   });
 });

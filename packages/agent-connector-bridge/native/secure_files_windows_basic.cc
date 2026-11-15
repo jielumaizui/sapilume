@@ -186,6 +186,48 @@ bool lock_windows_regular_file(napi_env env, HANDLE file, const std::string& pat
   return true;
 }
 
+napi_value windows_acquire_process_fence(napi_env env, napi_callback_info info) {
+  std::vector<std::string> values;
+  if (!windows_string_arguments(env, info, 1, "CONNECTOR_PATH_INVALID", &values))
+    return nullptr;
+  const std::string& path = values[0];
+  WindowsHandle parent;
+  std::wstring leaf;
+  if (!open_windows_parent(env, path, &parent, &leaf))
+    return nullptr;
+  WindowsHandle file;
+  bool busy = false;
+  // Share denial belongs to the file object, unlike a process-owned LockFileEx lock.
+  // Node/libuv duplicates this same handle into the child; the last close releases it.
+  if (!nt_open(env, nt_create_file(), parent.get(), leaf, FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+               kFileOpenIf, kFileNonDirectoryFile, path, "CONNECTOR_PROCESS_FENCE_UNAVAILABLE", &file, nullptr, 0,
+               OBJ_CASE_INSENSITIVE, &busy)) {
+    if (!busy)
+      return nullptr;
+    napi_value result;
+    napi_get_null(env, &result);
+    return result;
+  }
+  if (!reparse_free(env, file.get(), path, "CONNECTOR_PROCESS_FENCE_INVALID"))
+    return nullptr;
+  WindowsFileSnapshot snapshot{};
+  if (!windows_snapshot(env, file.get(), path, &snapshot))
+    return nullptr;
+  BY_HANDLE_FILE_INFORMATION identity{};
+  if (!GetFileInformationByHandle(file.get(), &identity)) {
+    throw_windows_error(env, "CONNECTOR_PROCESS_FENCE_UNAVAILABLE", path, GetLastError());
+    return nullptr;
+  }
+  if (snapshot.size != 0 || identity.nNumberOfLinks != 1) {
+    throw_error(env, "CONNECTOR_PROCESS_FENCE_INVALID", "process fence must be an empty, single-link regular file");
+    return nullptr;
+  }
+  napi_value result;
+  if (!windows_native_descriptor(env, &file, path, &result))
+    return nullptr;
+  return result;
+}
+
 napi_value windows_lock_regular_file_no_follow(napi_env env, napi_callback_info info) {
   napi_value args[2];
   size_t count = 2;
@@ -307,8 +349,7 @@ napi_value windows_read_file(napi_env env, napi_callback_info info) {
   WindowsFileSnapshot snapshot{};
   if (!read_windows_file(env, file.get(), path, std::min<uint32_t>(limit, INT_MAX), &content, &snapshot))
     return nullptr;
-  if (!content.empty() && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, content.data(),
-                                              static_cast<int>(content.size()), nullptr, 0) == 0) {
+  if (!valid_utf8_bytes(content)) {
     throw_error(env, "CONNECTOR_PATH_INVALID_UTF8", "file is not valid UTF-8");
     return nullptr;
   }
@@ -612,16 +653,25 @@ napi_value windows_replace_owner_only_file(napi_env env, napi_callback_info info
 }
 
 napi_value windows_create_file_if_missing_or_exact(napi_env env, napi_callback_info info) {
-  napi_value args[2];
-  size_t count = 2;
+  napi_value args[4];
+  size_t count = 0;
+  napi_get_cb_info(env, info, &count, nullptr, nullptr, nullptr);
+  if (count != 2 && count != 4) {
+    throw_error(env, "CONNECTOR_PATH_ARGUMENT_INVALID",
+                "exact file operation requires content and optionally a parent identity");
+    return nullptr;
+  }
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   std::string path;
   std::string content;
-  if (count != 2 || !string_argument(env, args[0], &path) || !content_argument(env, args[1], &content))
+  if (!string_argument(env, args[0], &path) || !content_argument(env, args[1], &content))
     return nullptr;
   WindowsHandle parent;
   std::wstring leaf;
   if (!open_windows_parent(env, path, &parent, &leaf))
+    return nullptr;
+  WindowsFileSnapshot parent_snapshot{};
+  if (count == 4 && !windows_expected_directory(env, parent.get(), path, args[2], args[3], &parent_snapshot))
     return nullptr;
   bool absent = false;
   if (!windows_leaf_is_absent(env, parent.get(), leaf, path, &absent))

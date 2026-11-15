@@ -22,6 +22,16 @@
   color: var(--muted);
 }
 
+.interventionCard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.interventionCard > .reviewKindToggle,
+.interventionCard > [role='alert'] {
+  grid-column: 1 / -1;
+}
+
 .reviewKindToggle {
   display: flex;
   min-height: 44px;
@@ -189,8 +199,8 @@
   font-size: 0.78rem;
 }
 
-/* Design §22.3: the three ModelRole cards share one surface; the LLM card is
-   distinguished only by the 3px sky semantic bar, never by color alone. */
+/* Design §22.3: the three ModelRole cards share one surface and a 3px semantic
+   bar: LLM sky, Embedding leaf, Reranker honey. Text also identifies each role. */
 .modelRoleCard {
   position: relative;
   overflow: hidden;
@@ -205,6 +215,14 @@
   right: 0;
   height: 3px;
   background: var(--sky);
+}
+
+.modelRoleCard[data-model-role='EMBEDDING'] .modelRoleBar {
+  background: var(--leaf);
+}
+
+.modelRoleCard[data-model-role='RERANKER'] .modelRoleBar {
+  background: var(--honey);
 }
 
 .modelRoleName {
@@ -223,6 +241,7 @@
     flex-direction: column;
   }
 
+  .interventionCard,
   .preferenceGrid,
   .secondaryGrid,
   .catalogGrid {

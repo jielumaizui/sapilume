@@ -21,10 +21,11 @@ export class WebSessionBootstrap {
     private readonly ticketTtlMs: number,
   ) {}
 
-  issueOpenTicket(providedCredential: string | undefined): string | null {
-    if (providedCredential === undefined || !matchesSecret(providedCredential, this.installationCredential)) {
-      return null;
-    }
+  acceptsCredential(providedCredential: string | undefined): boolean {
+    return providedCredential !== undefined && matchesSecret(providedCredential, this.installationCredential);
+  }
+
+  issueOpenTicket(): string {
     this.prune();
     const ticket = randomBytes(32).toString('base64url');
     this.tickets.set(createHash('sha256').update(ticket).digest('hex'), Date.now() + this.ticketTtlMs);

@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ContextDeadlineExceeded, ContextSelectionUnavailable } from './context-contract.js';
+import { ContextDeadlineExceeded, ContextSelectionUnavailable } from './context-errors.js';
 import { ContextWorkerPool } from './context-worker-pool.js';
 import { extractRetrievalTerms } from './retrieval-terms.js';
 

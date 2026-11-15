@@ -97,7 +97,7 @@ export class EvolutionDecisionSupport extends EvolutionRouteLifecycle {
     )
       throw new EvolutionCommandConflict();
     const training = this.repository.decisionSupportTraining(evaluationId);
-    if (selectDeliveryTraining(training) === null || !this.validEvaluationDependencies(evaluationId)) throw new EvolutionCommandConflict();
+    if (training === null || selectDeliveryTraining(training) === null || !this.validEvaluationDependencies(evaluationId)) throw new EvolutionCommandConflict();
     const bundle = BehaviorPolicyBundleSchema.parse(JSON.parse(evaluation.bundleJson));
     const before =
       evaluation.baselineBundleJson === null ? BASELINE_BEHAVIOR_BUNDLE : BehaviorPolicyBundleSchema.parse(JSON.parse(evaluation.baselineBundleJson));

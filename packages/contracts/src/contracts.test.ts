@@ -11,6 +11,7 @@ import {
   agentConnectorAcceptanceIsSuccessful,
   agentConnectorContextForInjection,
   agentConnectorCapabilityFingerprint,
+  agentConnectorNativeEventKey,
 } from './agent-connector-contract.js';
 import { CLAUDE_CODE_INSTALLATION_ID_PATTERN } from './claude-code-connector-extension-contract.js';
 import { CLINE_INSTALLATION_ID_PATTERN, isClineSyntheticUserMetadata } from './cline-connector-extension-contract.js';
@@ -43,7 +44,23 @@ describe('shared connector contracts', () => {
     expect(first).toMatch(/^[0-9a-f]{64}$/u);
     expect(first).toBe(agentConnectorCapabilityFingerprint({ agentType: 'codex', surfaceId: 'hook' }));
     expect(first).not.toBe(agentConnectorCapabilityFingerprint({ agentType: 'cline', surfaceId: 'hook' }));
-    expect(AGENT_CONNECTOR_CONTRACT_VERSION).toBe(16);
+    expect(AGENT_CONNECTOR_CONTRACT_VERSION).toBe(17);
+  });
+
+  it('keeps exact native message identities distinct without delimiter collisions', () => {
+    const event = { messageId: 'message', sessionId: 'a:b', turnId: 'c', parentSessionId: null, parentTurnId: null, role: 'ASSISTANT' } as const;
+    const identities = [
+      event,
+      { ...event, sessionId: 'a', turnId: 'b:c' },
+      { ...event, sessionId: 'other-session' },
+      { ...event, turnId: 'other-turn' },
+      { ...event, messageId: 'other-message' },
+    ].map(agentConnectorNativeEventKey);
+    expect(new Set(identities).size).toBe(5);
+    expect(agentConnectorNativeEventKey({ ...event })).toBe(identities[0]);
+    expect(agentConnectorNativeEventKey(null)).toBe('');
+    expect(agentConnectorNativeEventKey(undefined)).toBe('');
+    expect(identities).not.toContain('');
   });
 
   it('owns the exact two successful connector event acceptance outcomes', () => {
@@ -70,6 +87,7 @@ describe('shared connector contracts', () => {
       nativeSessionId: 'session',
       nativeTurnId: 'turn',
       schemaVersion: 2,
+      nativeEvent: null,
       eventKind: 'USER_PROMPT_SUBMITTED',
       role: 'USER',
       finality: null,
@@ -82,6 +100,20 @@ describe('shared connector contracts', () => {
       capturedAtMs: 2,
     } as const;
     expect(AgentConnectorEventEnvelopeSchema.safeParse(event).success).toBe(true);
+    const { nativeEvent: _native, ...oldWire } = event;
+    expect(AgentConnectorEventEnvelopeSchema.safeParse(oldWire).success).toBe(false);
+    const native = { messageId: 'message', sessionId: 'session', turnId: 'turn', parentSessionId: null, parentTurnId: null, role: 'ASSISTANT' };
+    const assistantMessage = { ...event, eventKind: 'ASSISTANT_STOP_OBSERVED', role: 'ASSISTANT', finality: 'TERMINAL', nativeEvent: native };
+    expect(AgentConnectorEventEnvelopeSchema.safeParse(assistantMessage).success).toBe(true);
+    expect(AgentConnectorEventEnvelopeSchema.safeParse({ ...assistantMessage, nativeEvent: { ...native, turnId: 'foreign' } }).success).toBe(false);
+    expect(AgentConnectorEventEnvelopeSchema.safeParse({ ...event, nativeEvent: native }).success).toBe(false);
+    expect(
+      AgentConnectorEventEnvelopeSchema.safeParse({
+        ...assistantMessage,
+        nativeEvent: { ...native, sessionId: 'child', turnId: 'child-turn', parentSessionId: 'session', parentTurnId: 'turn', role: 'DELEGATED_INPUT' },
+      }).success,
+    ).toBe(true);
+
     expect(
       AgentConnectorEventEnvelopeSchema.safeParse({
         ...event,

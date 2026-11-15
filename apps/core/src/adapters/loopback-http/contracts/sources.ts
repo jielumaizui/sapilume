@@ -116,12 +116,13 @@ export const SourceDetailResponseSchema = z
       .nullable(),
     web: z
       .object({
+        provenance: z.enum(['LIVE_RECEIPT', 'PORTABLE_UNTRUSTED']),
         canonicalUrl: z.string().url(),
         retrievedAtMs: z.number().int().nonnegative(),
         publishedAtMs: z.number().int().nonnegative().nullable(),
         author: z.string().nullable(),
         publisher: z.string().nullable(),
-        licensingClass: z.literal('DECLARED_CC0'),
+        licensingClass: z.literal('DECLARED_CC0').nullable(),
         retentionClass: z.literal('EXCERPT'),
         expiresAtMs: z.number().int().nonnegative(),
       })

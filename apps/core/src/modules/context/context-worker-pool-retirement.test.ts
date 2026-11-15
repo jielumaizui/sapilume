@@ -7,13 +7,13 @@ vi.mock('node:child_process', async (original) => ({
   fork: transport.fork,
 }));
 
-import { ContextWorkerPool } from './context-worker-pool.js';
-import { ContextDeadlineExceeded, ContextSelectionUnavailable } from './context-contract.js';
 import {
   createWindowsCoreStackLifecycle,
   retireWindowsCoreStackDatabase,
   windowsDatabaseReplacementDisposition,
 } from '../../composition/windows-core-stack-lifecycle.js';
+import { ContextDeadlineExceeded, ContextSelectionUnavailable } from './context-errors.js';
+import { ContextWorkerPool } from './context-worker-pool.js';
 
 class ControlledChild extends EventEmitter {
   exitCode: number | null = null;

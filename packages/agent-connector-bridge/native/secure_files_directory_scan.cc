@@ -1,6 +1,9 @@
 #include "secure_files_directory_scan.h"
 
 #include <memory>
+#ifdef __APPLE__
+#include <sys/attr.h>
+#endif
 
 namespace sapilume::secure_files {
 
@@ -208,6 +211,50 @@ napi_value close_directory_scan(napi_env env, napi_callback_info info) {
   handle->close();
   napi_value result;
   napi_get_undefined(env, &result);
+  return result;
+}
+
+napi_value directory_scan_generation(napi_env env, napi_callback_info info) {
+  napi_value argument;
+  size_t count = 1;
+  napi_get_cb_info(env, info, &count, &argument, nullptr, nullptr);
+  if (count != 1) {
+    throw_error(env, "CONNECTOR_DIRECTORY_SCAN_INVALID", "expected one directory scan handle");
+    return nullptr;
+  }
+  DirectoryScanHandle* handle = directory_scan_handle(env, argument);
+  if (handle == nullptr)
+    return nullptr;
+  napi_value result;
+#ifdef __APPLE__
+  struct attrlist attributes{};
+  attributes.bitmapcount = ATTR_BIT_MAP_COUNT;
+  attributes.commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_GEN_COUNT;
+  struct Generation {
+    uint32_t length;
+    attribute_set_t returned;
+    uint32_t value;
+  } __attribute__((packed, aligned(4)));
+  Generation generation{};
+  if (fgetattrlist(handle->directory.get(), &attributes, &generation, sizeof(generation), FSOPT_ATTR_CMN_EXTENDED) !=
+      0) {
+    if (errno != ENOTSUP && errno != EINVAL) {
+      throw_errno(env, "CONNECTOR_PATH_CHANGED", handle->path);
+      return nullptr;
+    }
+  } else if ((generation.returned.commonattr & ATTR_CMN_GEN_COUNT) != 0) {
+    if (generation.length < sizeof(generation)) {
+      throw_error(env, "CONNECTOR_PATH_CHANGED", "truncated directory generation: " + handle->path);
+      return nullptr;
+    }
+    if (generation.value != 0) {
+      napi_create_uint32(env, generation.value, &result);
+      return result;
+    }
+  }
+#endif
+  // Unsupported/invalid is not an unchanged-directory witness.
+  napi_get_null(env, &result);
   return result;
 }
 

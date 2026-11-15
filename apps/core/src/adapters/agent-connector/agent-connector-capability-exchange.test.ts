@@ -17,7 +17,9 @@ import { type RunningCore, startCore } from '../../composition/root.js';
 import type { ProblemAnalysisRequest, ProblemAnalysisResult } from '../../modules/action/problem-analysis-model.js';
 import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { CODEX_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
+import { syntheticCapabilityGuardSource } from '../../test-support/capability-applicability-fixture.js';
 import { readyProblemResult, startCapabilityHttpFixture } from '../../test-support/capability-http-fixture.js';
+import { startCapabilityLearningHttpFixture, syntheticCapabilityBuild } from '../../test-support/capability-learning-http-fixture.js';
 import { historyEvent, SyntheticHistoryReader } from '../../test-support/conversation-history-fixture.js';
 import { freePort, loopbackHttp } from '../../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
@@ -43,6 +45,13 @@ const ID = {
 async function fixture(analyze?: (input: ProblemAnalysisRequest) => Promise<ProblemAnalysisResult>) {
   const historyReader = new SyntheticHistoryReader();
   const f = await startCapabilityHttpFixture(roots, cores, analyze, undefined, undefined, undefined, [historyReader]);
+  return connectFixture(f, historyReader);
+}
+
+async function connectFixture<T extends Pick<Awaited<ReturnType<typeof startCapabilityHttpFixture>>, 'core' | 'platform'>>(
+  f: T,
+  historyReader: SyntheticHistoryReader,
+) {
   const { core } = f;
   const detection = {
     cli: { version: '0.147.0', error: null },
@@ -102,6 +111,7 @@ async function fixture(analyze?: (input: ProblemAnalysisRequest) => Promise<Prob
         nativeSessionId: 'native-session',
         nativeTurnId,
         schemaVersion: 2,
+        nativeEvent: null,
         eventKind,
         role: eventKind === 'USER_PROMPT_SUBMITTED' ? 'USER' : 'ASSISTANT',
         finality: eventKind === 'USER_PROMPT_SUBMITTED' ? null : 'CONTINUATION_REQUESTED',
@@ -128,6 +138,99 @@ async function fixture(analyze?: (input: ProblemAnalysisRequest) => Promise<Prob
   };
   const exchange = (input: AgentConnectorCapabilityRequest) => AgentConnectorCapabilityResponseSchema.parse(connector.exchangeCapability(input, secret!));
   return { ...f, connector, exchange, turn, capture, secret, registrationId, detection, plugin, historyReader };
+}
+
+async function learnedFixture(kind: 'infer' | 'compute', refuse?: 'NOT_APPLICABLE' | 'UNKNOWN') {
+  const history = new SyntheticHistoryReader();
+  const f = await startCapabilityLearningHttpFixture(
+    roots,
+    cores,
+    async () => {
+      const base = syntheticCapabilityBuild();
+      if (refuse !== undefined)
+        base.specification.applicability.guard = syntheticCapabilityGuardSource(
+          `function transform(envelope) {
+            const excluded = envelope.input.evidence.some(item=>item.quote.startsWith('Guard refusal fixture'));
+            return {verdict:excluded ? '${refuse}' : 'APPLICABLE',reasonCode:'SYNTHETIC_NATIVE_SCOPE'}; }`,
+        );
+      return kind === 'compute'
+        ? base
+        : {
+            ...base,
+            specification: {
+              ...base.specification,
+              programs: [],
+              workflow: [
+                { nodeId: 1, kind: 'read_evidence', next: 2 },
+                {
+                  nodeId: 2,
+                  kind: 'infer',
+                  input: { nodeId: 1 },
+                  instruction: 'Return an unverified synthetic count.',
+                  outputSchemaJson: base.specification.outputSchemaJson,
+                  next: 3,
+                },
+                { nodeId: 3, kind: 'emit_result', input: { nodeId: 2 }, next: null },
+              ],
+            },
+          };
+    },
+    undefined,
+    undefined,
+    async (request) => {
+      const input = JSON.parse(request.inputJson) as { evidence: { alias: string }[] };
+      return { count: input.evidence.length, aliases: input.evidence.map((item) => item.alias) };
+    },
+    [history],
+  );
+  f.core.stack.dataLifecycle.grantUse({
+    useKind: 'MODEL_PROCESSING',
+    userId: f.core.stack.userControl.getState().userId,
+    scope: exactDataUseScope({
+      processingLocation: 'REMOTE',
+      provider: f.active.profileId,
+      profileGeneration: f.active.generation,
+      modelRole: 'LLM',
+      modelPurpose: 'PROBLEM_ANALYSIS',
+      destinationFingerprint: f.active.destinationFingerprint,
+    }),
+  });
+  const { attempt } = await f.learn(await f.create(), randomUUID(), 90);
+  await f.generate();
+  await f.train();
+  const row = f.core.stack.db.get<{ candidate_id: string; evaluation_id: string }>(
+    'SELECT candidate_id,evaluation_id FROM ev_learning_attempts WHERE learning_attempt_id = ?',
+    attempt.learningAttemptId,
+  )!;
+  // Synthetic qualification isolates native delivery; it establishes neither natural model quality nor task success.
+  f.core.stack.db.run(
+    "UPDATE ev_evaluations SET state = 'PASS',result_json = ? WHERE evaluation_id = ?",
+    JSON.stringify({ state: 'QUALIFIED', reasonCode: 'SYNTHETIC_NATIVE_PRODUCER' }),
+    row.evaluation_id,
+  );
+  const activation = await f.post(`/api/v1/improvements/capabilities/${row.candidate_id}/activate`, {
+    commandId: randomUUID(),
+    evaluationId: row.evaluation_id,
+    expectedSlotRevision: 0,
+    expectedUcChoiceRevision: 0,
+  });
+  expect(activation.status, activation.body).toBe(200);
+  return {
+    ...(await connectFixture(f, history)),
+    method: (JSON.parse(activation.body) as { capabilityId: string }).capabilityId,
+    run: async () => {
+      for (let index = 0; index < 3; index += 1) {
+        let work = f.core.stack.action.work('MAINTENANCE'),
+          claim = work.claimDue(Date.now(), 1)[0];
+        if (claim === undefined) {
+          work = f.core.stack.action.work('MODEL');
+          claim = work.claimDue(Date.now(), 1)[0];
+        }
+        expect(claim).toBeDefined();
+        await work.executeClaim(claim!, new AbortController().signal);
+      }
+    },
+  };
 }
 function runRequest(runId: string) {
   return {
@@ -170,6 +273,7 @@ describe('native capability request admission', () => {
             nativeSessionId: 'native-session',
             nativeTurnId: 'lossy-history-turn',
             schemaVersion: 2,
+            nativeEvent: null,
             eventKind: 'USER_PROMPT_SUBMITTED',
             role: 'USER',
             finality: null,
@@ -239,6 +343,7 @@ describe('native capability request admission', () => {
           nativeSessionId: 'native-session',
           nativeTurnId: 'revoked-history-turn',
           schemaVersion: 2,
+          nativeEvent: null,
           eventKind: 'USER_PROMPT_SUBMITTED',
           role: 'USER',
           finality: null,
@@ -280,11 +385,41 @@ describe('native capability request admission', () => {
     expect(f.core.stack.db.all('PRAGMA foreign_key_check')).toEqual([]);
   });
 
+  it.each(['NOT_APPLICABLE', 'UNKNOWN'] as const)(
+    'keeps native accept and binding atomic, then reports the actual %s guard result',
+    async (verdict) => {
+      const f = await learnedFixture('compute', verdict),
+        runId = f.turn('native-guard-turn');
+      await f.capture('native-guard-turn', 'Guard refusal fixture: inspect this input.');
+      const input = { ...runRequest(runId), method: f.method };
+      const accepted = f.exchange(input);
+      expect(accepted).toMatchObject({ outcome: 'ACCEPTED', result: { state: 'ACCEPTED', output: null } });
+      expect(accepted.renderedText).toContain('checked for applicability before execution');
+      expect(f.exchange(input).executionId).toBe(accepted.executionId);
+      const work = f.core.stack.action.work('MAINTENANCE'),
+        claim = work.claimDue(Date.now(), 1)[0]!;
+      expect(claim.workId).toBe(accepted.executionId);
+      const code = verdict === 'NOT_APPLICABLE' ? 'METHOD_NOT_APPLICABLE' : 'METHOD_APPLICABILITY_UNKNOWN';
+      await expect(work.executeClaim(claim, new AbortController().signal)).rejects.toThrow(code);
+      work.failClaim(claim, { errorCode: code });
+      const result = f.exchange({ ...ID, tool: 'STATUS', runId, target: { kind: 'EXECUTION', executionId: accepted.executionId! } });
+      expect(result).toMatchObject({ outcome: 'STATUS', detailCode: code, result: { state: 'FAILED', output: null, observation: null } });
+      expect(result.renderedText).toContain('no further method steps will run');
+      expect(f.exchange(input).executionId).toBe(accepted.executionId);
+      const db = f.core.stack.db;
+      expect(db.get("SELECT COUNT(*) AS n FROM ac_executions WHERE purpose='TASK'")).toEqual({ n: 1 });
+      expect(db.get('SELECT COUNT(*) AS n FROM ac_model_attempts WHERE execution_id=?', accepted.executionId!)).toEqual({ n: 0 });
+      expect(db.get('SELECT COUNT(*) AS n FROM se_capability_output_receipts WHERE execution_id=?', accepted.executionId!)).toEqual({ n: 0 });
+    },
+    30_000,
+  );
+
   it('accepts only the captured exact USER goal, binds one Action and publishes its real generated output', async () => {
     const f = await fixture(),
       runId = f.turn('turn-a');
     await f.capture('turn-a', 'What changed in these records?');
     expect(f.core.stack.agentGateway.listAgents().map((agent) => [agent.agentType, agent.provider?.adapter.capabilityExecution])).toEqual([
+      ...(process.platform === 'darwin' || process.platform === 'win32' ? [['workbuddy', false]] : []),
       ['claude-code', false],
       ['codex', true],
       ['openclaw', false],
@@ -548,88 +683,100 @@ describe('native capability request admission', () => {
     expect(core.stack.db.get('SELECT COUNT(*) AS count FROM ac_executions')).toEqual({ count: 1 });
   });
 
-  it('exercises all four production tools through an isolated actual stdio MCP process', { timeout: 20_000 }, async () => {
-    const f = await fixture(),
-      runId = f.turn('stdio-turn');
-    await f.capture('stdio-turn');
-    const dataDir = f.platform.defaultDataDir(),
-      codexHome = join(dataDir, 'stdio-codex-home');
-    mkdirSync(codexHome);
-    writeFileSync(join(codexHome, 'installation_id'), ID.connectorInstallationId);
-    const descriptor = readConnectorRuntimeDescriptor(dataDir),
-      bootstrap = await f.platform.credentials.read(CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE, descriptor.bootstrapCredentialAccount);
-    const repositoryRoot = join(import.meta.dirname, '../../../../..');
-    const client = new Client({ name: 'p6-capability-stdio', version: '0.0.0' });
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [join(repositoryRoot, 'apps/codex-connector/test-fixtures/mcp-stdio-child.mjs')],
-      cwd: repositoryRoot,
-      env: {
-        ...getDefaultEnvironment(),
-        SAPILUME_DATA_DIR: dataDir,
-        CODEX_HOME: codexHome,
-        SAPILUME_TEST_BINDING_SECRET: f.secret!,
-        SAPILUME_TEST_BOOTSTRAP_SECRET: bootstrap!,
-      },
-      stderr: 'pipe',
-    });
-    try {
-      await client.connect(transport);
-      const requestId = randomUUID();
-      const accepted = await client.callTool({
-        name: 'run_capability',
-        arguments: { runId, requestId, problem: { kind: 'FROM_CURRENT_USER_TURN' }, inputRefs: [], method: 'BASELINE' },
-      });
-      expect(accepted.structuredContent).toMatchObject({ outcome: 'ACCEPTED', executionId: expect.any(String) });
-      const execution = AgentConnectorCapabilityResponseSchema.parse(accepted.structuredContent);
-      await f.run();
-      const result = AgentConnectorCapabilityResponseSchema.parse(
-        (
-          await client.callTool({
-            name: 'capability_execution_status',
-            arguments: { runId, target: { kind: 'EXECUTION', executionId: execution.executionId } },
-          })
-        ).structuredContent,
-      );
-      expect(result.result?.state).toBe('SUCCEEDED');
-      const laterRun = f.turn('stdio-feedback-turn'),
-        sourceRef = await f.capture('stdio-feedback-turn', '问题已解决');
-      const observation = await client.callTool({
-        name: 'submit_capability_observation',
-        arguments: {
-          runId: laterRun,
-          requestId: randomUUID(),
-          problemId: execution.problemId,
-          executionId: execution.executionId,
-          requestRef: result.result!.output!.sourceRef.evidenceSpanId,
-          expectedExecutionRevision: result.revision,
-          expectedProblemRevision: f.core.stack.capabilityCommands.readProblem(execution.problemId!)!.revision,
-          evidence: { kind: 'USER_EVIDENCE_REF', sourceRef },
+  it.each(['BASELINE', 'infer', 'compute'] as const)(
+    'exercises all four production tools with %s through an isolated actual stdio MCP process',
+    { timeout: 20_000 },
+    async (kind) => {
+      const f = kind === 'BASELINE' ? { ...(await fixture()), method: 'BASELINE' } : await learnedFixture(kind),
+        runId = f.turn('stdio-turn');
+      await f.capture('stdio-turn');
+      const dataDir = f.platform.defaultDataDir(),
+        codexHome = join(dataDir, 'stdio-codex-home');
+      mkdirSync(codexHome);
+      writeFileSync(join(codexHome, 'installation_id'), ID.connectorInstallationId);
+      const descriptor = readConnectorRuntimeDescriptor(dataDir),
+        bootstrap = await f.platform.credentials.read(CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE, descriptor.bootstrapCredentialAccount);
+      const repositoryRoot = join(import.meta.dirname, '../../../../..');
+      const client = new Client({ name: 'p6-capability-stdio', version: '0.0.0' });
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [join(repositoryRoot, 'apps/codex-connector/test-fixtures/mcp-stdio-child.mjs')],
+        cwd: repositoryRoot,
+        env: {
+          ...getDefaultEnvironment(),
+          SAPILUME_DATA_DIR: dataDir,
+          CODEX_HOME: codexHome,
+          SAPILUME_TEST_BINDING_SECRET: f.secret!,
+          SAPILUME_TEST_BOOTSTRAP_SECRET: bootstrap!,
         },
+        stderr: 'pipe',
       });
-      expect(observation.structuredContent).toMatchObject({ outcome: 'OBSERVATION_ACCEPTED', result: { outcomeState: 'SATISFIED' } });
-      const pendingRun = f.turn('stdio-pending-turn'),
-        pendingId = randomUUID();
-      expect(
-        (
-          await client.callTool({
-            name: 'run_capability',
-            arguments: { runId: pendingRun, requestId: pendingId, problem: { kind: 'FROM_CURRENT_USER_TURN' }, inputRefs: [], method: 'BASELINE' },
-          })
-        ).structuredContent,
-      ).toMatchObject({ outcome: 'WAITING_SOURCE' });
-      expect(
-        (
-          await client.callTool({
-            name: 'cancel_capability_execution',
-            arguments: { runId: pendingRun, target: { kind: 'REQUEST', requestId: pendingId }, expectedRevision: 1 },
-          })
-        ).structuredContent,
-      ).toMatchObject({ outcome: 'INVALIDATED', detailCode: 'USER_CANCELLED' });
-    } finally {
-      await client.close();
-    }
-  });
+      try {
+        await client.connect(transport);
+        const requestId = randomUUID();
+        const accepted = await client.callTool({
+          name: 'run_capability',
+          arguments: { runId, requestId, problem: { kind: 'FROM_CURRENT_USER_TURN' }, inputRefs: [], method: f.method },
+        });
+        expect(accepted.structuredContent).toMatchObject({ outcome: 'ACCEPTED', executionId: expect.any(String) });
+        const execution = AgentConnectorCapabilityResponseSchema.parse(accepted.structuredContent);
+        await f.run();
+        const result = AgentConnectorCapabilityResponseSchema.parse(
+          (
+            await client.callTool({
+              name: 'capability_execution_status',
+              arguments: { runId, target: { kind: 'EXECUTION', executionId: execution.executionId } },
+            })
+          ).structuredContent,
+        );
+        expect(result.result?.state).toBe('SUCCEEDED');
+        if (kind !== 'BASELINE') {
+          const typed = f.core.stack.capabilityCommands.readStatus('WORKSHOP', execution.executionId!)!.analysisResult!;
+          const expectedKind = kind === 'infer' ? 'HYPOTHESIS' : 'COMPUTED';
+          expect(typed.claims[0]).toMatchObject({ kind: expectedKind, computationStepRef: kind === 'infer' ? null : `${execution.executionId}:2:1` });
+          expect(result.renderedText).toContain(`${expectedKind}:`);
+          expect(result.renderedText).toContain('not independently verified');
+          expect(result.renderedText).toContain('task outcome unknown');
+        }
+        const laterRun = f.turn('stdio-feedback-turn'),
+          sourceRef = await f.capture('stdio-feedback-turn', '问题已解决');
+        const observation = await client.callTool({
+          name: 'submit_capability_observation',
+          arguments: {
+            runId: laterRun,
+            requestId: randomUUID(),
+            problemId: execution.problemId,
+            executionId: execution.executionId,
+            requestRef: result.result!.output!.sourceRef.evidenceSpanId,
+            expectedExecutionRevision: result.revision,
+            expectedProblemRevision: f.core.stack.capabilityCommands.readProblem(execution.problemId!)!.revision,
+            evidence: { kind: 'USER_EVIDENCE_REF', sourceRef },
+          },
+        });
+        expect(observation.structuredContent).toMatchObject({ outcome: 'OBSERVATION_ACCEPTED', result: { outcomeState: 'SATISFIED' } });
+        const pendingRun = f.turn('stdio-pending-turn'),
+          pendingId = randomUUID();
+        expect(
+          (
+            await client.callTool({
+              name: 'run_capability',
+              arguments: { runId: pendingRun, requestId: pendingId, problem: { kind: 'FROM_CURRENT_USER_TURN' }, inputRefs: [], method: 'BASELINE' },
+            })
+          ).structuredContent,
+        ).toMatchObject({ outcome: 'WAITING_SOURCE' });
+        expect(
+          (
+            await client.callTool({
+              name: 'cancel_capability_execution',
+              arguments: { runId: pendingRun, target: { kind: 'REQUEST', requestId: pendingId }, expectedRevision: 1 },
+            })
+          ).structuredContent,
+        ).toMatchObject({ outcome: 'INVALIDATED', detailCode: 'USER_CANCELLED' });
+      } finally {
+        await client.close();
+      }
+    },
+  );
 
   it('invalidates pending requests in exact backup reconciliation without restoring native authority or accepting late capture', async () => {
     const f = await fixture(),

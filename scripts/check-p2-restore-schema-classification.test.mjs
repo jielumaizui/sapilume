@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { checkClassification } from './check-p2-restore-schema-classification.mjs';
 
@@ -11,7 +11,7 @@ import { checkClassification } from './check-p2-restore-schema-classification.mj
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const REGISTRY = join(ROOT, 'scripts/p2-restore-schema-classification.v1.json');
 const MIGRATIONS = join(ROOT, 'db/global-migrations');
-const EXPECTED_SCHEMA_COUNTS = { objectCount: 214, ownedSchemaObjectCount: 308 };
+const EXPECTED_SCHEMA_COUNTS = { objectCount: 215, ownedSchemaObjectCount: 325 };
 const directories = [];
 
 function temporaryDirectory() {

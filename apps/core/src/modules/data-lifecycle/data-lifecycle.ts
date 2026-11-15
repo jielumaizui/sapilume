@@ -476,9 +476,21 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
 
   checkEligibility(rawRequest: DataEligibilityRequest): DataEligibility {
     const request = DataEligibilityRequestSchema.parse(rawRequest);
-    const matches = this.repository
-      .listGrantedGrants(request.useKind, request.userId)
-      .filter((grant) => dataUseGrantCovers(request.useKind, grant.scope, request.scope));
+    return this.eligibilityFromGrants(request, this.repository.listGrantedGrants(request.useKind, request.userId));
+  }
+
+  /** Recheck one already selected permission; never discover a replacement grant. */
+  checkGrantEligibility(permissionId: string, rawRequest: DataEligibilityRequest): DataEligibility {
+    const request = DataEligibilityRequestSchema.parse(rawRequest);
+    const grant = this.repository.findGrantById(permissionId);
+    return this.eligibilityFromGrants(
+      request,
+      grant?.state === 'granted' && grant.userId === request.userId && grant.useKind === request.useKind ? [grant] : [],
+    );
+  }
+
+  private eligibilityFromGrants(request: DataEligibilityRequest, grants: readonly DataUseGrant[]): DataEligibility {
+    const matches = grants.filter((grant) => dataUseGrantCovers(request.useKind, grant.scope, request.scope));
     return {
       eligible: matches.length > 0,
       generation: this.currentUseGeneration(request.useKind),

@@ -1,5 +1,23 @@
 export const FILESYSTEM_PLATFORM_MUTATIONS = Object.freeze([
   {
+    order: 221,
+    mutation: [
+      'artifact copy bypasses the injected security session',
+      'apps/core/src/composition/artifact-materializer.ts',
+      'copySecurity = input.copySecurity.begin({ stagingRoot: staging, invalid });',
+      'copySecurity = baselineArtifactCopySecurity.begin({ stagingRoot: staging, invalid });',
+    ],
+  },
+  {
+    order: 222,
+    mutation: [
+      'artifact cleanup omits created-file and directory ownership checks',
+      'apps/core/src/composition/artifact-materializer.ts',
+      '      copySecurity?.assertOwnedTree();\n',
+      '',
+    ],
+  },
+  {
     order: 200,
     mutation: [
       'Windows conditional creation overwrites a competing publisher',
@@ -482,6 +500,62 @@ export const FILESYSTEM_PLATFORM_MUTATIONS = Object.freeze([
       'packages/agent-connector-bridge/native/secure_files_windows_owner.cc',
       '        napi_set_named_property(env, primary, "cleanupError", cleanup);',
       '        void cleanup;',
+    ],
+  },
+  {
+    order: 227,
+    mutation: [
+      'Windows native read omits strict UTF-8 validation',
+      'packages/agent-connector-bridge/native/secure_files_windows_basic.cc',
+      'if (!valid_utf8_bytes(content)) {',
+      'if (false) {',
+    ],
+  },
+  {
+    order: 228,
+    mutation: [
+      'POSIX native read omits strict UTF-8 validation',
+      'packages/agent-connector-bridge/native/secure_files_posix_base.cc',
+      'if (!valid_utf8_bytes(content)) {',
+      'if (false) {',
+    ],
+  },
+  {
+    order: 229,
+    mutation: [
+      'shared native UTF-8 owner permits overlong or non-scalar encodings',
+      'packages/agent-connector-bridge/native/secure_files_common.h',
+      'point < minimum || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)',
+      'false',
+    ],
+  },
+  {
+    order: 230,
+    mutation: [
+      'Windows native read validates UTF-8 after lossy conversion',
+      'packages/agent-connector-bridge/native/secure_files_windows_basic.cc',
+      [
+        '  if (!valid_utf8_bytes(content)) {',
+        '    throw_error(env, "CONNECTOR_PATH_INVALID_UTF8", "file is not valid UTF-8");',
+        '    return nullptr;',
+        '  }',
+        '  napi_value result;',
+        '  napi_create_object(env, &result);',
+        '  napi_value value;',
+        '  napi_create_string_utf8(env, content.data(), content.size(), &value);',
+        '',
+      ].join('\n'),
+      [
+        '  napi_value result;',
+        '  napi_create_object(env, &result);',
+        '  napi_value value;',
+        '  napi_create_string_utf8(env, content.data(), content.size(), &value);',
+        '  if (!valid_utf8_bytes(content)) {',
+        '    throw_error(env, "CONNECTOR_PATH_INVALID_UTF8", "file is not valid UTF-8");',
+        '    return nullptr;',
+        '  }',
+        '',
+      ].join('\n'),
     ],
   },
 ]);

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -11,7 +11,37 @@ import {
   WINDOWS_OFFICE_SANDBOX_ROLLBACK_FAILED,
 } from './secure-native-files.js';
 
-describe.runIf(process.platform === 'win32')('Windows native UTF-8 file reading', () => {
+describe('exclusive private directory creation in a direct parent', () => {
+  it('keeps the existing parent profile while sealing only the newly created child', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-native-lock-parent-'));
+    try {
+      if (process.platform !== 'win32') chmodSync(root, 0o755);
+      const before = lstatSync(root, { bigint: true });
+      const parent = secureNativeFiles.describeDirectory(root, false);
+      if (process.platform !== 'win32') expect(() => secureNativeFiles.createOwnerOnlyDirectory(root, parent.dev, parent.ino, 'strict')).toThrow();
+      const created = secureNativeFiles.createOwnerOnlyDirectory(root, parent.dev, parent.ino, 'claim', false);
+      const verified = secureNativeFiles.describeDirectory(join(root, 'claim'), true);
+      expect([verified.dev, verified.ino]).toEqual([created.dev, created.ino]);
+      expect(lstatSync(root, { bigint: true }).mode).toBe(before.mode);
+      expect(() => secureNativeFiles.createOwnerOnlyDirectory(root, parent.dev, parent.ino, 'claim', false)).toThrow();
+      expect(() => secureNativeFiles.createOwnerOnlyDirectory(root, parent.dev, parent.ino + 1n, 'wrong-parent', false)).toThrow();
+      expect(existsSync(join(root, 'wrong-parent'))).toBe(false);
+      secureNativeFiles.removeOwnerOnlyDirectory(created.path, created.dev, created.ino, parent.dev, parent.ino);
+      expect(existsSync(join(root, 'claim'))).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects malformed optional policy arguments before touching any path', () => {
+    const create = secureNativeFiles.createOwnerOnlyDirectory as (...args: unknown[]) => unknown;
+    for (const args of [[], ['invalid', 1n, 1n, 'leaf', null], ['invalid', 1n, 1n, 'leaf', false, false]]) {
+      expect(() => create(...args)).toThrow();
+    }
+  });
+});
+
+describe('native UTF-8 file reading', () => {
   it('enforces the caller byte limit without truncating a multibyte character', () => {
     const root = mkdtempSync(join(tmpdir(), 'sapilume-native-utf8-'));
     try {
@@ -27,18 +57,21 @@ describe.runIf(process.platform === 'win32')('Windows native UTF-8 file reading'
     }
   });
 
-  it.each([[0xf0, 0x90, 0x80], [0xed, 0xa0, 0x80], [0xff]])('rejects malformed bytes before string conversion: %j', (...bytes) => {
-    const root = mkdtempSync(join(tmpdir(), 'sapilume-native-utf8-'));
-    try {
-      const path = join(root, 'data.txt');
-      const content = Buffer.from(bytes);
-      writeFileSync(path, content);
-      expect(() => secureNativeFiles.readFile(path, 1024)).toThrow(expect.objectContaining({ code: 'CONNECTOR_PATH_INVALID_UTF8' }));
-      expect(readFileSync(path)).toEqual(content);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
+  it.each([[0xf0, 0x90, 0x80], [0xed, 0xa0, 0x80], [0xff], [0xc0, 0xaf], [0xe0, 0x80, 0xaf], [0xf4, 0x90, 0x80, 0x80], [0x80]])(
+    'rejects malformed bytes before string conversion: %j',
+    (...bytes) => {
+      const root = mkdtempSync(join(tmpdir(), 'sapilume-native-utf8-'));
+      try {
+        const path = join(root, 'data.txt');
+        const content = Buffer.from(bytes);
+        writeFileSync(path, content);
+        expect(() => secureNativeFiles.readFile(path, 1024)).toThrow(expect.objectContaining({ code: 'CONNECTOR_PATH_INVALID_UTF8' }));
+        expect(readFileSync(path)).toEqual(content);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it.each(['', '中文😀', '\uFFFD'])('preserves valid UTF-8 content: %j', (content) => {
     const root = mkdtempSync(join(tmpdir(), 'sapilume-native-utf8-'));
@@ -243,6 +276,39 @@ describe('Windows Office sandbox cleanup failure boundary', () => {
       await vi.advanceTimersByTimeAsync(5_000);
       await observed;
       vi.useRealTimers();
+    }
+  });
+});
+
+describe('exact file operations bind the actual opened parent', () => {
+  it.each(['createFileIfMissingOrExact', 'removeFileIfExact'] as const)('%s rejects incomplete identity arguments before filesystem work', (method) => {
+    const call = secureNativeFiles[method] as (...args: unknown[]) => unknown;
+    for (const args of [[], ['invalid', 'bytes', 1n], ['invalid', 'bytes', 1n, 1n, true]]) {
+      expect(() => call(...args)).toThrow(/exact file (operation|removal) requires/u);
+    }
+  });
+
+  it.each([false, true])('rejects a replaced parent before create or exact-content reuse (existing=%s)', (existing) => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-exact-parent-'));
+    try {
+      const path = join(root, 'parent');
+      mkdirSync(path, { mode: 0o700 });
+      const expected = secureNativeFiles.describeDirectory(path, false);
+      renameSync(path, `${path}.retained`);
+      mkdirSync(path, { mode: 0o700 });
+      const file = join(path, 'owned.txt');
+      if (existing) writeFileSync(file, 'owned', { mode: 0o600 });
+      expect(() => secureNativeFiles.createFileIfMissingOrExact(file, 'owned', expected.dev, expected.ino)).toThrow('CONNECTOR_PATH_CHANGED');
+      expect(existsSync(file)).toBe(existing);
+      const actual = secureNativeFiles.describeDirectory(path, false);
+      expect(secureNativeFiles.createFileIfMissingOrExact(file, 'owned', actual.dev, actual.ino)).toBe(!existing);
+      expect(secureNativeFiles.createFileIfMissingOrExact(file, 'owned', actual.dev, actual.ino)).toBe(false);
+      expect(() => secureNativeFiles.removeFileIfExact(file, 'owned', expected.dev, expected.ino)).toThrow('CONNECTOR_PATH_CHANGED');
+      expect(readFileSync(file, 'utf8')).toBe('owned');
+      secureNativeFiles.removeFileIfExact(file, 'owned', actual.dev, actual.ino);
+      expect(existsSync(file)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

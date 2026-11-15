@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
 import * as sqliteVec from 'sqlite-vec';
+import type { BeforeDatabaseChildOpen } from './database-child-process-contract.js';
 
 export type SqliteValue = string | number | bigint | Buffer | null;
 
@@ -15,7 +16,8 @@ export interface GroupedTuplePage {
   readonly prefixCounts: readonly [number, number, number, number];
 }
 
-const BACKUP_COPY_BATCH_BYTES = 8 * 1024 * 1024;
+// Bound the synchronous native copy between event-loop yields.
+const BACKUP_COPY_BATCH_BYTES = 4 * 1024 * 1024;
 const WRITER_PAGE_CACHE_KIB = 64 * 1024;
 const WAL_AUTOCHECKPOINT_PAGES = 3_072;
 const PREPARED_STATEMENT_CACHE_LIMIT = 512;
@@ -44,14 +46,6 @@ export function initializeSqliteWriterDriver(driver: Database.Database, busyTime
   if (driver.pragma('temp_store', { simple: true }) !== 2) {
     throw new Error('SQLITE_TEMP_STORE_POLICY_REJECTED');
   }
-  loadVectorExtension(driver);
-}
-
-export function initializeSqliteReadonlyDriver(driver: Database.Database, busyTimeoutMs: number): void {
-  loadVectorExtension(driver);
-  driver.pragma('foreign_keys = ON');
-  driver.pragma('query_only = ON');
-  driver.pragma(`busy_timeout = ${Math.trunc(busyTimeoutMs)}`);
 }
 
 export function backupPageBatch(pageSizeBytes: number, copyBatchBytes: number): number {
@@ -104,6 +98,7 @@ export interface SqliteSnapshotBackupPort {
     filePath: string,
     onProgress?: (progress: { totalPages: number; remainingPages: number }) => void,
     onResourceUsage?: (residentBytes: number) => void,
+    beforeDatabaseOpen?: BeforeDatabaseChildOpen,
   ): Promise<void>;
 }
 
@@ -114,8 +109,13 @@ export interface SqliteSnapshotBackupPort {
  */
 export class SqliteDatabase {
   private readonly statements = new Map<string, Database.Statement<SqliteValue[], unknown>>();
+  private vectorExtensionLoaded = false;
 
-  constructor(protected readonly driver: Database.Database) {}
+  private readonly invokeTransaction: Database.Transaction<<T>(operation: () => T) => T>;
+
+  constructor(protected readonly driver: Database.Database) {
+    this.invokeTransaction = driver.transaction(<T>(operation: () => T): T => operation());
+  }
 
   get isOpen(): boolean {
     return this.driver.open;
@@ -123,6 +123,13 @@ export class SqliteDatabase {
 
   get inTransaction(): boolean {
     return this.driver.inTransaction;
+  }
+
+  /** Native scoring is needed only by the exact eligible vector query consumer. */
+  initializeVectorSearch(): void {
+    if (this.vectorExtensionLoaded) return;
+    loadVectorExtension(this.driver);
+    this.vectorExtensionLoaded = true;
   }
 
   exec(sql: string): void {
@@ -190,7 +197,7 @@ export class SqliteDatabase {
   }
 
   transaction<T>(operation: () => T): T {
-    return this.driver.transaction(operation)();
+    return this.invokeTransaction(operation) as T;
   }
 
   pragmaValue<T>(source: string): T {
@@ -233,7 +240,12 @@ export class SqliteDatabase {
     }
   }
 
-  async backup(filePath: string, onProgress?: (progress: { totalPages: number; remainingPages: number }) => void): Promise<void> {
+  async backup(
+    filePath: string,
+    onProgress?: (progress: { totalPages: number; remainingPages: number }) => void,
+    _onResourceUsage?: (residentBytes: number) => void,
+    _beforeDatabaseOpen?: BeforeDatabaseChildOpen,
+  ): Promise<void> {
     const pagesPerStep = backupPageBatch(this.pragmaValue<number>('page_size'), BACKUP_COPY_BATCH_BYTES);
     await this.driver.backup(
       filePath,
@@ -294,18 +306,6 @@ export function openDatabase(filePath: string, busyTimeoutMs: number): SqliteDat
   const driver = new Database(filePath);
   try {
     initializeSqliteWriterDriver(driver, busyTimeoutMs);
-    return new SqliteDatabase(driver);
-  } catch (error) {
-    driver.close();
-    throw error;
-  }
-}
-
-/** Context child-process connection: existing file, read-only and query-only. */
-export function openReadonlyDatabase(filePath: string, busyTimeoutMs: number): SqliteDatabase {
-  const driver = new Database(filePath, { readonly: true, fileMustExist: true });
-  try {
-    initializeSqliteReadonlyDriver(driver, busyTimeoutMs);
     return new SqliteDatabase(driver);
   } catch (error) {
     driver.close();

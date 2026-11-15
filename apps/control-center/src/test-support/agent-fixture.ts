@@ -1,10 +1,10 @@
 import type { AgentListEntry, AgentObservedState, ProviderAgentListEntry } from '@sapilume/core/agent-connection-contract';
-import { agentTypeId, type AgentConnectionPreference } from '@sapilume/core/user-control-contract';
+import { type AgentConnectionPreference, agentTypeId } from '@sapilume/core/user-control-contract';
 
 interface CatalogAgentFixtureInput {
   readonly id: string;
   readonly displayName: string;
-  readonly kind?: 'TUI' | 'IM_GATEWAY' | 'IDE';
+  readonly kind?: AgentListEntry['surfaces'][number]['kind'];
   readonly surfaceId?: string;
   readonly evidence?: AgentListEntry['surfaces'][number]['evidence'];
 }

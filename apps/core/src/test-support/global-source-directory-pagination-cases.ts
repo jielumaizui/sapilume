@@ -117,14 +117,20 @@ describe('global SourceEvidence directory pagination', () => {
     expect(sourceEvidence.directorySync.directoryEntryCount(binding.bindingId)).toBe(600);
   });
 
-  it('lets queued cancellation stop history cleanup between bounded pages', async () => {
+  it.each(['READ', 'CLEANUP'] as const)('lets queued cancellation stop the %s phase between bounded pages', async (phase) => {
     const root = temporaryDirectory('sapilume-directory-root-');
     const controller = new AbortController();
     let cancellation: NodeJS.Immediate | undefined;
+    let armed = false;
     const { database, sourceEvidence, service, reconcilePageReads } = harness({
       countReconcileReads: true,
       reconcilePageHook: (page) => {
-        if (page === 1) cancellation = setImmediate(() => controller.abort());
+        if (phase === 'READ' && page === 1) cancellation = setImmediate(() => controller.abort());
+      },
+      eligibilityHook: () => {
+        if (phase !== 'CLEANUP' || !armed || cancellation !== undefined) return;
+        const row = database.get<{ count: number }>('SELECT COUNT(*) AS count FROM se_directory_entries')!;
+        if (row.count < 600) cancellation = setImmediate(() => controller.abort());
       },
     });
     const { binding } = service.authorizeAndBindDirectory({ userId: 'user-1', rootPath: root });
@@ -144,11 +150,13 @@ describe('global SourceEvidence directory pagination', () => {
     });
     service.requestDirectoryScan({ bindingId: binding.bindingId });
     const claim = sourceEvidence.directorySync.claimDue(Date.now(), 1)[0]!;
+    armed = true;
     try {
       await expect(sourceEvidence.directorySync.executeClaim(claim, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
-      expect(reconcilePageReads()).toBe(1);
-      // Only the first page was legitimately settled before the cancellation.
-      expect(sourceEvidence.directorySync.directoryEntryCount(binding.bindingId)).toBe(344);
+      expect(reconcilePageReads()).toBe(phase === 'READ' ? 1 : 3);
+      // Reads preserve every receipt; admitted cleanup settles only its first
+      // page before yielding to queued cancellation.
+      expect(sourceEvidence.directorySync.directoryEntryCount(binding.bindingId)).toBe(phase === 'READ' ? 600 : 344);
       expect(database.get('SELECT COUNT(*) AS count FROM se_sources')).toEqual({ count: 0 });
     } finally {
       if (cancellation !== undefined) clearImmediate(cancellation);

@@ -27,7 +27,7 @@ export interface PortableOriginDescriptor {
   readonly surface: string | null;
   readonly readerVersion: number | null;
   readonly captureOrigin: 'LIVE' | 'HISTORY_BACKFILL' | 'MIXED' | null;
-  readonly fidelity: 'LIVE_CAPTURE' | 'UNMAPPED_CURRENT_SCHEMA' | 'CANONICAL';
+  readonly fidelity: 'LIVE_CAPTURE' | 'UNMAPPED_CURRENT_SCHEMA' | 'CANONICAL' | 'ACCEPTED_METADATA_ONLY';
 }
 
 /** Raw provenance can cross Module boundaries only in this bounded coordinator input. */
@@ -133,11 +133,10 @@ function aliasFor(key: Buffer | KeyObject, preimage: Buffer): string {
 }
 
 function measuredScj1(value: unknown): number {
-  const bytes = scj1(value);
   try {
-    return bytes.length + 4;
-  } finally {
-    bytes.fill(0);
+    return Buffer.byteLength(canonicalJsonScj1(value), 'utf8') + 4;
+  } catch {
+    return fail('ORIGIN_INPUT_MISMATCH');
   }
 }
 
@@ -267,6 +266,10 @@ export function freezePortableExportOrigins(input: {
       fact.stableOriginKey.length > MAX_ORIGIN_PREIMAGE_BYTES ||
       !validNonnegative(fact.sourceGeneration) ||
       fact.sourceGeneration < 1 ||
+      !validNonnegative(fact.revisionCount) ||
+      !validNonnegative(fact.acceptedLiveTurnCount) ||
+      !validNonnegative(fact.acceptedHistoryTurnCount) ||
+      fact.acceptedIdentityMismatchCount !== 0 ||
       !validNonnegative(fact.liveRevisionCount) ||
       !validNonnegative(fact.historyBackfillRevisionCount) ||
       !validNonnegative(fact.evidenceCount) ||
@@ -309,12 +312,18 @@ export function freezePortableExportOrigins(input: {
           portable.sourceKind !== 'AGENT_CONVERSATION' ||
           !validText(portable.agentType ?? '', 128) ||
           portable.captureOrigin === null ||
-          (portable.captureOrigin === 'LIVE'
-            ? portable.surface !== null || portable.readerVersion !== null || portable.fidelity !== 'LIVE_CAPTURE'
-            : !validText(portable.surface ?? '', 200) ||
-              !validNonnegative(portable.readerVersion ?? -1) ||
-              portable.readerVersion! < 1 ||
-              portable.fidelity !== 'UNMAPPED_CURRENT_SCHEMA')
+          (portable.fidelity === 'ACCEPTED_METADATA_ONLY'
+            ? fact.revisionCount !== 0 ||
+              fact.evidenceCount !== 0 ||
+              (portable.surface === null) !== (portable.readerVersion === null) ||
+              (portable.captureOrigin === 'LIVE' && portable.surface !== null) ||
+              (portable.surface !== null && (!validText(portable.surface, 200) || !validNonnegative(portable.readerVersion!) || portable.readerVersion! < 1))
+            : portable.captureOrigin === 'LIVE'
+              ? portable.surface !== null || portable.readerVersion !== null || portable.fidelity !== 'LIVE_CAPTURE'
+              : !validText(portable.surface ?? '', 200) ||
+                !validNonnegative(portable.readerVersion ?? -1) ||
+                portable.readerVersion! < 1 ||
+                portable.fidelity !== 'UNMAPPED_CURRENT_SCHEMA')
         ) {
           fail('ORIGIN_INPUT_MISMATCH');
         }
@@ -340,17 +349,22 @@ export function freezePortableExportOrigins(input: {
         !validText(fact.originAgentRegistrationId) ||
         !validText(fact.connectorInstallationId) ||
         !validText(fact.nativeSessionId) ||
-        fact.liveRevisionCount + fact.historyBackfillRevisionCount === 0 ||
+        (fact.revisionCount === 0
+          ? fact.acceptedLiveTurnCount + fact.acceptedHistoryTurnCount === 0 || fact.evidenceCount !== 0
+          : fact.liveRevisionCount + fact.historyBackfillRevisionCount !== fact.revisionCount) ||
         fact.evidenceCount !== fact.matchingOriginAgentEvidenceCount ||
         fact.evidenceCount !== fact.nonNullEvidenceAgentCount
       )
         fail('ORIGIN_INPUT_MISMATCH');
       const agentType = agentTypes.get(fact.originAgentRegistrationId);
       if (agentType === undefined) fail('ORIGIN_INPUT_MISMATCH');
-      const hasHistory = fact.historyBackfillRevisionCount > 0;
+      const metadataOnly = fact.revisionCount === 0;
+      const hasHistory = (metadataOnly ? fact.acceptedHistoryTurnCount : fact.historyBackfillRevisionCount) > 0;
+      const hasLive = (metadataOnly ? fact.acceptedLiveTurnCount : fact.liveRevisionCount) > 0;
       if (
         (!hasHistory && (fact.matchingHistoryStreamCount !== 0 || fact.matchingHistorySurface !== null || fact.matchingHistoryReaderVersion !== null)) ||
         (hasHistory &&
+          !metadataOnly &&
           (fact.matchingHistoryStreamCount !== 1 ||
             fact.matchingHistorySurface === null ||
             fact.matchingHistoryReaderVersion === null ||
@@ -359,14 +373,25 @@ export function freezePortableExportOrigins(input: {
             fact.matchingHistoryReaderVersion < 1))
       )
         fail('ORIGIN_INPUT_MISMATCH');
+      if (
+        metadataOnly &&
+        hasHistory &&
+        fact.matchingHistoryStreamCount === 1 &&
+        (fact.matchingHistorySurface === null ||
+          !validText(fact.matchingHistorySurface, 200) ||
+          fact.matchingHistoryReaderVersion === null ||
+          !validNonnegative(fact.matchingHistoryReaderVersion) ||
+          fact.matchingHistoryReaderVersion < 1)
+      )
+        fail('ORIGIN_INPUT_MISMATCH');
       const descriptor: Omit<PortableOriginDescriptor, 'originAlias'> = {
         originClass: 'AGENT' as const,
         sourceKind: 'AGENT_CONVERSATION' as const,
         agentType,
-        surface: hasHistory ? fact.matchingHistorySurface : null,
-        readerVersion: hasHistory ? fact.matchingHistoryReaderVersion : null,
-        captureOrigin: hasHistory ? (fact.liveRevisionCount > 0 ? 'MIXED' : 'HISTORY_BACKFILL') : 'LIVE',
-        fidelity: hasHistory ? ('UNMAPPED_CURRENT_SCHEMA' as const) : ('LIVE_CAPTURE' as const),
+        surface: hasHistory && fact.matchingHistoryStreamCount === 1 ? fact.matchingHistorySurface : null,
+        readerVersion: hasHistory && fact.matchingHistoryStreamCount === 1 ? fact.matchingHistoryReaderVersion : null,
+        captureOrigin: hasHistory ? (hasLive ? 'MIXED' : 'HISTORY_BACKFILL') : 'LIVE',
+        fidelity: metadataOnly ? 'ACCEPTED_METADATA_ONLY' : hasHistory ? 'UNMAPPED_CURRENT_SCHEMA' : 'LIVE_CAPTURE',
       };
       addAlias(
         sourceAliases,

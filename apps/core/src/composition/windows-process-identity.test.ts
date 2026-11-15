@@ -3,9 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
+import { afterEach, describe, expect, it } from 'vitest';
 import { runAllCleanups } from '../support/resource-cleanup.js';
+import { createInstallationFixtureRoot } from '../test-support/temporary-installation-root.js';
 import { TestProcessResourceOwner } from '../test-support/test-process-resource-owner.js';
 import { acquireCoreInstanceLock, CoreInstanceLockInvalid } from './core-instance-lock.js';
 import { acquireInstallationLifecycleLock, InstallationLifecycleLockInvalid } from './installation-lifecycle-lock.js';
@@ -125,8 +126,7 @@ describe.skipIf(process.platform !== 'win32')('Windows native process identity',
   }
 
   it('maps a non-DWORD pid in the Core lock owner record to CoreInstanceLockInvalid', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'sapilume-core-lock-dword-'));
-    roots.push(dir);
+    const dir = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-core-lock-dword-'), roots);
     const ownerPath = plantForeignOwner(dir, '.sapilume-core.lock');
 
     expect(() => acquireCoreInstanceLock(dir)).toThrow(CoreInstanceLockInvalid);
@@ -135,8 +135,7 @@ describe.skipIf(process.platform !== 'win32')('Windows native process identity',
   });
 
   it('maps a non-DWORD pid in the lifecycle lock owner record to InstallationLifecycleLockInvalid', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-lock-dword-'));
-    roots.push(dir);
+    const dir = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-lifecycle-lock-dword-'), roots);
     const ownerPath = plantForeignOwner(dir, 'installation-lifecycle.lock');
 
     expect(() => acquireInstallationLifecycleLock(dir, 'CORE', nativeLockDurability)).toThrow(InstallationLifecycleLockInvalid);

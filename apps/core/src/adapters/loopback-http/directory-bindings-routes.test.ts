@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -81,6 +81,46 @@ async function fixture() {
 }
 
 describe('directory binding routes', () => {
+  it('looks up only the current user canonical binding without touching the directory or starting work', async () => {
+    const { core, commandHeaders, readHeaders, root } = await fixture();
+    const owner = core.stack.sourceEvidence.directorySync;
+    const userId = core.stack.userControl.getState().userId;
+    const lookup = (body: unknown, headers = commandHeaders) =>
+      http({
+        port: core.port,
+        path: '/api/v1/directory-bindings/lookup',
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      });
+    const absent = await lookup({ rootPath: root });
+    expect(absent.status).toBe(200);
+    expect(JSON.parse(absent.body)).toEqual({ bindingId: null });
+    const current = owner.bindDirectory({ userId, rootPath: root });
+    expect(owner.directoryBindingByRoot('different-user', root)).toBeNull();
+    const moved = `${root}-moved`;
+    renameSync(root, moved);
+    tempDirectories.push(moved);
+    const resolved = await lookup({ rootPath: root });
+    expect(resolved.status).toBe(200);
+    expect(JSON.parse(resolved.body)).toEqual({ bindingId: current.bindingId });
+    expect(owner.directoryBinding(current.bindingId)).toEqual(current);
+    expect(owner.latestScanOperation(current.bindingId)).toBeNull();
+    expect((await lookup({ rootPath: root }, { ...commandHeaders, 'x-sapilume-csrf': '' })).status).toBe(403);
+    expect((await lookup({ rootPath: root }, { ...commandHeaders, 'x-sapilume-web-session': '' })).status).toBe(401);
+    expect((await lookup({ rootPath: root, userId: 'different-user' })).status).toBe(400);
+    // This canonical lookup is not constrained by an encoded URL or a fresh filesystem preview.
+    const longRoot = await lookup({ rootPath: `C:\\${'目录'.repeat(4_096)}` });
+    expect(longRoot.status).toBe(200);
+    expect(JSON.parse(longRoot.body)).toEqual({ bindingId: null });
+    owner.retireDirectoryBinding({ bindingId: current.bindingId });
+    expect(JSON.parse((await lookup({ rootPath: root })).body)).toEqual({ bindingId: null });
+    expect(owner.latestScanOperation(current.bindingId)).toBeNull();
+    const dataUses = await http({ port: core.port, path: '/api/v1/directory-bindings', headers: readHeaders });
+    expect(dataUses.status).toBe(200);
+    expect(JSON.parse(dataUses.body).bindings.every((binding: { grantPermissionId: string | null }) => binding.grantPermissionId === null)).toBe(true);
+  });
+
   it('runs preview → bind → list → detail → scan → retire over the typed contract', async () => {
     const { core, readHeaders, commandHeaders, root } = await fixture();
     writeFileSync(join(root, 'a.md'), '# alpha\n');

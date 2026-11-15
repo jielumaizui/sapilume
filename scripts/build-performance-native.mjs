@@ -12,7 +12,7 @@ function resolveNodeGyp() {
 }
 
 export function buildPerformanceNative({ platform = process.platform, resolveTool = resolveNodeGyp, run = spawnSync } = {}) {
-  if (platform !== 'darwin') return;
+  if (platform !== 'darwin' && platform !== 'win32') return;
   const result = run(process.execPath, [resolveTool(), 'rebuild', '--directory', nativeRoot], {
     cwd: repositoryRoot,
     env: process.env,

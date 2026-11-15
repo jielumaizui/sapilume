@@ -2,12 +2,21 @@ import type { ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { afterEach, expect, it, vi } from 'vitest';
 import { observeDatabaseBackupProcess, parseDatabaseBackupMessage } from './database-backup-process.js';
-import { WindowsDatabaseChildUnreapedError } from './database-child-process-supervisor.js';
+import { DatabaseChildUnreapedError } from './database-child-process-supervisor.js';
 
 class FakeBackupChild extends EventEmitter {
   exitCode: number | null = null;
   signalCode: NodeJS.Signals | null = null;
   readonly kill = vi.fn(() => true);
+  connected = true;
+  readonly send = vi.fn((_message: unknown, callback: (error: Error | null) => void) => {
+    callback(null);
+    return true;
+  });
+
+  ready(): void {
+    this.emit('message', { schema: 'SQLITE_CHILD_CONTROL_V1', owner: 'BACKUP', type: 'READY' });
+  }
 
   close(code: number): void {
     this.exitCode = code;
@@ -37,6 +46,7 @@ function start(
     },
     1_000,
   );
+  child.ready();
   if (process.platform === 'win32') {
     observations.set(child, observed);
     void observed.catch(() => undefined);
@@ -146,10 +156,10 @@ it('returns a bounded backup failure with an exact late-reap fence', async () =>
     await vi.advanceTimersByTimeAsync(60);
 
     const error = await outcome;
-    expect(error).toBeInstanceOf(WindowsDatabaseChildUnreapedError);
+    expect(error).toBeInstanceOf(DatabaseChildUnreapedError);
     expect(error).toMatchObject({ message: 'SQLITE_BACKUP_PROCESS_UNREAPED' });
     let reaped = false;
-    void (error as WindowsDatabaseChildUnreapedError).settlement.then(() => {
+    void (error as DatabaseChildUnreapedError).settlement.then(() => {
       reaped = true;
     });
     await Promise.resolve();

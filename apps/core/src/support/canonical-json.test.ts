@@ -65,6 +65,20 @@ describe('canonical JSON versions', () => {
     expect(() => parseCanonicalJsonScj1('"\\uD800"')).toThrow('unpaired surrogate');
   });
 
+  it('preserves every ASCII key and rejects lone surrogates after an ASCII prefix', () => {
+    const keys = Array.from({ length: 128 }, (_, code) => `prefix${String.fromCharCode(code)}`);
+    const input = Object.fromEntries([...keys].reverse().map((key) => [key, 1]));
+    const expected = `{${keys.map((key) => `${JSON.stringify(key)}:1`).join(',')}}`;
+    expect(canonicalJsonScj1(input)).toBe(expected);
+    expect(parseCanonicalJsonScj1(expected)).toEqual(input);
+    const failure = new Error('invalid-key');
+    for (const key of ['prefix\uD800', 'prefix\uDC00', 'prefix\uD800x', '\uDC00prefix']) {
+      expect(() => canonicalJsonScj1({ [key]: 1 }, () => failure)).toThrow(failure);
+    }
+    const mixed = { z: 1, prefix𐀀: 2, 'prefix\uE000': 3, prefixé: 4 };
+    expect(canonicalJsonScj1(mixed)).toBe('{"prefixé":4,"prefix":3,"prefix𐀀":2,"z":1}');
+  });
+
   it('bounds nesting, rejects cycles, and permits an explicit protocol-local parser bound', () => {
     const cyclic: { self?: unknown } = {};
     cyclic.self = cyclic;

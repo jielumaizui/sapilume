@@ -8,7 +8,16 @@ import { PageHeader } from '../components/PageHeader';
 import primitives from '../components/primitives.module.css';
 import { type VirtualLoadToIndexResult, VirtualWindow } from '../components/VirtualWindow';
 import { globalReadState } from '../display-cache/global-read-state';
-import { cacheResponse, purgeSessionCacheSpace, readCachedResponse } from '../display-cache/read-model-cache';
+import {
+  cacheProtection,
+  sameCacheIdentity,
+  sameCacheProtection,
+  responseMatchesProtection,
+  type DisplayCacheProtection,
+  cacheResponse,
+  purgeSessionCacheSpace,
+  readCachedResponse,
+} from '../display-cache/read-model-cache';
 import { useReadModelConvergence } from '../display-cache/use-read-model-convergence';
 import space from '../features/cognition-space/cognition-space.module.css';
 import { SpaceDeliveryBanner } from '../features/cognition-space/SpaceDeliveryBanner';
@@ -44,6 +53,7 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
   const [busy, setBusy] = useState(false);
   const [commandBusy, setCommandBusy] = useState(false);
   const folderCommand = useRef<AbortController | null>(null);
+  const folderRead = useRef<{ revision: string; protection: DisplayCacheProtection; controller: AbortController } | null>(null);
   const selectedFolderId = useRef(folderId);
   useLayoutEffect(() => {
     selectedFolderId.current = folderId;
@@ -96,29 +106,74 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
     if (!signal.aborted) await refresh().catch(() => undefined);
   };
 
+  const clearProtectedView = useCallback(() => {
+    folderRead.current?.controller.abort();
+    folderCommand.current?.abort();
+    folderCommand.current = null;
+    setData(null);
+    setFolders(null);
+    setFolderError(null);
+    setFolderDraft(null);
+    setCommandError(null);
+    setCommandBusy(false);
+  }, []);
+  const startFolderRead = useCallback(
+    (protection: DisplayCacheProtection) => {
+      folderRead.current?.controller.abort();
+      const controller = new AbortController();
+      folderRead.current = { revision: cacheRevision, protection, controller };
+      const isCurrent = () => !controller.signal.aborted && folderRead.current?.controller === controller;
+      setFolderError(null);
+      void sourcesClient
+        .sourceFolders(controller.signal)
+        .then((response) => isCurrent() && setFolders({ revision: cacheRevision, value: response.folders }))
+        .catch((failure) => isCurrent() && setFolderError({ revision: cacheRevision, value: failure }));
+    },
+    [cacheRevision],
+  );
   const loadInitial = useCallback(
     async (signal: AbortSignal) => {
       setBusy(true);
       setQueryError(null);
+      let confirmed = false;
       try {
         if (session !== null) {
-          const cached = await readCachedResponse(SourceLibraryResponseSchema, 'sources', queryKey).catch(() => null);
+          if (folderRead.current?.revision !== cacheRevision) startFolderRead(cacheProtection(session, 'sources'));
+          const cached = await readCachedResponse(SourceLibraryResponseSchema, 'sources', queryKey, signal);
           if (signal.aborted) return;
-          if (cached !== null) setData({ revision: resetKey, value: cached.value });
+          confirmed = true;
+          if (!sameCacheIdentity(cached.protection, cacheProtection(session, 'sources'))) {
+            clearProtectedView();
+            return;
+          }
+          setData((current) => (current !== null && !responseMatchesProtection(current.value, cached.protection) ? null : current));
+          if (
+            folderRead.current === null ||
+            folderRead.current.controller.signal.aborted ||
+            !sameCacheProtection(folderRead.current.protection, cached.protection)
+          ) {
+            clearProtectedView();
+            startFolderRead(cached.protection);
+          }
+          if (cached.value !== null) setData({ revision: resetKey, value: cached.value });
         }
         const next = await sourcesClient.sources(sourceQuery(), signal);
         if (signal.aborted) return;
         if (session !== null) {
-          void cacheResponse(session, 'sources', queryKey, next).catch(() => undefined);
+          void cacheResponse(session, 'sources', queryKey, next, signal).catch(() => undefined);
         }
         setData({ revision: resetKey, value: next });
       } catch (failure) {
-        if (!signal.aborted) setQueryError({ revision: resetKey, value: failure });
+        if (!signal.aborted) {
+          if (!confirmed) clearProtectedView();
+          setData(null);
+          setQueryError({ revision: resetKey, value: failure });
+        }
       } finally {
         if (!signal.aborted) setBusy(false);
       }
     },
-    [queryKey, session, sourceQuery, resetKey],
+    [cacheRevision, clearProtectedView, queryKey, session, sourceQuery, resetKey, startFolderRead],
   );
   const loadToIndex = async (targetIndex: number): Promise<VirtualLoadToIndexResult> => {
     const signal = readRequest.current?.signal;
@@ -166,13 +221,11 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
     };
   }, [convergence.revision, convergence.visible, loadInitial, resetKey]);
   useEffect(() => {
-    const controller = new AbortController();
-    setFolderError(null);
-    void sourcesClient
-      .sourceFolders(controller.signal)
-      .then((response) => !controller.signal.aborted && setFolders({ revision: cacheRevision, value: response.folders }))
-      .catch((failure) => !controller.signal.aborted && setFolderError({ revision: cacheRevision, value: failure }));
-    return () => controller.abort();
+    void cacheRevision;
+    return () => {
+      folderRead.current?.controller.abort();
+      folderRead.current = null;
+    };
   }, [cacheRevision]);
   const folderTree = useMemo(() => buildSourceFolderTree(folders), [folders]);
   const folderOptions = folderTree.options;

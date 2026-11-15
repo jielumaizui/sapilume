@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, hash } from 'node:crypto';
 import type { CognitionPortableExportReadPort } from '../modules/cognition/portable-export-contract.js';
 import type { DataLifecyclePortableExportReadPort } from '../modules/data-lifecycle/portable-export-contract.js';
 import type { SourceEvidencePortableExportReadPort } from '../modules/source-evidence/portable-export-contract.js';
@@ -102,7 +102,7 @@ function digestRecordId(ownerId: PortableOwnerId, recordType: string, primaryKey
   bytes.writeUInt32BE(primaryKeyScj1.length, offset);
   offset += 4;
   primaryKeyScj1.copy(bytes, offset);
-  return createHash('sha256').update(bytes).digest('base64url');
+  return hash('sha256', bytes, 'base64url');
 }
 
 interface PortableRecordDefinition {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { analyzeRepository, failures, p1r05Fixture, p1r06Fixture, p1r09Fixture, validateAnalysis } from './p1-global-invariants-test-support.mjs';
 import { analyzeContextContract } from './p1-global-context-invariants.mjs';
+import { analyzeRepository, failures, p1r05Fixture, p1r06Fixture, p1r09Fixture, validateAnalysis } from './p1-global-invariants-test-support.mjs';
 import { analyzeSourceContract } from './p1-global-source-invariants.mjs';
 
 test('history origin wiring requires the exact native and portable origin set', () => {
@@ -485,13 +485,28 @@ test('P1R-06 Context mutations fail for denominator, child boundary, budgets and
     .replace('  const current =', '  const candidate = prepared;\n  const current =')
     .replaceAll('isCurrent(prepared.evidenceAnswer)', 'isCurrent(candidate.evidenceAnswer)')
     .replace('    ? prepared', '    ? candidate')
-    .replace('downgradeStaleAnswer(prepared)', 'downgradeStaleAnswer(candidate)');
+    .replace('{ ...prepared, ...prepared.evidenceOnlyFallback }', '{ ...candidate, ...candidate.evidenceOnlyFallback }');
   assert.deepEqual(failures(p5FallbackCommit), []);
   p5FallbackCommit['apps/core/src/modules/context/context.ts'] = p5FallbackCommit['apps/core/src/modules/context/context.ts'].replace(
     'committer(current);',
     'committer(candidate);',
   );
   assert.match(failures(p5FallbackCommit).join('\n'), /atomic final recheck/);
+
+  for (const fallback of [
+    'prepared',
+    '{ ...prepared }',
+    '{ ...prepared, ...prepared.ordinaryFallback }',
+    '{ ...prepared.evidenceOnlyFallback, ...prepared }',
+    'downgradeStaleAnswer(prepared)',
+  ]) {
+    const missingCanonicalFallback = p1r06Fixture();
+    missingCanonicalFallback['apps/core/src/modules/context/context.ts'] = missingCanonicalFallback['apps/core/src/modules/context/context.ts'].replace(
+      '{ ...prepared, ...prepared.evidenceOnlyFallback }',
+      fallback,
+    );
+    assert.match(failures(missingCanonicalFallback).join('\n'), /atomic final recheck/);
+  }
 
   const policyBoundCommit = p1r06Fixture();
   policyBoundCommit['apps/core/src/modules/context/context.ts'] = policyBoundCommit['apps/core/src/modules/context/context.ts'].replace(

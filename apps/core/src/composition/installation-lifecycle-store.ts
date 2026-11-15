@@ -196,32 +196,38 @@ function assertPackageUpgradeTransition(current: InstallationLifecyclePayloadV3,
   }
 }
 
+function lifecycleEnvelope(payload: InstallationLifecyclePayload | InstallationLifecyclePayloadV1 | InstallationLifecyclePayloadV3): {
+  readonly fileBytes: string;
+  readonly payloadSha256: string;
+} {
+  // Keep the payload at its actual envelope depth. The remaining envelope
+  // fields have fixed SCJ1 order and scalar values, including the hex digest.
+  const wrappedPayload = canonicalJsonScj1({ payload }, invalid);
+  const payloadSha256 = sha256(wrappedPayload.slice('{"payload":'.length, -1));
+  const fileBytes = `${wrappedPayload.slice(0, -1)},"payloadSha256":"${payloadSha256}","schema":"INSTALLATION_LIFECYCLE_FILE_V1","schemaVersion":1}`;
+  return { fileBytes, payloadSha256 };
+}
+
 function encode(payloadInput: InstallationLifecyclePayload): string {
   const parsed = InstallationLifecyclePayloadSchema.safeParse(payloadInput);
   if (!parsed.success) throw invalid(`payload contract failed: ${parsed.error.issues[0]?.message ?? 'unknown issue'}`);
   const payload = parsed.data;
-  const payloadBytes = canonicalJsonScj1(payload, invalid);
-  const fileBytes = canonicalJsonScj1(
-    {
-      schema: 'INSTALLATION_LIFECYCLE_FILE_V1',
-      schemaVersion: 1,
-      payload,
-      payloadSha256: sha256(payloadBytes),
-    },
-    invalid,
-  );
+  const { fileBytes } = lifecycleEnvelope(payload);
   assertBudgets(payload, fileBytes);
   return fileBytes;
 }
 
 function decode(content: string): InstallationLifecyclePayload {
-  const parsedScj1 = parseCanonicalJsonScj1(content, invalid, { maximumBytes: INSTALLATION_LIFECYCLE_MAX_FILE_BYTES });
-  const parsed = InstallationLifecycleFileV2Schema.safeParse(parsedScj1);
+  return decodeV2Envelope(content, parseCanonicalJsonScj1(content, invalid, { maximumBytes: INSTALLATION_LIFECYCLE_MAX_FILE_BYTES }));
+}
+
+function decodeV2Envelope(content: string, envelope: unknown): InstallationLifecyclePayload {
+  const parsed = InstallationLifecycleFileV2Schema.safeParse(envelope);
   if (!parsed.success) throw invalid(`v2 file contract failed: ${parsed.error.issues[0]?.message ?? 'unknown issue'}`);
-  const payloadBytes = canonicalJsonScj1(parsed.data.payload, invalid);
-  if (sha256(payloadBytes) !== parsed.data.payloadSha256) throw invalid('payload digest does not match exact SCJ1 bytes');
-  // Re-encoding is the one combined nested-budget and exact-envelope proof.
-  if (encode(parsed.data.payload) !== content) throw invalid('file bytes are not the exact lifecycle encoding');
+  const { fileBytes, payloadSha256 } = lifecycleEnvelope(parsed.data.payload);
+  if (payloadSha256 !== parsed.data.payloadSha256) throw invalid('payload digest does not match exact SCJ1 bytes');
+  assertBudgets(parsed.data.payload, fileBytes);
+  if (fileBytes !== content) throw invalid('file bytes are not the exact lifecycle encoding');
   return parsed.data.payload;
 }
 
@@ -229,27 +235,22 @@ function encodeV3(payloadInput: InstallationLifecyclePayloadV3): string {
   const parsed = InstallationLifecyclePayloadV3Schema.safeParse(payloadInput);
   if (!parsed.success) throw invalid(`v3 payload contract failed: ${parsed.error.issues[0]?.message ?? 'unknown issue'}`);
   const payload = parsed.data;
-  const payloadBytes = canonicalJsonScj1(payload, invalid);
-  const fileBytes = canonicalJsonScj1(
-    {
-      schema: 'INSTALLATION_LIFECYCLE_FILE_V1',
-      schemaVersion: 1,
-      payload,
-      payloadSha256: sha256(payloadBytes),
-    },
-    invalid,
-  );
+  const { fileBytes } = lifecycleEnvelope(payload);
   assertBudgets(payload, fileBytes);
   return fileBytes;
 }
 
 function decodeV3(content: string): InstallationLifecyclePayloadV3 {
-  const parsedScj1 = parseCanonicalJsonScj1(content, invalid, { maximumBytes: INSTALLATION_LIFECYCLE_MAX_FILE_BYTES });
-  const parsed = InstallationLifecycleFileV3Schema.safeParse(parsedScj1);
+  return decodeV3Envelope(content, parseCanonicalJsonScj1(content, invalid, { maximumBytes: INSTALLATION_LIFECYCLE_MAX_FILE_BYTES }));
+}
+
+function decodeV3Envelope(content: string, envelope: unknown): InstallationLifecyclePayloadV3 {
+  const parsed = InstallationLifecycleFileV3Schema.safeParse(envelope);
   if (!parsed.success) throw invalid(`v3 file contract failed: ${parsed.error.issues[0]?.message ?? 'unknown issue'}`);
-  const payloadBytes = canonicalJsonScj1(parsed.data.payload, invalid);
-  if (sha256(payloadBytes) !== parsed.data.payloadSha256) throw invalid('v3 payload digest does not match exact SCJ1 bytes');
-  if (encodeV3(parsed.data.payload) !== content) throw invalid('file bytes are not the exact v3 lifecycle encoding');
+  const { fileBytes, payloadSha256 } = lifecycleEnvelope(parsed.data.payload);
+  if (payloadSha256 !== parsed.data.payloadSha256) throw invalid('v3 payload digest does not match exact SCJ1 bytes');
+  assertBudgets(parsed.data.payload, fileBytes);
+  if (fileBytes !== content) throw invalid('file bytes are not the exact v3 lifecycle encoding');
   return parsed.data.payload;
 }
 
@@ -257,17 +258,8 @@ function decodeV1(content: string): InstallationLifecyclePayloadV1 {
   const parsedScj1 = parseCanonicalJsonScj1(content, invalid, { maximumBytes: INSTALLATION_LIFECYCLE_MAX_FILE_BYTES });
   const parsed = InstallationLifecycleFileV1Schema.safeParse(parsedScj1);
   if (!parsed.success) throw invalid(`v1 file contract failed: ${parsed.error.issues[0]?.message ?? 'unknown issue'}`);
-  const payloadBytes = canonicalJsonScj1(parsed.data.payload, invalid);
-  if (sha256(payloadBytes) !== parsed.data.payloadSha256) throw invalid('v1 payload digest does not match exact SCJ1 bytes');
-  const exact = canonicalJsonScj1(
-    {
-      schema: 'INSTALLATION_LIFECYCLE_FILE_V1',
-      schemaVersion: 1,
-      payload: parsed.data.payload,
-      payloadSha256: parsed.data.payloadSha256,
-    },
-    invalid,
-  );
+  const { fileBytes: exact, payloadSha256 } = lifecycleEnvelope(parsed.data.payload);
+  if (payloadSha256 !== parsed.data.payloadSha256) throw invalid('v1 payload digest does not match exact SCJ1 bytes');
   if (exact !== content) throw invalid('v1 file bytes are not the exact lifecycle encoding');
   assertBudgets(parsed.data.payload, exact);
   return parsed.data.payload;
@@ -285,8 +277,8 @@ function decodeCurrent(content: string): InstallationLifecyclePayload | Installa
   ) {
     throw invalid('current lifecycle envelope has no store version');
   }
-  if (envelope.payload.storeVersion === 3) return decodeV3(content);
-  if (envelope.payload.storeVersion === 2) return decode(content);
+  if (envelope.payload.storeVersion === 3) return decodeV3Envelope(content, envelope);
+  if (envelope.payload.storeVersion === 2) return decodeV2Envelope(content, envelope);
   throw invalid('current lifecycle store version is unsupported');
 }
 

@@ -18,7 +18,7 @@ import type { UserControl } from '../user-control/user-control.js';
 import type { DecisionSupportEnvelopeCommand } from '../../application/decision-support-envelope-command.js';
 import type { JudgmentStandards } from '../cognition/judgment-standards.js';
 import { freezeContextEvidenceCut, type ContextEvidenceUnit, type ContextFeedbackFact } from './context-evidence-cut.js';
-import { BASELINE_BEHAVIOR_BUNDLE, BehaviorPolicyBundleSchema, behaviorPolicyDigest, contextQaDigest, type BehaviorPolicyBundle } from './behavior-policy.js';
+import { BASELINE_BEHAVIOR_DIGEST, BehaviorPolicyBundleSchema, behaviorPolicyDigest, contextQaDigest, type BehaviorPolicyBundle } from './behavior-policy.js';
 import { assessContextExecution } from './context-evaluation-gate.js';
 import { cognitionRetryProfileDigest } from './cognition-retry-comparison.js';
 import type { EvolutionProgramme, EvolutionRepository, FrozenContextEvaluationUnit, EvolutionDependency } from './evolution-persistence-contract.js';
@@ -374,7 +374,7 @@ export class EvolutionComparison {
     const route = this.repository.modelRouteActivationBinding(evaluationId);
     if (route !== null)
       return route.purposes.includes('EVIDENCE_ANSWER') ? this.candidateQaStatus(evaluationId, digest, undefined, route.candidateProfile) : 'QUALIFIED';
-    if (digest === behaviorPolicyDigest(BASELINE_BEHAVIOR_BUNDLE)) return 'QUALIFIED';
+    if (digest === BASELINE_BEHAVIOR_DIGEST) return 'QUALIFIED';
     const supportId = this.repository.contextQaEvaluationId(evaluationId);
     if (supportId === null) return 'INVALID';
     const support = this.repository.evaluationSummary(this.userId, supportId);

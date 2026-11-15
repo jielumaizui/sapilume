@@ -1,13 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
 import { boundedChildProcessUnconfirmedPids } from '../../composition/bounded-child-process.js';
 import { pureJsonLimits, validPureJsonInput } from './quickjs-contract.js';
 import { capabilityRuntimePlatformSupported, QuickJsCapabilityRuntime } from './quickjs-runtime.js';
 
+const fixtureRoot = realpathSync(mkdtempSync(join(tmpdir(), 'sapilume-quickjs-fence-')));
+afterAll(() => rmSync(fixtureRoot, { recursive: true, force: true }));
 function input(sourceUtf8: string, inputJson = '{}') {
-  return { executionId: randomUUID(), sourceUtf8, inputJson, referenceTime: 1_700_000_000_000, seed: 41 };
+  return { purpose: 'COMPUTE' as const, executionId: randomUUID(), sourceUtf8, inputJson, referenceTime: 1_700_000_000_000, seed: 41 };
 }
-const runtime = new QuickJsCapabilityRuntime();
+const runtime = new QuickJsCapabilityRuntime(fixtureRoot);
 
 describe.runIf(capabilityRuntimePlatformSupported)('JSON_PURE_V1 real QuickJS child', () => {
   it('computes nested typed JSON and repeats fixed clock/random deterministically', async () => {
@@ -129,7 +134,7 @@ describe.runIf(capabilityRuntimePlatformSupported)('JSON_PURE_V1 real QuickJS ch
   });
 
   it('owns one child, cancels in flight and quiesces before admitting any further work', async () => {
-    const isolated = new QuickJsCapabilityRuntime();
+    const isolated = new QuickJsCapabilityRuntime(fixtureRoot);
     const controller = new AbortController();
     const pending = isolated.execute({ ...input('function transform(){while(true){}}'), signal: controller.signal });
     expect(await isolated.execute(input('function transform(){return 1;}'))).toMatchObject({ status: 'FAILED', code: 'RUNTIME_BUSY' });

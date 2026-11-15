@@ -49,6 +49,8 @@ export class AgentConnectorService implements AgentConnectorPort {
       readonly agentType: AgentTypeId;
       readonly surfaceId: string;
       readonly contextRefreshSurface: 'NONE' | 'EXPLICIT_MCP_TOOL';
+      readonly requireNativeContextBinding?: boolean;
+      readonly verifyDelegatedContextBinding?: import('./agent-connector-context-exchange.js').NativeContextBindingVerifier | undefined;
       readonly capabilityExecution: boolean;
       readonly nativeCapabilities?: import('../../application/native-capability-commands.js').NativeCapabilityCommands;
       readonly userControl: UserControl;
@@ -101,6 +103,8 @@ export class AgentConnectorService implements AgentConnectorPort {
     this.context = new AgentConnectorContextExchange({
       agentType: dependencies.agentType,
       contextRefreshSurface: dependencies.contextRefreshSurface,
+      requireNativeContextBinding: dependencies.requireNativeContextBinding ?? false,
+      verifyDelegatedContextBinding: dependencies.verifyDelegatedContextBinding,
       userControl: dependencies.userControl,
       dataLifecycle: dependencies.dataLifecycle,
       sourceEvidence: dependencies.sourceEvidence,

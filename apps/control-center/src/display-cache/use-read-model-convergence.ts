@@ -12,6 +12,7 @@ export function useReadModelConvergence(
   readiness: 'CURRENT' | 'UPDATING' | 'DEGRADED' | 'FAILED' | null,
   busy: boolean,
   queryIdentity: string,
+  retryAfterMs = READ_MODEL_CONVERGENCE_POLL_MS,
 ): { readonly revision: number; readonly visible: boolean } {
   const [revision, setRevision] = useState(0);
   const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden');
@@ -24,8 +25,8 @@ export function useReadModelConvergence(
     void queryIdentity;
     void revision;
     if (readiness !== 'UPDATING' || busy || !visible) return undefined;
-    const timer = window.setTimeout(() => setRevision((current) => current + 1), READ_MODEL_CONVERGENCE_POLL_MS);
+    const timer = window.setTimeout(() => setRevision((current) => current + 1), retryAfterMs);
     return () => window.clearTimeout(timer);
-  }, [busy, queryIdentity, readiness, revision, visible]);
+  }, [busy, queryIdentity, readiness, retryAfterMs, revision, visible]);
   return { revision, visible };
 }

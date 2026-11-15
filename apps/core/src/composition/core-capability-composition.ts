@@ -22,10 +22,10 @@ import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js'
 import { CapabilityEvaluation } from '../modules/evolution/capability-evaluation.js';
 import { CapabilityEvaluationWork } from '../modules/evolution/capability-evaluation-work.js';
 import { CapabilityLearning } from '../modules/evolution/capability-learning.js';
-import { LearningMethodEvaluation } from '../modules/evolution/learning-method-evaluation.js';
 import { CapabilityTrialExecution } from '../modules/evolution/capability-trial-execution.js';
 import type { Evolution } from '../modules/evolution/evolution.js';
 import type { EvolutionConfiguration } from '../modules/evolution/evolution-configuration.js';
+import { LearningMethodEvaluation } from '../modules/evolution/learning-method-evaluation.js';
 import { SourceCapabilityOutput } from '../modules/source-evidence/source-capability-output.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import type { SourceEvidenceRepository } from '../modules/source-evidence/source-evidence-persistence-contract.js';
@@ -38,6 +38,7 @@ import type { CoreStackDeps } from './core-stack-contract.js';
 import { bindReviewTasks } from './review-task-composition.js';
 
 export function buildCapabilityStack(input: {
+  readonly runtimeOwnerDirectory: string;
   readonly database: SqliteDatabase;
   readonly cognition: Cognition;
   readonly judgmentReviews: JudgmentReviews;
@@ -97,7 +98,7 @@ export function buildCapabilityStack(input: {
     allowActive: (profileId, generation) => evolution.eligibleActiveLlm(profileId, generation),
     sourceAllowed,
   });
-  const capabilityRuntime = new QuickJsCapabilityRuntime();
+  const capabilityRuntime = new QuickJsCapabilityRuntime(input.runtimeOwnerDirectory);
   const capabilityModels = buildCapabilityModelResolver({
     userControl,
     dataLifecycle,
@@ -132,6 +133,8 @@ export function buildCapabilityStack(input: {
     modelTokenLimit,
     inputCurrent: (id) => capabilityLearning.inputCurrent(id),
     startLeaf: (protocol, phase, ordinal, candidateId) => capabilityLearning.acceptComparison(protocol, phase, ordinal, candidateId),
+    remainingRetries: (id, code) => capabilityLearning.comparisonRetries(id, code),
+    retryLeaf: (id, code) => capabilityLearning.revise(id, code),
     onQualified: (id) => evolution.activateQualifiedLearningMethod(id),
     activationView: (id) => evolution.learningMethodActivationView(id),
     stopChildren: (id, code) => {
@@ -199,7 +202,7 @@ export function buildCapabilityStack(input: {
     finish: (execution, artifactRef) => methodPort(execution).finish(execution, artifactRef),
     fail: (execution, code) => methodPort(execution).fail(execution, code),
   };
-  const executionCurrent = (execution: import('../modules/action/action-persistence-port.js').FrozenActionExecution, acceptedStep = false): boolean => {
+  const executionInputsCurrent = (execution: import('../modules/action/action-persistence-port.js').FrozenActionExecution, acceptedStep = false): boolean => {
     if (
       execution.nativeRequest !== undefined &&
       !nativeCapabilities.requests.executionCurrent(execution.nativeRequest.callerKey, execution.nativeRequest.requestId, acceptedStep, execution.executionId)
@@ -207,10 +210,13 @@ export function buildCapabilityStack(input: {
       return false;
     if (execution.purpose === 'TRAIN') return methods.current(execution, acceptedStep) !== null;
     if (execution.purpose === 'EVALUATE') return capabilityTrialExecution.methods.isCurrent(execution, acceptedStep);
-    if (execution.methodKind === 'LEARNED' && taskMethods.current(execution, acceptedStep) === null) return false;
     if (execution.modelSnapshot !== null && JSON.stringify(execution.modelSnapshot) !== JSON.stringify(actionModels.snapshot())) return false;
     return hasCapabilityExecution(database, { ...execution, allowWaiting: execution.state === 'WAITING_OBSERVATION', acceptedStep });
   };
+  // Action.current owns TASK method binding; command readers still need the complete check.
+  const executionCurrent = (execution: import('../modules/action/action-persistence-port.js').FrozenActionExecution, acceptedStep = false): boolean =>
+    executionInputsCurrent(execution, acceptedStep) &&
+    (execution.purpose !== 'TASK' || execution.methodKind !== 'LEARNED' || taskMethods.current(execution, acceptedStep) !== null);
   const action = new Action({
     store: actionStore,
     problems,
@@ -218,7 +224,7 @@ export function buildCapabilityStack(input: {
     context,
     outputs: new SourceCapabilityOutput(sourceEvidenceRepository, new SqliteCapabilityOutputStore(database)),
     transact: <T>(operation: () => T): T => database.transaction(operation),
-    executionCurrent,
+    executionInputsCurrent,
     methods,
     capabilityDependency: (execution, ref, accepted) =>
       execution.purpose === 'TASK'
@@ -229,6 +235,7 @@ export function buildCapabilityStack(input: {
     capabilitySourceRefs: (revisionId) => evolution.taskCapabilitySourceRefs(revisionId),
     experiments: capabilityTrialExecution.methods,
     computation: capabilityRuntime,
+    guardRuntimeFingerprint: runtimeDigest,
     resolveModel: actionModels.resolve,
     claimLeaseMs: Math.max(claimLeaseMs, 120_000),
   });
@@ -240,8 +247,9 @@ export function buildCapabilityStack(input: {
     dataLifecycle,
     userId: () => userControl.getState().userId,
     modelSnapshot: actionModels.snapshot,
-    selectTaskCapability: (frame, capabilityId, problemClass) => evolution.selectTaskCapability(frame, capabilityId, problemClass),
+    selectTaskCapabilityCandidate: (frame, capabilityId, problemClass) => evolution.selectTaskCapabilityCandidate(frame, capabilityId, problemClass),
     storedCapabilityRevision: (id) => learningStore.storedRevision(id),
+    historicalCapabilityRevision: (id) => learningStore.historicalRevision(id),
     executionCurrent,
     deliveryCurrent: (execution) => hasCapabilityExecution(database, { ...execution, allowWaiting: true, allowCompleted: true }),
   });

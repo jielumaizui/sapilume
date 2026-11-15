@@ -67,7 +67,7 @@ export const mutations =
         {
           name: 'Windows backup protocol failure requests child termination',
           target: 'apps/core/src/adapters/sqlite/database-child-process-supervisor.ts',
-          search: '        input.child.kill();',
+          search: "        input.child.kill('SIGKILL');",
           replacement: '        void input.child;',
           suite: backupProcessSuite,
           testNamePattern: 'kills and reaps a child that duplicates its terminal complete message',
@@ -75,8 +75,8 @@ export const mutations =
         {
           name: 'Windows backup child settlement cannot resolve at kill acceptance',
           target: 'apps/core/src/adapters/sqlite/database-child-process-supervisor.ts',
-          search: '        input.child.kill();',
-          replacement: '        input.child.kill();\n        settleChild();',
+          search: "        input.child.kill('SIGKILL');",
+          replacement: "        input.child.kill('SIGKILL');\n        settleChild();",
           suite: backupProcessSuite,
           testNamePattern: 'returns a bounded backup failure with an exact late-reap fence',
         },
@@ -112,13 +112,13 @@ export const mutations =
             '  const database = new Database(toNamespacedPath(source.path), { readonly: true, fileMustExist: true, timeout: busyTimeoutMs });\n' +
             '  let peakResidentBytes = process.memoryUsage().rss;\n' +
             '  try {\n' +
-            '    assertWindowsDatabaseSourceIdentityUnchanged(source);\n' +
+            '    assertDatabaseSourceIdentityUnchanged(source);\n' +
             '    assertWindowsSqliteBackupTargetIdentityUnchanged(target);',
           replacement:
             '  const database = new Database(toNamespacedPath(source.path), { readonly: true, fileMustExist: true, timeout: busyTimeoutMs });\n' +
             '  let peakResidentBytes = process.memoryUsage().rss;\n' +
             '  try {\n' +
-            '    assertWindowsDatabaseSourceIdentityUnchanged(source);',
+            '    assertDatabaseSourceIdentityUnchanged(source);',
           suite: backupSuite,
           testNamePattern: 'rejects a replaced reserved target before the backup child writes any source bytes',
         },
@@ -149,8 +149,9 @@ export const mutations =
         {
           name: 'Windows backup terminal removes its parent-disconnect listener',
           target: 'apps/core/src/adapters/sqlite/database-child-process-entry-lifecycle.ts',
-          search: "          terminal = 'COMPLETED';\n          channel.removeListener('disconnect', parentDisconnected);",
-          replacement: "          terminal = 'COMPLETED';",
+          search:
+            "          terminal = 'COMPLETED';\n          channel.removeListener('message', onStart);\n          channel.removeListener('disconnect', parentDisconnected);",
+          replacement: "          terminal = 'COMPLETED';\n          channel.removeListener('message', onStart);",
           suite: childEntrySuite,
           testNamePattern: 'keeps one progress send in flight, coalesces to the latest update, then sends one terminal receipt',
         },

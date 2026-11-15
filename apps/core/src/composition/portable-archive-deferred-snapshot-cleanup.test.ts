@@ -5,7 +5,7 @@ import { sealWindowsOwnerOnlyPath } from '@sapilume/agent-connector-bridge/safe-
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { backupDatabaseFileOnWindows } from '../adapters/sqlite/database-backup-process.js';
-import { WindowsDatabaseChildUnreapedError } from '../adapters/sqlite/database-child-process-supervisor.js';
+import { DatabaseChildUnreapedError } from '../adapters/sqlite/database-child-process-supervisor.js';
 import { WindowsSqliteDatabase } from '../adapters/sqlite/windows-sqlite-database.js';
 import type { PortableArchiveOperationStore, PortableArchiveOperationView } from '../modules/data-lifecycle/portable-archive-operation-contract.js';
 import { runAllCleanups } from '../support/resource-cleanup.js';
@@ -280,7 +280,7 @@ describe('portable deferred snapshot cleanup owner', () => {
     });
     const backupFile: typeof backupDatabaseFileOnWindows = vi.fn(async (input) => {
       for (const suffix of ['', '-wal', '-shm', '-journal']) writeFileSync(`${input.destinationPath}${suffix}`, suffix || 'database');
-      throw new WindowsDatabaseChildUnreapedError('BACKUP', settlement, new Error('SQLITE_BACKUP_PROCESS_TIMEOUT'));
+      throw new DatabaseChildUnreapedError('BACKUP', settlement, new Error('SQLITE_BACKUP_PROCESS_TIMEOUT'));
     });
     let driver: Database.Database | undefined;
     let database: WindowsSqliteDatabase | undefined;
@@ -291,13 +291,13 @@ describe('portable deferred snapshot cleanup owner', () => {
       driver.pragma('busy_timeout = 1000');
       driver.exec(`CREATE TABLE payload (bytes BLOB NOT NULL); INSERT INTO payload VALUES (zeroblob(${17 * 1024 * 1024}))`);
       database = new WindowsSqliteDatabase(driver, { backupFile });
-      let unreaped!: WindowsDatabaseChildUnreapedError;
+      let unreaped!: DatabaseChildUnreapedError;
       try {
         await database.backup(destinationPath);
       } catch (error) {
-        unreaped = error as WindowsDatabaseChildUnreapedError;
+        unreaped = error as DatabaseChildUnreapedError;
       }
-      expect(unreaped).toBeInstanceOf(WindowsDatabaseChildUnreapedError);
+      expect(unreaped).toBeInstanceOf(DatabaseChildUnreapedError);
       expect(() => database!.close()).toThrow('SQLITE_BACKUP_CHILD_UNREAPED');
       expect(driver.open).toBe(true);
 

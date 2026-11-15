@@ -127,7 +127,7 @@ bool nt_open(napi_env env, NtCreateFileFunction create_file, HANDLE root, const 
              ULONG disposition, ULONG options, const std::string& path, const char* code, WindowsHandle* output,
              ULONG_PTR* creation_information = nullptr,
              ULONG share_access = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-             ULONG object_attributes = OBJ_CASE_INSENSITIVE);
+             ULONG object_attributes = OBJ_CASE_INSENSITIVE, bool* sharing_conflict = nullptr);
 bool windows_regular_or_missing_at(napi_env env, HANDLE parent, const std::wstring& leaf, const std::string& path);
 bool open_windows_directory(napi_env env, const std::string& path, bool create, WindowsHandle* output,
                             ACCESS_MASK extra_access = 0);

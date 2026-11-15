@@ -48,4 +48,22 @@ export const BUILD_RELIABILITY_MUTATIONS = [
     "  Array.of(\n    readFileSync(join(sourceRoot, 'core', 'worker', 'office-worker-entry.js')),",
   ],
   ['build receipt Office-worker adverse test omitted', 'package.json', ' scripts/build-with-receipt.test.mjs', ''],
+  [
+    'development executable bypasses the shared executable declarations',
+    'scripts/build-development-executable-generation.mjs',
+    'const executablePaths = contractModule.developmentExecutablePaths(platform);',
+    'const executablePaths = new Set();',
+  ],
+  [
+    'development executable omits its native executable declarations',
+    'apps/core/src/composition/development-executable-contract.ts',
+    '...nativeExecutableArtifactPaths(platform)',
+    '',
+  ],
+  [
+    'native executable declaration drops the Mac checkpoint',
+    'apps/core/src/composition/native-executable-artifact-paths.ts',
+    "return new Set(platform === 'darwin' ? ['core/database-checkpoint'] : []);",
+    'return new Set();',
+  ],
 ];

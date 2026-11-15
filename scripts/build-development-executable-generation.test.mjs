@@ -21,7 +21,7 @@ test('packaged Windows Office worker is the canonical Core bundle', { skip: proc
 
 test('packaged worker maps preserve canonical first-party sources after relocation', () => {
   const workers = [
-    ['adapters/capability-runtime', 'capability-runtime', 'quickjs-child-entry.js'],
+    ['adapters/capability-runtime', 'capability-runtime', 'quickjs-child-entry.cjs'],
     ...(process.platform === 'win32' ? [['modules/source-evidence/worker', 'worker', 'office-worker-entry.js']] : []),
   ];
   for (const [canonicalDirectory, packagedDirectory, name] of workers) {
@@ -77,6 +77,9 @@ const childSource = `
   const root = process.env.SAPILUME_SMOKE_ROOT;
   const dataDir = process.env.SAPILUME_SMOKE_DATA;
   const port = Number(process.env.SAPILUME_SMOKE_PORT);
+  assert.equal(process.permission.has('fs.write', root), false);
+  assert.equal(process.permission.has('fs.write', dataDir), true);
+  assert.equal(process.permission.has('fs.read', process.env.SAPILUME_SMOKE_REPO), false);
   stage('core-import-start');
   const module = await import(new URL('core/main.mjs', 'file://' + root + '/'));
   stage('core-import-complete');
@@ -218,6 +221,7 @@ test('relocated generation starts health and UI with repo reads denied', { timeo
       'core/worker/office-worker-entry.js',
       'agent-assets/codex-connector/main.js',
       'agent-assets/claude-code-connector/main.js',
+      'agent-assets/workbuddy-connector/main.js',
       'agent-assets/opencode-connector/plugin.js',
       'agent-assets/hermes-connector/main.js',
       'agent-assets/cline-connector/plugin.js',
@@ -227,16 +231,18 @@ test('relocated generation starts health and UI with repo reads denied', { timeo
     }
     assert.equal(existsSync(join(sourceRoot, 'core', 'database-backup-entry.js')), false);
     assert.equal(existsSync(join(sourceRoot, 'core', 'database-checkpoint-entry.js')), false);
+    assert.equal(Number(lstatSync(join(sourceRoot, 'core', 'database-checkpoint'), { bigint: true }).mode & 0o777n), 0o700);
   }
   let sandbox = mkdtempSync(join(tmpdir(), 'sapilume-development-generation-'));
   try {
     sandbox = realpathSync.native(sandbox);
     const copiedRoot = join(sandbox, 'generation');
-    const dataDir = join(sandbox, 'data');
-    const coreLockArbitrationPath = join(sandbox, '.data.sapilume-core-lock.arbitration');
+    const instanceRoot = join(sandbox, 'instance');
+    const dataDir = join(instanceRoot, 'data');
     const profilesRoot = join(sandbox, 'profiles');
     const temporaryRoot = join(dataDir, 'tmp');
     cpSync(sourceRoot, copiedRoot, { recursive: true, dereference: false, verbatimSymlinks: true });
+    mkdirSync(instanceRoot, { mode: 0o700 });
     mkdirSync(dataDir, { mode: 0o700 });
     for (const directory of [
       temporaryRoot,
@@ -274,6 +280,7 @@ test('relocated generation starts health and UI with repo reads denied', { timeo
       SAPILUME_SMOKE_ROOT: copiedRoot,
       SAPILUME_SMOKE_DATA: dataDir,
       SAPILUME_SMOKE_PORT: String(port),
+      SAPILUME_SMOKE_REPO: repoRoot,
     };
     if (process.platform === 'win32') {
       childEnvironment.SystemRoot = process.env.SystemRoot ?? 'C:\\Windows';
@@ -284,11 +291,9 @@ test('relocated generation starts health and UI with repo reads denied', { timeo
       [
         '--permission',
         `--allow-fs-read=${copiedRoot}`,
-        `--allow-fs-read=${dataDir}`,
-        `--allow-fs-read=${coreLockArbitrationPath}`,
+        `--allow-fs-read=${instanceRoot}`,
         `--allow-fs-read=${profilesRoot}`,
-        `--allow-fs-write=${dataDir}`,
-        `--allow-fs-write=${coreLockArbitrationPath}`,
+        `--allow-fs-write=${instanceRoot}`,
         '--allow-child-process',
         '--allow-addons',
         ...networkPermission,

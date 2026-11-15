@@ -15,6 +15,12 @@ import type { EvolutionModelAttemptRepository } from './evolution-model-attempt-
 export type { EvolutionAttemptIdentity } from './evolution-model-attempt-persistence-contract.js';
 export type { EvolutionDependency, FrozenContextEvaluationUnit } from './evolution-evidence-contract.js';
 
+export class EvolutionCapacityExceeded extends Error {
+  constructor(readonly code: 'EVOLUTION_EVALUATION_CAPACITY' | 'EVOLUTION_CANDIDATE_CAPACITY') {
+    super(code);
+  }
+}
+
 export interface EvolutionProgramme {
   readonly programmeId: string;
   readonly canLearn: boolean;
@@ -43,7 +49,7 @@ export interface EvolutionRepository
   setScanError(programmeId: string, errorCode: string | null): void;
   transact<T>(operation: () => T): T;
   listEvaluations(
-    programmeId: string,
+    userId: string,
     after: { readonly createdAtMs: number; readonly evaluationId: string } | null,
     limit: number,
     historyOnly: boolean,

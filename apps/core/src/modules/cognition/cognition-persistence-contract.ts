@@ -605,6 +605,7 @@ export interface CognitionRepository extends CognitionConsolidationPersistence, 
   redactEvolutionCorrectionText(commandId: string): void;
   creationOperationForRevision(revisionId: string): string | null;
   getOperation(operationId: string): CognitionOperationRecord | null;
+  getOperationInputDigest(operationId: string): string | null;
   getOperationState(operationId: string): CognitionOperationRecord['state'] | null;
   listEvolutionFailureTraces(limit: number): readonly import('./cognition-failure-trace.js').CognitionFailureTrace[];
   listModelRouteTraces(

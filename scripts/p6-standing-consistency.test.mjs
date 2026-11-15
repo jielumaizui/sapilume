@@ -143,6 +143,18 @@ test('binds post-implementation repairs without rewriting historical slice recei
     validateP6Execution(snapshot, manifest, p6Summary(execution), 54, 16, () => []),
     [],
   );
+  repair.connector_version = 17;
+  assert.equal(p6Summary(execution).connectorVersion, 17);
+  assert.deepEqual(
+    validateP6Execution(snapshot, manifest, p6Summary(execution), 54, 17, () => []),
+    [],
+  );
+  assert.match(validateP6Execution(snapshot, manifest, p6Summary(execution), 54, 16, () => []).join('\n'), /connector contract does not match/u);
+  for (const invalid of [15, 16.5, null, '17']) {
+    repair.connector_version = invalid;
+    assert.equal(p6Summary(execution), null);
+  }
+  delete repair.connector_version;
   assert.equal(JSON.stringify(execution.migration_after_slice), historicalMigrations);
   assert.equal(JSON.stringify(execution.local_slice_receipts), historical);
   for (const invalid of [52, 53.5, null, '54']) {
@@ -162,6 +174,13 @@ test('binds post-implementation repairs without rewriting historical slice recei
   assert.equal(p6Summary(execution), null);
   delete repair.migration_version;
   delete execution.repair_candidates[1].migration_version;
+  repair.connector_version = 17;
+  execution.repair_candidates[1].connector_version = 18;
+  assert.equal(p6Summary(execution).connectorVersion, 18);
+  execution.repair_candidates[1].connector_version = 16;
+  assert.equal(p6Summary(execution), null);
+  delete repair.connector_version;
+  delete execution.repair_candidates[1].connector_version;
   execution.repair_candidates.reverse();
   assert.ok(validate().length > 0);
   manifest.current_product_head = repaired;
@@ -182,6 +201,40 @@ test('binds post-implementation repairs without rewriting historical slice recei
   changes.set(`${previous}:${documentation}`, [{ commit: documentation, parentCount: 1, paths: [execution.productExecutionRecord] }]);
   changes.set(`${documentation}:${repaired}`, [{ commit: repaired, parentCount: 2, paths: ['src/owner.ts'] }]);
   assert.ok(validate().length > 0);
+  // Consolidation preserves the main history as first parent and the previous
+  // standing candidate as second parent; it never borrows single-parent receipts.
+  const mainParent = '0'.repeat(40);
+  const consolidation = {
+    ...repair,
+    kind: 'REVIEWED_BRANCH_CONSOLIDATION',
+    product_parent_commit: previous,
+    main_parent_commit: mainParent,
+  };
+  execution.repair_candidates = [consolidation];
+  const merged = {
+    ...snapshot,
+    productParents: () => [mainParent, previous],
+    productFirstParent: (commit) => (commit === repaired ? mainParent : (parents.get(commit) ?? null)),
+  };
+  assert.deepEqual(validate(merged), []);
+  for (const invalidParents of [[], [mainParent], [previous, mainParent], [mainParent, documentation], [mainParent, previous, documentation]]) {
+    assert.ok(validate({ ...merged, productParents: () => invalidParents }).length > 0);
+  }
+  for (const changed of [
+    { main_parent_commit: previous },
+    { main_parent_commit: 'invalid' },
+    { product_parent_commit: documentation },
+    { product_tree: '0'.repeat(40) },
+    { blueprint_input_commit: '0'.repeat(40) },
+    { product_execution_record_sha256: '0'.repeat(64) },
+    { kind: 'UNREVIEWED_MERGE' },
+  ]) {
+    execution.repair_candidates = [{ ...consolidation, ...changed }];
+    assert.ok(validate(merged).length > 0);
+  }
+  execution.repair_candidates = [consolidation];
+  assert.ok(validate({ ...merged, productParents: undefined }).length > 0);
+  assert.equal(JSON.stringify(execution.local_slice_receipts), historical);
   execution.repair_candidates = {};
   assert.ok(validate().length > 0);
 });

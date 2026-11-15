@@ -2,7 +2,7 @@ import { existsSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSy
 
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { expect, it, vi } from 'vitest';
-import { WindowsDatabaseChildUnreapedError } from '../adapters/sqlite/database-child-process-supervisor.js';
+import { DatabaseChildUnreapedError } from '../adapters/sqlite/database-child-process-supervisor.js';
 import { SqlitePortableArchiveOperationRepository } from '../adapters/sqlite/portable-archive-operation-repository.js';
 import { ApplicationAdmissionGate } from '../support/request-quiescence.js';
 import { defaultMigrationsDir, join, runMigrations } from './global-schema-test-support.js';
@@ -584,9 +584,7 @@ it.runIf(process.platform === 'win32')('retains a failed cut until its backup ch
     resolveSettlement = resolve;
   });
   const operationId = '80e8b765-0697-4f84-a2c0-a22470120077';
-  vi.spyOn(database, 'backupOwnedTarget').mockRejectedValue(
-    new WindowsDatabaseChildUnreapedError('BACKUP', settlement, new Error('SQLITE_BACKUP_PROCESS_TIMEOUT')),
-  );
+  vi.spyOn(database, 'backupOwnedTarget').mockRejectedValue(new DatabaseChildUnreapedError('BACKUP', settlement, new Error('SQLITE_BACKUP_PROCESS_TIMEOUT')));
 
   try {
     await expect(subject.createPreview({ operationId, nowMs: 10, expiresAtMs: 100 })).rejects.toMatchObject({
@@ -633,7 +631,7 @@ it.runIf(process.platform === 'win32')('fails explicitly when the deferred clean
     resolveSettlement = resolve;
   });
   const operationId = '0ec2dcb8-d4cc-457a-a895-81fa0a2148e4';
-  const unreaped = new WindowsDatabaseChildUnreapedError('BACKUP', settlement, new Error('SQLITE_BACKUP_PROCESS_TIMEOUT'));
+  const unreaped = new DatabaseChildUnreapedError('BACKUP', settlement, new Error('SQLITE_BACKUP_PROCESS_TIMEOUT'));
   vi.spyOn(database, 'backupOwnedTarget').mockRejectedValue(unreaped);
 
   try {

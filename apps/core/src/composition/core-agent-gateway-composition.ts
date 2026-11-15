@@ -28,10 +28,21 @@ export function buildAgentGateway(input: {
   readonly cognition: Cognition;
   readonly nativeCapabilities: NativeCapabilityCommands;
 }): LocalAgentGateway {
-  const { codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter, openClawAdapter } = input.adapters;
+  const { workBuddyAdapter, codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter, openClawAdapter } = input.adapters;
   return new LocalAgentGateway({
     userControl: input.userControl,
-    providers: new AgentProviderRegistry([codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter, openClawAdapter], input.agentCatalog),
+    providers: new AgentProviderRegistry(
+      [
+        ...(process.platform === 'darwin' || process.platform === 'win32' ? [workBuddyAdapter] : []),
+        codexAdapter,
+        claudeCodeAdapter,
+        openCodeAdapter,
+        hermesAdapter,
+        clineAdapter,
+        openClawAdapter,
+      ],
+      input.agentCatalog,
+    ),
     sessions: input.sessions,
     sourceEvidence: input.sourceEvidence,
     dataLifecycle: input.dataLifecycle,
@@ -45,13 +56,14 @@ export function buildAgentGateway(input: {
       if (event.promptText === null) return;
       const intent = detectExplicitCognitionIntent(event.promptText);
       if (intent === null) return;
+      const cut = input.sourceEvidence.connectorCapture.acceptedHookConversationCut({ ...event, connectorTurnId: event.eventIdentityKey });
       input.cognition.submit({
         kind: intent.kind,
         channel: 'HOOK',
         commandText: event.promptText.slice(0, COGNITION_COMMAND_TEXT_MAX_CHARS),
         callerIdempotencyKey: `hook-intent ${event.eventIdentityKey}`,
         agentRegistrationId: event.agentRegistrationId,
-        targetHint: null,
+        targetHint: cut === null ? null : { kind: 'HOOK_CONVERSATION_CUT', cut },
       });
     },
   });

@@ -43,6 +43,11 @@ export function checkPlatformDenominatorContract(context) {
     "'src/safe-files.test.ts'",
     "'src/safe-files-error.test.ts'",
     "'src/core-client.test.ts'",
+    "'src/core-client-continuity.test.ts'",
+    "'src/core-client-lifecycle.test.ts'",
+    "'src/core-client-capability-budget.test.ts'",
+    "'src/core-client.windows-credential.test.ts'",
+    "'src/loopback-connection.test.ts'",
     "'src/windows-desktop.test.ts'",
     "'src/windows-core-service.test.ts'",
     "'src/windows-desktop.windows-ci.integration.test.ts'",
@@ -167,6 +172,12 @@ export function checkPlatformDenominatorContract(context) {
     'platform reliability gate runs process-spawning CLI tests concurrently',
   );
   requireText(read('apps/core/vitest.config.ts'), 'maxWorkers: 2,', 'Core regular tests do not share the formal worker contention bound');
+  for (const gatePath of ['scripts/p2-portable-gate.mjs', 'scripts/p2-restore-gate.mjs']) {
+    const gate = read(gatePath);
+    for (const testPath of ['src/composition/portable-archive-semantic.test.ts', 'src/composition/portable-archive-metadata-only.test.ts']) {
+      requireText(gate, `'${testPath}'`, `${gatePath} omits ${testPath}`);
+    }
+  }
   const portableGate = read('scripts/p2-portable-gate.mjs');
   requireText(portableGate, "checked('--test', '--test-concurrency=1', ...TOOLCHAIN_TEST_FILES)", 'portable gate runs process-spawning CLI tests concurrently');
   requireText(portableGate, "'src/composition/portable-archive-recovery.test.ts'", 'portable gate omits durable export recovery');

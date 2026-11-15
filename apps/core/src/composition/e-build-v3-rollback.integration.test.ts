@@ -1,14 +1,15 @@
-import { runAllCleanups } from '../support/resource-cleanup.js';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSync } from 'esbuild';
 import { afterEach, describe, expect, it } from 'vitest';
+import { runAllCleanups } from '../support/resource-cleanup.js';
 import { isolatedPackageUpgradeToken, runIsolatedPackageUpgrade } from '../test-support/isolated-package-upgrade-harness.js';
 import { createPackageUpgradeScenario } from '../test-support/package-upgrade-scenario.js';
+import { createInstallationFixtureRoot } from '../test-support/temporary-installation-root.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
 import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
 import { readStableLauncherStoreFile, writeStableLauncherStoreFile } from './stable-launcher-files.js';
@@ -45,8 +46,7 @@ describe('repaired E build rollback bootstrap', () => {
     const platform = process.platform;
     const arch = process.arch;
     const repoRoot = resolve(fileURLToPath(new URL('../../../..', import.meta.url)));
-    const created = mkdtempSync(join(tmpdir(), 'sapilume-real-e-v3-rollback-'));
-    roots.push(created);
+    const created = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-real-e-v3-rollback-'), roots);
     const marker = join(created, 'e-bootstrap-receipt.json');
     const bootstrapModule = join(repoRoot, 'apps', 'core', 'src', 'composition', 'stable-core-bootstrap.ts');
     const scenario = createPackageUpgradeScenario(created, {

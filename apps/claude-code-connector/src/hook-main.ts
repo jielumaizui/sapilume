@@ -240,6 +240,7 @@ export async function reportClaudeCodeStop(event: DeferredClaudeCodeStop, enviro
       const acceptance = await client.event(
         {
           schemaVersion: 2,
+          nativeEvent: null,
           ...CLAUDE_CODE_CONNECTOR_IDENTITY,
           connectorInstallationId,
           nativeSessionId: event.sessionId,
@@ -290,7 +291,7 @@ export async function evaluateClaudeCodeUserPrompt(
         connectorInstallationId,
         nativeSessionId: event.sessionId,
         eventKind: 'USER_PROMPT_SUBMITTED',
-        nativeTurnId: null,
+        nativeTurnId: event.promptId,
         cwdHint: event.cwd,
       },
       secret,
@@ -350,6 +351,7 @@ export async function evaluateClaudeCodeUserPrompt(
         const acceptance = await client.event(
           {
             schemaVersion: 2,
+            nativeEvent: null,
             ...CLAUDE_CODE_CONNECTOR_IDENTITY,
             connectorInstallationId,
             nativeSessionId: event.sessionId,

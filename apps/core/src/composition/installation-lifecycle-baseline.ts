@@ -8,6 +8,7 @@ import {
   removeUtf8RegularFileIfMissingOrExact,
 } from '@sapilume/agent-connector-bridge/safe-files';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
+import { assertCapabilityRuntimeQuiescent } from '../adapters/capability-runtime/quickjs-fence.js';
 import { SqlitePortableArchiveOperationRepository } from '../adapters/sqlite/portable-archive-operation-repository.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
@@ -19,8 +20,10 @@ import { rootIdentityV1 } from './fs-target-discipline.js';
 import type { InstallLayout } from './install-layout.js';
 import { stableCoreServiceDescriptor } from './install-layout.js';
 import type { InstallationArtifactMaterializer } from './installation-artifact-materializer.js';
+import { BaselineDataPreparation, finishBaselinePreparationScope } from './installation-lifecycle-baseline-preparation.js';
 import {
   acquireBaselineLegacyLockPair,
+  advanceBaselineOperation,
   completeBaselineAdoptionPayload,
   derivedUuid,
   digest,
@@ -28,7 +31,6 @@ import {
   invalid,
   legacyServiceDescriptor,
   pairDigest,
-  recoverLegacyPreSwitchState,
   releaseHeldResources,
   runBaselineDatabaseScope,
   waitFor,
@@ -38,7 +40,6 @@ import {
   type CurrentInstallationLifecyclePayload,
   type InstallationLifecyclePayload,
   InstallationLifecyclePayloadSchema,
-  parseCurrentInstallationLifecyclePayload,
 } from './installation-lifecycle-contract.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
@@ -85,7 +86,7 @@ export class InstallationLifecycleBaselineEngine {
 
   async execute(): Promise<void> {
     if (this.dependencies.materializer.prepareBaseline === undefined) throw invalid('production baseline materializer is absent');
-    const existing = this.store.read();
+    let existing = this.store.read();
     const existingOperation = existing?.coordinatorPayload.currentOperation;
     if (
       existing !== null &&
@@ -143,12 +144,24 @@ export class InstallationLifecycleBaselineEngine {
     let controlLock: ReturnType<typeof acquireInstallationLifecycleLock> | null = null;
     let failure: { readonly error: unknown } | null = null;
     let externalMutationStarted = false;
+    let preparation: BaselineDataPreparation | null = null;
+    let baselineOperationId = existingOperation?.operationId ?? null;
+    let sourceRecoveryAllowed = existingOperation?.kind !== 'BASELINE_ADOPT' || existingOperation.phasePayload.dataStaging == null;
     let permissionSnapshot: LegacyInstallationSnapshot | null = null;
     let restoreLegacyDatabaseMode: (() => void) | null = null;
     try {
       const legacyLocks = acquireBaselineLegacyLockPair(this.layout.dataDir);
       legacyCoreLock = legacyLocks.core;
       legacyInstallerLock = legacyLocks.installer;
+      assertCapabilityRuntimeQuiescent(this.layout.dataDir, nativeLockDurability);
+      if (existing !== null && existingOperation?.kind === 'BASELINE_ADOPT') {
+        sourceRecoveryAllowed = false;
+        controlLock = acquireInstallationLifecycleLock(this.layout.controlRoot, 'INSTALLER', nativeLockDurability, legacyCoreLock?.arbitration);
+        preparation = new BaselineDataPreparation(this.store, existingOperation.operationId, controlLock, legacyLocks);
+        preparation.settlePreviousWriter(this.layout.dataDir);
+        sourceRecoveryAllowed = true;
+        existing = this.store.read();
+      }
       const classified = classifySettledLegacyInstallationRoot(this.layout.dataDir, existing !== null);
       if (classified === null) throw invalid('legacy root is empty');
       const { snapshot, restoreDatabaseMode } = classified;
@@ -177,8 +190,9 @@ export class InstallationLifecycleBaselineEngine {
         return { census, hasBackups };
       });
 
-      controlLock = acquireInstallationLifecycleLock(this.layout.controlRoot, 'INSTALLER', nativeLockDurability);
+      controlLock ??= acquireInstallationLifecycleLock(this.layout.controlRoot, 'INSTALLER', nativeLockDurability, legacyCoreLock?.arbitration);
       const operationId = existingOperation?.operationId ?? randomUUID();
+      baselineOperationId = operationId;
       const identities = {
         operationId,
         pairId: derivedUuid(operationId, 'pair'),
@@ -250,7 +264,9 @@ export class InstallationLifecycleBaselineEngine {
       ) {
         throw invalid('durable baseline preparation differs from the legacy preflight');
       }
+      preparation ??= new BaselineDataPreparation(this.store, operationId, controlLock, legacyLocks);
       const data = await materializeLegacyDataGeneration({
+        preparation,
         generationsRoot: this.layout.generationsRoot,
         legacyDatabase: snapshot.database,
         dataGenerationId: identities.dataGenerationId,
@@ -260,7 +276,8 @@ export class InstallationLifecycleBaselineEngine {
         migrationsDir: this.dependencies.migrationsDir,
         platform: process.platform === 'win32' ? 'win32' : 'darwin',
       });
-      const prepared = this.dependencies.materializer.prepareBaseline({
+      current = this.store.read()!;
+      const prepared = await this.dependencies.materializer.prepareBaseline({
         pairId: identities.pairId,
         executableGenerationId: identities.executableGenerationId,
         data: {
@@ -303,7 +320,7 @@ export class InstallationLifecycleBaselineEngine {
         current.coordinatorPayload.currentOperation?.kind === 'BASELINE_ADOPT' &&
         current.coordinatorPayload.currentOperation.phasePayload.phase === 'PREPARING'
       ) {
-        current = this.advance(current, controlLock, identities.operationId, 'STORE_PREPARED', (value, operation) => ({
+        current = advanceBaselineOperation(this.store, current, controlLock, identities.operationId, 'STORE_PREPARED', (value, operation) => ({
           ...value,
           launcherControl: {
             ...value.launcherControl,
@@ -322,12 +339,14 @@ export class InstallationLifecycleBaselineEngine {
               phasePayload: {
                 ...operation.phasePayload,
                 phase: 'STORE_PREPARED',
+                dataStaging: null,
                 targetPairRef: { pairId: prepared.pair.pairId, pairSha256: pairDigest(prepared.pair) },
               },
             },
           },
         }));
       }
+      preparation = null;
       if (
         current.coordinatorPayload.currentOperation?.kind === 'BASELINE_ADOPT' &&
         current.coordinatorPayload.currentOperation.phasePayload.phase === 'STORE_PREPARED'
@@ -339,7 +358,7 @@ export class InstallationLifecycleBaselineEngine {
           dataGenerationId: prepared.pair.dataGenerationId,
           activePairBindingId: prepared.pair.activePairBindingId,
         });
-        current = this.advance(current, controlLock, identities.operationId, 'DB_BOUND');
+        current = advanceBaselineOperation(this.store, current, controlLock, identities.operationId, 'DB_BOUND');
       }
       const adoptionDigest = pairDigest({
         snapshot: snapshot.rootIdentity,
@@ -378,7 +397,7 @@ export class InstallationLifecycleBaselineEngine {
       let phase =
         current.coordinatorPayload.currentOperation?.kind === 'BASELINE_ADOPT' ? current.coordinatorPayload.currentOperation.phasePayload.phase : null;
       if (phase === 'DB_BOUND') {
-        current = this.advance(current, controlLock, identities.operationId, 'SERVICE_SWITCH_INTENT', (value, operation) => ({
+        current = advanceBaselineOperation(this.store, current, controlLock, identities.operationId, 'SERVICE_SWITCH_INTENT', (value, operation) => ({
           ...value,
           coordinatorPayload: {
             ...value.coordinatorPayload,
@@ -402,7 +421,7 @@ export class InstallationLifecycleBaselineEngine {
       if (phase === 'SERVICE_SWITCH_INTENT') {
         externalMutationStarted = true;
         await this.dependencies.legacyExternalEffects.remove(oldEffects, context);
-        if (await this.dependencies.legacyExternalEffects.querySubset(oldEffects, context)) {
+        if (!(await this.dependencies.legacyExternalEffects.queryAbsent(oldEffects, context))) {
           throw invalid('legacy external effects remained after managed rewrite');
         }
         await this.dependencies.managedExternalEffects.apply(newEffects, context);
@@ -414,7 +433,7 @@ export class InstallationLifecycleBaselineEngine {
           }));
         }
       } else if (
-        (await this.dependencies.legacyExternalEffects.querySubset(oldEffects, context)) ||
+        !(await this.dependencies.legacyExternalEffects.queryAbsent(oldEffects, context)) ||
         !(await this.dependencies.managedExternalEffects.query(newEffects, context))
       ) {
         throw invalid('external effects differ from the switched baseline state');
@@ -432,7 +451,7 @@ export class InstallationLifecycleBaselineEngine {
         await this.dependencies.launcher.install(newDescriptor);
         if (this.dependencies.launcher.readInstalledDefinition() !== newDefinition) throw invalid('new stable service definition did not attest');
         if (phase === 'SERVICE_SWITCH_INTENT') {
-          current = this.advance(current, controlLock, identities.operationId, 'SERVICE_SWITCHED', (value, operation) => ({
+          current = advanceBaselineOperation(this.store, current, controlLock, identities.operationId, 'SERVICE_SWITCHED', (value, operation) => ({
             ...value,
             launcherControl: {
               ...value.launcherControl,
@@ -461,7 +480,10 @@ export class InstallationLifecycleBaselineEngine {
           }));
           phase = 'SERVICE_SWITCHED';
         }
-        if (phase === 'SERVICE_SWITCHED') current = this.advance(current, controlLock, identities.operationId, 'RESTART_VERIFYING');
+        if (phase === 'SERVICE_SWITCHED') current = advanceBaselineOperation(this.store, current, controlLock, identities.operationId, 'RESTART_VERIFYING');
+        // The live legacy token and synced adoption fence still exclude legacy Core/reset.
+        // Let the independently spawned stable launcher acquire the default-root gate.
+        legacyCoreLock.yieldArbitration();
         controlLock.release();
         controlLock = null;
         await waitFor({
@@ -481,10 +503,11 @@ export class InstallationLifecycleBaselineEngine {
           pollMs: this.dependencies.pollMs ?? 50,
           condition: async () => (await this.dependencies.launcher.loadedPid()) === null,
         });
-        controlLock = acquireInstallationLifecycleLock(this.layout.controlRoot, 'INSTALLER', nativeLockDurability);
+        legacyCoreLock.reacquireArbitration();
+        controlLock = acquireInstallationLifecycleLock(this.layout.controlRoot, 'INSTALLER', nativeLockDurability, legacyCoreLock?.arbitration);
         current = this.store.read()!;
       }
-      current = this.advance(current, controlLock, identities.operationId, 'LEGACY_RETIRING');
+      current = advanceBaselineOperation(this.store, current, controlLock, identities.operationId, 'LEGACY_RETIRING');
       verifyLegacySnapshotEntry(identityEntry);
       verifyLegacySnapshotEntry(inventoryEntry);
       removeUtf8RegularFileIfExact(identityEntry.path, identityBytes.toString('utf8'));
@@ -495,7 +518,7 @@ export class InstallationLifecycleBaselineEngine {
       legacyCoreLock.release();
       removeUtf8RegularFileIfExact(fencePath, fenceBytes);
       if (existsSync(fencePath)) throw invalid('legacy fence remained after lock retirement');
-      current = this.advance(current, controlLock, identities.operationId, 'FINALIZING');
+      current = advanceBaselineOperation(this.store, current, controlLock, identities.operationId, 'FINALIZING');
       this.finalizeSuccess(current, controlLock);
       controlLock.release();
       controlLock = null;
@@ -503,23 +526,15 @@ export class InstallationLifecycleBaselineEngine {
     } catch (error) {
       failure = { error };
     } finally {
-      const cleanupFailures = releaseHeldResources([controlLock, legacyInstallerLock, legacyCoreLock]);
-      if (failure !== null && !externalMutationStarted) {
-        try {
-          await recoverLegacyPreSwitchState({
-            primaryFailure: failure.error,
-            permissionSnapshot,
-            restoreLegacyDatabaseMode,
-            launcher: this.dependencies.launcher,
-            oldDescriptor,
-            oldDefinition,
-          });
-        } catch (error) {
-          if (error instanceof AggregateError && error.errors[0] === failure.error) cleanupFailures.push(...error.errors.slice(1));
-          else cleanupFailures.push(error);
-        }
-      }
-      finishResourceScope(failure, cleanupFailures, 'baseline adoption and resource cleanup both failed');
+      await finishBaselinePreparationScope({
+        failure,
+        preparation,
+        canRecover: !externalMutationStarted && sourceRecoveryAllowed,
+        locks: [controlLock, legacyInstallerLock, legacyCoreLock],
+        layout: this.layout,
+        operationId: baselineOperationId,
+        recovery: { permissionSnapshot, restoreLegacyDatabaseMode, launcher: this.dependencies.launcher, oldDescriptor, oldDefinition },
+      });
     }
   }
 
@@ -545,7 +560,7 @@ export class InstallationLifecycleBaselineEngine {
         const legacyLocks = acquireBaselineLegacyLockPair(this.layout.dataDir);
         legacyCoreLock = legacyLocks.core;
         legacyInstallerLock = legacyLocks.installer;
-        controlLock = acquireInstallationLifecycleLock(this.layout.controlRoot, 'INSTALLER', nativeLockDurability);
+        controlLock = acquireInstallationLifecycleLock(this.layout.controlRoot, 'INSTALLER', nativeLockDurability, legacyCoreLock?.arbitration);
         current = this.store.read()!;
         const facts = readBaselineRetirementFacts(this.layout, current);
         if (current.launcherControl.installationState.mode !== 'ACTIVE') throw invalid('retirement target pair is absent');
@@ -563,7 +578,7 @@ export class InstallationLifecycleBaselineEngine {
         legacyCoreLock.release();
         removeUtf8RegularFileIfMissingOrExact(facts.fencePath, facts.fenceBytes);
         if (existsSync(facts.fencePath)) throw invalid('legacy fence remained after retirement recovery');
-        current = this.advance(current, controlLock, operation.operationId, 'FINALIZING');
+        current = advanceBaselineOperation(this.store, current, controlLock, operation.operationId, 'FINALIZING');
       } else {
         controlLock = acquireInstallationLifecycleLock(this.layout.controlRoot, 'INSTALLER', nativeLockDurability);
         current = this.store.read()!;
@@ -608,7 +623,7 @@ export class InstallationLifecycleBaselineEngine {
       const legacyLocks = acquireBaselineLegacyLockPair(this.layout.dataDir);
       legacyCoreLock = legacyLocks.core;
       legacyInstallerLock = legacyLocks.installer;
-      controlLock = acquireInstallationLifecycleLock(this.layout.controlRoot, 'INSTALLER', nativeLockDurability);
+      controlLock = acquireInstallationLifecycleLock(this.layout.controlRoot, 'INSTALLER', nativeLockDurability, legacyCoreLock?.arbitration);
       let current = this.store.read();
       const operation = current?.coordinatorPayload.currentOperation;
       if (
@@ -749,43 +764,5 @@ export class InstallationLifecycleBaselineEngine {
     this.store.compareAndSwap(current.launcherControl.storeRevision, controlLock, (value) =>
       completeBaselineAdoptionPayload(value, operation.operationId, Date.now(), Date.now()),
     );
-  }
-
-  private advance(
-    current: CurrentInstallationLifecyclePayload,
-    baton: ReturnType<typeof acquireInstallationLifecycleLock>,
-    operationId: string,
-    phase: Extract<NonNullable<InstallationLifecyclePayload['coordinatorPayload']['currentOperation']>, { kind: 'BASELINE_ADOPT' }>['phasePayload']['phase'],
-    patch?:
-      | ((
-          value: CurrentInstallationLifecyclePayload,
-          operation: Extract<NonNullable<CurrentInstallationLifecyclePayload['coordinatorPayload']['currentOperation']>, { kind: 'BASELINE_ADOPT' }>,
-        ) => unknown)
-      | undefined,
-  ): CurrentInstallationLifecyclePayload {
-    return this.store.compareAndSwap(current.launcherControl.storeRevision, baton, (value) => {
-      const operation = value.coordinatorPayload.currentOperation;
-      if (operation?.kind !== 'BASELINE_ADOPT' || operation.operationId !== operationId) throw invalid('baseline operation changed');
-      const base = parseCurrentInstallationLifecyclePayload(
-        patch?.(value, operation) ?? {
-          ...value,
-          coordinatorPayload: {
-            ...value.coordinatorPayload,
-            currentOperation: {
-              ...operation,
-              phasePayload: { ...operation.phasePayload, phase },
-            },
-          },
-        },
-      );
-      return {
-        ...base,
-        launcherControl: {
-          ...base.launcherControl,
-          storeRevision: value.launcherControl.storeRevision + 1,
-          operationControl: { operationId, kindToken: 'BASELINE_ADOPT', status: 'RUNNING', updatedAtMs: Date.now() },
-        },
-      };
-    });
   }
 }

@@ -180,6 +180,11 @@ export class SourceDirectorySync implements OwnerWorkParticipant {
     return this.repository.findDirectoryBinding(bindingId);
   }
 
+  /** Reads the current binding for an already-previewed canonical root; no filesystem walk or authorization. */
+  directoryBindingByRoot(userId: string, canonicalRootPath: string): DirectoryBindingRecord | null {
+    return this.repository.findDirectoryBindingByRoot(userId, canonicalRootPath);
+  }
+
   directoryBindingsPage(input: { userId: string; after: DirectoryBindingCursor | null }): DirectoryBindingPage {
     const rows = this.repository.listDirectoryBindingsPage({
       userId: input.userId,
@@ -317,12 +322,23 @@ export class SourceDirectorySync implements OwnerWorkParticipant {
     const operation = this.repository.claimedDirectoryScan(claim.claimToken);
     if (operation === null) throw new SourceEvidenceStateCorrupt();
     this.repository.beginDirectoryScanExecution(operation.operationId, Date.now());
+    // Only the database token grants ownership. This timestamp schedules a
+    // renewal; every other checkpoint still verifies the current token.
+    let renewAtMs = claim.leaseUntilMs - Math.floor(ports.claimLeaseMs / 2);
+    const checkpoint = (): void => {
+      signal.throwIfAborted();
+      const nowMs = Date.now();
+      if (nowMs >= renewAtMs) {
+        if (!this.repository.renewDirectoryScanClaim(claim.claimToken, nowMs + ports.claimLeaseMs, nowMs)) throw new Error('DIRECTORY_SCAN_CLAIM_LOST');
+        renewAtMs = nowMs + Math.max(1, Math.floor(ports.claimLeaseMs / 2));
+      } else if (!this.repository.isDirectoryScanClaimCurrent(operation.operationId, claim.claimToken)) throw new Error('DIRECTORY_SCAN_CLAIM_LOST');
+    };
     await runDirectoryReconcile(
       {
         repository: this.repository,
         fileCommits: this.fileCommits,
         ports,
-        renew: (claimToken) => this.renew(claimToken),
+        checkpoint,
       },
       operation,
       claim.claimToken,
@@ -352,10 +368,5 @@ export class SourceDirectorySync implements OwnerWorkParticipant {
   private requireAttached(): DirectorySyncPorts {
     if (this.ports === null) throw new Error('directory sync ports are not attached');
     return this.ports;
-  }
-
-  private renew(claimToken: string): void {
-    const ports = this.requireAttached();
-    this.repository.renewDirectoryScanClaim(claimToken, Date.now() + ports.claimLeaseMs, Date.now());
   }
 }

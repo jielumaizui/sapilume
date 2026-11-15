@@ -5,6 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { judgmentStandardFixture } from '../../test-support/judgment-standard-fixture';
+import { sessionFixture } from '../../test-support/session-fixture';
 import { CognitionInspectorContent } from './CognitionInspectorContent';
 
 const mocks = vi.hoisted(() => ({
@@ -26,7 +27,7 @@ vi.mock('../../api/cognition-command-resume', () => ({
 }));
 vi.mock('../../inspector/InspectorProvider', () => ({ useInspector: () => ({ openInspector: mocks.openInspector }) }));
 vi.mock('../../session/SessionProvider', () => ({
-  useSession: () => ({ session: { sessionId: 'session-1', userControl: { locale: 'en' } } }),
+  useSession: () => ({ session: sessionFixture() }),
 }));
 vi.mock('../cognition-workshop/JudgmentStandardEditor', () => ({
   JudgmentStandardEditor: ({ initial, onSaved }: { initial?: { revisionId: string }; onSaved?: () => void }) => (

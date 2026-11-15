@@ -19,7 +19,8 @@ import { runMigrations } from './migrations.js';
 const directories: string[] = [];
 const databases = new Set<SqliteDatabase>();
 const currentMigrationsAfterConversationOrder = [
-  33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63,
+  33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71,
+  72,
 ];
 afterEach(() =>
   runAllCleanups('conversation order fixture cleanup failed', [
@@ -67,6 +68,7 @@ function owner(database: SqliteDatabase) {
 function event(kind: SourceConnectorAcceptanceInput['eventKind'], nativeTurnId = 'turn-1'): SourceConnectorAcceptanceInput {
   const payload = `${nativeTurnId}:${kind}`;
   return {
+    userId: 'user-1',
     agentRegistrationId: 'agent-1',
     connectorInstallationId: 'installation-1',
     nativeSessionId: 'session-1',
@@ -90,56 +92,59 @@ function event(kind: SourceConnectorAcceptanceInput['eventKind'], nativeTurnId =
 describe('durable conversation acceptance order migration', () => {
   it.each([false, true])('preserves sparse known numbers and the purged highwater (all inbox purged: %s)', (purgeAll) => {
     const database = legacyDatabase();
-    const legacy = owner(database).repository;
-    const source = legacy.insertSource({
-      userId: 'user-1',
-      sourceKind: 'AGENT_CONVERSATION',
-      stableOriginKey: stableOriginKey('AGENT_CONVERSATION', ['agent-1', 'installation-1', 'session-1']),
-      originAgentId: 'agent-1',
-      connectorInstallationId: 'installation-1',
-      nativeSessionId: 'session-1',
-      organization: { displayName: null, observedPathHint: null },
-    });
+    // Historical schema fixtures must use their original columns, not today's Source insert contract.
+    const source = { sourceId: 'historical-source' };
+    database.run(
+      `INSERT INTO se_sources (source_id, user_id, source_kind, stable_origin_key, origin_agent_id,
+      connector_installation_id, native_session_id, source_generation, lifecycle_state, created_at_ms)
+      VALUES (?, 'user-1', 'AGENT_CONVERSATION', ?, 'agent-1', 'installation-1', 'session-1', 1, 'ACTIVE', 1)`,
+      source.sourceId,
+      stableOriginKey('AGENT_CONVERSATION', ['agent-1', 'installation-1', 'session-1']),
+    );
+    database.run(`INSERT INTO se_source_organizations VALUES (?, NULL, NULL, NULL, 1, 1)`, source.sourceId);
     const retained: Array<{ seq: number; revisionId: string; spanId: string; payload: string }> = [];
     database.transaction(() => {
       for (const seq of [7, 99, 1000]) {
         const payload = `legacy content ${seq}`;
         const bytes = Buffer.from(payload, 'utf8');
         const digest = createHash('sha256').update(bytes).digest('hex');
-        const revision = legacy.insertRevision({
-          sourceId: source.sourceId,
-          parentSourceRevisionId: retained.at(-1)?.revisionId ?? null,
-          revisionSeq: retained.length + 1,
-          revisionKind: 'USER_PROMPT_SUBMITTED',
-          completeness: 'COMPLETE',
-          origin: 'LIVE',
-          contentId: legacy.insertContentObject(digest, bytes),
-          cwdHint: null,
-          nativeTurnId: `native-${seq}`,
-          permissionGeneration: 1,
-          deletionGenerationObserved: 0,
-          occurredAtMs: 1,
-          capturedAtMs: 1,
-          committedAtMs: 1,
-        });
-        const fragment = legacy.insertEvidence({
-          sourceRevisionId: revision.sourceRevisionId,
-          role: 'USER',
-          fragmentOrdinal: 0,
-          agentRegistrationId: 'agent-1',
-          createdAtMs: 1,
-        });
-        const span = legacy.insertEvidenceSpans([
-          {
-            evidenceId: fragment.evidenceId,
-            startUtf8Byte: 0,
-            endUtf8Byte: bytes.byteLength,
-            quoteSha256: digest,
-            lineStart: 1,
-            lineEnd: 1,
-            createdAtMs: 1,
-          },
-        ])[0]!;
+        const revision = { sourceRevisionId: `legacy-revision-${seq}` };
+        const evidenceId = `legacy-evidence-${seq}`;
+        const contentId = `legacy-content-${seq}`;
+        const span = { evidenceSpanId: `legacy-span-${seq}` };
+        database.run(
+          `INSERT INTO se_content_objects (content_id, sha256, byte_length, payload, created_at_ms, removed_at_ms)
+          VALUES (?, ?, ?, ?, 1, NULL)`,
+          contentId,
+          digest,
+          bytes.length,
+          bytes,
+        );
+        database.run(
+          `INSERT INTO se_source_revisions (source_revision_id, source_id, parent_source_revision_id, revision_seq, revision_kind, completeness,
+          content_id, native_turn_id, permission_generation_observed, deletion_generation_observed, occurred_at_ms, captured_at_ms, committed_at_ms, origin)
+          VALUES (?, ?, ?, ?, 'USER_PROMPT_SUBMITTED', 'COMPLETE', ?, ?, 1, 0, 1, 1, 1, 'LIVE')`,
+          revision.sourceRevisionId,
+          source.sourceId,
+          retained.at(-1)?.revisionId ?? null,
+          retained.length + 1,
+          contentId,
+          `native-${seq}`,
+        );
+        database.run(
+          `INSERT INTO se_evidence (evidence_id, source_revision_id, role, fragment_ordinal, agent_registration_id, created_at_ms)
+          VALUES (?, ?, 'USER', 0, 'agent-1', 1)`,
+          evidenceId,
+          revision.sourceRevisionId,
+        );
+        database.run(
+          `INSERT INTO se_evidence_spans (evidence_span_id, evidence_id, start_utf8_byte, end_utf8_byte, quote_sha256, line_start, line_end, created_at_ms)
+          VALUES (?, ?, 0, ?, ?, 1, 1, 1)`,
+          span.evidenceSpanId,
+          evidenceId,
+          bytes.length,
+          digest,
+        );
         retained.push({ seq, revisionId: revision.sourceRevisionId, spanId: span.evidenceSpanId, payload });
         database.run(
           `INSERT INTO se_connector_turns (
@@ -235,7 +240,7 @@ describe('durable conversation acceptance order migration', () => {
 
   it.each([0, Number.MAX_SAFE_INTEGER])('retains an empty legacy allocator boundary without partial acceptance (%s)', (highwater) => {
     const database = legacyDatabase();
-    if (highwater > 0) database.run(`INSERT INTO sqlite_sequence (name, seq) VALUES ('se_connector_inbox', ?)`, highwater);
+    if (highwater > 0) database.run(`INSERT INTO sqlite_sequence (name, seq) VALUES ('se_connector_inbox', ?)`, BigInt(highwater));
     expect(runMigrations(database, defaultMigrationsDir)).toEqual(currentMigrationsAfterConversationOrder);
     const { repository, evidence } = owner(database);
     const accept = () => evidence.connectorCapture.accept(event('USER_PROMPT_SUBMITTED'), { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 });
@@ -326,12 +331,14 @@ describe('durable conversation acceptance order migration', () => {
       expect(repository.findConnectorTurn(identity.turnId)).toMatchObject({ acceptanceSeq: identity.seq, sourceRevisionId: identity.revisionId });
       expect(evidence.distillationSubjectForRevision(identity.revisionId)?.acceptanceSeq).toBe(identity.seq);
     }
-    expect(repository.findLatestSpanJoinByRole('AGENT_GENERATED')?.sourceRevisionId).toBe(identities[3]!.revisionId);
+    expect(repository.connectorLiveWindow(before.turns[0]!.sourceId, Number.MAX_SAFE_INTEGER)[0]?.sourceRevisionId).toBe(identities[3]!.revisionId);
     expect(evidence.connectorCapture.accept(event('USER_PROMPT_SUBMITTED'), { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 })).toMatchObject({
       outcome: 'NO_CHANGE_IDEMPOTENT',
       inboxId: null,
     });
     expect(database.get<{ seq: number }>(`SELECT seq FROM sqlite_sequence WHERE name = 'se_connector_turns'`)?.seq).toBe(identities[3]!.seq);
+    // Legacy unknown-order rows predate accepted Hook cuts; do not forge a current cut on that fixture.
+    database.run(`UPDATE se_connector_turns SET hook_target_cut_json = NULL`);
     database.run(`UPDATE se_connector_turns SET acceptance_seq = -1, acceptance_order_known = 0 WHERE connector_turn_id = ?`, identities[0]!.turnId);
     expect(evidence.readConversationStreamWindow({ ...query, afterAcceptanceSeq: 100_000 })).toEqual({
       orderGap: { code: 'ACCEPTANCE_ORDER_UNKNOWN', sourceRevisionId: identities[0]!.revisionId, sourceId: before.turns[0]!.sourceId },
@@ -342,11 +349,16 @@ describe('durable conversation acceptance order migration', () => {
     expect(repository.findRevisionById(identities[0]!.revisionId)).not.toBeNull();
     expect(evidence.distillationSubjectForRevision(identities[0]!.revisionId)).toBeNull();
     expect(evidence.readConversationStreamWindow({ ...query, nativeSessionId: 'unaffected-session' }).orderGap).toBeNull();
-    const latestReply = evidence.findLatestRoleSpan('AGENT_GENERATED');
+    const latestReply = evidence.connectorCapture.nativeTurnEvidence(event('ASSISTANT_STOP_OBSERVED', 'turn-2'))[0];
     expect(latestReply?.sourceRevisionId).toBe(identities[3]!.revisionId);
     database.run(`UPDATE se_connector_turns SET acceptance_seq = -2, acceptance_order_known = 0 WHERE connector_turn_id = ?`, identities[3]!.turnId);
     expect(repository.findConnectorTurn(identities[1]!.turnId)?.acceptanceSeq).toBe(identities[1]!.seq);
-    expect(evidence.findLatestRoleSpan('AGENT_GENERATED')).toBeNull();
+    expect(repository.hasUnknownConnectorLiveOrderSince(before.turns[0]!.sourceId, identities[2]!.seq)).toBe(true);
+    const command = evidence.connectorCapture.accept(event('USER_PROMPT_SUBMITTED', 'command-after-unknown'), {
+      maxPendingEvents: 10,
+      maxPendingPayloadBytes: 10_000,
+    });
+    expect(evidence.connectorCapture.acceptedHookConversationCut(evidence.connectorCapture.inbox(command.inboxId!)!)?.target).toBeNull();
     expect(
       evidence.read({
         mode: 'EXACT_SPANS',

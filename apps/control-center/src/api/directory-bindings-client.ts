@@ -1,6 +1,8 @@
 import {
   type DirectoryBindingDetailResponse,
   DirectoryBindingDetailResponseSchema,
+  type DirectoryBindingLookupResponse,
+  DirectoryBindingLookupResponseSchema,
   type DirectoryBindingMutationResponse,
   DirectoryBindingMutationResponseSchema,
   type DirectoryBindingPreviewResponse,
@@ -37,6 +39,10 @@ export class DirectoryBindingsClient {
 
   directoryBindings(input: { cursor?: string | undefined } = {}, signal?: AbortSignal): Promise<DirectoryBindingsResponse> {
     return this.transport.read(DirectoryBindingsResponseSchema, '/api/v1/directory-bindings', queryOf(input), signal);
+  }
+
+  async directoryBindingByRoot(rootPath: string, signal?: AbortSignal): Promise<DirectoryBindingLookupResponse> {
+    return DirectoryBindingLookupResponseSchema.parse(await this.transport.command('/api/v1/directory-bindings/lookup', { rootPath }, 'POST', signal));
   }
 
   async activeDirectoryBindings(signal?: AbortSignal): Promise<readonly DirectoryBindingsResponse['bindings'][number][]> {

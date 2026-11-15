@@ -77,62 +77,61 @@ async function withControlCenterTestServer(
 }
 
 describe('Control Center launcher runtime identity', () => {
-  if (process.platform === 'win32') {
-    it.each([false, true])('binds the Windows open ticket to its health socket (health closes: %s)', async (closeHealth) => {
-      const requests: { path: string; socket: unknown; credential: string | string[] | undefined }[] = [];
-      let canonicalUrl = '';
-      await withControlCenterTestServer(
-        'sapilume-open-socket-',
-        (request, response) => {
-          request.resume();
-          requests.push({ path: request.url!, socket: request.socket, credential: request.headers['x-sapilume-bootstrap'] });
-          response.writeHead(200, { 'content-type': 'application/json', ...(closeHealth ? { connection: 'close' } : {}) });
-          response.end(
-            JSON.stringify(
-              request.url === '/health/live'
-                ? { status: 'ok', runtimeId: 'descriptor-runtime' }
-                : { openUrl: `${canonicalUrl}#sapilume-bootstrap=isolated-ticket` },
-            ),
-          );
-        },
-        async ({ dataDir, port, server }) => {
-          let connections = 0;
-          server.on('connection', () => {
-            connections += 1;
-          });
-          canonicalUrl = `http://sapilume-installation-1-${port}.localhost:${port}/`;
-          new ControlCenterRuntimeFiles(dataDir).publish({
-            runtimeId: 'descriptor-runtime',
-            installationId: 'installation-1',
-            bootstrapCredentialAccount: 'bootstrap-account-1',
-            pid: process.pid,
-            port,
+  it.each([false, true])('binds the open ticket to its health socket (health closes: %s)', async (closeHealth) => {
+    const requests: { path: string; socket: unknown; credential: string | string[] | undefined }[] = [];
+    let canonicalUrl = '';
+    await withControlCenterTestServer(
+      'sapilume-open-socket-',
+      (request, response) => {
+        request.resume();
+        requests.push({ path: request.url!, socket: request.socket, credential: request.headers['x-sapilume-bootstrap'] });
+        response.writeHead(200, { 'content-type': 'application/json', ...(closeHealth ? { connection: 'close' } : {}) });
+        response.end(
+          JSON.stringify(
+            request.url === '/health/live'
+              ? { status: 'ok', runtimeId: 'descriptor-runtime' }
+              : { openUrl: `${canonicalUrl}#sapilume-bootstrap=isolated-ticket` },
+          ),
+        );
+      },
+      async ({ dataDir, port, server }) => {
+        let connections = 0;
+        server.on('connection', () => {
+          connections += 1;
+        });
+        canonicalUrl = `http://sapilume-installation-1-${port}.localhost:${port}/`;
+        new ControlCenterRuntimeFiles(dataDir).publish({
+          runtimeId: 'descriptor-runtime',
+          installationId: 'installation-1',
+          bootstrapCredentialAccount: 'bootstrap-account-1',
+          pid: process.pid,
+          port,
+          canonicalUrl,
+          startedAtMs: Date.now(),
+        });
+        const credentials = new CountingCredentialStore();
+        const platform = new FakePlatformAdapter(dataDir, credentials);
+        if (closeHealth) {
+          await expect(openControlCenter({ runtimeRoot: dataDir }, platform)).rejects.toBeInstanceOf(Error);
+          expect(requests.map(({ path }) => path)).toEqual(['/health/live']);
+          expect(platform.openedUrls).toEqual([]);
+          expect(credentials.readCount).toBe(0);
+        } else {
+          await expect(openControlCenter({ runtimeRoot: dataDir }, platform)).resolves.toEqual({
             canonicalUrl,
-            startedAtMs: Date.now(),
+            openUrl: `${canonicalUrl}#sapilume-bootstrap=isolated-ticket`,
           });
-          const credentials = new CountingCredentialStore();
-          const platform = new FakePlatformAdapter(dataDir, credentials);
-          if (closeHealth) {
-            await expect(openControlCenter({ runtimeRoot: dataDir }, platform)).rejects.toBeInstanceOf(Error);
-            expect(requests.map(({ path }) => path)).toEqual(['/health/live']);
-            expect(platform.openedUrls).toEqual([]);
-          } else {
-            await expect(openControlCenter({ runtimeRoot: dataDir }, platform)).resolves.toEqual({
-              canonicalUrl,
-              openUrl: `${canonicalUrl}#sapilume-bootstrap=isolated-ticket`,
-            });
-            expect(requests.map(({ path }) => path)).toEqual(['/health/live', '/api/v1/session/open-ticket']);
-            expect(requests[0]!.socket).toBe(requests[1]!.socket);
-            expect(requests[1]!.credential).toBe('credential-that-must-not-leave-keychain');
-            expect(credentials.readCount).toBe(1);
-            expect(platform.openedUrls).toEqual([`${canonicalUrl}#sapilume-bootstrap=isolated-ticket`]);
-          }
-          expect(requests[0]!.credential).toBeUndefined();
-          expect(connections).toBe(1);
-        },
-      );
-    });
-  }
+          expect(requests.map(({ path }) => path)).toEqual(['/health/live', '/api/v1/session/open-ticket']);
+          expect(requests[0]!.socket).toBe(requests[1]!.socket);
+          expect(requests[1]!.credential).toBe('credential-that-must-not-leave-keychain');
+          expect(credentials.readCount).toBe(1);
+          expect(platform.openedUrls).toEqual([`${canonicalUrl}#sapilume-bootstrap=isolated-ticket`]);
+        }
+        expect(requests[0]!.credential).toBeUndefined();
+        expect(connections).toBe(1);
+      },
+    );
+  });
 
   it('does not read or send the bearer to a process that reused a stale port', async () => {
     const receivedBootstrapHeaders: Array<string | string[] | undefined> = [];
@@ -211,5 +210,44 @@ describe('Control Center launcher runtime identity', () => {
       );
     },
     6_000,
+  );
+});
+
+it.each([-1, 0, 1])('retains the exact 16KiB launcher response limit (%i byte offset)', async (offset) => {
+  let canonicalUrl = '';
+  await withControlCenterTestServer(
+    'sapilume-open-limit-',
+    (request, response) => {
+      request.resume();
+      const body =
+        request.url === '/health/live'
+          ? JSON.stringify({ status: 'ok', runtimeId: 'limit-runtime' })
+          : JSON.stringify({ openUrl: `${canonicalUrl}#sapilume-bootstrap=synthetic-ticket` }).padEnd(16 * 1024 + offset, ' ');
+      response.end(body);
+    },
+    async ({ dataDir, port }) => {
+      canonicalUrl = `http://sapilume-installation-1-${port}.localhost:${port}/`;
+      new ControlCenterRuntimeFiles(dataDir).publish({
+        runtimeId: 'limit-runtime',
+        installationId: 'installation-1',
+        bootstrapCredentialAccount: 'synthetic-account',
+        pid: process.pid,
+        port,
+        canonicalUrl,
+        startedAtMs: Date.now(),
+      });
+      const credentials = new CountingCredentialStore();
+      const platform = new FakePlatformAdapter(dataDir, credentials);
+      if (offset > 0) {
+        await expect(openControlCenter({ runtimeRoot: dataDir }, platform)).rejects.toMatchObject({ code: 'CONTROL_CENTER_OPEN_TICKET_RESPONSE_INVALID' });
+        expect(platform.openedUrls).toEqual([]);
+      } else {
+        await expect(openControlCenter({ runtimeRoot: dataDir }, platform)).resolves.toMatchObject({
+          openUrl: `${canonicalUrl}#sapilume-bootstrap=synthetic-ticket`,
+        });
+        expect(platform.openedUrls).toHaveLength(1);
+      }
+      expect(credentials.readCount).toBe(1);
+    },
   );
 });

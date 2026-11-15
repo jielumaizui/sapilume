@@ -12,7 +12,7 @@ import type { SqliteDatabase } from './database.js';
 export const RUN_COLUMNS = `SELECT run_id, run_key, turn_id, restore_epoch, revision, fidelity,
   agent_registration_id, connector_installation_id, agent_session_generation,
   native_session_id, native_turn_id, initial_context_eligible,
-  context_permission_generation, deletion_generation_observed,
+  context_permission_generation, deletion_generation_observed, conversation_capture_generation,
   refresh_limit, context_config_revision, context_timeout_ms, context_max_items, context_max_chars,
   policy_candidate_id, policy_evaluation_id, policy_validity_generation,
   policy_payload_digest, policy_expires_at_ms, model_switch_revision,
@@ -35,6 +35,7 @@ export interface RunRow {
   initial_context_eligible: number;
   context_permission_generation: number;
   deletion_generation_observed: number;
+  conversation_capture_generation: number;
   refresh_limit: number;
   context_config_revision: number;
   context_timeout_ms: number;
@@ -80,6 +81,7 @@ export function parseRunRow(row: RunRow): RunCoordinationRecord {
     initialContextEligible: row.initial_context_eligible === 1,
     contextPermissionGeneration: row.context_permission_generation,
     deletionGenerationObserved: row.deletion_generation_observed,
+    conversationCaptureGeneration: row.conversation_capture_generation,
     refreshLimit: row.refresh_limit,
     contextConfigRevision: row.context_config_revision,
     contextTimeoutMs: row.context_timeout_ms,
@@ -147,9 +149,10 @@ export function readExposureAuthorization(db: SqliteDatabase, exposureId: string
   const row = db.get<{
     context_permission_generation: number;
     deletion_generation_observed: number;
+    conversation_capture_generation: number;
     agent_session_generation: number;
   }>(
-    `SELECT context_permission_generation, deletion_generation_observed, agent_session_generation
+    `SELECT context_permission_generation, deletion_generation_observed, conversation_capture_generation, agent_session_generation
      FROM ar_context_delivery_results WHERE exposure_id = ?`,
     exposureId,
   );
@@ -157,9 +160,12 @@ export function readExposureAuthorization(db: SqliteDatabase, exposureId: string
   const snapshot = {
     contextPermissionGeneration: row.context_permission_generation,
     deletionGenerationObserved: row.deletion_generation_observed,
+    conversationCaptureGeneration: row.conversation_capture_generation,
     agentSessionGeneration: row.agent_session_generation,
   };
   if (
+    !Number.isSafeInteger(snapshot.conversationCaptureGeneration) ||
+    snapshot.conversationCaptureGeneration < 0 ||
     !Number.isSafeInteger(snapshot.contextPermissionGeneration) ||
     snapshot.contextPermissionGeneration < 0 ||
     !Number.isSafeInteger(snapshot.deletionGenerationObserved) ||

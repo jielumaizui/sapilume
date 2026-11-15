@@ -28,17 +28,20 @@ async function fixture() {
       const usage = new URL(input.url).pathname === '/usage';
       if (!usage) searches.push((JSON.parse(input.body!.toString('utf8')) as { query: string }).query);
       return {
-        url: input.url,
-        peerAddress: '1.1.1.1',
-        statusCode: 200,
-        headers: { 'content-type': 'application/json' },
-        body: Buffer.from(
-          JSON.stringify(
-            usage
-              ? { key: { usage: 0, limit: 1000 }, account: { current_plan: 'Researcher', plan_usage: 0, plan_limit: 1000 } }
-              : { results: [], usage: { credits: 1 } },
+        outcome: 'RESPONSE',
+        response: {
+          url: input.url,
+          peerAddress: '1.1.1.1',
+          statusCode: 200,
+          headers: { 'content-type': 'application/json' },
+          body: Buffer.from(
+            JSON.stringify(
+              usage
+                ? { key: { usage: 0, limit: 1000 }, account: { current_plan: 'Researcher', plan_usage: 0, plan_limit: 1000 } }
+                : { results: [], usage: { credits: 1 } },
+            ),
           ),
-        ),
+        },
       };
     },
   };

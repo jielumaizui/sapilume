@@ -1,10 +1,7 @@
-import type { CognitionReadPort } from '../cognition/cognition-contract.js';
-import type { EvidenceBundle, EvidenceReadRequest, EvidenceSpanView } from '../source-evidence/source-evidence-contract.js';
-import { type ContextEvidencePackagerPort, type ContextEvidenceSpan, ContextIndexStale, type PackagedContextCandidate } from './context-contract.js';
-
-interface ContextSourceEvidencePort {
-  read(request: EvidenceReadRequest): EvidenceBundle;
-}
+import type { CognitionContextPackagingPort } from '../cognition/cognition-context-read-port.js';
+import type { EvidenceSpanView } from '../source-evidence/source-evidence-contract.js';
+import { type ContextEvidencePackagerPort, type ContextEvidenceSpan, type PackagedContextCandidate } from './context-contract.js';
+import { ContextIndexStale } from './context-errors.js';
 
 /** Context-owned composition only: Cognition owns links and current heads;
  * SourceEvidence owns exact span identity, coordinates, quote verification and
@@ -12,8 +9,7 @@ interface ContextSourceEvidencePort {
 export class ContextEvidencePackager implements ContextEvidencePackagerPort {
   constructor(
     private readonly dependencies: {
-      readonly cognition: Pick<CognitionReadPort, 'readCurrent'>;
-      readonly sourceEvidence: ContextSourceEvidencePort;
+      readonly cognition: CognitionContextPackagingPort;
     },
   ) {}
 
@@ -21,7 +17,7 @@ export class ContextEvidencePackager implements ContextEvidencePackagerPort {
     if (candidateRefs.length === 0) return [];
     const uniqueRevisionIds = [...new Set(candidateRefs.map(({ revisionId }) => revisionId))];
     if (uniqueRevisionIds.length !== candidateRefs.length) throw new ContextIndexStale();
-    const revisions = this.dependencies.cognition.readCurrent(uniqueRevisionIds);
+    const { revisions, spans } = this.dependencies.cognition.readCurrentWithEvidence(uniqueRevisionIds);
     const byRevision = new Map(revisions.map((revision) => [revision.revisionId, revision]));
     if (revisions.length !== byRevision.size || byRevision.size !== candidateRefs.length) {
       throw new ContextIndexStale();
@@ -40,11 +36,6 @@ export class ContextEvidencePackager implements ContextEvidencePackagerPort {
     }
     const spanIds = [...new Set(ordered.flatMap(({ evidenceRefs }) => evidenceRefs.map(({ evidenceSpanId }) => evidenceSpanId)))];
     const requestedSpanIds = new Set(spanIds);
-    const spans = this.dependencies.sourceEvidence.read({
-      mode: 'EXACT_SPANS',
-      purpose: 'CONTEXT_PACKAGING',
-      evidenceSpanIds: spanIds,
-    }).spans;
     const spansById = new Map<string, EvidenceSpanView>();
     for (const span of spans) {
       if (!requestedSpanIds.has(span.evidenceSpanId) || spansById.has(span.evidenceSpanId)) {

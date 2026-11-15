@@ -3,8 +3,8 @@ import { chmodSync, copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSyn
 import { createRequire } from 'node:module';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { replaceGeneratedDirectory } from './publish-generated-directory.mjs';
 import { createCoreRuntimeBundler, createGenerationPathsPlugin } from './core-runtime-bundler.mjs';
+import { replaceGeneratedDirectory } from './publish-generated-directory.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const coreRoot = join(repoRoot, 'apps', 'core');
@@ -15,6 +15,7 @@ const requireFromCore = createRequire(join(coreRoot, 'package.json'));
 const { build } = requireFromCore('esbuild');
 const contractModule = await import(pathToFileURL(join(coreRoot, 'dist', 'composition', 'development-executable-contract.js')));
 const canonicalModule = await import(pathToFileURL(join(coreRoot, 'dist', 'support', 'canonical-json.js')));
+const allocationModule = await import(pathToFileURL(join(coreRoot, 'dist', 'composition', 'stable-core-allocation-policy.js')));
 
 const platform = process.platform;
 const arch = process.arch;
@@ -96,7 +97,7 @@ const textOnlyCanvasPlugin = {
   },
 };
 
-const executablePaths = new Set(['candidate/main.mjs', 'core/main.mjs']);
+const executablePaths = contractModule.developmentExecutablePaths(platform);
 
 function fileDescriptors(root) {
   const files = [];
@@ -153,15 +154,8 @@ try {
   };
   writeFileSync(join(stagingRoot, 'candidate', 'migration-plan.scj1'), canonicalModule.canonicalJsonScj1(candidateMigrationPlan), { mode: 0o600, flag: 'wx' });
   await bundle(join(coreRoot, 'src', 'main.ts'), join(stagingRoot, 'core', 'main.mjs'), '../native', [generationPathsPlugin], true);
-  copyRegular(
-    join(coreRoot, 'dist', 'adapters', 'capability-runtime', 'quickjs-child-entry.js'),
-    join(stagingRoot, 'core', 'capability-runtime', 'quickjs-child-entry.js'),
-  );
-  copyRegular(
-    join(coreRoot, 'dist', 'adapters', 'capability-runtime', 'quickjs-child-entry.js.map'),
-    join(stagingRoot, 'core', 'capability-runtime', 'quickjs-child-entry.js.map'),
-  );
-  copyRegular(requireFromCore.resolve('@jitl/quickjs-wasmfile-release-sync/wasm'), join(stagingRoot, 'core', 'capability-runtime', 'quickjs.wasm'));
+  for (const name of ['quickjs-child-entry.blob', 'quickjs-child-entry.cjs', 'quickjs-child-entry.cjs.map', 'capability_exit.node'])
+    copyRegular(join(coreRoot, 'dist', 'adapters', 'capability-runtime', name), join(stagingRoot, 'core', 'capability-runtime', name));
   await bundle(
     join(coreRoot, 'src', 'modules', 'context', 'worker', 'context-worker-entry.ts'),
     join(stagingRoot, 'core', 'worker', 'context-worker-entry.js'),
@@ -169,6 +163,10 @@ try {
   );
   if (platform === 'win32') {
     await bundle(join(coreRoot, 'src', 'adapters', 'sqlite', 'database-backup-entry.ts'), join(stagingRoot, 'core', 'database-backup-entry.js'), '../native');
+  }
+  if (platform === 'darwin') {
+    copyRegular(join(coreRoot, 'dist', 'adapters', 'sqlite', 'database-checkpoint'), join(stagingRoot, 'core', 'database-checkpoint'), true);
+  } else {
     await bundle(
       join(coreRoot, 'src', 'adapters', 'sqlite', 'database-checkpoint-entry.ts'),
       join(stagingRoot, 'core', 'database-checkpoint-entry.js'),
@@ -201,6 +199,7 @@ try {
   const connectorEntries = [
     ['codex-connector', 'main.ts', 'main.js'],
     ['claude-code-connector', 'main.ts', 'main.js'],
+    ['workbuddy-connector', 'main.ts', 'main.js'],
     ['opencode-connector', 'plugin.ts', 'plugin.js'],
     ['hermes-connector', 'main.ts', 'main.js'],
     ['cline-connector', 'plugin.ts', 'plugin.js'],
@@ -231,13 +230,11 @@ try {
   copyRegular(join(repoRoot, 'scripts', 'p2-restore-schema-classification.v1.json'), join(stagingRoot, 'db', 'p2-restore-schema-classification.v1.json'));
   copyTree(join(repoRoot, 'apps', 'control-center', 'dist'), join(stagingRoot, 'control-center'), (path) => !path.startsWith('.vite/'));
   copyTree(join(repoRoot, 'integrations', 'codex-marketplace'), join(stagingRoot, 'agent-assets', 'codex-marketplace'), () => true);
-  writeFileSync(join(stagingRoot, 'package.json'), '{"version":"0.0.0"}\n', { mode: 0o600, flag: 'wx' });
-  // The Windows upgrade owner replaces the installation-scoped stable launcher
-  // from the activated generation; macOS generations stay byte-identical and
-  // never consume this entry.
-  if (platform === 'win32') {
-    copyRegular(join(coreRoot, 'dist', 'stable-launcher.cjs'), join(stagingRoot, 'core', 'stable-launcher.cjs'));
+  writeFileSync(join(stagingRoot, 'package.json'), '{"version":"0.0.0","type":"module"}\n', { mode: 0o600, flag: 'wx' });
+  if (platform === 'darwin') {
+    writeFileSync(join(stagingRoot, allocationModule.CORE_ALLOCATION_POLICY_PATH), allocationModule.CORE_ALLOCATION_POLICY_BYTES, { mode: 0o600, flag: 'wx' });
   }
+  copyRegular(join(coreRoot, 'dist', 'stable-launcher.cjs'), join(stagingRoot, 'core', 'stable-launcher.cjs'));
 
   const contract = contractModule.developmentExecutableContract({
     platform,

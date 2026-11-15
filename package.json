@@ -11,7 +11,7 @@
     "build": "node scripts/build-with-receipt.mjs",
     "build:stable-runtime": "node scripts/build-stable-runtime-generation.mjs",
     "test": "node scripts/check-root-test-prerequisites.mjs test && pnpm build && pnpm test:build-contract && pnpm test:development-executable && pnpm -r test",
-    "test:build-contract": "node --test scripts/source-core-process.test.mjs scripts/build-script-contract.test.mjs scripts/core-runtime-bundler.test.mjs scripts/build-with-receipt.test.mjs scripts/check-root-test-prerequisites.test.mjs scripts/e2e-system-chrome-preflight.test.mjs scripts/macos-real-scope.test.mjs scripts/p2-adverse-mutation-runner.test.mjs scripts/publish-generated-directory.test.mjs scripts/vitest-workspace-cache.test.mjs scripts/package-manager-command.test.mjs scripts/typescript-syntax.test.mjs",
+    "test:build-contract": "node --test scripts/source-core-process.test.mjs scripts/build-script-contract.test.mjs scripts/build-capability-runtime.test.mjs scripts/core-runtime-bundler.test.mjs scripts/build-with-receipt.test.mjs scripts/check-root-test-prerequisites.test.mjs scripts/e2e-system-chrome-preflight.test.mjs scripts/macos-real-scope.test.mjs scripts/p2-adverse-mutation-runner.test.mjs scripts/p2-gate-entrypoints.test.mjs scripts/publish-generated-directory.test.mjs scripts/vitest-workspace-cache.test.mjs scripts/package-manager-command.test.mjs scripts/typescript-syntax.test.mjs",
     "test:development-executable": "node --test scripts/build-development-executable-generation.test.mjs",
     "test:stable-runtime": "node --test scripts/build-stable-runtime-generation.test.mjs",
     "test:coverage": "pnpm build && pnpm -r test:coverage && node --test scripts/check-critical-coverage.test.mjs && node scripts/check-critical-coverage.mjs",
@@ -68,6 +68,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.13.0",
+    "@babel/parser": "7.29.9",
     "@biomejs/biome": "^2.5.15",
     "@modelcontextprotocol/sdk": "^1.32.1",
     "@playwright/test": "^1.64.0",

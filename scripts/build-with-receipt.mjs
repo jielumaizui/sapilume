@@ -10,6 +10,7 @@ const repositoryRoot = realpathSync(fileURLToPath(new URL('..', import.meta.url)
 const receiptPath = process.env.SAPILUME_BUILD_RECEIPT_PATH;
 export const currentBuildReceiptPath = join(repositoryRoot, 'node_modules', '.cache', 'sapilume', 'build-receipt.json');
 export const runtimeProducts = [
+  { product: 'workbuddy-connector', kind: 'GRAPH', entries: ['apps/workbuddy-connector/dist/main.js'] },
   { product: 'claude-code-connector', kind: 'GRAPH', entries: ['apps/claude-code-connector/dist/main.js'] },
   { product: 'cline-connector', kind: 'GRAPH', entries: ['apps/cline-connector/dist/plugin.js'] },
   { product: 'codex-connector', kind: 'GRAPH', entries: ['apps/codex-connector/dist/main.js'] },
@@ -19,11 +20,12 @@ export const runtimeProducts = [
     kind: 'GRAPH',
     entries: [
       'apps/core/dist/main.js',
-      ...(process.platform === 'win32'
-        ? ['apps/core/dist/adapters/sqlite/database-backup-entry.js', 'apps/core/dist/adapters/sqlite/database-checkpoint-entry.js']
-        : []),
+      process.platform === 'darwin' ? 'apps/core/dist/adapters/sqlite/database-checkpoint' : 'apps/core/dist/adapters/sqlite/database-checkpoint-entry.js',
+      ...(process.platform === 'win32' ? ['apps/core/dist/adapters/sqlite/database-backup-entry.js'] : []),
       'apps/core/dist/modules/context/worker/context-worker-entry.js',
-      'apps/core/dist/adapters/capability-runtime/quickjs-child-entry.js.map',
+      ...['quickjs-child-entry.blob', 'quickjs-child-entry.cjs', 'quickjs-child-entry.cjs.map', 'capability_exit.node'].map(
+        (name) => `apps/core/dist/adapters/capability-runtime/${name}`,
+      ),
       ...(process.platform === 'win32' ? ['apps/core/dist/modules/source-evidence/worker/office-worker-entry.js.map'] : []),
       ...(process.platform === 'win32' ? ['apps/core/dist/modules/source-evidence/worker/office-worker-entry.js'] : []),
     ],
@@ -44,7 +46,10 @@ export const runtimeProducts = [
   { product: 'agent-connector-bridge', kind: 'GRAPH', entries: ['packages/agent-connector-bridge/dist/core-client.js'] },
   { product: 'contracts', kind: 'GRAPH', entries: ['packages/contracts/dist/agent-connector-contract.js'] },
   ...(process.platform === 'darwin'
-    ? [{ product: 'performance-native', kind: 'GRAPH', entries: ['apps/core/performance/native/build/Release/resident_reader.node'] }]
+    ? [
+        { product: 'performance-native', kind: 'GRAPH', entries: ['apps/core/performance/native/build/Release/resident_reader.node'] },
+        { product: 'published-leaf-race-fixture', kind: 'GRAPH', entries: ['packages/agent-connector-bridge/build/test-fixtures/publish-race.dylib'] },
+      ]
     : []),
 ];
 

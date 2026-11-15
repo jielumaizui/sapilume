@@ -1,20 +1,21 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstatSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { lstatSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
+import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../adapters/sqlite/database.js';
-import { writeSapkgTestPackage } from '../test-support/sapkg-test-package.js';
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { isolatedPackageUpgradeToken, runIsolatedPackageUpgrade } from '../test-support/isolated-package-upgrade-harness.js';
 import { createPackageUpgradeScenario } from '../test-support/package-upgrade-scenario.js';
+import { writeSapkgTestPackage } from '../test-support/sapkg-test-package.js';
+import { createInstallationFixtureRoot } from '../test-support/temporary-installation-root.js';
 import { developmentExecutableContract } from './development-executable-contract.js';
 import { PackageUpgradeFactsSchema, PackageUpgradeFactsV3Schema, PackageUpgradeFactsV4Schema } from './installation-lifecycle-contract.js';
-import { readLifecycleOperationEntry, readLifecycleOperationFacts } from './lifecycle-operation-artifact.js';
 import { attestStableCoreActivation } from './lifecycle-activation.js';
-import { applyStableLauncherTransition } from './stable-launcher-store.js';
+import { readLifecycleOperationEntry, readLifecycleOperationFacts } from './lifecycle-operation-artifact.js';
 import { readStableLauncherStoreFile, writeStableLauncherStoreFile } from './stable-launcher-files.js';
-import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
+import { applyStableLauncherTransition } from './stable-launcher-store.js';
 
 const roots: string[] = [];
 const scenarios: Array<ReturnType<typeof createPackageUpgradeScenario>> = [];
@@ -83,8 +84,7 @@ describe('trusted package upgrade coordinator', () => {
     if ((process.platform !== 'darwin' && process.platform !== 'win32') || (process.arch !== 'arm64' && process.arch !== 'x64')) {
       throw new Error('test platform is outside the F contract');
     }
-    const created = mkdtempSync(join(tmpdir(), 'sapilume-package-upgrade-'));
-    roots.push(created);
+    const created = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-package-upgrade-'), roots);
     const scenario = createPackageUpgradeScenario(created);
     scenarios.push(scenario);
     const { installationRoot, store, baton, liveDatabase: database, previousPair: previous } = scenario;
@@ -103,6 +103,31 @@ describe('trusted package upgrade coordinator', () => {
     });
     const { packageRoot, builtPackage: built, input: upgradeInput } = scenario;
     const backupRoot = upgradeInput.backupRoot;
+    writeSapkgTestPackage({
+      root: packageRoot,
+      files,
+      privateKey: built.privateKey,
+      manifest: { ...built.manifest, connectorVersion: 15 },
+    });
+    await expect(
+      runIsolatedPackageUpgrade({
+        ...upgradeInput,
+        isolationRoot: installationRoot,
+        isolationToken: isolatedPackageUpgradeToken(installationRoot),
+      }),
+    ).rejects.toThrow('manifest contract failed');
+    expect(store.readV3()).toMatchObject({
+      launcherControl: {
+        installationState: { mode: 'ACTIVE', activePair: previous },
+        applicationBarrier: { mode: 'OPEN' },
+        operationControl: null,
+        launcherView: null,
+      },
+      coordinatorPayload: { currentOperation: null, activePackageIdentity: null, packageHighwaters: [], trustHighwater: null },
+    });
+    expect(readdirSync(join(installationRoot, 'generations', 'executable'))).toEqual([previous.executableGenerationId]);
+    expect(readdirSync(join(installationRoot, 'generations', 'data'))).toEqual([previous.dataGenerationId]);
+    writeSapkgTestPackage({ root: packageRoot, files, privateKey: built.privateKey, manifest: built.manifest });
     if (process.platform !== 'win32') {
       await expect(
         runIsolatedPackageUpgrade({

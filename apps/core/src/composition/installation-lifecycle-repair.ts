@@ -1,3 +1,4 @@
+import { cleanupAndRethrow } from '../support/resource-cleanup.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
@@ -110,8 +111,10 @@ export class InstallationLifecycleRepairEngine {
           }
         }
       }
+    } catch (error) {
+      cleanupAndRethrow(error, 'lifecycle operation and lock release failed', [() => baton.release()]);
     } finally {
-      if (baton.isHeld()) baton.release();
+      baton.release();
     }
 
     if (!resumeFinalizing) {
@@ -135,8 +138,10 @@ export class InstallationLifecycleRepairEngine {
           }
         }
         this.finalize(current, baton);
+      } catch (error) {
+        cleanupAndRethrow(error, 'lifecycle operation and lock release failed', [() => baton.release()]);
       } finally {
-        if (baton.isHeld()) baton.release();
+        baton.release();
       }
     }
     await this.dependencies.launcher.kickstart();
@@ -296,7 +301,7 @@ export class InstallationLifecycleRepairEngine {
     )
       throw invalid('native definition refresh requires the active executable');
     const { replacements } = await this.dependencies.externalEffects.prepareRefresh(current.coordinatorPayload.externalEffects, context);
-    const assetRefresh = prepareExternalAssetRefresh({
+    const assetRefresh = await prepareExternalAssetRefresh({
       layout: this.layout,
       operationId: operation.operationId,
       before: current.coordinatorPayload.externalAssets,

@@ -12,6 +12,7 @@ export interface ObservedDirectory {
 /** Holds the root and only the current ancestry, bounded by tree depth. */
 export class DirectoryScanAnchor {
   readonly directories = new Map<string, ObservedDirectory>();
+  private readonly generations = new Map<ObservedDirectory, number>();
   private readonly held: Array<{ node: ObservedDirectory; handle: DirectoryScanHandle }>;
 
   constructor(readonly root: ObservedDirectory) {
@@ -51,7 +52,7 @@ export class DirectoryScanAnchor {
     }
   }
 
-  nearestParent(relativePath: string): ObservedDirectory {
+  private nearestParent(relativePath: string): ObservedDirectory {
     let key = relativePath;
     for (;;) {
       const separator = key.lastIndexOf('/');
@@ -60,6 +61,36 @@ export class DirectoryScanAnchor {
       if (parent !== undefined) return parent;
       if (key === '') throw new Error('DIRECTORY_SCAN_ROOT_MISSING');
     }
+  }
+
+  recordGeneration(node: ObservedDirectory): void {
+    const generation = directoryScan.generation(this.parent(node));
+    if (generation !== null) this.generations.set(node, generation);
+  }
+
+  /** A changed or lost witness vetoes deletion; unavailable capabilities prove nothing. */
+  assertGenerationUnchanged(node: ObservedDirectory): void {
+    const before = this.generations.get(node);
+    if (before !== undefined && directoryScan.generation(this.parent(node)) !== before) {
+      throw new Error('DIRECTORY_SCAN_DIRECTORY_GENERATION_CHANGED');
+    }
+  }
+
+  /** Positive evidence veto only: ENOENT here is not a complete namespace cut. */
+  assertMissingPathNotReappeared(relativePath: string): void {
+    const parent = this.nearestParent(relativePath);
+    const handle = this.parent(parent);
+    // If an ancestor was absent from enumeration, its reappearance alone
+    // invalidates this missing observation. Never follow an unobserved path.
+    const leaf = relativePath.slice(parent.relativePath.length === 0 ? 0 : parent.relativePath.length + 1).split('/')[0]!;
+    let absent = false;
+    try {
+      directoryScan.stat(handle, leaf);
+    } catch (error) {
+      if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') throw error;
+      absent = true;
+    }
+    if (!absent || !this.valid()) throw new Error('DIRECTORY_SCAN_MISSING_OBSERVATION_CHANGED');
   }
 
   close(): void {

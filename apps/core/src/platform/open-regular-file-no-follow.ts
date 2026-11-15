@@ -59,9 +59,9 @@ export function openDirectoryRegularFile(
 }
 
 function wrapDescriptor(descriptor: number): NoFollowFileHandle {
-  let closed = false;
+  let closing: Promise<void> | undefined;
   const held = (): number => {
-    if (closed) throw new Error('NO_FOLLOW_REGULAR_FILE_CLOSED');
+    if (closing !== undefined) throw new Error('NO_FOLLOW_REGULAR_FILE_CLOSED');
     return descriptor;
   };
   return {
@@ -71,11 +71,21 @@ function wrapDescriptor(descriptor: number): NoFollowFileHandle {
       new Promise((resolve, reject) =>
         read(held(), buffer, offset, length, position, (error, bytesRead) => (error === null ? resolve({ bytesRead }) : reject(error))),
       ),
-    close: () =>
-      new Promise((resolve, reject) => {
-        if (closed) return resolve();
-        closed = true;
-        close(descriptor, (error) => (error === null ? resolve() : reject(error)));
-      }),
+    close: () => {
+      if (closing !== undefined) return closing;
+      let resolveClose!: () => void;
+      let rejectClose!: (reason: unknown) => void;
+      closing = new Promise<void>((resolve, reject) => {
+        resolveClose = resolve;
+        rejectClose = reject;
+      });
+      // Publish closing before entering native code, including synchronous reentry.
+      try {
+        close(descriptor, (error) => (error === null ? resolveClose() : rejectClose(error)));
+      } catch (error) {
+        rejectClose(error);
+      }
+      return closing;
+    },
   };
 }

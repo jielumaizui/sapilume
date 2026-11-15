@@ -21,43 +21,32 @@ afterEach(() => {
 });
 
 describe('baseline resource scope', () => {
-  it('checks all resources after isHeld fails and preserves primary and cleanup error order', () => {
+  it('releases all owned descriptors after identity validation fails and preserves primary and cleanup error order', () => {
     const primary = new Error('baseline work failed');
     const identity = new Error('first lock identity rejected');
     const release = new Error('second lock release failed');
     const calls: string[] = [];
     const failures = releaseHeldResources([
       {
-        isHeld: () => {
-          calls.push('first-check');
-          throw identity;
-        },
         release: () => {
-          throw new Error('unverified lock must not be released');
+          calls.push('first-release');
+          throw identity;
         },
       },
       null,
       {
-        isHeld: () => {
-          calls.push('second-check');
-          return true;
-        },
         release: () => {
           calls.push('second-release');
           throw release;
         },
       },
       {
-        isHeld: () => {
-          calls.push('third-check');
-          return true;
-        },
         release: () => {
           calls.push('third-release');
         },
       },
     ]);
-    expect(calls).toEqual(['first-check', 'second-check', 'second-release', 'third-check', 'third-release']);
+    expect(calls).toEqual(['first-release', 'second-release', 'third-release']);
     expect(failures).toEqual([identity, release]);
     expect(() => finishResourceScope({ error: primary }, failures, 'baseline cleanup failed')).toThrow(
       expect.objectContaining({

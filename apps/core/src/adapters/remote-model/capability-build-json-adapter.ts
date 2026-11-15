@@ -9,16 +9,16 @@ import {
   CapabilityBuildWireSchema,
   parseCapabilityBuildResult,
 } from '../../modules/evolution/capability-build-model.js';
-import type { EvidenceAnswerJsonAdapterConfig } from './evidence-answer-json-adapter.js';
-import { postLlmJson } from './llm-json-client.js';
-import { assertRemoteModelTransportConfig } from './remote-model-transport.js';
 import {
   LEARNING_METHOD_BUILD_PROMPT,
+  type LearningMethodBuildRequest,
   LearningMethodBuildRequestSchema,
   LearningMethodBuildWireSchema,
   parseLearningMethodBuildResult,
-  type LearningMethodBuildRequest,
 } from '../../modules/evolution/learning-method-model.js';
+import type { EvidenceAnswerJsonAdapterConfig } from './evidence-answer-json-adapter.js';
+import { postLlmJson } from './llm-json-client.js';
+import { assertRemoteModelTransportConfig } from './remote-model-transport.js';
 
 const Envelope = z.object({ result: CapabilityBuildWireSchema }).strict();
 const OUTPUT_SCHEMA = z.toJSONSchema(Envelope, { unrepresentable: 'any' });
@@ -40,7 +40,9 @@ export class CapabilityBuildJsonAdapter implements CapabilityBuildModelPort {
       const result = parseCapabilityBuildResult(envelope.result);
       if (
         result.kind === 'BUILT' &&
-        result.specification.programs.some(({ sourceUtf8 }) => request.evidence.some(({ quote }) => quote.length >= 64 && sourceUtf8.includes(quote)))
+        [result.specification.applicability.guard, ...result.specification.programs].some(({ sourceUtf8 }) =>
+          request.evidence.some(({ quote }) => quote.length >= 64 && sourceUtf8.includes(quote)),
+        )
       )
         throw new Error('CAPABILITY_PROGRAM_EMBEDS_TRAINING_TEXT');
       if (result.kind === 'REQUIRES_PRODUCT_CHANGE' && result.proposal.evidenceAliases.some((alias) => !request.evidence.some((item) => item.alias === alias)))
@@ -59,7 +61,7 @@ export class CapabilityBuildJsonAdapter implements CapabilityBuildModelPort {
       if (
         result.kind === 'BUILT' &&
         request.question.length >= 64 &&
-        result.specification.programs.some((program) => program.sourceUtf8.includes(request.question))
+        [result.specification.applicability.guard, ...result.specification.programs].some((program) => program.sourceUtf8.includes(request.question))
       )
         throw new Error('CAPABILITY_PROGRAM_EMBEDS_TRAINING_TEXT');
       return result;
@@ -89,7 +91,7 @@ export class CapabilityBuildJsonAdapter implements CapabilityBuildModelPort {
       options,
       this.config.inputBudgetTokens,
     );
-    if (response.responseCount !== 1 || Buffer.byteLength(response.content) > 270_336)
+    if (response.responseCount !== 1 || Buffer.byteLength(response.content) > 303_104)
       throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'capability build output exceeds its bound');
     return response;
   }

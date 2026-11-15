@@ -26,25 +26,23 @@ function runner(responses: Record<string, string>): {
 }
 
 describe('HermesNativeHistorySource', () => {
-  if (process.platform === 'win32') {
-    it.each(['list', 'read'] as const)('preserves CLI cleanup failures after cancellation during %s', async (operation) => {
-      const controller = new AbortController();
-      const cleanup = new Error('taskkill did not settle');
-      const failure = new Error('AGENT_CLI_PROCESS_TERMINATION_FAILED', { cause: new AggregateError([cleanup]) });
-      const source = new HermesNativeHistorySource({
-        hermesHome: 'D:/isolated-hermes',
-        runner: {
-          run: async () => {
-            controller.abort();
-            return { output: null, error: failure };
-          },
+  it.each(['list', 'read'] as const)('preserves CLI cleanup failures after cancellation during %s', async (operation) => {
+    const controller = new AbortController();
+    const cleanup = new Error('owned process tree did not settle');
+    const failure = new Error('AGENT_CLI_PROCESS_TERMINATION_FAILED', { cause: new AggregateError([cleanup]) });
+    const source = new HermesNativeHistorySource({
+      hermesHome: 'D:/isolated-hermes',
+      runner: {
+        run: async () => {
+          controller.abort();
+          return { output: null, error: failure };
         },
-      });
-      const input = { signal: controller.signal, deadlineAtMs: Date.now() + 10_000 };
-      await expect(operation === 'list' ? source.listSessions(input) : source.read({ ...input, nativeSessionId: 'session-1' })).rejects.toBe(failure);
-      expect((failure.cause as AggregateError).errors).toEqual([cleanup]);
+      },
     });
-  }
+    const input = { signal: controller.signal, deadlineAtMs: Date.now() + 10_000 };
+    await expect(operation === 'list' ? source.listSessions(input) : source.read({ ...input, nativeSessionId: 'session-1' })).rejects.toBe(failure);
+    expect((failure.cause as AggregateError).errors).toEqual([cleanup]);
+  });
 
   it('uses only public sessions export and maps the documented exported SessionDB rows', async () => {
     const fixture = runner({

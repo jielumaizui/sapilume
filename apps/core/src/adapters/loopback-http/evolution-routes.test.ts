@@ -1,8 +1,11 @@
+import { SqliteEvolutionRepository } from '../sqlite/evolution-repository.js';
+import { SqliteConfigurationRepository } from '../sqlite/configuration-repository.js';
+import { EvolutionConfiguration } from '../../modules/evolution/evolution-configuration.js';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openControlCenter } from '../../composition/control-center-launcher.js';
 import { startCore, type RunningCore } from '../../composition/root.js';
 import { CODEX_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
@@ -99,6 +102,17 @@ describe('Evolution Control Center routes', () => {
         JSON.stringify({ content: `candidate-${ordinal}` }),
       );
     }
+    const repository = new SqliteEvolutionRepository(core.stack.db, new EvolutionConfiguration(new SqliteConfigurationRepository(core.stack.db)));
+    expect(repository.listEvaluations('missing-user', null, 51, true)).toEqual([]);
+    expect(repository.listEvaluations(programmeId, null, 51, true)).toEqual([]);
+    expect(repository.listEvaluations(core.stack.userControl.getState().userId, null, 51, true)).toHaveLength(26);
+    const configurationRead = vi.spyOn(EvolutionConfiguration.prototype, 'read');
+    try {
+      expect(core.stack.evolution.listEvaluations(null, 25, true)).toHaveLength(25);
+      expect(configurationRead).not.toHaveBeenCalled();
+    } finally {
+      configurationRead.mockRestore();
+    }
     const first = await http({ port: core.port, path: '/api/v1/evolution/evaluations?limit=25&history=true', headers: readHeaders });
     expect(first.status, first.body).toBe(200);
     const page = JSON.parse(first.body) as {
@@ -110,7 +124,37 @@ describe('Evolution Control Center routes', () => {
     expect(page.nextCursor).toEqual({ createdAtMs: 2, evaluationId: evaluationIds[1] });
     expect(Buffer.byteLength(first.body)).toBeLessThan(128 * 1024);
     expect(first.body).not.toContain(padding);
-    expect((await http({ port: core.port, path: '/api/v1/evolution/evaluations?limit=51', headers: readHeaders })).status).toBe(400);
+    for (const query of [
+      'limit=0',
+      'limit=51',
+      'limit=1.5',
+      'limit=invalid',
+      'limit=1&limit=2',
+      'history=false',
+      'unexpected=true',
+      'afterCreatedAtMs=0',
+      `afterEvaluationId=${detailId}`,
+      `afterCreatedAtMs=-1&afterEvaluationId=${detailId}`,
+      'afterCreatedAtMs=0&afterEvaluationId=invalid',
+    ]) {
+      const refused = await http({ port: core.port, path: `/api/v1/evolution/evaluations?${query}`, headers: readHeaders });
+      expect(refused.status, `${query}: ${refused.body}`).toBe(400);
+    }
+    for (const [query, length] of [
+      ['', 25],
+      ['?limit=1', 1],
+      ['?limit=50', 26],
+    ] as const) {
+      const response = await http({ port: core.port, path: `/api/v1/evolution/evaluations${query}`, headers: readHeaders });
+      expect(response.status, response.body).toBe(200);
+      const result = JSON.parse(response.body);
+      expect(result.items).toHaveLength(length);
+      expect(result.items[0].evaluationId).toBe(detailId);
+      expect(result.nextCursor === null).toBe(length === 26);
+    }
+    const repeated = await http({ port: core.port, path: '/api/v1/evolution/evaluations?limit=25&history=true', headers: readHeaders });
+    expect(repeated.status, repeated.body).toBe(200);
+    expect(JSON.parse(repeated.body)).toEqual(page);
     insertEvaluation(randomUUID(), 27);
 
     const cursor = page.nextCursor;
@@ -135,6 +179,23 @@ describe('Evolution Control Center routes', () => {
     const secondDetail = await http({ port: core.port, path: `/api/v1/evolution/evaluations/${detailId}?afterOrdinal=4`, headers: readHeaders });
     expect(secondDetail.status, secondDetail.body).toBe(200);
     expect(JSON.parse(secondDetail.body)).toMatchObject({ units: [{ ordinal: 5 }], nextOrdinal: null });
+    for (const query of ['afterOrdinal=-2', 'afterOrdinal=100', 'afterOrdinal=0.5', 'afterOrdinal=invalid', 'afterOrdinal=0&afterOrdinal=1', 'extra=1']) {
+      const response = await http({ port: core.port, path: `/api/v1/evolution/evaluations/${detailId}?${query}`, headers: readHeaders });
+      expect(response.status, query).toBe(400);
+    }
+    for (const query of ['afterOrdinal=-1', '']) {
+      const response = await http({ port: core.port, path: `/api/v1/evolution/evaluations/${detailId}?${query}`, headers: readHeaders });
+      expect(response.status, response.body).toBe(200);
+      expect(JSON.parse(response.body)).toEqual(JSON.parse(firstDetail.body));
+    }
+    const upper = await http({ port: core.port, path: `/api/v1/evolution/evaluations/${detailId}?afterOrdinal=99`, headers: readHeaders });
+    expect(upper.status, upper.body).toBe(200);
+    expect(JSON.parse(upper.body)).toMatchObject({ units: [], nextOrdinal: null });
+    const empty = await http({ port: core.port, path: `/api/v1/evolution/evaluations/${detailId}?afterOrdinal=`, headers: readHeaders });
+    expect(empty.status, empty.body).toBe(200);
+    expect(JSON.parse(empty.body)).toMatchObject({ units: Array.from({ length: 5 }, (_, index) => ({ ordinal: index + 1 })), nextOrdinal: null });
+    expect((await http({ port: core.port, path: '/api/v1/evolution/evaluations/invalid-id', headers: readHeaders })).status).toBe(400);
+    expect((await http({ port: core.port, path: `/api/v1/evolution/evaluations/${randomUUID()}`, headers: readHeaders })).status).toBe(404);
   });
 
   it('projects owner suspension and invalid input, respects dismissal, then closes both when owner facts recover', async () => {

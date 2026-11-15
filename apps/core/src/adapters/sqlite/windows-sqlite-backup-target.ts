@@ -1,18 +1,10 @@
 import { closeSync, fstatSync, lstatSync } from 'node:fs';
 import { basename, dirname, join, normalize } from 'node:path';
-import { secureNativeFiles, type NativeRegularFileIdentity } from '@sapilume/agent-connector-bridge/secure-native-files';
+import { type NativeRegularFileIdentity, secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { runAllCleanups } from '../../support/resource-cleanup.js';
-import { windowsDatabaseSourceIdentity } from './database-child-process-supervisor.js';
+import { databaseSourceIdentity } from './database-source-identity.js';
+import type { WindowsSqliteReservedBackupTarget } from './windows-sqlite-database-contract.js';
 import { windowsSqliteFileSetPaths } from './windows-sqlite-physical-files.js';
-
-export interface WindowsSqliteReservedBackupTarget {
-  readonly path: string;
-  readonly dev: number | bigint;
-  readonly ino: number | bigint;
-  readonly size: number;
-  readonly mtimeNs: bigint;
-  readonly changeNs: bigint;
-}
 
 export interface WindowsSqliteBackupTargetReceipt {
   readonly destinationPath: string;
@@ -161,7 +153,7 @@ export function prepareWindowsSqliteBackupTarget(input: {
   const parent = secureNativeFiles.describeDirectory(dirname(input.destinationPath), true);
   const destinationPath = join(parent.path, basename(input.destinationPath));
   const destinationPaths = windowsSqliteFileSetPaths(destinationPath);
-  const sourceIdentity = input.sourcePath === ':memory:' ? null : windowsDatabaseSourceIdentity(input.sourcePath);
+  const sourceIdentity = input.sourcePath === ':memory:' ? null : databaseSourceIdentity(input.sourcePath);
   const sourcePaths = sourceIdentity === null ? [] : windowsSqliteFileSetPaths(sourceIdentity.path);
   const sourceNames = new Set(sourcePaths.map(foldedPath));
   if (destinationPaths.some((path) => sourceNames.has(foldedPath(path)))) {

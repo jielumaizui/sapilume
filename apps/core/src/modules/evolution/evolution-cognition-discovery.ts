@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { CognitionFailureTrace } from '../cognition/cognition-failure-trace.js';
 import { exactDataUseScope, exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle-contract.js';
-import { BASELINE_BEHAVIOR_BUNDLE, type BehaviorPolicyBundle, behaviorPolicyDigest, contextQaDigest } from './behavior-policy.js';
+import { BASELINE_BEHAVIOR_BUNDLE, BASELINE_BEHAVIOR_DIGEST, type BehaviorPolicyBundle, contextQaDigest } from './behavior-policy.js';
 import { freezeCognitionGroupedCut } from './cognition-grouped-cut.js';
 import { type CognitionCorrectionSignal, freezeCognitionGuidanceCut } from './cognition-guidance-cut.js';
 import { cognitionRetryContinuationFact, cognitionRetryProfileDigest, compareCognitionRetryTrace } from './cognition-retry-comparison.js';
@@ -84,7 +84,7 @@ export class EvolutionCognitionDiscovery extends EvolutionPolicyRollback {
     active: NonNullable<ReturnType<EvolutionRepository['activeBehaviorPolicy']>>,
     nowMs: number,
   ): string | null {
-    if (contextQaDigest(active.bundle) !== behaviorPolicyDigest(BASELINE_BEHAVIOR_BUNDLE)) return null;
+    if (contextQaDigest(active.bundle) !== BASELINE_BEHAVIOR_DIGEST) return null;
     const evidence = this.cognitionRenewalEvidence(programme, active, nowMs);
     if (evidence === null) return null;
     const evaluationId = randomUUID();
@@ -334,7 +334,7 @@ export class EvolutionCognitionDiscovery extends EvolutionPolicyRollback {
     const contextQaSupport = contextQaEvaluationId === null ? null : this.repository.evaluationSummary(this.userId, contextQaEvaluationId);
     if (
       active !== null &&
-      contextQaDigest(baselineBundle) !== behaviorPolicyDigest(BASELINE_BEHAVIOR_BUNDLE) &&
+      contextQaDigest(baselineBundle) !== BASELINE_BEHAVIOR_DIGEST &&
       (contextQaSupport === null || this.contextPolicyQaStatus(active.evaluationId, baselineBundle) !== 'QUALIFIED')
     )
       return null;
@@ -421,7 +421,7 @@ export class EvolutionCognitionDiscovery extends EvolutionPolicyRollback {
     if (policy.state === 'ACTIVE' && active === null) return null;
     const contextQaEvaluationId = active === null ? null : this.repository.contextQaEvaluationId(active.evaluationId);
     const contextQaSupport = contextQaEvaluationId === null ? null : this.repository.evaluationSummary(this.userId, contextQaEvaluationId);
-    if (active !== null && contextQaDigest(active.bundle) !== behaviorPolicyDigest(BASELINE_BEHAVIOR_BUNDLE)) {
+    if (active !== null && contextQaDigest(active.bundle) !== BASELINE_BEHAVIOR_DIGEST) {
       if (contextQaSupport === null || this.contextPolicyQaStatus(active.evaluationId, active.bundle) !== 'QUALIFIED') return null;
     }
     const history = this.repository.cognitionGuidanceHistory(programme.programmeId);

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ambiguousJudgmentQuote, judgmentFeedbackText } from './judgment-feedback-quote.js';
 
 export const JudgmentSignalKindSchema = z.enum([
   'AFFIRMS_STANDARD',
@@ -50,6 +51,7 @@ function signalKind(text: string, presentation: boolean): JudgmentSignalKind | n
   }
   if (/(?:需要更多证据|证据不足|更多证据|more evidence|insufficient evidence)/iu.test(text)) return 'REQUESTS_MORE_EVIDENCE';
   if (/(?:范围太宽|适用范围太广|仅适用于|scope too broad|only applies to)/iu.test(text)) return 'NARROWS_APPLICABILITY';
+  if (/(?:不是|没有|并非|不算).{0,8}反例|\b(?:no|not|without)\b.{0,24}\bcounterexample\b/iu.test(text)) return null;
   if (/(?:反例|counterexample)/iu.test(text)) return 'PROVIDES_COUNTEREXAMPLE';
   if (presentation && /(?:太频繁|别总提醒|提醒太多|too frequent|too often)/iu.test(text)) return 'REPORTS_TOO_FREQUENT';
   if (/(?:不适用|不相关|没帮助|没有用|没用|没什么用|不太有用|不够有用|不是很有用|not relevant|not (?:very )?helpful|not (?:very )?useful)/iu.test(text))
@@ -63,19 +65,37 @@ function signalKind(text: string, presentation: boolean): JudgmentSignalKind | n
 
 /** Only literal standard text or an unambiguous rendered presentation can attribute feedback. */
 export function interpretJudgmentFeedback(text: string, targets: readonly JudgmentFeedbackTarget[]): JudgmentFeedbackInterpretation | null {
-  const spoken = text.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
+  const normalized = judgmentFeedbackText(text);
+  const spoken = normalized.text;
   if (spoken.length === 0) return null;
-  const direct = targets.filter((target) => {
-    const statement = target.statement.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
-    return statement.length > 0 && spoken.includes(statement);
+  const direct = targets.flatMap((target) => {
+    const statement = judgmentFeedbackText(target.statement).text;
+    const offset = statement.length === 0 ? -1 : spoken.indexOf(statement);
+    return offset === -1 ? [] : [{ target, statement, offset }];
   });
-  const distinctDirect = [...new Map(direct.map((target) => [target.revisionId, target])).values()];
+  const distinctDirect = [...new Map(direct.map((match) => [match.target.revisionId, match])).values()];
   if (distinctDirect.length > 1) return null;
   if (distinctDirect.length === 1) {
-    const target = distinctDirect[0]!;
-    const packId = target.packId !== null && PRESENTATION_CUE.test(spoken) ? target.packId : null;
-    const kind = signalKind(spoken, packId !== null);
-    return kind === null && !REFERENCE_ACKNOWLEDGEMENT.test(spoken)
+    const { target, statement, offset } = distinctDirect[0]!;
+    const start = normalized.starts[offset]!;
+    const end = normalized.ends[offset + statement.length - 1]!;
+    // A complete unquoted first-person assertion is USER stance, even when it is also the standard text.
+    // Only its explicit speech-act prefix is evaluated; words inside the asserted rule still are not cues.
+    const assertion =
+      offset === 0 && statement.length === spoken.length && !/[?？]/u.test(spoken)
+        ? /^(?:I (?:agree|disagree|do not agree|don't agree) that\b|我(?:同意|不同意))/iu.exec(spoken)?.[0]
+        : undefined;
+    if (assertion !== undefined) {
+      const kind = signalKind(assertion, false);
+      return { revisionId: target.revisionId, packId: null, explicitness: 'DIRECT', kinds: kind === null ? [] : [kind] };
+    }
+    if (spoken.indexOf(statement, offset + 1) !== -1 || ambiguousJudgmentQuote(text, start, end)) {
+      return { revisionId: target.revisionId, packId: null, explicitness: 'DIRECT', kinds: [] };
+    }
+    const evaluation = `${text.slice(0, start)} ${text.slice(end)}`.trim().replace(/\s+/gu, ' ');
+    const packId = target.packId !== null && PRESENTATION_CUE.test(evaluation) ? target.packId : null;
+    const kind = signalKind(evaluation, packId !== null);
+    return kind === null && !REFERENCE_ACKNOWLEDGEMENT.test(evaluation)
       ? null
       : { revisionId: target.revisionId, packId, explicitness: 'DIRECT', kinds: kind === null ? [] : [kind] };
   }

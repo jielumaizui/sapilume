@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
+import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 
 export const LEGACY_ADOPTION_FENCE_FILENAME = '.sapilume-legacy-adoption-fence';
 
@@ -20,4 +21,14 @@ export function assertLegacyAdoptionFenceAbsent(dataDir: string): void {
     if (error instanceof Error && error.name === 'ConnectorPathRejected') throw error;
   }
   throw new LegacyAdoptionFenced(dataDir);
+}
+
+/** Called after taking the legacy Core lock, before logs, scratch cleanup, or SQLite. */
+export function assertLegacyBaselineWriterAbsent(dataDir: string): void {
+  assertLegacyAdoptionFenceAbsent(dataDir);
+  const value = new InstallationLifecycleStore(join(dataDir, 'control', 'installation-lifecycle.json')).read();
+  const operation = value?.coordinatorPayload.currentOperation;
+  if (operation?.kind === 'BASELINE_ADOPT' && operation.phasePayload.phase === 'PREPARING' && operation.phasePayload.dataStaging?.writer != null) {
+    throw new LegacyAdoptionFenced(dataDir);
+  }
 }

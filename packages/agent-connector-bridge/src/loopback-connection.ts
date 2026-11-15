@@ -8,7 +8,7 @@ export interface LoopbackResponse {
 }
 
 /** Bounded HTTP/1.1 framing on the actual owned socket, including in native Bun hosts. */
-export function requestOnWindowsLoopbackSocket(input: {
+export function requestOnLoopbackSocket(input: {
   readonly socket: Socket;
   readonly port: number;
   readonly method: string;
@@ -16,6 +16,7 @@ export function requestOnWindowsLoopbackSocket(input: {
   readonly headers: Record<string, string>;
   readonly body?: string | undefined;
   readonly signal: AbortSignal;
+  readonly deadlineAtMs: number;
   readonly maxResponseBytes: number;
   readonly error: (code: string, message: string) => Error;
 }): Promise<LoopbackResponse> {
@@ -48,18 +49,26 @@ export function requestOnWindowsLoopbackSocket(input: {
     const ended = (): void => fail('CORE_RESPONSE_INVALID', 'Core closed an incomplete response');
     const aborted = (): void => fail('CORE_UNREACHABLE', 'Sapilume core request deadline exceeded');
     const complete = (): void => {
+      if (performance.now() >= input.deadlineAtMs) {
+        aborted();
+        return;
+      }
       if (buffered.length !== 0) {
         fail('CORE_RESPONSE_INVALID', 'Unexpected bytes after the Core response');
         return;
       }
-      settled = true;
-      cleanup();
       let parsed: unknown = null;
       try {
         parsed = JSON.parse(Buffer.concat(body, total).toString('utf8'));
       } catch {
         /* Invalid JSON is rejected by the protocol schema. */
       }
+      if (performance.now() >= input.deadlineAtMs) {
+        aborted();
+        return;
+      }
+      settled = true;
+      cleanup();
       resolve({ ok: status! >= 200 && status! < 300, status: status!, body: parsed, closesConnection });
     };
     const append = (count: number): boolean => {
@@ -184,6 +193,10 @@ export function requestOnWindowsLoopbackSocket(input: {
       }
     };
     const data = (chunk: Buffer): void => {
+      if (performance.now() >= input.deadlineAtMs) {
+        aborted();
+        return;
+      }
       // Incoming chunks are bounded before copying into the retained parser buffer.
       if (buffered.length + chunk.length > maxResponseBytes + 16_388) {
         fail('CORE_RESPONSE_TOO_LARGE', 'core response exceeded byte limit');
@@ -192,7 +205,7 @@ export function requestOnWindowsLoopbackSocket(input: {
       buffered = Buffer.concat([buffered, chunk]);
       parse();
     };
-    if (signal.aborted || socket.destroyed) {
+    if (signal.aborted || socket.destroyed || performance.now() >= input.deadlineAtMs) {
       failed();
       return;
     }
@@ -221,6 +234,10 @@ export function requestOnWindowsLoopbackSocket(input: {
     socket.on('close', ended);
     signal.addEventListener('abort', aborted, { once: true });
     const host = headers.find(([key]) => key === 'host')?.[1] ?? `127.0.0.1:${input.port}`;
+    if (signal.aborted || socket.destroyed || performance.now() >= input.deadlineAtMs) {
+      aborted();
+      return;
+    }
     socket.write(
       `${input.method} ${input.path} HTTP/1.1\r\nHost: ${host}\r\nConnection: keep-alive\r\nContent-Length: ${length}\r\n${headers
         .filter(([key]) => key !== 'host' && key !== 'content-length')

@@ -4,19 +4,26 @@ import { join } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
-import { z } from 'zod';
+import {
+  AgentConnectorCoreClient,
+  CoreClientError,
+  type CredentialReader,
+  defaultConnectorDataDir,
+  defaultCredentialReader,
+  readConnectorRuntimeDescriptor,
+} from '@sapilume/agent-connector-bridge/core-client';
 import {
   AGENT_BINDING_CREDENTIAL_SERVICE,
-  AgentConnectorRunCapabilityRequestSchema,
-  AgentConnectorCapabilityStatusRequestSchema,
   AgentConnectorCapabilityCancelRequestSchema,
   AgentConnectorCapabilityObservationRequestSchema,
   type AgentConnectorCapabilityRequest,
   type AgentConnectorCapabilityResponse,
+  AgentConnectorCapabilityStatusRequestSchema,
+  AgentConnectorRunCapabilityRequestSchema,
   AgentConnectorRunContextRequestSchema,
-  agentConnectorCapabilityFingerprint,
   type AgentConnectorRunContextResponse,
   type AgentConnectorStatusResponse,
+  agentConnectorCapabilityFingerprint,
 } from '@sapilume/contracts/agent-connector-contract';
 import type { CodexCognitionCommandResponse, CodexCognitionCommandStatusResponse } from '@sapilume/contracts/codex-connector-extension-contract';
 import {
@@ -27,14 +34,7 @@ import {
   refineCognitionCommandIntent,
 } from '@sapilume/contracts/cognition-command-contract';
 import { installationAgentBindingCredentialAccountV2 } from '@sapilume/contracts/credential-account';
-import {
-  AgentConnectorCoreClient,
-  CoreClientError,
-  defaultConnectorDataDir,
-  defaultCredentialReader,
-  readConnectorRuntimeDescriptor,
-  type CredentialReader,
-} from '@sapilume/agent-connector-bridge/core-client';
+import { z } from 'zod';
 import { CodexExtensionClient } from './codex-extension-client.js';
 import { readCodexInstallationId } from './hook-main.js';
 
@@ -203,6 +203,7 @@ export function buildConnectorMcpServer(handlers: ConnectorMcpHandlers): McpServ
     {
       description:
         'Run a Sapilume analysis using the exact supplied Run and accepted evidence. ' +
+        'ACCEPTED confirms the request only; any selected method is checked for applicability during execution. ' +
         'FROM_CURRENT_USER_TURN waits for original USER capture. No code, paths or shell are accepted.',
       inputSchema: RunCapabilityToolInputSchema,
     },

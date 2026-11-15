@@ -310,7 +310,7 @@ describe('Claude Code Hook bridge', () => {
     }
   });
 
-  it('preflights with no prompt or fabricated turn identity when both uses are denied', async () => {
+  it('preflights with the proven prompt identity without reading content when both uses are denied', async () => {
     const event = userPrompt();
     let reads = 0;
     await evaluateClaudeCodeUserPrompt(
@@ -326,7 +326,7 @@ describe('Claude Code Hook bridge', () => {
 
     expect(reads).toBe(0);
     expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap', '/internal/v2/connector/preflight']);
-    expect(calls[1]?.body).toMatchObject({ agentType: 'claude-code', nativeTurnId: null, cwdHint: '/workspace' });
+    expect(calls[1]?.body).toMatchObject({ agentType: 'claude-code', nativeTurnId: event.promptId, cwdHint: '/workspace' });
     expect(JSON.stringify(calls[1]?.body)).not.toContain('private prompt');
   });
 

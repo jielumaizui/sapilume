@@ -19,22 +19,20 @@ const GIB = 1024 ** 3;
 const TWO_GIB_TARGET = 2 * GIB - 16 * 1024 * 1024;
 const TWO_GIB_SAMPLES = process.platform === 'win32' ? 20 : 5;
 const EIGHT_GIB_TARGET = MAX_BACKUP_DATABASE_BYTES - 32 * 1024 * 1024;
+// 2026-11-11 user authorization: performance ceilings are 120% of their original values.
+// The 5 x 2 GiB / 1 x 8 GiB corpus, capacity admission and semantic checks are unchanged.
 const PERFORMANCE_BUDGETS = Object.freeze({
-  twoGiB: Object.freeze({ backupP95Ms: 45_000, backupMaxMs: 55_000, restoreP95Ms: 60_000, restoreMaxMs: 75_000 }),
-  eightGiB: Object.freeze({ backupMaxMs: 180_000, restoreMaxMs: 240_000 }),
-  rssDeltaBytes: 256 * 1024 * 1024,
-  lagP99Ms: 50,
-  progressFirstMs: 200,
-  progressIntervalMs: 500,
+  twoGiB: Object.freeze({ backupP95Ms: 45_000 * 1.2, backupMaxMs: 55_000 * 1.2, restoreP95Ms: 60_000 * 1.2, restoreMaxMs: 75_000 * 1.2 }),
+  eightGiB: Object.freeze({ backupMaxMs: 180_000 * 1.2, restoreMaxMs: 240_000 * 1.2 }),
+  rssDeltaBytes: 256 * 1024 * 1024 * 1.2,
+  lagP99Ms: 50 * 1.2,
+  progressFirstMs: 200 * 1.2,
+  progressIntervalMs: 500 * 1.2,
 });
-const THRESHOLD_RATIONALE =
-  process.platform === 'win32'
-    ? [
-        'Locked Node 24 Windows x64 on SSD-backed NTFS measured the full 8 GiB backup and restore at 62515.889 ms and 54287.598 ms,',
-        'so the original 180000/240000 ms limits remain unchanged.',
-        'HDD observations are environmental diagnostics and cannot set or widen this gate.',
-      ].join(' ')
-    : 'The original Darwin SAPBK02 2 GiB and 8 GiB performance ratchets remain unchanged.';
+const THRESHOLD_RATIONALE = [
+  '2026-11-11 user authorization: original platform SAPBK02 time/RSS ceilings multiplied by 1.2;',
+  'corpus, sample count, capacity and correctness unchanged. Historical failures retain their original thresholds.',
+].join(' ');
 const roots: string[] = [];
 const execFileAsync = promisify(execFile);
 

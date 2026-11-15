@@ -15,7 +15,7 @@ import {
   readWindowsCredentialManagerCredential,
   withDesktopCoreAvailability,
   withWindowsCoreStart,
-  windowsVerifiedLoopbackJson,
+  verifiedLoopbackJson,
 } from './core-client.js';
 
 interface ReceivedCoreRequest {
@@ -23,13 +23,14 @@ interface ReceivedCoreRequest {
   readonly method: string | undefined;
   readonly headers: IncomingHttpHeaders;
   readonly body: string;
+  readonly socket: unknown;
 }
 
 describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
   const directories: string[] = [];
   const servers: Server[] = [];
 
-  describe('Windows verified loopback transport', () => {
+  describe('Shared verified loopback transport', () => {
     it('sends the sensitive body on exactly the health-verified connection', async () => {
       const requests: { path: string; socket: unknown; body: string; credential: string | undefined }[] = [];
       let connections = 0;
@@ -53,7 +54,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
         server.listen(0, '127.0.0.1', resolveListen);
       });
       const prepare = vi.fn(async () => ({ method: 'POST', path: '/sensitive', headers: { 'x-test-secret': 'isolated-secret' }, body: 'isolated-body' }));
-      await expect(windowsVerifiedLoopbackJson({ port: (server.address() as AddressInfo).port, runtimeId: 'same-runtime', prepare })).resolves.toMatchObject({
+      await expect(verifiedLoopbackJson({ port: (server.address() as AddressInfo).port, runtimeId: 'same-runtime', prepare })).resolves.toMatchObject({
         status: 200,
         body: { accepted: true },
       });
@@ -83,7 +84,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
       });
       const results = await Promise.allSettled(
         ['a', 'b'].map((id) =>
-          windowsVerifiedLoopbackJson({
+          verifiedLoopbackJson({
             port: (server.address() as AddressInfo).port,
             runtimeId: 'concurrent-runtime',
             prepare: async () => ({ method: 'POST', path: `/${id}`, headers: { 'x-test-secret': `isolated-${id}` } }),
@@ -116,7 +117,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
         server.listen(0, '127.0.0.1', resolveListen);
       });
       await expect(
-        windowsVerifiedLoopbackJson({
+        verifiedLoopbackJson({
           port: (server.address() as AddressInfo).port,
           runtimeId: 'closing-runtime',
           prepare: async () => ({ method: 'POST', path: '/sensitive', headers: { 'x-test-secret': 'isolated-secret' }, body: 'isolated-body' }),
@@ -138,7 +139,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
         return preparation;
       });
       try {
-        await expect(windowsVerifiedLoopbackJson({ port, runtimeId: 'deadline-runtime', timeoutMs: 500, prepare })).rejects.toMatchObject({
+        await expect(verifiedLoopbackJson({ port, runtimeId: 'deadline-runtime', timeoutMs: 500, prepare })).rejects.toMatchObject({
           code: 'CORE_UNREACHABLE',
         });
         expect(prepare).toHaveBeenCalledTimes(1);
@@ -175,9 +176,9 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
         server.listen(0, '127.0.0.1', resolveListen);
       });
       const prepare = vi.fn(async () => ({ method: 'POST', path: '/sensitive', headers: { 'x-test-secret': 'isolated-secret' } }));
-      await expect(
-        windowsVerifiedLoopbackJson({ port: (server.address() as AddressInfo).port, runtimeId: 'truncated-runtime', prepare }),
-      ).rejects.toBeInstanceOf(CoreClientError);
+      await expect(verifiedLoopbackJson({ port: (server.address() as AddressInfo).port, runtimeId: 'truncated-runtime', prepare })).rejects.toBeInstanceOf(
+        CoreClientError,
+      );
       expect(prepare).toHaveBeenCalledTimes(stage === 'health' ? 0 : 1);
       expect(connectionClosed).toBeDefined();
       let closeDeadline: ReturnType<typeof setTimeout> | undefined;
@@ -202,7 +203,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
             : JSON.stringify({ status: 'ok', runtimeId: 'bounded-runtime' }),
       }));
       const prepare = vi.fn(async () => ({ method: 'POST', path: '/sensitive', headers: {} }));
-      await expect(windowsVerifiedLoopbackJson({ port, runtimeId: 'bounded-runtime', maxResponseBytes: 128, prepare })).rejects.toMatchObject({
+      await expect(verifiedLoopbackJson({ port, runtimeId: 'bounded-runtime', maxResponseBytes: 128, prepare })).rejects.toMatchObject({
         code: 'CORE_RESPONSE_TOO_LARGE',
       });
       expect(prepare).toHaveBeenCalledTimes(stage === 'health' ? 0 : 1);
@@ -213,7 +214,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
       async (healthBody) => {
         const { port, calls } = await serveCoreResponses(() => ({ status: 200, body: healthBody }));
         const prepare = vi.fn(async () => ({ method: 'POST', path: '/sensitive', headers: { 'x-test-secret': 'isolated-secret' } }));
-        await expect(windowsVerifiedLoopbackJson({ port, runtimeId: 'expected-runtime', prepare })).rejects.toMatchObject({
+        await expect(verifiedLoopbackJson({ port, runtimeId: 'expected-runtime', prepare })).rejects.toMatchObject({
           code: 'CORE_RUNTIME_IDENTITY_MISMATCH',
         });
         expect(prepare).not.toHaveBeenCalled();
@@ -326,9 +327,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
     }
   });
 
-  // On Windows the client uses its node:http loopback transport instead of
-  // global fetch (see windowsLoopbackJson), so the exact-request contract is
-  // captured by a real loopback server there; POSIX keeps the fetch stub.
+  // Exact requests are observed on real loopback sockets on both platforms.
   async function serveCoreResponses(
     responder: (path: string) => { readonly status: number; readonly body: string },
   ): Promise<{ readonly port: number; readonly calls: () => number; readonly requests: readonly ReceivedCoreRequest[] }> {
@@ -344,7 +343,13 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
         else chunks.push(chunk);
       });
       request.on('end', () => {
-        requests.push({ path: request.url ?? '', method: request.method, headers: { ...request.headers }, body: Buffer.concat(chunks).toString('utf8') });
+        requests.push({
+          socket: request.socket,
+          path: request.url ?? '',
+          method: request.method,
+          headers: { ...request.headers },
+          body: Buffer.concat(chunks).toString('utf8'),
+        });
         const answered = responder((request.url ?? '').split('?')[0] ?? '');
         response.writeHead(answered.status, { 'content-type': 'application/json' });
         response.end(answered.body);
@@ -365,17 +370,28 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-core-client-'));
     directories.push(dataDir);
     const target = join(dataDir, 'foreign-runtime.json');
-    writeFileSync(target, '{}');
+    const served = await serveCoreResponses(() => ({ status: 200, body: JSON.stringify({ status: 'ok', runtimeId: 'foreign' }) }));
+    writeFileSync(
+      target,
+      JSON.stringify({
+        schemaVersion: 2,
+        runtimeId: 'foreign',
+        installationId: 'synthetic',
+        bootstrapCredentialAccount: 'synthetic',
+        pid: process.pid,
+        port: served.port,
+        canonicalUrl: `http://127.0.0.1:${served.port}/`,
+        startedAtMs: 1,
+      }),
+    );
     symlinkSync(target, join(dataDir, RUNTIME_DESCRIPTOR_FILENAME));
     const credentialReader = vi.fn();
-    const fetchSpy = vi.fn();
-    vi.stubGlobal('fetch', fetchSpy);
 
     await expect(AgentConnectorCoreClient.connect({ dataDir, credentialReader })).rejects.toMatchObject({
       code: 'CORE_RUNTIME_DESCRIPTOR_UNREADABLE',
     } satisfies Partial<CoreClientError>);
     expect(credentialReader).not.toHaveBeenCalled();
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(served.calls()).toBe(0);
   });
 
   it('starts only the existing Windows task and accepts its fresh runtime descriptor', async () => {
@@ -488,7 +504,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
       [
         '/internal/v2/connector/status/codex',
         {
-          contractVersion: 16,
+          contractVersion: 17,
           agentType: 'codex',
           registration: null,
           state: null,
@@ -500,7 +516,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
       [
         '/internal/v2/connector/bootstrap',
         {
-          contractVersion: 16,
+          contractVersion: 17,
           outcome: 'CONNECTED',
           reasonCode: null,
           bindingKeychainAccount: 'account',
@@ -508,11 +524,11 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
           preference: 'enabled',
         },
       ],
-      ['/internal/v2/connector/session-ended', { contractVersion: 16, outcome: 'ENDED' }],
+      ['/internal/v2/connector/session-ended', { contractVersion: 17, outcome: 'ENDED' }],
       [
         '/internal/v2/connector/preflight',
         {
-          contractVersion: 16,
+          contractVersion: 17,
           outcome: 'ELIGIBLE',
           captureEligible: true,
           contextEligible: false,
@@ -525,7 +541,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
       [
         '/internal/v2/connector/events',
         {
-          contractVersion: 16,
+          contractVersion: 17,
           outcome: 'ACCEPTED',
           inboxId: 'inbox',
           stopCycle: null,
@@ -534,7 +550,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
       [
         '/internal/v2/connector/context',
         {
-          contractVersion: 16,
+          contractVersion: 17,
           outcome: 'TIMEOUT',
           contextText: null,
           contextPackIdentity: null,
@@ -546,7 +562,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
       [
         '/internal/v2/connector/context/replay',
         {
-          contractVersion: 16,
+          contractVersion: 17,
           outcome: 'TIMEOUT',
           contextText: null,
           contextPackIdentity: null,
@@ -555,27 +571,45 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
           explanationSummary: null,
         },
       ],
-      ['/internal/v2/connector/run-boundary', { contractVersion: 16, outcome: 'RECORDED', runId: 'run-1', state: 'OPEN' }],
-      ['/internal/v2/connector/context/handoff', { contractVersion: 16, outcome: 'RECORDED', handoff: 'REPORTED' }],
+      ['/internal/v2/connector/run-boundary', { contractVersion: 17, outcome: 'RECORDED', runId: 'run-1', state: 'OPEN' }],
+      ['/internal/v2/connector/context/handoff', { contractVersion: 17, outcome: 'RECORDED', handoff: 'REPORTED' }],
+      [
+        '/internal/v2/connector/context/request',
+        {
+          contractVersion: 17,
+          outcome: 'TIMEOUT',
+          contextText: null,
+          contextPackIdentity: null,
+          runId: null,
+          exposureId: null,
+          explanationSummary: null,
+          detailCode: 'TIMEOUT',
+        },
+      ],
+      [
+        '/internal/v2/connector/capability',
+        {
+          contractVersion: 17,
+          outcome: 'UNSUPPORTED',
+          detailCode: null,
+          requestId: null,
+          executionId: null,
+          problemId: null,
+          revision: null,
+          result: null,
+          renderedText: null,
+        },
+      ],
+      ['/internal/v2/agents/codex/session-end-watch', { extension: 'ok' }],
+      ['/internal/v2/agents/codex/cognition/command', { extension: 'ok' }],
+      ['/internal/v2/agents/codex/cognition/status', { extension: 'ok' }],
       ['/extension', { extension: 'ok' }],
     ]);
-    let port = 23_117;
-    let loopback: { readonly calls: () => number; readonly requests: readonly ReceivedCoreRequest[] } | null = null;
-    let fetchSpy: ReturnType<typeof vi.fn> | undefined;
-    if (process.platform === 'win32') {
-      const served = await serveCoreResponses((path) => {
-        const body = responses.get(path);
-        return { status: body === undefined ? 404 : 200, body: JSON.stringify(body) };
-      });
-      port = served.port;
-      loopback = served;
-    } else {
-      fetchSpy = vi.fn(async (url: string) => {
-        const body = responses.get(new URL(url).pathname);
-        return new Response(JSON.stringify(body), { status: body === undefined ? 404 : 200 });
-      });
-      vi.stubGlobal('fetch', fetchSpy);
-    }
+    const loopback = await serveCoreResponses((path) => {
+      const body = responses.get(path);
+      return { status: body === undefined ? 404 : 200, body: JSON.stringify(body) };
+    });
+    const port = loopback.port;
     writeFileSync(
       join(dataDir, RUNTIME_DESCRIPTOR_FILENAME),
       JSON.stringify({
@@ -611,43 +645,63 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
         },
       ),
     ).resolves.toEqual({ extension: 'ok' });
+    expect(await client.requestRunContext({} as never, 'binding-secret')).toMatchObject({ outcome: 'TIMEOUT' });
+    expect(await client.exchangeCapability({} as never, 'binding-secret')).toMatchObject({ outcome: 'UNSUPPORTED' });
+    for (const path of [
+      '/internal/v2/agents/codex/session-end-watch',
+      '/internal/v2/agents/codex/cognition/command',
+      '/internal/v2/agents/codex/cognition/status',
+    ]) {
+      await expect(
+        client.extensionPost(path, {}, path.endsWith('session-end-watch') ? { kind: 'bootstrap' } : { kind: 'binding', bindingSecret: 'binding-secret' }, {
+          name: 'x-sapilume-codex-extension-version',
+          version: 1,
+        }),
+      ).resolves.toEqual({ extension: 'ok' });
+    }
     expect(credentialReader).toHaveBeenCalledWith(expect.any(String), 'bootstrap-account');
-    if (process.platform === 'win32') {
-      const operations = [
-        ['/internal/v2/connector/status/codex', 'GET', 'bootstrap'],
-        ['/internal/v2/connector/bootstrap', 'POST', 'bootstrap'],
-        ['/internal/v2/connector/session-ended', 'POST', 'bootstrap'],
-        ['/internal/v2/connector/preflight', 'POST', 'binding'],
-        ['/internal/v2/connector/events', 'POST', 'binding'],
-        ['/internal/v2/connector/context', 'POST', 'binding'],
-        ['/internal/v2/connector/context/replay', 'POST', 'binding'],
-        ['/internal/v2/connector/run-boundary', 'POST', 'binding'],
-        ['/internal/v2/connector/context/handoff', 'POST', 'binding'],
-        ['/extension', 'POST', 'bootstrap'],
-      ] as const;
-      const requests = loopback!.requests;
-      expect(requests.map((request) => request.path)).toEqual(['/health/live', ...operations.flatMap(([path]) => ['/health/live', path])]);
-      expect(loopback!.calls()).toBe(requests.length);
-      for (const health of requests.filter((request) => request.path === '/health/live')) {
-        expect(health.method).toBe('GET');
-        expect(health.body).toBe('');
-        expect(Object.keys(health.headers).filter((name) => name.startsWith('x-sapilume-'))).toEqual([]);
-      }
-      for (const [index, [path, method, auth]] of operations.entries()) {
-        const request = requests[2 + index * 2]!;
-        expect(request.path).toBe(path);
-        expect(request.method).toBe(method);
-        expect(request.body).toBe(method === 'POST' ? '{}' : '');
-        expect(request.headers['content-type']).toBe(method === 'POST' ? 'application/json' : undefined);
-        const authName = auth === 'bootstrap' ? 'x-sapilume-connector-bootstrap' : 'x-sapilume-agent-binding';
-        const versionName = path === '/extension' ? 'x-sapilume-extension' : 'x-sapilume-contract-version';
-        expect(Object.fromEntries(Object.entries(request.headers).filter(([name]) => name.startsWith('x-sapilume-')))).toEqual({
-          [authName]: auth === 'bootstrap' ? 'x'.repeat(32) : 'binding-secret',
-          [versionName]: path === '/extension' ? '1' : String(AGENT_CONNECTOR_CONTRACT_VERSION),
-        });
-      }
-    } else {
-      expect(fetchSpy).toHaveBeenCalledTimes(11);
+    const operations = [
+      ['/internal/v2/connector/status/codex', 'GET', 'bootstrap'],
+      ['/internal/v2/connector/bootstrap', 'POST', 'bootstrap'],
+      ['/internal/v2/connector/session-ended', 'POST', 'bootstrap'],
+      ['/internal/v2/connector/preflight', 'POST', 'binding'],
+      ['/internal/v2/connector/events', 'POST', 'binding'],
+      ['/internal/v2/connector/context', 'POST', 'binding'],
+      ['/internal/v2/connector/context/replay', 'POST', 'binding'],
+      ['/internal/v2/connector/run-boundary', 'POST', 'binding'],
+      ['/internal/v2/connector/context/handoff', 'POST', 'binding'],
+      ['/extension', 'POST', 'bootstrap'],
+      ['/internal/v2/connector/context/request', 'POST', 'binding'],
+      ['/internal/v2/connector/capability', 'POST', 'binding'],
+      ['/internal/v2/agents/codex/session-end-watch', 'POST', 'bootstrap'],
+      ['/internal/v2/agents/codex/cognition/command', 'POST', 'binding'],
+      ['/internal/v2/agents/codex/cognition/status', 'POST', 'binding'],
+    ] as const;
+    const requests = loopback.requests;
+    expect(requests.map((request) => request.path)).toEqual(['/health/live', ...operations.flatMap(([path]) => ['/health/live', path])]);
+    expect(loopback.calls()).toBe(requests.length);
+    for (const health of requests.filter((request) => request.path === '/health/live')) {
+      expect(health.method).toBe('GET');
+      expect(health.body).toBe('');
+      expect(Object.keys(health.headers).filter((name) => name.startsWith('x-sapilume-'))).toEqual([]);
+    }
+    for (const [index, [path, method, auth]] of operations.entries()) {
+      const request = requests[2 + index * 2]!;
+      expect(request.socket).toBe(requests[1 + index * 2]!.socket);
+      expect(request.path).toBe(path);
+      expect(request.method).toBe(method);
+      expect(request.body).toBe(method === 'POST' ? '{}' : '');
+      expect(request.headers['content-type']).toBe(method === 'POST' ? 'application/json' : undefined);
+      const authName = auth === 'bootstrap' ? 'x-sapilume-connector-bootstrap' : 'x-sapilume-agent-binding';
+      const versionName = path.startsWith('/internal/v2/agents/codex/')
+        ? 'x-sapilume-codex-extension-version'
+        : path === '/extension'
+          ? 'x-sapilume-extension'
+          : 'x-sapilume-contract-version';
+      expect(Object.fromEntries(Object.entries(request.headers).filter(([name]) => name.startsWith('x-sapilume-')))).toEqual({
+        [authName]: auth === 'bootstrap' ? 'x'.repeat(32) : 'binding-secret',
+        [versionName]: versionName === 'x-sapilume-contract-version' ? String(AGENT_CONNECTOR_CONTRACT_VERSION) : '1',
+      });
     }
   });
 
@@ -667,16 +721,9 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
       canonicalUrl: 'http://127.0.0.1:23117/',
       startedAtMs: 1,
     };
-    if (process.platform === 'win32') {
-      const served = await serveCoreResponses(() => ({ status: 200, body: 'x'.repeat(300_000) }));
-      descriptor.port = served.port;
-      descriptor.canonicalUrl = `http://127.0.0.1:${served.port}/`;
-    } else {
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(async () => new Response('x'.repeat(300_000), { status: 200 })),
-      );
-    }
+    const served = await serveCoreResponses(() => ({ status: 200, body: 'x'.repeat(300_000) }));
+    descriptor.port = served.port;
+    descriptor.canonicalUrl = `http://127.0.0.1:${served.port}/`;
     writeFileSync(join(dataDir, RUNTIME_DESCRIPTOR_FILENAME), JSON.stringify(descriptor));
     await expect(
       AgentConnectorCoreClient.connect({

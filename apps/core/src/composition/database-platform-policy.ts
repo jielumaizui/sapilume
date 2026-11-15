@@ -1,13 +1,22 @@
 import {
   openDatabase as openBaselineDatabase,
-  openReadonlyDatabase as openBaselineReadonlyDatabase,
   openTransientScratchDatabase as openBaselineTransientScratchDatabase,
   type SqliteDatabase,
   type SqliteSnapshotBackupPort,
 } from '../adapters/sqlite/database.js';
-import { WindowsDatabaseChildUnreapedError } from '../adapters/sqlite/database-child-process-supervisor.js';
-import { openWindowsDatabase, openWindowsReadonlyDatabase, openWindowsTransientScratchDatabase } from '../adapters/sqlite/windows-sqlite-database.js';
-import { baselineResourceCleanupPolicy, type ResourceCleanupPolicy, windowsResourceCleanupPolicy } from '../support/resource-cleanup.js';
+import { DatabaseChildUnreapedError } from '../adapters/sqlite/database-child-process-supervisor.js';
+import { pendingDatabaseChildren } from '../adapters/sqlite/database-integrity.js';
+import { BackupFileRetirementFailed } from './database-switch-contract.js';
+import { openMacOSDatabase } from '../adapters/sqlite/macos-sqlite-database.js';
+import { openWindowsDatabase, openWindowsTransientScratchDatabase } from '../adapters/sqlite/windows-sqlite-database.js';
+import { readonlyDatabaseOpenerFor, type openReadonlyDatabase } from './readonly-database-platform-policy.js';
+import {
+  baselineResourceCleanupPolicy,
+  cleanupAndRethrow,
+  runAllCleanups,
+  type ResourceCleanupPolicy,
+  windowsResourceCleanupPolicy,
+} from '../support/resource-cleanup.js';
 
 interface DatabaseOperationSettlementInput {
   readonly failed: boolean;
@@ -23,7 +32,8 @@ interface DatabaseSnapshotBackupInput {
 }
 
 interface DatabaseValidationFailureInput {
-  readonly database: Pick<SqliteDatabase, 'close'>;
+  readonly database: SqliteDatabase;
+  readonly databasePath: string;
   readonly primary: unknown;
   readonly closeAttempted: boolean;
   readonly failureCleanups: readonly (() => void)[];
@@ -33,34 +43,37 @@ type DatabaseValidationFailure = (input: DatabaseValidationFailureInput) => neve
 
 type DatabaseOperationSettlement = (input: DatabaseOperationSettlementInput) => void;
 
-function settleDatabaseOperation(cleanup: ResourceCleanupPolicy, input: DatabaseOperationSettlementInput): void {
-  if (input.failed) cleanup.rethrow(input.primary, 'database operation failed and cleanup was incomplete', input.cleanups);
-  cleanup.run('database operation cleanup failed', input.cleanups);
+function settleDatabaseOperation(input: DatabaseOperationSettlementInput): void {
+  if (input.failed) cleanupAndRethrow(input.primary, 'database operation failed and cleanup was incomplete', input.cleanups);
+  runAllCleanups('database operation cleanup failed', input.cleanups);
 }
 
-function rethrowBaselineDatabaseValidationFailure(input: DatabaseValidationFailureInput): never {
-  let failure = input.primary;
-  if (!input.closeAttempted) {
+function rethrowDatabaseValidationFailure(input: DatabaseValidationFailureInput): never {
+  const failures = [input.primary];
+  if (!input.closeAttempted && input.database.isOpen) {
     try {
       input.database.close();
     } catch (closeFailure) {
-      failure = closeFailure;
+      failures.push(closeFailure);
     }
   }
-  baselineResourceCleanupPolicy.run('unused', input.failureCleanups);
-  throw failure;
-}
-
-function rethrowWindowsDatabaseValidationFailure(input: DatabaseValidationFailureInput): never {
-  windowsResourceCleanupPolicy.rethrow(input.primary, 'database validation failed and cleanup was incomplete', [
-    ...(input.closeAttempted ? [] : [() => input.database.close()]),
-    ...input.failureCleanups,
-  ]);
+  if (input.database.isOpen) throw new BackupFileRetirementFailed(input.databasePath, input.database, failures);
+  if (pendingDatabaseChildren(input.primary).length === 0) {
+    for (const cleanup of input.failureCleanups) {
+      try {
+        cleanup();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+  }
+  if (failures.length === 1) throw input.primary;
+  throw new AggregateError(failures, 'database validation failed and cleanup was incomplete');
 }
 
 export interface DatabasePlatformPolicy {
   readonly openDatabase: typeof openBaselineDatabase;
-  readonly openReadonlyDatabase: typeof openBaselineReadonlyDatabase;
+  readonly openReadonlyDatabase: typeof openReadonlyDatabase;
   readonly openTransientScratchDatabase: typeof openBaselineTransientScratchDatabase;
   readonly cleanup: ResourceCleanupPolicy;
   readonly rethrowValidationFailure: DatabaseValidationFailure;
@@ -71,34 +84,40 @@ export interface DatabasePlatformPolicy {
 
 export const baselineDatabasePlatformPolicy: DatabasePlatformPolicy = Object.freeze({
   openDatabase: openBaselineDatabase,
-  openReadonlyDatabase: openBaselineReadonlyDatabase,
+  openReadonlyDatabase: readonlyDatabaseOpenerFor('baseline'),
   openTransientScratchDatabase: openBaselineTransientScratchDatabase,
   cleanup: baselineResourceCleanupPolicy,
-  rethrowValidationFailure: rethrowBaselineDatabaseValidationFailure,
-  settleOperation: (input: DatabaseOperationSettlementInput) => settleDatabaseOperation(baselineResourceCleanupPolicy, input),
+  rethrowValidationFailure: rethrowDatabaseValidationFailure,
+  settleOperation: settleDatabaseOperation,
   backupSnapshot: (input: DatabaseSnapshotBackupInput) =>
     input.onProgress === undefined ? input.database.backup(input.destinationPath) : input.database.backup(input.destinationPath, input.onProgress),
-  backupCleanupRetained: () => false,
+  backupCleanupRetained: (failure: unknown) => failure instanceof BackupFileRetirementFailed,
+});
+
+export const macOSDatabasePlatformPolicy: DatabasePlatformPolicy = Object.freeze({
+  ...baselineDatabasePlatformPolicy,
+  openDatabase: openMacOSDatabase,
 });
 
 export const windowsDatabasePlatformPolicy: DatabasePlatformPolicy = Object.freeze({
   openDatabase: openWindowsDatabase,
-  openReadonlyDatabase: openWindowsReadonlyDatabase,
+  openReadonlyDatabase: readonlyDatabaseOpenerFor('windows'),
   openTransientScratchDatabase: openWindowsTransientScratchDatabase,
   cleanup: windowsResourceCleanupPolicy,
-  rethrowValidationFailure: rethrowWindowsDatabaseValidationFailure,
-  settleOperation: (input: DatabaseOperationSettlementInput) => settleDatabaseOperation(windowsResourceCleanupPolicy, input),
+  rethrowValidationFailure: rethrowDatabaseValidationFailure,
+  settleOperation: settleDatabaseOperation,
   backupSnapshot: (input: DatabaseSnapshotBackupInput) => input.database.backup(input.destinationPath, input.onProgress, input.onResourceUsage),
-  backupCleanupRetained: (failure: unknown) => failure instanceof WindowsDatabaseChildUnreapedError,
+  backupCleanupRetained: (failure: unknown) => failure instanceof DatabaseChildUnreapedError || failure instanceof BackupFileRetirementFailed,
 });
 
-/** The sole host selector for SQLite connection ownership. */
+/** Host selector for the full SQLite policy, including the shared read-only opener. */
 export function databasePlatformPolicyFor(platformKind: string): DatabasePlatformPolicy {
-  return platformKind === 'windows' || platformKind === 'win32' ? windowsDatabasePlatformPolicy : baselineDatabasePlatformPolicy;
+  if (platformKind === 'windows' || platformKind === 'win32') return windowsDatabasePlatformPolicy;
+  if (platformKind === 'macos' || platformKind === 'darwin') return macOSDatabasePlatformPolicy;
+  return baselineDatabasePlatformPolicy;
 }
 
 export const productionDatabasePlatformPolicy = databasePlatformPolicyFor(process.platform);
 
 export const openDatabase = productionDatabasePlatformPolicy.openDatabase;
-export const openReadonlyDatabase = productionDatabasePlatformPolicy.openReadonlyDatabase;
 export const openTransientScratchDatabase = productionDatabasePlatformPolicy.openTransientScratchDatabase;

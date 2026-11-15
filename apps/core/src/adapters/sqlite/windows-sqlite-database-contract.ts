@@ -1,12 +1,15 @@
-import type { WindowsSqliteReservedBackupTarget } from './windows-sqlite-backup-target.js';
+import type { BeforeDatabaseChildOpen } from './database-child-process-contract.js';
+import type { SqliteCheckpointPort } from './database-checkpoint-contract.js';
+export interface WindowsSqliteReservedBackupTarget {
+  readonly path: string;
+  readonly dev: number | bigint;
+  readonly ino: number | bigint;
+  readonly size: number;
+  readonly mtimeNs: bigint;
+  readonly changeNs: bigint;
+}
 
-export interface WindowsSqliteCheckpointPort {
-  readonly isOpen: boolean;
-  enableAutomaticWriteAheadLogCheckpoints(): void;
-  waitForWriteAheadLogCheckpoint(signal?: AbortSignal): Promise<void>;
-  waitForActiveWriteAheadLogCheckpoint(signal: AbortSignal): Promise<void>;
-  drainWriteAheadLogCheckpoint(): Promise<void>;
-  close(): void;
+export interface WindowsSqliteCheckpointPort extends SqliteCheckpointPort {
   closeRetiredWriteAheadLog(): WindowsClosedWriteAheadLogReceipt;
 }
 
@@ -15,6 +18,7 @@ export interface WindowsSqliteBackupPort {
     target: WindowsSqliteReservedBackupTarget,
     onProgress?: (progress: { totalPages: number; remainingPages: number }) => void,
     onResourceUsage?: (residentBytes: number) => void,
+    beforeDatabaseOpen?: BeforeDatabaseChildOpen,
   ): Promise<void>;
 }
 

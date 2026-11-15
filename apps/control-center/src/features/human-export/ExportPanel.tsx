@@ -1,14 +1,13 @@
 import type { ExportOperationStatusView, ExportPreviewView } from '@sapilume/core/control-center/exports-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
-import { useEffect, useRef, useState } from 'react';
-import { commandErrorText } from '../../api/command-error';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { commandErrorText, commandWasDefinitelyRejected } from '../../api/command-error';
 import { exportsClient } from '../../api/exports-client';
 import { ApiCommandError } from '../../api/transport';
-import { commandWasDefinitelyRejected } from '../../api/command-error';
 import management from '../../components/management-card.module.css';
 import primitives from '../../components/primitives.module.css';
 import { translate as t } from '../../i18n';
-import { observeDurableOperation } from '../durable-operation-observation';
+import { useDurableOperationObservation } from '../durable-operation-observation';
 import styles from './export.module.css';
 
 type ExportFailureKey =
@@ -42,8 +41,6 @@ const FAILURE_KEYS: Partial<Record<string, ExportFailureKey>> = {
   EXPORT_INTERRUPTED: 'exportFailedInterrupted',
 };
 
-type ExportObservation = { readonly kind: 'POLLING' } | { readonly kind: 'PAUSED'; readonly reason: 'PAGE_HIDDEN' | 'AUTOMATIC_WINDOW_EXHAUSTED' };
-
 function exportFailureText(error: unknown, locale: Locale): string {
   if (error instanceof ApiCommandError) {
     const key = FAILURE_KEYS[error.code];
@@ -74,58 +71,47 @@ export function ExportPanel({ locale }: { locale: Locale }) {
   const [status, setStatus] = useState<ExportOperationStatusView | null>(null);
   const [failure, setFailure] = useState<unknown>(null);
   const [observationError, setObservationError] = useState<unknown>(null);
-  const [observation, setObservation] = useState<ExportObservation>({ kind: 'POLLING' });
-  const [observationCycle, setObservationCycle] = useState(0);
-
-  useEffect(() => {
-    if (!running) return undefined;
-    void observationCycle;
-    const controller = new AbortController();
-    let mounted = true;
-    setObservation({ kind: 'POLLING' });
-    void observeDurableOperation({
-      signal: controller.signal,
-      readReceipt: async (signal) => {
-        const next = (await exportsClient.exportStatus(signal)).status;
-        if (mounted && !signal.aborted) {
-          setStatus(next);
-          setObservationError(null);
-        }
-        return { outcome: next.state === 'RUNNING' ? ('PROCESSING' as const) : ('FINAL' as const), status: next };
-      },
-      onTransientError: (error) => {
-        if (mounted) setObservationError(error);
-      },
-    }).then((result) => {
-      if (!mounted) return;
-      if (result.kind === 'FINAL') {
-        const next = result.receipt.status;
-        setStatus(next);
-        setObservationError(null);
-        setRunning(false);
-        if (next.state === 'IDLE') {
-          // IDLE provides no publication receipt; it does not prove that
-          // an earlier command left no file at the destination.
-          setFailure(new ApiCommandError('EXPORT_INTERRUPTED', 0, undefined));
-        }
-      } else if (result.kind === 'PAUSED') {
-        setObservation(result);
-      } else if (result.kind === 'REJECTED') {
-        setFailure(result.error);
-        setRunning(false);
-      }
-    });
+  const lifetime = useRef<object | null>(null);
+  const commandEpoch = useRef(0);
+  useLayoutEffect(() => {
+    lifetime.current = {};
     return () => {
-      mounted = false;
-      controller.abort();
+      lifetime.current = null;
+      commandEpoch.current += 1;
     };
-  }, [observationCycle, running]);
+  }, []);
+  const { observation, resume, stop } = useDurableOperationObservation({
+    identity: 'human-readable-export',
+    readReceipt: async (signal) => {
+      const next = (await exportsClient.exportStatus(signal)).status;
+      return { outcome: next.state === 'RUNNING' ? ('PROCESSING' as const) : ('FINAL' as const), status: next };
+    },
+    onReceipt: ({ status: next }) => {
+      if ((preview !== null || previewing) && !running && next.state !== 'RUNNING') {
+        setObservationError(null);
+        return;
+      }
+      setStatus(next);
+      setObservationError(null);
+      setRunning(next.state === 'RUNNING');
+      if (next.state === 'IDLE' && running) {
+        // A missing receipt cannot prove whether a previously accepted export published.
+        setFailure(new ApiCommandError('EXPORT_INTERRUPTED', 0, undefined));
+      }
+    },
+    rejectWhen: (error) => error instanceof ApiCommandError && [401, 403, 404].includes(error.status),
+    onTransientError: setObservationError,
+    onRejected: (error) => {
+      setStatus(null);
+      setRunning(false);
+      setFailure(error);
+    },
+  });
 
   const checkStatus = () => {
     setFailure(null);
     setObservationError(null);
-    setObservation({ kind: 'POLLING' });
-    setObservationCycle((value) => value + 1);
+    resume();
   };
 
   const resetForNewAttempt = () => {
@@ -134,7 +120,6 @@ export function ExportPanel({ locale }: { locale: Locale }) {
     setStatus(null);
     setFailure(null);
     setObservationError(null);
-    setObservation({ kind: 'POLLING' });
     setRequestId(crypto.randomUUID());
   };
 
@@ -151,23 +136,34 @@ export function ExportPanel({ locale }: { locale: Locale }) {
 
   const runPreview = async () => {
     if (startPending.current || running || previewing) return;
+    const owner = lifetime.current;
+    if (owner === null) return;
+    const epoch = ++commandEpoch.current;
+    const current = () => lifetime.current === owner && commandEpoch.current === epoch;
     setPreviewing(true);
     setFailure(null);
     setObservationError(null);
     setStatus(null);
     try {
       const response = await exportsClient.previewExport({ requestId, includeEvidence });
+      if (!current()) return;
       setPreview(response.preview);
     } catch (error) {
+      if (!current()) return;
       setPreview(null);
       setFailure(error);
     } finally {
-      setPreviewing(false);
+      if (current()) setPreviewing(false);
     }
   };
 
   const runStart = async () => {
     if (preview === null || startPending.current || running || previewing) return;
+    const owner = lifetime.current;
+    if (owner === null) return;
+    const epoch = ++commandEpoch.current;
+    const current = () => lifetime.current === owner && commandEpoch.current === epoch;
+    stop();
     startPending.current = true;
     setStarting(true);
     setFailure(null);
@@ -178,39 +174,51 @@ export function ExportPanel({ locale }: { locale: Locale }) {
         previewRequestId: preview.requestId,
         ...(destinationPath.trim().length === 0 ? {} : { destinationPath: destinationPath.trim() }),
       });
+      if (!current()) return;
       setStatus(response.status);
       setRunning(response.status.state === 'RUNNING');
     } catch (error) {
+      if (!current()) return;
       if (commandWasDefinitelyRejected(error)) {
         setFailure(error);
       } else {
         setObservationError(error);
-        setObservation({ kind: 'POLLING' });
         setRunning(true);
       }
     } finally {
-      setPreview(null);
-      setRequestId(crypto.randomUUID());
-      startPending.current = false;
-      setStarting(false);
+      if (current()) {
+        setPreview(null);
+        setRequestId(crypto.randomUUID());
+        startPending.current = false;
+        setStarting(false);
+        resume();
+      }
     }
   };
 
   const runCancel = async () => {
+    const owner = lifetime.current;
+    if (owner === null) return;
+    const epoch = ++commandEpoch.current;
+    const current = () => lifetime.current === owner && commandEpoch.current === epoch;
+    stop();
     try {
       const response = await exportsClient.cancelExport();
+      if (!current()) return;
       setStatus(response.status);
       setObservationError(null);
       setRunning(response.status.state === 'RUNNING');
     } catch (error) {
+      if (!current()) return;
       if (error instanceof ApiCommandError && error.code === 'EXPORT_NOT_RUNNING') {
         setFailure(error);
         setRunning(false);
       } else {
         setObservationError(error);
-        setObservation({ kind: 'POLLING' });
         setRunning(true);
       }
+    } finally {
+      if (current()) resume();
     }
   };
 
@@ -281,7 +289,7 @@ export function ExportPanel({ locale }: { locale: Locale }) {
         </div>
       )}
 
-      {running ? (
+      {running || observation.kind === 'PAUSED' ? (
         <div className={styles.progress} role="status" aria-live="polite" data-testid="export-progress">
           <span>{observation.kind === 'PAUSED' ? t('exportObservationPaused', locale) : t('exportWorking', locale)}</span>
           {observation.kind === 'POLLING' ? <progress /> : null}
@@ -290,9 +298,11 @@ export function ExportPanel({ locale }: { locale: Locale }) {
               {t('exportCheckStatus', locale)}
             </button>
           ) : null}
-          <button type="button" onClick={() => void runCancel()}>
-            {t('exportCancel', locale)}
-          </button>
+          {running ? (
+            <button type="button" onClick={() => void runCancel()}>
+              {t('exportCancel', locale)}
+            </button>
+          ) : null}
         </div>
       ) : null}
 

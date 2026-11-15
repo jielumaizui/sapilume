@@ -661,16 +661,13 @@ describe('global SourceEvidence directory owner', () => {
 
   it('ends as REVOKED when the grant is revoked after the first deletion commit', async () => {
     const root = temporaryDirectory('sapilume-directory-root-');
-    let armedCalls = 0;
     let armed = false;
     const { dataLifecycle, sourceEvidence, service } = harness({
       eligibilityHook: () => {
         if (!armed) return;
-        armedCalls += 1;
-        // Armed scan calls: 1 = request freeze; 2/3 bracket the first
-        // deletion's asynchronous root stat; the fourth check (second
-        // deletion) observes the revocation.
-        if (armedCalls === 4) revoke();
+        // Trigger on the actual committed receipt, not a count of checks:
+        // read-only completeness validation may also check authorization.
+        if (sourceEvidence.directorySync.directoryEntries(binding.bindingId).some((entry) => entry.lastOutcome === 'MISSING_OBSERVED')) revoke();
       },
     });
     write(root, 'd1.md', '# one\n');

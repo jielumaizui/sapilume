@@ -10,6 +10,7 @@ import type { BackupRestorePreview } from '../../composition/backup-restore.js';
 import type { HumanReadableExportCoordinator } from '../../composition/export-composer.js';
 import type { PortableArchiveExportCoordinator } from '../../composition/portable-archive-export.js';
 import type { PortableArchiveRestoreCoordinator } from '../../composition/portable-archive-restore.js';
+import type { HiveTileQuery } from '../../composition/read-model-stack.js';
 import type { ConversationHistoryDiscovery } from '../../composition/source-conversation-history-stack.js';
 import type { SupportBundleService } from '../../composition/support-bundle.js';
 import type { WebSessionBootstrap } from '../../composition/web-session-bootstrap.js';
@@ -55,6 +56,7 @@ export interface BackupRestoreRoutes {
   ): Promise<{
     restored: true;
     backup: BackupRestorePreview;
+    cleanupPending: boolean;
   }>;
 }
 
@@ -127,6 +129,7 @@ export interface ControlCenterServerOptions {
   sourceLibraryReadModel: SourceLibraryReadModel;
   cognitionWorkshopReadModel: CognitionWorkshopReadModel;
   cognitionHiveReadModel: CognitionHiveReadModel;
+  queryHiveTile: HiveTileQuery;
   cognitionMocReadModel: CognitionMocReadModel;
   globalDiscoveryReadModel: GlobalDiscoveryReadModel;
   readModelStore: ReadModelStore;

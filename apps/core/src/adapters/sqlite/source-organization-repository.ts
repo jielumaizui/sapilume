@@ -20,7 +20,18 @@ export abstract class SqliteSourceOrganizationRepository {
     protected readonly readModels: ReadModelStore,
   ) {}
 
-  findSourceByStableOrigin(input: { userId: string; sourceKind: SourceKind; stableOriginKey: Buffer }): SourceRecord | null {
+  sourceMutationWatermark(): number {
+    const row = this.db.get<{ latest: number }>(
+      `SELECT latest_written_owner_watermark AS latest
+       FROM app_projection_watermarks WHERE projection_kind = 'SOURCES'`,
+    );
+    if (row === undefined || !Number.isSafeInteger(row.latest) || row.latest < 0) {
+      throw new SourceEvidenceStateCorrupt();
+    }
+    return row.latest;
+  }
+
+  findSourceByStableOrigin(input: { userId: string; sourceKind: Exclude<SourceKind, 'AGENT_CONVERSATION'>; stableOriginKey: Buffer }): SourceRecord | null {
     return sourceFromRow(
       this.db.get<SourceRow>(
         `SELECT ${SOURCE_COLUMNS} FROM se_sources
@@ -38,6 +49,7 @@ export abstract class SqliteSourceOrganizationRepository {
 
   insertSource(input: {
     sourceId?: string;
+    conversationCaptureGeneration: number;
     userId: string;
     sourceKind: SourceKind;
     stableOriginKey: Buffer;
@@ -55,9 +67,9 @@ export abstract class SqliteSourceOrganizationRepository {
       this.db.run(
         `INSERT INTO se_sources (
          source_id, user_id, source_kind, stable_origin_key, origin_agent_id,
-         connector_installation_id, native_session_id, source_generation,
+         connector_installation_id, native_session_id, conversation_capture_generation, source_generation,
          lifecycle_state, created_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'ACTIVE', ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 'ACTIVE', ?)`,
         sourceId,
         input.userId,
         input.sourceKind,
@@ -65,6 +77,7 @@ export abstract class SqliteSourceOrganizationRepository {
         input.originAgentId,
         input.connectorInstallationId,
         input.nativeSessionId,
+        input.conversationCaptureGeneration,
         createdAtMs,
       ).changes !== 1
     )

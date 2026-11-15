@@ -1,3 +1,4 @@
+import { databaseFileRollbackBlocked } from './database-switch-contract.js';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +7,6 @@ import {
   adoptStagedDatabaseOnWindows,
   recoverInterruptedWindowsSwitch,
   type WindowsDatabaseSwitchFileSystem,
-  windowsDatabaseFileRollbackBlocked,
   windowsDatabaseSwitchFileSystem,
 } from './windows-database-switch.js';
 
@@ -29,6 +29,62 @@ function temporaryDirectory(): string {
 function fileSystem(overrides: Partial<WindowsDatabaseSwitchFileSystem> = {}): WindowsDatabaseSwitchFileSystem {
   return { ...windowsDatabaseSwitchFileSystem, ...overrides };
 }
+
+it.each([false, true])('keeps a post-validation commit barrier without a previous Windows database (fault: %s)', async (fault) => {
+  const directory = temporaryDirectory();
+  const current = join(directory, 'sapilume.db');
+  const staged = join(directory, 'staged.db');
+  let validated = false;
+  let syncs = 0;
+  const remove = vi.fn(windowsDatabaseSwitchFileSystem.removeFileSet);
+  try {
+    writeFileSync(staged, 'candidate');
+    const operation = adoptStagedDatabaseOnWindows(
+      current,
+      staged,
+      () => {
+        validated = true;
+      },
+      fileSystem({
+        removeFileSet: remove,
+        syncDirectory: (path) => {
+          syncs += 1;
+          if (syncs === 2) {
+            expect(validated).toBe(true);
+            if (fault) throw new Error('COMMIT_SYNC_FAILED');
+          }
+          windowsDatabaseSwitchFileSystem.syncDirectory(path);
+        },
+      }),
+    );
+    if (fault) await expect(operation).rejects.toThrow('COMMIT_SYNC_FAILED');
+    else await expect(operation).resolves.toEqual({ committed: true, cleanupPending: null });
+    expect(syncs).toBe(fault ? 3 : 2);
+    expect(remove).toHaveBeenCalledTimes(fault ? 1 : 0);
+    expect(existsSync(current)).toBe(!fault);
+    expect(existsSync(`${current}.pre-restore-committed`)).toBe(false);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('keeps the Windows candidate when validation destroys the only complete old generation', async () => {
+  const directory = temporaryDirectory();
+  const current = join(directory, 'sapilume.db');
+  const staged = join(directory, 'staged.db');
+  try {
+    writeFileSync(current, 'old');
+    writeFileSync(staged, 'candidate');
+    const failure = await adoptStagedDatabaseOnWindows(current, staged, () => {
+      rmSync(`${current}.pre-restore`);
+      throw new Error('VALIDATION_FAILED');
+    }).catch((error: unknown) => error);
+    expect(databaseFileRollbackBlocked(failure)).toBe(true);
+    expect(readFileSync(current, 'utf8')).toBe('candidate');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 it('recovers a complete Windows precommit file set', () => {
   const directory = temporaryDirectory();
@@ -110,7 +166,7 @@ it.each([false, true])('preserves actual file bytes after a member rename fails 
     );
     expect(validate).not.toHaveBeenCalled();
     expect(renamed).toEqual([`${databasePath}-wal`, `${databasePath}-shm`, `${preRestore}-wal`]);
-    expect(windowsDatabaseFileRollbackBlocked(failure)).toBe(rollbackFails);
+    expect(databaseFileRollbackBlocked(failure)).toBe(rollbackFails);
     if (rollbackFails) expect(failure).toMatchObject({ errors: [primary, rollbackFailure] });
     else expect(failure).toBe(primary);
     renameFault.before = undefined;
@@ -156,7 +212,7 @@ it.each(['candidate', 'commit'] as const)('retains split %s files when the inter
       () => null,
       (error: unknown) => error,
     );
-    expect(windowsDatabaseFileRollbackBlocked(failure)).toBe(true);
+    expect(databaseFileRollbackBlocked(failure)).toBe(true);
     expect(rollback).toHaveBeenCalledTimes(phase === 'commit' ? 1 : 0);
     renameFault.before = undefined;
     const snapshot = new Map<string, Buffer>();
@@ -388,7 +444,7 @@ it('returns one persistent cleanup receipt after exactly two committed-artifact 
         removeFileSet: async (path) => {
           if (path === committed) {
             committedCleanupCalls += 1;
-            if (committedCleanupCalls > 1) throw new Error('COMMITTED_CLEANUP_FAILED');
+            throw new Error('COMMITTED_CLEANUP_FAILED');
           }
           await windowsDatabaseSwitchFileSystem.removeFileSet(path);
         },
@@ -396,7 +452,8 @@ it('returns one persistent cleanup receipt after exactly two committed-artifact 
     );
 
     expect(result.cleanupPending).toMatchObject({ path: committed, error: new Error('COMMITTED_CLEANUP_FAILED') });
-    expect(committedCleanupCalls).toBe(3);
+    expect(committedCleanupCalls).toBe(2);
+    expect(result.committed).toBe(true);
     expect(readFileSync(databasePath, 'utf8')).toBe('candidate');
     expect(readFileSync(`${databasePath}-journal`, 'utf8')).toBe('candidate-journal');
     expect(readFileSync(committed, 'utf8')).toBe('old');

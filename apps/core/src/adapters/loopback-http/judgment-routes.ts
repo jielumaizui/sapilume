@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ExternalSearchProfileSaveCleanupFailed } from '../../application/external-search-profile-command.js';
 import { ConfigurationRevisionConflict } from '../../application/configuration-store.js';
 import { decisionSupportEnvelopeApprovalText } from '../../application/decision-support-envelope-command.js';
 import { DecisionSupportEnvelopeConflict } from '../../modules/user-control/decision-support-envelope.js';
@@ -154,6 +155,7 @@ export function registerJudgmentRoutes(context: JudgmentRouteContext): void {
     try {
       return ExternalSearchProfileResponseSchema.parse(await options.externalSearchProfile.save(parsed.data));
     } catch (error) {
+      if (error instanceof ExternalSearchProfileSaveCleanupFailed) return sendError(reply, 500, error.code, { profileSaved: false, cleanup: error.cleanup });
       if (error instanceof Error && ['EXTERNAL_SEARCH_PROFILE_STALE', 'EXTERNAL_SEARCH_CREDENTIAL_REBIND_REQUIRED'].includes(error.message))
         return sendError(reply, 409, error.message);
       return sendError(reply, 400, 'EXTERNAL_SEARCH_PROFILE_SAVE_FAILED');

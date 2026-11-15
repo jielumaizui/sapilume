@@ -98,4 +98,45 @@ describe('installation lifecycle layout', () => {
     expect(service.programArguments).toEqual([layout.stableRuntimeEntrypointPath, layout.stableLauncherPath, '--installation-root', layout.installationRoot]);
     expect(JSON.stringify(service)).not.toContain('/generations/');
   });
+
+  it.each(['DEVELOPMENT_LOCAL', 'TEST_SIGNED_ISOLATED'] as const)('resolves retained %s and still rejects runtime identity drift', (provenance) => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'sapilume-retained-layout-')));
+    try {
+      const reopen = () =>
+        process.platform === 'win32' ? resolveWindowsInstallLayout({ USERPROFILE: root }, root) : resolveInstallLayout({ HOME: root }, root);
+      const layout = reopen();
+      const platform = process.platform === 'win32' ? ('win32' as const) : ('darwin' as const);
+      const arch = process.arch === 'x64' ? ('x64' as const) : ('arm64' as const);
+      const payload = lifecyclePayloadFixture(root, 'RETAINED', { platform, arch });
+      const state = payload.launcherControl.installationState;
+      if (state.mode !== 'UNINSTALLED_DATA_RETAINED') throw new Error('fixture is not retained');
+      const runtime = { ...payload.launcherControl.stableRuntime, root: join(layout.controlRoot, 'runtime', `node-24.19.0-${platform}-${arch}`) };
+      const stored = {
+        ...payload,
+        launcherControl: {
+          ...payload.launcherControl,
+          stableRuntime: runtime,
+          installationState: { ...state, retainedDataGeneration: { ...state.retainedDataGeneration, provenance } },
+        },
+      };
+      mkdirSync(layout.controlRoot);
+      const exact = installationLifecycleStoreCodec.encode(stored);
+      writeFileSync(layout.lifecycleStorePath, exact);
+      expect(reopen().stableRuntimeRoot).toBe(runtime.root);
+      expect(readFileSync(layout.lifecycleStorePath, 'utf8')).toBe(exact);
+      for (const changed of [
+        { ...runtime, platform: platform === 'darwin' ? ('win32' as const) : ('darwin' as const) },
+        { ...runtime, arch: arch === 'arm64' ? ('x64' as const) : ('arm64' as const) },
+        { ...runtime, root: join(root, 'foreign-runtime') },
+      ]) {
+        writeFileSync(
+          layout.lifecycleStorePath,
+          installationLifecycleStoreCodec.encode({ ...stored, launcherControl: { ...stored.launcherControl, stableRuntime: changed } }),
+        );
+        expect(reopen).toThrow(/runtime (platform|root)/u);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

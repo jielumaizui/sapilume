@@ -120,6 +120,7 @@ export async function recordNativeContextUnit(
   index: number,
   cohort: string,
   recordFeedback = true,
+  feedbackMode: 'TOO_LONG' | 'NEEDED_NOT_PROVIDED' | 'VECTOR_FAILURE' = 'TOO_LONG',
 ): Promise<string> {
   const { core, userId, agentRegistrationId, captureGeneration, contextGeneration, taskText } = input;
   const nativeTurnId = `${cohort}-turn-${index}`;
@@ -135,6 +136,7 @@ export async function recordNativeContextUnit(
   const payloadSha256 = `sha256:${createHash('sha256').update(taskText).digest('hex')}`;
   const accepted = core.stack.sourceEvidence.connectorCapture.accept(
     {
+      userId,
       agentRegistrationId: agentRegistrationId,
       connectorInstallationId: 'p4-remote-installation',
       nativeSessionId,
@@ -190,6 +192,7 @@ export async function recordNativeContextUnit(
   core.stack.sourceEvidence.connectorCapture.complete(accepted.inboxId, inboxClaim.claimToken, source.sourceRevisionId);
   const delivery = await core.stack.agentRuntime.requestContextForRun(
     {
+      conversationCaptureGeneration: 0,
       turnId: nativeTurnId,
       nativeTurnId,
       agentRegistrationId: agentRegistrationId,
@@ -207,6 +210,18 @@ export async function recordNativeContextUnit(
   );
   expect(delivery.delivery.outcome, JSON.stringify(delivery.delivery)).toBe('PREPARED');
   if (recordFeedback) {
+    const packId = core.stack.context.packIdForIdentity(delivery.delivery.contextPackIdentity!, run.runId)!;
+    const missing =
+      feedbackMode === 'NEEDED_NOT_PROVIDED'
+        ? core.stack.db.get<{ revisionId: string }>(
+            `SELECT cognitive_revision_id AS revisionId FROM cg_revisions
+             WHERE lifecycle_state = 'ACTIVE' AND statement LIKE '%policy alpha uses%'
+               AND cognitive_revision_id NOT IN (SELECT cognitive_revision_id FROM ct_context_pack_items WHERE pack_id = ?)
+             ORDER BY cognitive_revision_id LIMIT 1`,
+            packId,
+          )
+        : undefined;
+    if (feedbackMode === 'NEEDED_NOT_PROVIDED') expect(missing).toBeDefined();
     core.stack.runFeedback.record({
       userId,
       runId: run.runId,
@@ -217,10 +232,10 @@ export async function recordNativeContextUnit(
         feedbackId: randomUUID(),
         runIds: [run.runId],
         primaryExposureId: delivery.delivery.exposureId,
-        contextHelpfulness: 'NOT_HELPFUL',
+        contextHelpfulness: feedbackMode === 'VECTOR_FAILURE' ? 'UNSURE' : 'NOT_HELPFUL',
         taskOutcome: 'PARTIAL',
-        reasonCodes: ['TOO_LONG'],
-        itemJudgments: [],
+        reasonCodes: feedbackMode === 'TOO_LONG' ? ['TOO_LONG'] : feedbackMode === 'VECTOR_FAILURE' ? ['TOO_SLOW'] : ['MISSING_CONTEXT'],
+        itemJudgments: missing === undefined ? [] : [{ packId: null, cognitiveRevisionId: missing.revisionId, judgment: 'NEEDED_NOT_PROVIDED' }],
         note: '',
         reportedBy: 'USER',
       },
@@ -298,6 +313,7 @@ export function captureControlledContextSource(input: {
   const payloadSha256 = `sha256:${createHash('sha256').update(input.taskText).digest('hex')}`;
   const turn = input.core.stack.sourceEvidence.connectorCapture.accept(
     {
+      userId: input.userId,
       agentRegistrationId: input.agentRegistrationId,
       connectorInstallationId: 'p4-remote-installation',
       nativeSessionId: 'controlled-session',
@@ -337,7 +353,15 @@ export function captureControlledContextSource(input: {
   });
 }
 
-export async function startRemoteContextCore(qa = false, qaIdentityKind: 'IMMUTABLE_REVISION' | 'MUTABLE_ALIAS' = 'IMMUTABLE_REVISION', realHttps = false) {
+export async function startRemoteContextCore(
+  qa = false,
+  qaIdentityKind: 'IMMUTABLE_REVISION' | 'MUTABLE_ALIAS' = 'IMMUTABLE_REVISION',
+  realHttps = false,
+  options: {
+    readonly embedding?: (text: string) => readonly number[] | null;
+    readonly sourceText?: (name: string, text: string) => string;
+  } = {},
+) {
   const root = mkdtempSync(join(tmpdir(), 'sapilume-p4-remote-replay-'));
   roots.push(root);
   const dataDir = join(root, 'data');
@@ -383,7 +407,9 @@ export async function startRemoteContextCore(qa = false, qaIdentityKind: 'IMMUTA
       embeddingHold.entered();
       await embeddingHold.release;
     }
-    return new Response(JSON.stringify({ model: body.model, data: [{ index: 0, embedding: [3, 4] }], usage: { prompt_tokens: 7, total_tokens: 7 } }), {
+    const embedding = options.embedding === undefined ? [3, 4] : options.embedding(body.input[0]!);
+    if (embedding === null) return new Response('synthetic unavailable', { status: 503 });
+    return new Response(JSON.stringify({ model: body.model, data: [{ index: 0, embedding }], usage: { prompt_tokens: 7, total_tokens: 7 } }), {
       status: 200,
       headers: { 'content-type': 'application/json' },
     });
@@ -471,12 +497,13 @@ export async function startRemoteContextCore(qa = false, qaIdentityKind: 'IMMUTA
   });
   const taskText = 'Synthetic deployment policy';
   for (const [index, name] of ['alpha', 'bravo', 'cider', 'delta'].entries()) {
+    const sourceText = `${taskText} ${name} uses a fixed rollback window.`;
     const source = core.stack.runFeedback.record({
       userId,
       runId: initial.runId,
       exposureId: null,
       commandId: randomUUID(),
-      text: `${taskText} ${name} uses a fixed rollback window.`,
+      text: options.sourceText?.(name, sourceText) ?? sourceText,
     });
     await vi.waitUntil(
       async () => {
@@ -595,6 +622,20 @@ export async function startRemoteContextCore(qa = false, qaIdentityKind: 'IMMUTA
     embeddingCalls,
     providerRequests,
     recordNativeUnit,
+    restart: async () => {
+      await core.close();
+      const reopened = await start({
+        dataDir,
+        uiDir,
+        platform,
+        port: await freePort(),
+        autoOpen: false,
+        ...ISOLATED_AGENT_PROBES,
+        modelTransport: realHttps ? loopbackHttpsTransport() : fixtureTransport,
+      });
+      cores.push(reopened);
+      return reopened;
+    },
     holdEmbedding: (hold: typeof embeddingHold) => {
       embeddingHold = hold;
     },

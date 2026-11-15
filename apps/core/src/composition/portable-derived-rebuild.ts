@@ -131,7 +131,14 @@ export async function rebuildPortableDerivedState(
     ownerObjectId: id,
     dueAtMs: rebuiltAtMs,
     createdAtMs: Math.max(createdAtMs, rebuiltAtMs),
-    summaryDelta: 1,
+    summaryDelta:
+      database.get(
+        `SELECT 1 FROM se_sources AS source WHERE source_id = ? AND lifecycle_state = 'ACTIVE'
+      AND EXISTS (SELECT 1 FROM se_source_revisions WHERE source_id = source.source_id)`,
+        id,
+      ) === undefined
+        ? 0
+        : 1,
   }));
   const cognitionRows = await recordTable(database, readModels, 'cg_cognitions', 'cognition_id', 'created_at_ms', signal, ({ id, createdAtMs }) => ({
     space: 'hive',

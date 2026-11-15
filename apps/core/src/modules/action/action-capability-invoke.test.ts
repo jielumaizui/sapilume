@@ -8,12 +8,14 @@ import { SqliteConfigurationRepository } from '../../adapters/sqlite/configurati
 import { SqliteEvolutionRepository } from '../../adapters/sqlite/evolution-repository.js';
 import type { RunningCore, startCore } from '../../composition/root.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import { syntheticCapabilityGuardSource } from '../../test-support/capability-applicability-fixture.js';
 import { startCapabilityLearningHttpFixture, syntheticCapabilityBuild } from '../../test-support/capability-learning-http-fixture.js';
 import { freePort } from '../../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { CapabilityDependencyRef } from '../evolution/capability-revision.js';
 import { EvolutionConfiguration } from '../evolution/evolution-configuration.js';
+import { decodeGuardReceipt } from './applicability-guard-receipt.js';
 
 const productionStart = (await import('../../../dist/composition/root.js')).startCore as unknown as typeof startCore;
 const { QuickJsCapabilityRuntime: ProductionRuntime } = await import('../../../dist/adapters/capability-runtime/quickjs-runtime.js');
@@ -25,13 +27,53 @@ afterEach(async () => {
   for (const root of roots.splice(0).reverse()) rmSync(root, { recursive: true, force: true });
 });
 
-async function fixture(model = false) {
+async function fixture(model = false, observationMapping?: 'ROOT' | 'OUTPUT') {
   let dependency: CapabilityDependencyRef | null = null;
   const f = await startCapabilityLearningHttpFixture(
     roots,
     cores,
     async () => {
       const value = syntheticCapabilityBuild();
+      if (dependency === null && observationMapping !== undefined) {
+        const questionSchema = JSON.stringify({
+          type: 'object',
+          properties: { question: { type: 'string', maxLength: 200 } },
+          required: ['question'],
+          additionalProperties: false,
+        });
+        return {
+          ...value,
+          specification: {
+            ...value.specification,
+            applicability: {
+              ...value.specification.applicability,
+              guard: syntheticCapabilityGuardSource(`function transform(envelope) {
+                const text = envelope.observations.map(item => item.quote).join(' ');
+                return {verdict:text.includes('SCOPE_EXCLUDED')?'NOT_APPLICABLE':text.includes('SCOPE_UNKNOWN')?'UNKNOWN':'APPLICABLE',
+                  reasonCode:'SYNTHETIC_OBSERVATION_SCOPE'};
+              }`),
+            },
+            programs: [
+              ...value.specification.programs,
+              { programId: 'ask_scope', abi: 'JSON_PURE_V1', sourceUtf8: 'function transform(input){return {question:"Confirm the synthetic scope."};}' },
+            ],
+            workflow: [
+              { nodeId: 1, kind: 'read_evidence', next: 2 },
+              { nodeId: 2, kind: 'compute', programId: 'ask_scope', input: { nodeId: 1 }, outputSchemaJson: questionSchema, next: 3 },
+              { nodeId: 3, kind: 'request_observation', input: { nodeId: 2 }, questionPath: '/question', next: 4 },
+              {
+                nodeId: 4,
+                kind: 'compute',
+                programId: 'count_evidence',
+                input: { nodeId: 3 },
+                outputSchemaJson: value.specification.outputSchemaJson,
+                next: 5,
+              },
+              { nodeId: 5, kind: 'emit_result', input: { nodeId: 4 }, next: null },
+            ],
+          },
+        };
+      }
       if (dependency === null)
         return model
           ? {
@@ -54,6 +96,35 @@ async function fixture(model = false) {
               },
             }
           : value;
+      if (observationMapping === 'OUTPUT')
+        return {
+          ...value,
+          specification: {
+            ...value.specification,
+            title: 'Synthetic mapped composition',
+            programs: [
+              {
+                programId: 'map_evidence',
+                abi: 'JSON_PURE_V1',
+                sourceUtf8: 'function transform(input){return {evidence:input.evidence.map(item=>({...item,quote:"MAPPED:"+item.quote}))};}',
+              },
+            ],
+            dependencies: [dependency],
+            workflow: [
+              { nodeId: 1, kind: 'read_evidence', next: 2 },
+              { nodeId: 2, kind: 'compute', programId: 'map_evidence', input: { nodeId: 1 }, outputSchemaJson: value.specification.inputSchemaJson, next: 3 },
+              {
+                nodeId: 3,
+                kind: 'invoke_capability',
+                dependencyRevisionId: dependency.revisionId,
+                input: { nodeId: 2 },
+                outputSchemaJson: value.specification.outputSchemaJson,
+                next: 4,
+              },
+              { nodeId: 4, kind: 'emit_result', input: { nodeId: 3 }, next: null },
+            ],
+          },
+        };
       return {
         kind: 'BUILT',
         specification: {
@@ -141,8 +212,122 @@ async function fixture(model = false) {
   return { ...f, store, parent, child, active, activate, dependency, setDependency, first, second };
 }
 
-async function run(core: RunningCore, executionId: string) {
-  for (let index = 0; index < 7; index += 1) {
+it.each([
+  ['ROOT', 'SCOPE_ALLOWED', 'SUCCEEDED'],
+  ['OUTPUT', 'SCOPE_ALLOWED', 'SUCCEEDED'],
+  ['ROOT', 'SCOPE_EXCLUDED', 'METHOD_NOT_APPLICABLE'],
+  ['OUTPUT', 'SCOPE_EXCLUDED', 'METHOD_NOT_APPLICABLE'],
+  ['ROOT', 'SCOPE_UNKNOWN', 'METHOD_APPLICABILITY_UNKNOWN'],
+  ['OUTPUT', 'SCOPE_UNKNOWN', 'METHOD_APPLICABILITY_UNKNOWN'],
+] as const)(
+  'rechecks the actual child %s input and new observation %s at its original waiting node',
+  async (mapping, answer, result) => {
+    const f = await fixture(false, mapping);
+    await f.activate(f.parent, 1);
+    const problem = await f.create();
+    const accepted = await f.post('/api/v1/capability-executions', {
+      requestId: randomUUID(),
+      problemId: problem.problemId,
+      inputRefs: [],
+      method: f.active.capabilityId,
+    });
+    expect(accepted.status, accepted.body).toBe(202);
+    const { executionId } = JSON.parse(accepted.body) as { executionId: string };
+    const db = f.core.stack.db,
+      offset = mapping === 'ROOT' ? 24 : 36;
+    const calls = vi.spyOn(ProductionRuntime.prototype, 'execute');
+    const advanceUntil = async (state: string) => {
+      for (let step = 0; step < 20; step++) {
+        const current = f.store.frozen(executionId)!;
+        if (current.state === state || ['FAILED', 'INVALIDATED'].includes(current.state)) return;
+        const work = f.core.stack.action.work('MAINTENANCE'),
+          claim = work.claimDue(Date.now(), 1)[0];
+        expect(claim?.workId).toBe(executionId);
+        try {
+          await work.executeClaim(claim!, new AbortController().signal);
+        } catch (error) {
+          work.failClaim(claim!, { errorCode: error instanceof Error ? error.message : 'TEST_FAILURE' });
+        }
+      }
+      throw new Error('Synthetic child did not reach the bounded target state');
+    };
+    try {
+      await advanceUntil('WAITING_OBSERVATION');
+      const waiting = f.store.frozen(executionId)!;
+      expect(waiting.state).toBe('WAITING_OBSERVATION');
+      expect(waiting.stepCursor).toBe(offset + 3);
+      const committed = db.all(
+        "SELECT node_id,attempt_no,result_ref,compute_elapsed_ms FROM ac_execution_steps WHERE execution_id=? AND state='RESULT_COMMITTED' ORDER BY node_id",
+        executionId,
+      );
+      f.core.stack.capabilityCommands.continueTask('WORKSHOP', executionId, {
+        requestId: randomUUID(),
+        problemId: problem.problemId,
+        requestRef: waiting.observationRequestRef!,
+        expectedExecutionRevision: waiting.revision,
+        expectedProblemRevision: f.core.stack.capabilityCommands.readProblem(problem.problemId)!.revision,
+        answer: { kind: 'USER_TEXT', text: answer },
+      });
+      expect(f.store.frozen(executionId)!.stepCursor).toBe(waiting.stepCursor);
+      await advanceUntil(result === 'SUCCEEDED' ? 'SUCCEEDED' : 'FAILED');
+      const terminal = f.store.frozen(executionId)!;
+      expect(terminal.state).toBe(result === 'SUCCEEDED' ? 'SUCCEEDED' : 'FAILED');
+      if (result !== 'SUCCEEDED') expect(terminal.failureCode).toBe(result);
+      const guardCalls = calls.mock.calls
+        .filter(([request]) => request.executionId === executionId && request.purpose === 'GUARD')
+        .map(([request]) => JSON.parse(request.inputJson));
+      const root = guardCalls.filter(({ context }) => context.invocationOffset === 0);
+      const child = guardCalls.filter(({ context }) => context.invocationOffset === offset);
+      expect(root).toHaveLength(2);
+      expect(child).toHaveLength(2);
+      expect(root.map(({ input }) => input.evidence.length)).toEqual([1, 2]);
+      expect(child[0].observations).toEqual([]);
+      expect(child[1].observations).toEqual([{ alias: 'e1', role: 'USER', quote: answer }]);
+      expect(child[1].context).toMatchObject({ phase: 'CONTINUATION', currentCutDigest: terminal.currentCutDigest });
+      if (mapping === 'OUTPUT') {
+        expect(child[0].input.evidence[0].quote).toBe('MAPPED:' + root[0].input.evidence[0].quote);
+        expect(child[1].input).toEqual(child[0].input);
+      } else expect(child.map(({ input }) => input.evidence.length)).toEqual([1, 2]);
+      for (const row of committed as { node_id: number; attempt_no: number; result_ref: string; compute_elapsed_ms: number | null }[]) {
+        expect(
+          db.get(
+            'SELECT node_id,attempt_no,result_ref,compute_elapsed_ms FROM ac_execution_steps WHERE execution_id=? AND node_id=? AND attempt_no=?',
+            executionId,
+            row.node_id,
+            row.attempt_no,
+          ),
+        ).toEqual(row);
+      }
+      const resumed = db.get<{ attempt_no: number; guard_receipt_json: string; guard_charged_compute_ms: number }>(
+        'SELECT attempt_no,guard_receipt_json,guard_charged_compute_ms FROM ac_execution_steps WHERE execution_id=? AND node_id=?',
+        executionId,
+        offset + 3,
+      )!;
+      expect(resumed.attempt_no).toBe(1);
+      expect(resumed.guard_charged_compute_ms).toBeGreaterThan(0);
+      expect(decodeGuardReceipt(resumed.guard_receipt_json).scopes.map(({ result }) => result?.verdict)).toEqual([
+        'APPLICABLE',
+        answer === 'SCOPE_ALLOWED' ? 'APPLICABLE' : answer === 'SCOPE_EXCLUDED' ? 'NOT_APPLICABLE' : 'UNKNOWN',
+      ]);
+      expect(db.get('SELECT count(*) AS n FROM ac_model_attempts WHERE execution_id=?', executionId)).toEqual({ n: 0 });
+      if (result !== 'SUCCEEDED') {
+        expect(db.get('SELECT 1 FROM ac_execution_steps WHERE execution_id=? AND node_id=?', executionId, offset + 4)).toBeUndefined();
+        // The prior observation request is a real effect; refusal adds no successful result or episode output.
+        expect(db.get('SELECT count(*) AS n FROM se_capability_output_receipts WHERE execution_id=?', executionId)).toEqual({ n: 1 });
+        expect(db.get('SELECT output_source_revision_id FROM cg_problem_episodes WHERE execution_id=?', executionId)).toEqual({
+          output_source_revision_id: null,
+        });
+      }
+      expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+    } finally {
+      calls.mockRestore();
+    }
+  },
+  30000,
+);
+
+async function run(core: RunningCore, executionId: string, steps = 7) {
+  for (let index = 0; index < steps; index += 1) {
     let work = core.stack.action.work('MAINTENANCE');
     let claim = work.claimDue(Date.now(), 1)[0];
     if (!claim) {
@@ -155,16 +340,47 @@ async function run(core: RunningCore, executionId: string) {
   }
 }
 
+it.each([false, true])(
+  'keeps committed invoke output UNKNOWN when its actual child receipt is missing (infer: %s)',
+  async (model) => {
+    const f = await fixture(model);
+    await f.activate(f.parent, 1);
+    const problem = await f.create();
+    const response = await f.post('/api/v1/capability-executions', {
+      requestId: randomUUID(),
+      problemId: problem.problemId,
+      inputRefs: [],
+      method: f.active.capabilityId,
+    });
+    expect(response.status, response.body).toBe(202);
+    const executionId = (JSON.parse(response.body) as { executionId: string }).executionId;
+    await run(f.core, executionId, 6);
+    expect(f.store.stepRef(executionId, 2)).not.toBeNull();
+    f.core.stack.db.run('UPDATE ac_execution_steps SET result_ref = NULL WHERE execution_id = ? AND node_id = 26', executionId);
+    await run(f.core, executionId, 1);
+    const status = f.core.stack.capabilityCommands.readStatus('WORKSHOP', executionId)!;
+    expect(status.state).toBe('SUCCEEDED');
+    expect(status.analysisResult!.claims[0]).toMatchObject({ kind: 'UNKNOWN', computationStepRef: null });
+    expect(f.core.stack.db.get('SELECT COUNT(*) AS n FROM se_capability_output_receipts WHERE execution_id = ?', executionId)).toEqual({ n: 1 });
+  },
+  30_000,
+);
+
 it('finishes fixture training after one permitted pure computation retry', async () => {
   const f = await startCapabilityLearningHttpFixture(roots, cores);
   const learned = await f.learn(await f.create());
   await f.generate();
-  const compute = vi.spyOn(ProductionRuntime.prototype, 'execute');
-  compute.mockResolvedValueOnce({ status: 'FAILED', code: 'CHILD_FAILED', elapsedMs: 1 });
+  const originalExecute = ProductionRuntime.prototype.execute;
+  let bodyCalls = 0;
+  const compute = vi.spyOn(ProductionRuntime.prototype, 'execute').mockImplementation(function (this: InstanceType<typeof ProductionRuntime>, request) {
+    if (request.purpose === 'COMPUTE' && ++bodyCalls === 1) return Promise.resolve({ status: 'FAILED', code: 'CHILD_FAILED', elapsedMs: 1 });
+    return originalExecute.call(this, request);
+  });
   try {
     await f.train();
     expect((await f.read(learned.attempt.learningAttemptId)).state).toBe('PREVIEW_READY');
-    expect(compute).toHaveBeenCalledTimes(2);
+    expect(bodyCalls).toBe(2);
+    expect(compute.mock.calls.filter(([request]) => request.purpose === 'GUARD')).toHaveLength(1);
   } finally {
     compute.mockRestore();
   }
@@ -174,11 +390,16 @@ it('rejects fixture training when both permitted pure computation attempts fail'
   const f = await startCapabilityLearningHttpFixture(roots, cores);
   const learned = await f.learn(await f.create());
   await f.generate();
-  const compute = vi.spyOn(ProductionRuntime.prototype, 'execute').mockResolvedValue({ status: 'FAILED', code: 'CHILD_FAILED', elapsedMs: 1 });
+  const originalExecute = ProductionRuntime.prototype.execute;
+  const compute = vi.spyOn(ProductionRuntime.prototype, 'execute').mockImplementation(function (this: InstanceType<typeof ProductionRuntime>, request) {
+    if (request.purpose === 'COMPUTE') return Promise.resolve({ status: 'FAILED', code: 'CHILD_FAILED', elapsedMs: 1 });
+    return originalExecute.call(this, request);
+  });
   try {
     await expect(f.train()).rejects.toThrow('Training execution did not succeed');
     expect((await f.read(learned.attempt.learningAttemptId)).state).toBe('FAILED');
-    expect(compute).toHaveBeenCalledTimes(2);
+    expect(compute.mock.calls.filter(([request]) => request.purpose === 'COMPUTE')).toHaveLength(2);
+    expect(compute.mock.calls.filter(([request]) => request.purpose === 'GUARD')).toHaveLength(1);
   } finally {
     compute.mockRestore();
   }
@@ -265,6 +486,7 @@ it('uses the same execution and root budget for an exact dependency during TRAIN
   expect(f.core.stack.db.get('SELECT count(*) AS count FROM ac_executions')).toEqual(count);
   const status = CapabilityStatusSchema.parse(f.core.stack.capabilityCommands.readStatus('WORKSHOP', executionId));
   expect(status).toMatchObject({ state: 'SUCCEEDED', analysisResult: { methodResult: { output: { count: 1 } } } });
+  expect(status.analysisResult!.claims[0]).toMatchObject({ kind: 'COMPUTED', computationStepRef: `${executionId}:26:1` });
   expect(status.steps.map((item) => item.kind)).toEqual(['read_evidence', 'invoke_capability', 'read_evidence', 'compute', 'emit_result', 'emit_result']);
   expect(f.core.stack.db.get('SELECT count(*) AS count FROM ac_execution_steps WHERE execution_id = ? AND result_json IS NOT NULL', executionId)).toEqual({
     count: 0,
@@ -387,6 +609,10 @@ it('reopens actual Core after child commits and reuses the exact committed steps
   const resumed = restarted.stack.action.work('MAINTENANCE');
   for (let step = 0; step < 2; step += 1) await resumed.executeClaim(resumed.claimDue(Date.now(), 1)[0]!, new AbortController().signal);
   expect(store.frozen(executionId)?.state).toBe('SUCCEEDED');
+  expect(restarted.stack.capabilityCommands.readStatus('WORKSHOP', executionId)?.analysisResult?.claims[0]).toMatchObject({
+    kind: 'COMPUTED',
+    computationStepRef: `${executionId}:26:1`,
+  });
   expect(
     restarted.stack.db.all(
       'SELECT node_id,attempt_no,state,result_ref,measurements_json FROM ac_execution_steps WHERE execution_id = ? AND node_id > 12 ORDER BY node_id',
@@ -443,6 +669,10 @@ it('executes a nested model node on the MODEL lane in the same TASK and shared p
   const { executionId } = JSON.parse(accepted.body);
   await run(f.core, executionId);
   expect(f.store.frozen(executionId)?.state).toBe('SUCCEEDED');
+  expect(f.core.stack.capabilityCommands.readStatus('WORKSHOP', executionId)?.analysisResult?.claims[0]).toMatchObject({
+    kind: 'HYPOTHESIS',
+    computationStepRef: null,
+  });
   expect(f.core.stack.db.all('SELECT node_id,state FROM ac_model_attempts WHERE execution_id=?', executionId)).toEqual([
     { node_id: 26, state: 'RESULT_COMMITTED' },
   ]);

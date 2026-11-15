@@ -1,20 +1,26 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startCore as startCompiledCore } from '../../../dist/composition/root.js';
+import {
+  AgentRuntimeCommitRejected as CompiledCommitRejected,
+  AgentRuntimeExposureSettlementLost as CompiledSettlementLost,
+} from '../../../dist/modules/agent-runtime/agent-runtime.js';
+import { ContextIndexStale as CompiledContextIndexStale } from '../../../dist/modules/context/context-errors.js';
 import { openControlCenter } from '../../composition/control-center-launcher.js';
-import { startCore, type RunningCore } from '../../composition/root.js';
+import { type RunningCore, startCore } from '../../composition/root.js';
+import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
+import { type ContextPort, type PreparedContextPack } from '../../modules/context/context-contract.js';
+import { ContextDeadlineExceeded } from '../../modules/context/context-errors.js';
+import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { CODEX_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter } from '../../platform/platform-adapter.js';
 import { freePort, loopbackHttp as http } from '../../test-support/core-start-fixture.js';
+import { DeterministicContextPort } from '../../test-support/deterministic-context.js';
 import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
 import { SqliteAgentRuntimeRepository } from '../sqlite/agent-runtime-repository.js';
-import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
-import { ContextDeadlineExceeded, type ContextPort } from '../../modules/context/context-contract.js';
-import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
-import { DeterministicContextPort } from '../../test-support/deterministic-context.js';
 
 const roots: string[] = [];
 const cores: RunningCore[] = [];
@@ -327,6 +333,7 @@ describe('AgentRuntime Control Center routes', () => {
     });
     const delivered = await core.stack.agentRuntime.requestContextForRun(
       {
+        conversationCaptureGeneration: 0,
         turnId: 'route-pack-history-turn',
         userId: core.stack.userControl.getState().userId,
         agentRegistrationId: connection.agentRegistrationId,
@@ -595,6 +602,7 @@ describe('AgentRuntime Control Center routes', () => {
     const connection = core.stack.userControl.getPrimaryAgentConnection(CODEX_AGENT_TYPE);
     if (connection === null) throw new Error('Codex test registration missing');
     const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(core.stack.db), new DeterministicContextPort(), 1_500, () => ({
+      conversationCaptureGeneration: 0,
       eligible: true,
       contextPermissionGeneration: 1,
       deletionGenerationObserved: 0,
@@ -708,6 +716,7 @@ describe('AgentRuntime Control Center routes', () => {
     const context = new DeterministicContextPort();
     context.prepare = () => Promise.reject(new ContextDeadlineExceeded());
     const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(core.stack.db), context, 1_500, () => ({
+      conversationCaptureGeneration: 0,
       eligible: true,
       contextPermissionGeneration: grant.generation,
       deletionGenerationObserved: 0,
@@ -725,7 +734,7 @@ describe('AgentRuntime Control Center routes', () => {
       currentCwd: null,
       signal: new AbortController().signal,
     } as const;
-    const initial = await runtime.requestContextForRun({ ...input, taskText: 'initial query' }, () => 'ALLOWED');
+    const initial = await runtime.requestContextForRun({ conversationCaptureGeneration: 0, ...input, taskText: 'initial query' }, () => 'ALLOWED');
     const path = `/api/v1/agent-runs/${encodeURIComponent(initial.record.runId)}`;
 
     expect(JSON.parse((await http({ port: core.port, path, headers: readHeaders })).body)).toMatchObject({
@@ -734,6 +743,7 @@ describe('AgentRuntime Control Center routes', () => {
 
     const first = await runtime.requestExplicitContext(
       {
+        conversationCaptureGeneration: 0,
         ...input,
         runId: initial.record.runId,
         baseExposureId: initial.delivery.exposureId,
@@ -744,6 +754,7 @@ describe('AgentRuntime Control Center routes', () => {
     );
     await runtime.requestExplicitContext(
       {
+        conversationCaptureGeneration: 0,
         ...input,
         runId: initial.record.runId,
         baseExposureId: first.delivery.exposureId,
@@ -789,11 +800,12 @@ describe('AgentRuntime Control Center routes', () => {
       new SqliteAgentRuntimeRepository(core.stack.db),
       context,
       1_500,
-      () => ({ eligible: true, contextPermissionGeneration: 1, deletionGenerationObserved: 0 }),
+      () => ({ conversationCaptureGeneration: 0, eligible: true, contextPermissionGeneration: 1, deletionGenerationObserved: 0 }),
       (runKey) => core.stack.dataLifecycle.agentRunDeletionBarrier(runKey) !== null,
     );
     const pending = runtime.requestContextForRun(
       {
+        conversationCaptureGeneration: 0,
         turnId: 'route-race-turn',
         userId: core.stack.userControl.getState().userId,
         agentRegistrationId: connection.agentRegistrationId,
@@ -846,5 +858,226 @@ describe('AgentRuntime Control Center routes', () => {
     expect(core.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_run_fact_links')?.count).toBe(0);
     expect(core.stack.agentRuntime.findRun(run.runId)).toBeNull();
     await settled;
+  });
+});
+
+describe('DS01 actual Context worker and Pack transaction', () => {
+  async function scenario() {
+    const { core } = await fixture(true);
+    const { sourceEvidence, dataLifecycle, userControl, db } = core.stack;
+    const connection = userControl.getPrimaryAgentConnection(CODEX_AGENT_TYPE)!;
+    userControl.setAgentConnectionPreference(connection.agentRegistrationId, 'enabled');
+    const identity = {
+      userId: userControl.getState().userId,
+      agentRegistrationId: connection.agentRegistrationId,
+      connectorInstallationId: 'ds01-context-installation',
+      nativeSessionId: 'ds01-context-session',
+    };
+    const scope = exactDataUseScope({ agent: identity.agentRegistrationId });
+    const grant = dataLifecycle.grantUse({ useKind: 'CONTEXT_DELIVERY', userId: identity.userId, scope });
+    const captureGrant = dataLifecycle.grantUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId: identity.userId, scope });
+    const input = {
+      ...identity,
+      turnId: 'context-only-turn',
+      nativeTurnId: 'context-only-turn',
+      agentSessionGeneration: 1,
+      conversationCaptureGeneration: 0,
+      contextPermissionGeneration: grant.generation,
+      deletionGenerationObserved: 0,
+      taskText: 'Use eligible synthetic cognition.',
+      currentCwd: null,
+      signal: new AbortController().signal,
+    };
+    const captureScope = () => sourceEvidence.connectorCapture.conversationScope({ ...identity, nativeTurnId: input.nativeTurnId });
+    const disposition = (): 'ALLOWED' | 'REJECTED' => {
+      const current = captureScope();
+      const access = dataLifecycle.checkEligibility({
+        useKind: 'CONTEXT_DELIVERY',
+        userId: identity.userId,
+        scope: exactDataUseScope({ agent: identity.agentRegistrationId, ...(current.sourceId === null ? {} : { source: current.sourceId }) }),
+      });
+      return current.available &&
+        current.conversationCaptureGeneration === input.conversationCaptureGeneration &&
+        access.eligible &&
+        access.generation === input.contextPermissionGeneration
+        ? 'ALLOWED'
+        : 'REJECTED';
+    };
+    const capture = (nativeTurnId: string) => {
+      const payload = `synthetic:${nativeTurnId}`;
+      const receipt = sourceEvidence.connectorCapture.accept(
+        {
+          ...identity,
+          nativeTurnId,
+          eventKind: 'USER_PROMPT_SUBMITTED',
+          origin: 'LIVE',
+          bridgeRequestId: nativeTurnId,
+          agentSessionGeneration: 1,
+          permissionGeneration: captureGrant.generation,
+          deletionGenerationObserved: 0,
+          stopCycle: null,
+          stopHookActive: null,
+          payload,
+          payloadSha256: `sha256:${createHash('sha256').update(payload).digest('hex')}`,
+          cwdHint: null,
+          occurredAtMs: Date.now(),
+          capturedAtMs: Date.now(),
+        },
+        { maxPendingEvents: 20, maxPendingPayloadBytes: 10_000 },
+      );
+      expect(core.stack.agentGateway.drainInboxEvent(receipt.inboxId!)).toBe('committed');
+      return sourceEvidence.connectorCapture.inbox(receipt.inboxId!)!.captureSourceId;
+    };
+    const oldSource = capture('capture-zero');
+    const advance = () => {
+      const target = sourceEvidence.findSourceDeletionTarget(oldSource)!;
+      expect(core.stack.sourceDeletionCommands.request({ sourceId: oldSource, expectedSourceGeneration: target.sourceGeneration }).status).toBe('completed');
+      const nextSource = capture('capture-one');
+      expect(nextSource).not.toBe(oldSource);
+      expect(captureScope()).toEqual({ sourceId: nextSource, available: true, conversationCaptureGeneration: 1 });
+      expect(sourceEvidence.connectorCapture.conversationScope({ ...identity, nativeTurnId: 'capture-zero' })).toEqual({
+        sourceId: oldSource,
+        available: false,
+        conversationCaptureGeneration: 0,
+      });
+      expect(db.get('SELECT 1 FROM se_connector_turns WHERE native_turn_id=?', input.nativeTurnId)).toBeUndefined();
+    };
+    return { core, db, input, disposition, advance };
+  }
+
+  it('retains a real worker-produced empty Pack through normal delivery and replay', async () => {
+    const f = await scenario();
+    const delivered = await f.core.stack.agentRuntime.requestContextForRun(f.input, f.disposition);
+    expect(delivered.delivery).toMatchObject({ outcome: 'EMPTY', contextPackIdentity: expect.any(String) });
+    expect(delivered).toHaveProperty('content');
+    const pack = f.db.get<{ pack_id: string }>('SELECT pack_id FROM ct_context_packs WHERE run_id=?', delivered.record.runId)!;
+    for (const table of ['ct_context_packs', 'ct_context_retrieval_traces', 'ct_work_receipts'])
+      expect(f.db.get(`SELECT 1 FROM ${table} WHERE pack_id=?`, pack.pack_id)).toBeDefined();
+    const replay = await f.core.stack.agentRuntime.requestContextForRun(f.input, f.disposition);
+    expect(replay.delivery).toEqual(delivered.delivery);
+    expect(replay).toHaveProperty('content', 'content' in delivered ? delivered.content : null);
+    expect(f.db.get('SELECT count(*) AS n FROM ct_context_packs WHERE run_id=?', delivered.record.runId)).toEqual({ n: 1 });
+  });
+
+  it.each(['before-prepare', 'after-prepare', 'settlement-lost'] as const)('preserves real Pack transaction ownership at %s', async (mode) => {
+    const f = await scenario();
+    let enter!: () => void;
+    let permit!: () => void;
+    const entered = {
+      promise: new Promise<void>((resolve) => {
+        enter = resolve;
+      }),
+      resolve: () => enter(),
+    };
+    const release = {
+      promise: new Promise<void>((resolve) => {
+        permit = resolve;
+      }),
+      resolve: () => permit(),
+    };
+    const prepare = f.core.stack.context.prepare.bind(f.core.stack.context);
+    let prepared: PreparedContextPack | undefined;
+    const prepareSpy = vi.spyOn(f.core.stack.context, 'prepare').mockImplementationOnce(async (request) => {
+      if (mode === 'before-prepare') {
+        entered.resolve();
+        await release.promise;
+        prepared = await prepare(request);
+      } else {
+        prepared = await prepare(request);
+        entered.resolve();
+        await release.promise;
+      }
+      return prepared;
+    });
+    const commit = f.core.stack.context.commit.bind(f.core.stack.context);
+    let sawPersisted = false;
+    let commitError: unknown;
+    const observe = <T>(candidate: PreparedContextPack, committer: (current: PreparedContextPack) => T, digest?: string): T => {
+      try {
+        return commit(
+          candidate,
+          (current) => {
+            for (const table of ['ct_context_packs', 'ct_context_retrieval_traces', 'ct_work_receipts'])
+              expect(f.db.get(`SELECT 1 FROM ${table} WHERE pack_id=?`, current.packId)).toBeDefined();
+            sawPersisted = true;
+            return committer(current);
+          },
+          digest,
+        );
+      } catch (error) {
+        commitError = error;
+        throw error;
+      }
+    };
+    const commitSpy = vi.spyOn(f.core.stack.context, 'commit').mockImplementation(observe);
+    const pending = f.core.stack.agentRuntime.requestContextForRun(f.input, f.disposition);
+    let winner: unknown;
+    try {
+      await Promise.race([
+        entered.promise,
+        pending.then(() => {
+          throw new Error('Context finished before reaching the controlled prepare boundary');
+        }),
+      ]);
+      const row = f.db.get<{ run_id: string; exposure_id: string; status: string; conversation_capture_generation: number }>(
+        'SELECT * FROM ar_context_delivery_results WHERE status=?',
+        'PREPARING',
+      )!;
+      expect(row).toMatchObject({ status: 'PREPARING', conversation_capture_generation: 0 });
+      if (mode === 'settlement-lost') {
+        new SqliteAgentRuntimeRepository(f.db).settleExposure({
+          runId: row.run_id,
+          exposureId: row.exposure_id,
+          outcome: 'TIMEOUT',
+          detailCode: 'DELIVERY_TIMEOUT',
+          contextPackIdentity: null,
+          durationMs: 17,
+        });
+        winner = f.db.get('SELECT * FROM ar_context_delivery_results WHERE exposure_id=?', row.exposure_id);
+      } else f.advance();
+      release.resolve();
+      const result = await pending;
+      expect(prepared).toBeDefined();
+      expect(prepareSpy).toHaveBeenCalledTimes(1);
+      expect(commitSpy).toHaveBeenCalledTimes(1);
+      if (mode === 'settlement-lost') {
+        expect(commitError).toBeInstanceOf(CompiledSettlementLost);
+        expect(commitError).toMatchObject({ exposureId: row.exposure_id });
+        expect(sawPersisted).toBe(true);
+        expect(result).toMatchObject({
+          transient: true,
+          outcome: 'TIMEOUT',
+          delivery: { exposureId: row.exposure_id, outcome: 'TIMEOUT', durationMs: 17, contextPackIdentity: null },
+        });
+        expect(f.db.get('SELECT * FROM ar_context_delivery_results WHERE exposure_id=?', row.exposure_id)).toEqual(winner);
+      } else {
+        expect(result).toMatchObject({ delivery: { outcome: 'REJECTED', contextPackIdentity: null }, content: null });
+        expect(f.db.get('SELECT status,outcome,conversation_capture_generation FROM ar_context_delivery_results WHERE exposure_id=?', row.exposure_id)).toEqual(
+          { status: 'SETTLED', outcome: 'REJECTED', conversation_capture_generation: 0 },
+        );
+        expect(f.core.stack.agentRuntime.findRun(row.run_id)?.conversationCaptureGeneration).toBe(0);
+        if (mode === 'before-prepare') {
+          expect(sawPersisted).toBe(true);
+          expect(commitError).toBeInstanceOf(CompiledCommitRejected);
+          expect(prepared!.retrievalTrace.deletionGeneration).toBe(
+            f.db.get<{ deletion_generation: number }>('SELECT deletion_generation FROM dl_owner_generation_watermarks WHERE metadata_id=1')!
+              .deletion_generation,
+          );
+        } else {
+          expect(sawPersisted).toBe(false);
+          expect(commitError).toBeInstanceOf(CompiledContextIndexStale);
+        }
+      }
+      for (const table of ['ct_context_packs', 'ct_context_retrieval_traces', 'ct_work_receipts', 'ct_context_selection_frames'])
+        expect(f.db.get(`SELECT 1 FROM ${table} WHERE pack_id=?`, prepared!.packId)).toBeUndefined();
+      expect(f.db.get("SELECT count(*) AS n FROM ar_run_fact_links WHERE exposure_id=? AND kind='CONTEXT_COGNITION'", row.exposure_id)).toEqual({ n: 0 });
+      expect(f.db.get("SELECT count(*) AS n FROM ar_context_delivery_results WHERE status='PREPARING'")).toEqual({ n: 0 });
+      expect(f.db.all('PRAGMA foreign_key_check')).toEqual([]);
+    } finally {
+      release.resolve();
+      await pending.catch(() => undefined);
+      prepareSpy.mockRestore();
+      commitSpy.mockRestore();
+    }
   });
 });

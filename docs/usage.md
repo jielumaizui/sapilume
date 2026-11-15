@@ -39,11 +39,16 @@ Agent 接入、数据用途撤权、RunStop、删除是不同操作。关闭接�
 | 打开已安装界面 | `node apps/core/dist/main.js open` |
 | 离线诊断 | `node apps/core/dist/main.js doctor` |
 | 修复安装 | `node apps/core/dist/main.js repair` |
+| 只读升级预览 | `node apps/core/dist/main.js upgrade --plan` |
 | 管理备份 | Control Center「数据与隐私 → 备份与恢复」 |
 | Core 无法启动时恢复 | `node apps/core/dist/main.js restore --backup /absolute/path/to/backup` |
 | 卸载安装，保留数据 | `node apps/core/dist/main.js uninstall` |
 
 修复、恢复和卸载会改变本机安装或数据状态，不应作为自动排障的第一步。先读诊断结果、确认备份和目标范围；普通卸载保留用户数据。实际 reset / 删除数据另有计划与确认流程，不等同于卸载。
+
+`upgrade --plan [--data-dir INSTALLATION_ROOT]` 通过现有安装生命周期 owner 读取安装元数据，并由迁移 owner 列出当前候选的连续迁移范围和账本校验摘要。它不打开数据库、不读凭据、不改配置或运行服务；安装元数据中的 schema 版本尚未核对真实数据库账本，SQL 文件列表也不代表数据相关迁移已经通过。输出中的 `previewDigest` 只标识该次预览，不是执行授权。当前正式签名来源、认证包和启动器来源标记升级尚未建立，输出保持 `BLOCKED`、退出码 2；`--execute` 和外部测试密钥覆盖参数均不可用。该入口不代替正式包升级执行器。
+
+`reset --plan` 会列出精确目标、原服务状态、恢复目录及不可逆边界，`reset --execute --plan-digest` 只执行该计划。第一次实际移除 Agent 原生注册的意图持久保存后，失败只能沿原计划继续清理，不会重新安装旧注册；没有注册移除时，边界为首次删除凭据的意图。边界前保留精确回滚。已确认原生操作终结的失败可使用同一 digest 重试；若进程崩溃留下未确认的原生写入意图，当前实现保留恢复目录并拒绝自动续写，这类崩溃自动恢复尚未完成验收。已删除后重新出现的注册、目录身份变化或未确认的原生写入者都必须停止处理，不能当作重试成功。实际重置仍须单独确认精确计划。
 
 已安装原生插件的定义或桥接资产需要升级时，`repair` 必须从当前已安装 active pair 的 Core 入口执行（`<executableRoot>/<entrypointRelative>`，由安装状态确定），不能用另一个 checkout 的模板覆盖。普通包升级仍保留外部资产；修复先核验旧回执，再更新为 active pair 内认证的版本。中断后用同一已安装入口重试，继续原操作；发现外来修改会停止并保留现场。
 

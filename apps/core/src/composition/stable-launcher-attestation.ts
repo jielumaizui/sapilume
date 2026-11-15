@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { walkArtifactFilesV1WithOpen } from './artifact-tree-base.js';
-import { parseArtifactPathV1, rootIdentityV1, samePersistentRootIdentityV1, verifyRootIdentityV1 } from './fs-target-discipline.js';
-import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
-import { stableRuntimeContract } from './stable-runtime-contract.js';
-import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
+import { walkArtifactFilesV1WithOpen } from './artifact-tree-base.js';
+import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
+import { parseArtifactPathV1, rootIdentityV1, samePersistentRootIdentityV1, verifyRootIdentityV1 } from './fs-target-discipline.js';
+import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
+import { type CoreAllocationPolicy, coreAllocationPolicy } from './stable-core-allocation-policy.js';
+import { stableRuntimeContract } from './stable-runtime-contract.js';
 
 type LauncherControl = InstallationLifecyclePayload['launcherControl'];
 type ActivePair = Extract<LauncherControl['installationState'], { mode: 'ACTIVE' }>['activePair'];
@@ -60,7 +61,7 @@ export function attestStableLaunchArtifacts(input: {
   readonly launcherPath: string;
   readonly control: LauncherControl;
   readonly pair: ActivePair;
-}): void {
+}): CoreAllocationPolicy {
   const controlRoot = join(input.installationRoot, 'control');
   const launcherPath = realpathSync.native(input.launcherPath);
   if (
@@ -146,4 +147,5 @@ export function attestStableLaunchArtifacts(input: {
   if (!samePersistentRootIdentityV1(rootIdentityV1(input.pair.dataDir, invalid, input.pair.platform), input.pair.dataDirIdentity)) {
     throw invalid('active data root changed during attestation');
   }
+  return coreAllocationPolicy(executableFiles, input.pair.platform);
 }

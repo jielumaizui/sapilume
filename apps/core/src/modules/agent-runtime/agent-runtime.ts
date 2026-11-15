@@ -1,42 +1,41 @@
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
-import type {
-  CommittedContextDeliveryOutcome,
-  ContextDeliveryResult,
-  ContextExposureRecord,
-  RunCoordinationRecord,
-  RunFactLinkRecord,
-  RunHistoryPage,
-  RunInspection,
-  RunStopResult,
-  NewRunRecord,
-  ContextPolicySnapshot,
-  BeginTurnInput,
-  EnsureNativeRunInput,
-  ExplicitContextRequestInput,
-  InitialContextEligibilitySnapshot,
-  TurnDelivery,
-  TransientContextTimeout,
-  ContextRunBudgetSnapshot,
-} from './agent-runtime-contract.js';
-import { ContextCommitRejected } from '../context/context-errors.js';
+import type { ContextExplanationSummary } from '../context/context-contract.js';
 import {
   CONTEXT_HARD_TIMEOUT_MS_DEFAULT,
   CONTEXT_MAX_ITEMS_DEFAULT,
   CONTEXT_OUTPUT_BUDGET_CHARS_DEFAULT,
-  ContextDeadlineExceeded,
-  ContextIndexStale,
-  ContextSelectionRejected,
-  ContextSelectionUnavailable,
   type ContextPort,
   type ContextSelectionPolicy,
   type PreparedContextPack,
 } from '../context/context-contract.js';
-import type { ContextExplanationSummary } from '../context/context-contract.js';
-import { AgentRunFeedback, type AgentRunFeedbackRepository } from './agent-run-feedback.js';
-import { AgentRunControls, type AgentRunControlsRepository } from './agent-run-controls.js';
+import {
+  ContextCommitRejected,
+  ContextDeadlineExceeded,
+  ContextIndexStale,
+  ContextSelectionRejected,
+  ContextSelectionUnavailable,
+} from '../context/context-errors.js';
 import type { AgentRunDeletionOperation } from '../data-lifecycle/data-lifecycle.js';
-import { explicitContextRequestFingerprint, nativeRunKey, nativeTurnCoordinationId } from './agent-runtime-identity.js';
+import { AgentRunControls } from './agent-run-controls.js';
+import { AgentRunFeedback } from './agent-run-feedback.js';
+import type {
+  BeginTurnInput,
+  ContextDeliveryResult,
+  ContextExposureRecord,
+  ContextPolicySnapshot,
+  ContextRunBudgetSnapshot,
+  EnsureNativeRunInput,
+  ExplicitContextRequestInput,
+  InitialContextEligibilitySnapshot,
+  NewRunRecord,
+  RunCoordinationRecord,
+  RunHistoryPage,
+  RunInspection,
+  RunStopResult,
+  TransientContextTimeout,
+  TurnDelivery,
+} from './agent-runtime-contract.js';
 import {
   AgentRuntimeCommitRejected,
   AgentRuntimeExposureSettlementLost,
@@ -45,16 +44,19 @@ import {
   AgentRuntimeRunUnknown,
   AgentRuntimeStateCorrupt,
 } from './agent-runtime-errors.js';
+import { explicitContextRequestFingerprint, nativeRunKey, nativeTurnCoordinationId } from './agent-runtime-identity.js';
+import type { AgentRuntimeRepository } from './agent-runtime-persistence-contract.js';
+
 export type {
-  NewRunRecord,
-  ContextPolicySnapshot,
   BeginTurnInput,
+  ContextPolicySnapshot,
+  ContextRunBudgetSnapshot,
   EnsureNativeRunInput,
   ExplicitContextRequestInput,
   InitialContextEligibilitySnapshot,
-  TurnDelivery,
+  NewRunRecord,
   TransientContextTimeout,
-  ContextRunBudgetSnapshot,
+  TurnDelivery,
 } from './agent-runtime-contract.js';
 export {
   AgentRuntimeCommitRejected,
@@ -68,132 +70,6 @@ export {
   AgentRuntimeRunUnknown,
   AgentRuntimeStateCorrupt,
 } from './agent-runtime-errors.js';
-
-/** AgentRuntime persistence seam; implementations may only mutate ar_* state. */
-export interface AgentRuntimeRepository {
-  readonly runFeedback: AgentRunFeedbackRepository;
-  readonly runControls: AgentRunControlsRepository;
-  transact<T>(operation: () => T): T;
-  currentRestoreEpoch(): number;
-  /** Ensures one content-free live Run without creating a Context Exposure. */
-  ensureRun(record: NewRunRecord, runIsDeleted: (runKey: string) => boolean): { readonly record: RunCoordinationRecord; readonly changed: boolean };
-  /** Transaction A: ensures the Run and its one INITIAL PREPARING Exposure. */
-  beginInitialExposure(
-    record: NewRunRecord,
-    exposureId: string,
-    runIsDeleted: (runKey: string) => boolean,
-  ): {
-    readonly record: RunCoordinationRecord;
-    readonly exposureId: string;
-    readonly requestId: string;
-    readonly createdExposure: boolean;
-    readonly settled: ContextDeliveryResult | null;
-  };
-  beginExplicitExposure(input: {
-    readonly runId: string;
-    readonly exposureId: string;
-    readonly requestId: string;
-    readonly baseExposureId: string;
-    readonly requestFingerprint: string;
-    readonly contextPermissionGeneration: number;
-    readonly deletionGenerationObserved: number;
-    readonly agentSessionGeneration: number;
-  }): {
-    readonly record: RunCoordinationRecord;
-    readonly exposureId: string;
-    readonly requestId: string;
-    readonly createdExposure: boolean;
-    readonly settled: ContextDeliveryResult | null;
-  };
-  findRunById(runId: string): RunCoordinationRecord | null;
-  listRunsPage(input: {
-    readonly agentRegistrationId: string | null;
-    readonly state: 'OPEN' | 'ENDED' | null;
-    readonly after: { readonly createdAtMs: number; readonly runId: string } | null;
-    readonly limit: number;
-  }): RunHistoryPage;
-  latestExposuresForRuns(runIds: readonly string[]): ReadonlyMap<string, ContextExposureRecord>;
-  feedbackCountsForRuns(runIds: readonly string[]): ReadonlyMap<string, number>;
-  sourceFamiliesForRuns(runIds: readonly string[]): readonly { readonly runId: string; readonly sourceId: string }[] | null;
-  sourceNativeSessionKeys(sourceId: string): readonly string[] | null;
-  inspectRun(runId: string, factLimit: number): RunInspection | null;
-  listRunFactsPage(input: {
-    readonly runId: string;
-    readonly after: { readonly createdAtMs: number; readonly linkId: string } | null;
-    readonly limit: number;
-  }): { readonly facts: readonly RunFactLinkRecord[]; readonly nextCursor: { readonly createdAtMs: number; readonly linkId: string } | null } | null;
-  deletionImpact(runId: string): { readonly exposureCount: number; readonly factLinkCount: number; readonly retainedSourceCount: number } | null;
-  deleteRunBatch(runId: string, factLimit: number): boolean;
-  /** Settles one PREPARING Exposure in its own short transaction. */
-  settleExposure(input: {
-    runId: string;
-    exposureId: string;
-    outcome: CommittedContextDeliveryOutcome;
-    detailCode: string | null;
-    contextPackIdentity: string | null;
-    durationMs: number;
-  }): ContextDeliveryResult;
-  /** Transaction B hook, called inside Context's Pack transaction. */
-  settleExposureInContextTransaction(input: {
-    runId: string;
-    exposureId: string;
-    outcome: 'PREPARED' | 'EMPTY';
-    contextPackIdentity: string;
-    durationMs: number;
-    includedRevisionRefs: readonly {
-      readonly cognitionId: string;
-      readonly cognitiveRevisionId: string;
-      readonly ordinal: number;
-    }[];
-  }): ContextDeliveryResult;
-  findDeliveryByExposureId(exposureId: string): ContextDeliveryResult | null;
-  exposureAuthorization(exposureId: string): {
-    readonly contextPermissionGeneration: number;
-    readonly deletionGenerationObserved: number;
-    readonly agentSessionGeneration: number;
-  } | null;
-  linkSourceFact(input: {
-    kind: 'SOURCE_TURN' | 'SOURCE_RESULT';
-    agentRegistrationId: string;
-    connectorInstallationId: string;
-    nativeSessionId: string;
-    nativeTurnId: string;
-    sourceId: string;
-    sourceRevisionId: string;
-    evidenceSpanId: string;
-  }): boolean;
-  observeRunBoundary(input: {
-    agentRegistrationId: string;
-    connectorInstallationId: string;
-    agentSessionGeneration: number;
-    nativeSessionId: string;
-    nativeTurnId: string;
-    eventId: string;
-    boundary: 'TERMINAL' | 'CONTINUATION_REQUESTED' | 'UNKNOWN';
-    observedAtMs: number;
-  }): { record: RunCoordinationRecord; changed: boolean } | null;
-  reportContextHandoff(input: {
-    agentRegistrationId: string;
-    connectorInstallationId: string;
-    nativeSessionId: string;
-    nativeTurnId: string;
-    runId: string;
-    exposureId: string;
-    reportId: string;
-    handoff: 'REPORTED' | 'FAILED';
-    observedAtMs: number;
-  }): {
-    outcome: 'RECORDED' | 'ALREADY_RECORDED' | 'REPORT_CONFLICT' | 'RUN_NOT_FOUND' | 'EXPOSURE_NOT_FOUND' | 'NOT_APPLICABLE';
-    handoff: ContextDeliveryResult['handoff'] | null;
-  };
-  detachAllOpenRuns(): number;
-  detachRunsForAgentSession(input: {
-    agentRegistrationId: string;
-    connectorInstallationId: string;
-    agentSessionGeneration: number;
-    activeNativeSessionIds: readonly string[];
-  }): number;
-}
 
 type NoPackDelivery = {
   readonly outcome: 'TIMEOUT' | 'INDEX_STALE' | 'UNAVAILABLE' | 'REJECTED';
@@ -298,10 +174,7 @@ export class AgentRuntime {
   }
 
   observeRunBoundary(input: Parameters<AgentRuntimeRepository['observeRunBoundary']>[0]) {
-    return this.repository.transact(() => {
-      const runKey = nativeRunKey({ restoreEpoch: this.repository.currentRestoreEpoch(), ...input });
-      return this.runIsDeleted(runKey) ? null : this.repository.observeRunBoundary(input);
-    });
+    return this.repository.observeRunBoundary(input, this.runIsDeleted);
   }
 
   reportContextHandoff(input: Parameters<AgentRuntimeRepository['reportContextHandoff']>[0]) {
@@ -393,6 +266,7 @@ export class AgentRuntime {
     if (transactionA.record.state !== 'OPEN') {
       throw new AgentRuntimeCommitRejected('REJECTED', transactionA.record.runId, transactionA.exposureId);
     }
+    this.assertExposureAuthorization(transactionA.record, transactionA.exposureId, input, commitDisposition);
     if (transactionA.settled !== null) return this.deliveryFromSettled(transactionA.record, transactionA.settled);
     const active = this.inFlightRequests.get(transactionA.requestId);
     if (active !== undefined) return active;
@@ -444,23 +318,12 @@ export class AgentRuntime {
         requestFingerprint: explicitContextRequestFingerprint(input),
         contextPermissionGeneration: input.contextPermissionGeneration,
         deletionGenerationObserved: input.deletionGenerationObserved,
+        conversationCaptureGeneration: input.conversationCaptureGeneration,
         agentSessionGeneration: input.agentSessionGeneration,
       });
     });
-    if (transactionA.settled !== null) {
-      const authorization = this.repository.exposureAuthorization(transactionA.exposureId);
-      if (authorization === null) throw new AgentRuntimeStateCorrupt();
-      if (authorization.agentSessionGeneration !== input.agentSessionGeneration) {
-        throw new AgentRuntimeCommitRejected('STALE_AGENT_SESSION', transactionA.record.runId, transactionA.exposureId);
-      }
-      if (
-        authorization.contextPermissionGeneration !== input.contextPermissionGeneration ||
-        authorization.deletionGenerationObserved !== input.deletionGenerationObserved
-      ) {
-        throw new AgentRuntimeCommitRejected('REJECTED', transactionA.record.runId, transactionA.exposureId);
-      }
-      return this.deliveryFromSettled(transactionA.record, transactionA.settled);
-    }
+    this.assertExposureAuthorization(transactionA.record, transactionA.exposureId, input, commitDisposition);
+    if (transactionA.settled !== null) return this.deliveryFromSettled(transactionA.record, transactionA.settled);
     const active = this.inFlightRequests.get(transactionA.requestId);
     if (active !== undefined) return active;
     if (!transactionA.createdExposure) {
@@ -485,6 +348,7 @@ export class AgentRuntime {
         nativeTurnId: input.nativeTurnId,
         contextPermissionGeneration: input.contextPermissionGeneration,
         deletionGenerationObserved: input.deletionGenerationObserved,
+        conversationCaptureGeneration: input.conversationCaptureGeneration,
         taskText: input.queryText,
         currentCwd: input.currentCwd,
         signal: input.signal,
@@ -498,6 +362,41 @@ export class AgentRuntime {
       return await delivery;
     } finally {
       if (this.inFlightRequests.get(transactionA.requestId) === delivery) this.inFlightRequests.delete(transactionA.requestId);
+    }
+  }
+
+  /** Validate the persisted attempt before settled replay or an in-flight join. */
+  private assertExposureAuthorization(
+    record: RunCoordinationRecord,
+    exposureId: string,
+    input: Pick<BeginTurnInput, 'agentSessionGeneration' | 'contextPermissionGeneration' | 'deletionGenerationObserved' | 'conversationCaptureGeneration'>,
+    commitDisposition: () => 'ALLOWED' | 'REJECTED' | 'STALE_AGENT_SESSION',
+  ): void {
+    const authorization = this.repository.exposureAuthorization(exposureId);
+    if (authorization === null) throw new AgentRuntimeStateCorrupt();
+    try {
+      this.assertRunCommitAllowed(record, false);
+      this.assertCommitAllowed(commitDisposition);
+      if (authorization.agentSessionGeneration !== input.agentSessionGeneration)
+        throw new AgentRuntimeCommitRejected('STALE_AGENT_SESSION', record.runId, exposureId);
+      if (
+        authorization.contextPermissionGeneration !== input.contextPermissionGeneration ||
+        authorization.deletionGenerationObserved !== input.deletionGenerationObserved ||
+        authorization.conversationCaptureGeneration !== input.conversationCaptureGeneration
+      )
+        throw new AgentRuntimeCommitRejected('REJECTED', record.runId, exposureId);
+    } catch (error) {
+      if (!(error instanceof AgentRuntimeCommitRejected)) throw error;
+      if (this.repository.findDeliveryByExposureId(exposureId) === null)
+        this.repository.settleExposure({
+          runId: record.runId,
+          exposureId,
+          outcome: 'REJECTED',
+          detailCode: 'AUTHORIZATION_CHANGED',
+          contextPackIdentity: null,
+          durationMs: 0,
+        });
+      throw new AgentRuntimeCommitRejected(error.outcome, record.runId, exposureId);
     }
   }
 
@@ -555,6 +454,7 @@ export class AgentRuntime {
       if (error instanceof AgentRuntimeExposureSettlementLost) {
         const winner = this.repository.findDeliveryByExposureId(error.exposureId);
         if (winner === null) throw new AgentRuntimeStateCorrupt();
+        this.assertExposureAuthorization(record, exposureId, input, commitDisposition);
         return this.deliveryFromSettled(record, winner);
       }
       if (error instanceof ContextDeadlineExceeded) {
@@ -785,6 +685,7 @@ export class AgentRuntime {
       initialContextEligible: initialContext.eligible,
       contextPermissionGeneration: initialContext.contextPermissionGeneration,
       deletionGenerationObserved: initialContext.deletionGenerationObserved,
+      conversationCaptureGeneration: initialContext.conversationCaptureGeneration,
       ...budget,
       policy: this.contextPolicy?.snapshot(Date.now()) ?? null,
       modelSwitchRevision: this.modelSwitchRevision?.() ?? 0,

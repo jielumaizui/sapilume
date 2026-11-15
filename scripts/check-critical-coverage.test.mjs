@@ -95,6 +95,22 @@ function fixture(context) {
   return { root, owner };
 }
 
+test('discovers every built workspace including a new connector without a coverage report', (context) => {
+  const { root } = fixture(context);
+  writeFileSync(join(root, 'apps', 'sample', 'package.json'), JSON.stringify({ scripts: { build: 'tsc' } }));
+  const added = join(root, 'apps', 'new-connector');
+  mkdirSync(join(added, 'src'), { recursive: true });
+  writeFileSync(join(added, 'package.json'), JSON.stringify({ scripts: { build: 'tsc' } }));
+  writeFileSync(join(added, 'tsconfig.json'), JSON.stringify({ compilerOptions: { module: 'ESNext' }, include: ['src/**/*.ts'] }));
+  writeFileSync(join(added, 'vitest.config.ts'), readFileSync(join(root, 'apps', 'sample', 'vitest.config.ts')));
+  writeFileSync(join(added, 'src', 'entry.ts'), 'export const entry = () => 2;\n');
+  const result = checkCriticalCoverage({ root, ownership: {} });
+  assert.deepEqual(result.production, ['apps/new-connector/src/entry.ts', 'apps/sample/src/entry.ts']);
+  assert.match(result.failures.join('\n'), /missing coverage summary: coverage\/new-connector\/coverage-summary.json/u);
+  assert.match(result.failures.join('\n'), /production source missing from coverage summary: apps\/new-connector\/src\/entry.ts/u);
+  assert.match(result.failures.join('\n'), /unowned 0% production file: apps\/sample\/src\/entry.ts/u);
+});
+
 test('rejects every 0% production file without an alternate-evidence owner', (context) => {
   const { root } = fixture(context);
   const result = checkCriticalCoverage({ root, areas: ['sample'], ownership: {} });

@@ -1,5 +1,3 @@
-import { taskRequiresSynthesis } from './retrieval-shortcut.js';
-import { buildTaskQuery } from './task-query.js';
 import type { ModelAttemptObserver } from '../cognition/cognition-model-port.js';
 import type {
   ContextCandidateSelection,
@@ -9,19 +7,21 @@ import type {
   ContextSelectionPolicy,
   PreRerankCandidateSelection,
 } from './context-contract.js';
-import { ContextDeadlineExceeded } from './context-contract.js';
+import { ContextDeadlineExceeded } from './context-errors.js';
 import { sameContextEvidenceSpans } from './context-evidence-packager.js';
 import { CONTEXT_LIST_HEADER, isProtectedContextCandidate } from './context-policy-selection.js';
-import {
-  evidenceAnswerRetrievalMode,
-  type EvidenceAnswerModelIdentityKind,
-  type EvidenceAnswer,
-  type EvidenceAnswerRetrievalMode,
-  type EvaluationQaQualificationPlan,
-  type EvaluationQaProfileRef,
-} from './evidence-answer-contract.js';
-import { extractRetrievalTerms } from './retrieval-terms.js';
 import { contextExclusionReason, renderContextContent, renderContextLine, renderContextSelection } from './context-selection-renderer.js';
+import {
+  type EvaluationQaProfileRef,
+  type EvaluationQaQualificationPlan,
+  type EvidenceAnswer,
+  type EvidenceAnswerModelIdentityKind,
+  type EvidenceAnswerRetrievalMode,
+  evidenceAnswerRetrievalMode,
+} from './evidence-answer-contract.js';
+import { taskRequiresSynthesis } from './retrieval-shortcut.js';
+import { extractRetrievalTerms } from './retrieval-terms.js';
+import { buildTaskQuery } from './task-query.js';
 
 export type ContextEvaluationCut =
   | { readonly state: 'INPUT_UNAVAILABLE'; readonly reason: string }

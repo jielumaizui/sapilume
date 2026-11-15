@@ -158,6 +158,7 @@ export const BackupRestoreResponseSchema = z
   .object({
     restored: z.literal(true),
     backup: BackupPreviewSchema,
+    cleanupPending: z.boolean(),
     session: ControlCenterSessionBootstrapSchema,
   })
   .strict();

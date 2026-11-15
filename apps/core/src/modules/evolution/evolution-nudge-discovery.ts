@@ -77,6 +77,9 @@ export abstract class EvolutionNudgeDiscovery extends EvolutionRouteDiscovery {
   protected maybeFreezeNudgeEvaluation(programme: EvolutionProgramme, nowMs: number): string | null {
     if (this.repository.openOfflineEvaluation(programme.programmeId) !== null) return null;
     if (this.configurationCatalog.evolutionSettings().nudgeLimit !== 'NORMAL') return null;
+    const feedbackFacts = this.repository.nudgeFeedbackFacts(programme.programmeId, nowMs);
+    // A candidate requires two training facts and a distinct verification fact.
+    if (feedbackFacts.length < 3) return null;
     const policy = this.repository.policyState(programme.programmeId, BEHAVIOR_POLICY_SLOT);
     if (policy.state === 'SUSPENDED') return null;
     const active = policy.state === 'ACTIVE' ? this.repository.activeBehaviorPolicy(this.userId, nowMs) : null;
@@ -86,7 +89,7 @@ export abstract class EvolutionNudgeDiscovery extends EvolutionRouteDiscovery {
     const prior = new Set(this.repository.priorNudgeEvaluationPresentationIds(programme.programmeId));
     const negative = current === 'NORMAL' ? 'TOO_FREQUENT' : 'NORMAL_BETTER';
     const preference = proposed === 'QUIET' ? 'QUIET_BETTER' : 'NORMAL_BETTER';
-    const facts = this.repository.nudgeFeedbackFacts(programme.programmeId, nowMs).flatMap((row) => {
+    const facts = feedbackFacts.flatMap((row) => {
       if (prior.has(row.presentationId) || row.mode !== current || !this.sourceEvidence.isSourceRevisionAvailable(row.sourceId, row.sourceRevisionId))
         return [];
       const feedback = this.sourceEvidence.readNudgeFeedback(row.feedbackRef);

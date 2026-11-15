@@ -14,12 +14,15 @@ import {
 import { evolutionBudgetWaitReason } from '../evolution/evolution-model-attempt-persistence-contract.js';
 import type { SourceCapabilityOutput } from '../source-evidence/source-capability-output.js';
 import type { SourceEvidence } from '../source-evidence/source-evidence.js';
+import { checkMethodApplicability, recoverActionClaims } from './action-applicability.js';
 import { BASELINE_BUDGET, BASELINE_GRAPH, BASELINE_METHOD_DIGEST, BASELINE_METHOD_VERSION } from './action-contract.js';
 import { readActionEvidence } from './action-evidence.js';
 import type { ActionExperimentPort } from './action-experiment-port.js';
+import { computeMethodBody } from './action-method-computation.js';
 import { type ActionMethodPort, CAPABILITY_COMPUTATION_BUDGET, TEMPORARY_METHOD_VERSION } from './action-method-port.js';
 import type { ActionWorkStore, FrozenActionExecution, ProblemExecutionPort } from './action-persistence-port.js';
 import { baselineAnalysisResult, methodAnalysisResult, serializeAnalysisResult } from './analysis-result.js';
+import { methodOutputProvenance } from './method-output-provenance.js';
 import {
   type ActionModelAccess,
   type ActionModelSnapshot,
@@ -27,7 +30,7 @@ import {
   type ProblemAnalysisRequest,
   ProblemAnalysisResultSchema,
 } from './problem-analysis-model.js';
-import type { PureComputationPort, PureJsonExecutionResult } from './pure-computation.js';
+import type { PureComputationPort } from './pure-computation.js';
 import { resultValueAtPointer, resultViewEvidenceValid } from './result-view.js';
 import { taskInferenceRequest, validateTaskInferenceResult } from './task-inference.js';
 
@@ -38,7 +41,7 @@ interface ActionDependencies {
   readonly outputs: SourceCapabilityOutput;
   readonly context: Context;
   readonly transact: <T>(operation: () => T) => T;
-  readonly executionCurrent: (execution: FrozenActionExecution, acceptedStep?: boolean) => boolean;
+  readonly executionInputsCurrent: (execution: FrozenActionExecution, acceptedStep?: boolean) => boolean;
   readonly resolveModel: (snapshot: ActionModelSnapshot | null, sourceIds: readonly string[]) => Promise<ActionModelAccess>;
   readonly claimLeaseMs: number;
   readonly methods?: ActionMethodPort;
@@ -46,6 +49,7 @@ interface ActionDependencies {
   readonly capabilitySourceRefs?: (revisionId: string) => readonly ProblemSourceRef[];
   readonly experiments?: ActionExperimentPort;
   readonly computation?: PureComputationPort;
+  readonly guardRuntimeFingerprint: string;
 }
 
 function methodNext(
@@ -65,7 +69,7 @@ export class Action {
     return {
       participantId,
       lane,
-      recoverExpiredClaims: (nowMs) => this.dependencies.store.recoverExpired(nowMs),
+      recoverExpiredClaims: (nowMs) => recoverActionClaims(this.dependencies.store, this.dependencies.computation, nowMs),
       claimDue: (nowMs, limit) => this.dependencies.store.claimDue(lane, nowMs, limit, this.dependencies.claimLeaseMs),
       renewClaim: (claim, until) => owned(claim) && this.dependencies.store.renew(claim, until),
       executeClaim: async (claim, signal) => {
@@ -96,10 +100,12 @@ export class Action {
     };
   }
 
-  private current(claim: OwnerWorkClaim, signal: AbortSignal, acceptedStep = false): FrozenActionExecution {
+  private current(claim: OwnerWorkClaim, signal: AbortSignal, acceptedStep = false) {
     const execution = this.dependencies.store.frozen(claim.workId);
     if (signal.aborted || execution === null || !this.dependencies.store.owns(claim)) throw new Error('ACTION_CLAIM_STALE');
+    let revision: CapabilityRevision | null | undefined;
     if (execution.methodKind === 'TEMPORARY') {
+      if (execution.stepCursor > 0) revision = this.dependencies.methods?.current(execution, acceptedStep);
       if (
         execution.purpose !== 'EVALUATE' ||
         execution.capabilityRevisionId !== null ||
@@ -110,15 +116,14 @@ export class Action {
             .digest('hex') ||
         execution.graphJson !== '[]' ||
         execution.budgetJson !== canonicalJsonScj1(CAPABILITY_COMPUTATION_BUDGET) ||
-        (execution.stepCursor > 0 && this.dependencies.methods?.current(execution, acceptedStep) == null)
+        (execution.stepCursor > 0 && revision == null)
       )
         throw new Error('ACTION_METHOD_BINDING_INVALID');
       if (execution.stepCursor > 0) {
-        const revision = this.dependencies.methods!.current(execution, acceptedStep)!;
-        for (const ref of revision.specification.dependencies ?? []) this.dependency(execution, revision, ref, acceptedStep);
+        for (const ref of revision!.specification.dependencies ?? []) this.dependency(execution, revision!, ref, acceptedStep);
       }
     } else if (execution.methodKind === 'LEARNED') {
-      const revision = this.dependencies.methods?.current(execution, acceptedStep);
+      revision = this.dependencies.methods?.current(execution, acceptedStep);
       if (
         execution.methodKind !== 'LEARNED' ||
         revision === undefined ||
@@ -140,9 +145,9 @@ export class Action {
     ) {
       throw new Error('ACTION_METHOD_BINDING_INVALID');
     }
-    if (!this.dependencies.executionCurrent(execution, acceptedStep)) throw new Error('ACTION_INPUT_OR_PERMISSION_INVALIDATED');
+    if (!this.dependencies.executionInputsCurrent(execution, acceptedStep)) throw new Error('ACTION_INPUT_OR_PERMISSION_INVALIDATED');
     if (execution.experimentPermitId === null) this.readEvidence(execution);
-    return execution;
+    return { execution, revision };
   }
 
   private readEvidence(execution: FrozenActionExecution) {
@@ -150,14 +155,14 @@ export class Action {
   }
 
   private async execute(claim: OwnerWorkClaim, signal: AbortSignal): Promise<void> {
-    const execution = this.current(claim, signal);
+    const { execution, revision } = this.current(claim, signal);
     if (execution.methodKind === 'TEMPORARY' && execution.stepCursor === 0) {
       if (this.dependencies.experiments === undefined) throw new Error('ACTION_EXPERIMENT_UNAVAILABLE');
       await this.dependencies.experiments.buildTemporary(claim, execution, signal);
       return;
     }
     if (execution.methodKind !== 'BUILTIN_BASELINE') {
-      await this.executeMethod(claim, execution, signal);
+      await this.executeMethod(claim, execution, revision, signal);
       return;
     }
     switch (execution.stepCursor) {
@@ -285,10 +290,14 @@ export class Action {
     }
   }
 
-  private async executeMethod(claim: OwnerWorkClaim, execution: FrozenActionExecution, signal: AbortSignal): Promise<void> {
+  private async executeMethod(
+    claim: OwnerWorkClaim,
+    execution: FrozenActionExecution,
+    rootRevision: CapabilityRevision | null | undefined,
+    signal: AbortSignal,
+  ): Promise<void> {
     const methods = this.dependencies.methods;
     const computation = this.dependencies.computation;
-    const rootRevision = methods?.current(execution);
     let revision = rootRevision;
     if (methods === undefined || computation === undefined || revision === null || revision === undefined) throw new Error('ACTION_METHOD_UNAVAILABLE');
     let offset = 0;
@@ -320,6 +329,28 @@ export class Action {
       ...('branch' in localNode && localNode.branch !== undefined ? { branch: { ...localNode.branch, next: localNode.branch.next + offset } } : {}),
     } as typeof localNode;
     if (node.nodeId !== execution.stepCursor) throw new Error('ACTION_NODE_INVALID');
+    if (
+      !(await checkMethodApplicability({
+        execution,
+        claim,
+        signal,
+        rootRevision: rootRevision!,
+        revision,
+        offset,
+        methodInput: methodInput(),
+        methods,
+        store: this.dependencies.store,
+        computation,
+        sourceEvidence: this.dependencies.sourceEvidence,
+        runtimeFingerprint: this.dependencies.guardRuntimeFingerprint,
+        current: () => {
+          this.current(claim, signal);
+        },
+        transact: this.dependencies.transact,
+      }))
+    )
+      return;
+
     if (node.kind === 'emit_result') {
       const artifactRef = this.dependencies.store.stepRef(execution.executionId, node.input.nodeId);
       const output = methods.output(execution, node.input.nodeId);
@@ -350,7 +381,23 @@ export class Action {
             executionId: execution.executionId,
             nodeId: node.nodeId,
             userId: execution.userId,
-            text: serializeAnalysisResult(methodAnalysisResult(JSON.parse(output), revision, execution, node.input.nodeId), 1024 * 1024),
+            text: serializeAnalysisResult(
+              methodAnalysisResult(
+                JSON.parse(output),
+                revision,
+                execution,
+                methodOutputProvenance(
+                  execution,
+                  { revision, digest: capabilityDigest(revision) },
+                  (nodeId) => this.dependencies.store.committedMethodStep(execution.executionId, nodeId),
+                  (ref) => {
+                    const child = this.dependencies.capabilityDependency?.(execution, ref) ?? null;
+                    return child === null ? null : { revision: child, digest: capabilityDigest(child) };
+                  },
+                ),
+              ),
+              1024 * 1024,
+            ),
             methodVersion: execution.methodVersion,
             methodDigest: execution.methodDigest,
             inputCutDigest: execution.currentCutDigest,
@@ -459,7 +506,8 @@ export class Action {
       return;
     }
     this.current(claim, signal);
-    const result = await this.compute(
+    const result = await computeMethodBody(
+      { store: this.dependencies.store, methods, computation },
       claim,
       node.nodeId,
       stepAttempt,
@@ -512,47 +560,6 @@ export class Action {
     )
       throw new Error('ACTION_DEPENDENCY_BINDING_INVALID');
     return child;
-  }
-
-  private async compute(
-    claim: OwnerWorkClaim,
-    nodeId: number,
-    attemptNo: number,
-    execution: FrozenActionExecution,
-    revision: CapabilityRevision,
-    programId: string,
-    outputSchema: JsonSchemaSubset,
-    inputJson: string,
-    signal: AbortSignal,
-    omitted = false,
-  ): Promise<PureJsonExecutionResult> {
-    const methods = this.dependencies.methods!,
-      computation = this.dependencies.computation!;
-    const program = revision.specification.programs.find((item) => item.programId === programId);
-    if (program === undefined) throw new Error('ACTION_COMPUTATION_INPUT_UNAVAILABLE');
-    let remaining = CAPABILITY_COMPUTATION_BUDGET.maxComputeTotalMs - this.dependencies.store.computationElapsedMs(execution.executionId);
-    if (remaining < 1) throw new Error('ACTION_COMPUTATION_BUDGET_EXHAUSTED');
-    if (!omitted) remaining = this.dependencies.store.reserveComputation(claim, nodeId, attemptNo, remaining, Date.now());
-    const result: PureJsonExecutionResult = omitted
-      ? {
-          status: 'COMPLETED',
-          outputJson: inputJson,
-          elapsedMs: 0,
-          resources: { sampleIntervalMs: 100, peakRssBytes: 0, samples: 0, terminationLatencyMs: null },
-        }
-      : await computation.execute({
-          executionId: execution.executionId,
-          sourceUtf8: program.sourceUtf8,
-          inputJson,
-          referenceTime: methods.referenceTime(execution),
-          seed: Number.parseInt(createHash('sha256').update(inputJson).digest('hex').slice(0, 8), 16),
-          signal,
-          deadlineMs: Date.now() + remaining,
-        });
-    if (!omitted) this.dependencies.store.settleComputation(claim, nodeId, attemptNo, result.elapsedMs);
-    return result.status === 'COMPLETED' && !matchesJsonSchema(JSON.parse(result.outputJson) as unknown, outputSchema)
-      ? { status: 'FAILED', code: 'INVALID_OUTPUT', elapsedMs: result.elapsedMs, resources: result.resources }
-      : result;
   }
 
   private async executeTaskNode(

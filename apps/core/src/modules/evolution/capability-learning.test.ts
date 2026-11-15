@@ -2,13 +2,22 @@ import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
+import { SqliteActionExecutionStore } from '../../adapters/sqlite/action-execution-store.js';
+import { SqliteCapabilityLearningStore } from '../../adapters/sqlite/capability-learning-store.js';
+import { SqliteConfigurationRepository } from '../../adapters/sqlite/configuration-repository.js';
+import { SqliteEvolutionRepository } from '../../adapters/sqlite/evolution-repository.js';
 import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
 import type { RunningCore } from '../../composition/root.js';
+import { canonicalJson } from '../../support/canonical-json.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import { capabilitySpecificationBusinessProjection, syntheticFullCapacityBuild } from '../../test-support/capability-capacity-fixture.js';
 import { startCapabilityLearningHttpFixture, syntheticCapabilityBuild } from '../../test-support/capability-learning-http-fixture.js';
+import { seedGuardlessHistoricalCapability } from '../../test-support/historical-capability-fixture.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import { AUTONOMY_RECOMMENDED_BUDGET, type AutonomyEnvelope } from '../user-control/autonomy-envelope.js';
-import { CAPABILITY_BUILD_PROMPT_VERSION } from './capability-build-model.js';
+import { CAPABILITY_BUILD_PROMPT_VERSION, parseCapabilityBuildResult } from './capability-build-model.js';
+import { CapabilityRevisionSchema } from './capability-revision.js';
+import { EvolutionConfiguration } from './evolution-configuration.js';
 
 const roots: string[] = [];
 const cores: RunningCore[] = [];
@@ -18,6 +27,69 @@ afterEach(async () => {
 });
 
 describe.runIf(capabilityRuntimePlatformSupported)('P6-02A synthetic provider and actual Action/QuickJS training', () => {
+  it('publishes and trains full business capacity plus the separate guard increment through the actual builder and immutable store', async () => {
+    const built = syntheticFullCapacityBuild();
+    const parsed = parseCapabilityBuildResult(built);
+    if (parsed.kind !== 'BUILT') throw new Error('Expected full capacity fixture');
+    const businessBytes = () => Buffer.byteLength(canonicalJson(capabilitySpecificationBusinessProjection(parsed.specification)));
+    expect(businessBytes()).toBe(256 * 1024);
+    expect(Buffer.byteLength(canonicalJson(parsed.specification)) - businessBytes()).toBe(32 * 1024);
+    const f = await startCapabilityLearningHttpFixture(roots, cores, async () => built);
+    const { attempt } = await f.learn(await f.create());
+    await f.generate();
+    const row = f.core.stack.db.get<{ manifest_json: string; manifest_digest: string }>('SELECT manifest_json,manifest_digest FROM ev_capability_bodies')!;
+    expect(Buffer.byteLength(row.manifest_json)).toBeGreaterThan(288 * 1024);
+    expect(Buffer.byteLength(row.manifest_json)).toBeLessThanOrEqual(296 * 1024);
+    expect(CapabilityRevisionSchema.safeParse(JSON.parse(row.manifest_json)).success).toBe(true);
+    await f.train();
+    expect(await f.read(attempt.learningAttemptId)).toMatchObject({ state: 'PREVIEW_READY', preview: { output: { count: 1, aliases: ['e0'] } } });
+    expect(f.core.stack.db.get('SELECT manifest_json,manifest_digest FROM ev_capability_bodies')).toEqual(row);
+    expect(f.core.stack.db.all('PRAGMA foreign_key_check')).toEqual([]);
+  }, 30_000);
+
+  it('reads an old guardless training preview without rewriting its body or admitting it to current execution', async () => {
+    const f = await startCapabilityLearningHttpFixture(roots, cores);
+    const { attempt } = await f.learn(await f.create());
+    await f.generate();
+    await f.train();
+    const db = f.core.stack.db;
+    const candidate = db.get<{ candidate_id: string }>(
+      'SELECT candidate_id FROM ev_learning_attempts WHERE learning_attempt_id=?',
+      attempt.learningAttemptId,
+    )!.candidate_id;
+    const historical = seedGuardlessHistoricalCapability(db, candidate);
+    const store = new SqliteCapabilityLearningStore(
+      db,
+      new SqliteEvolutionRepository(db, new EvolutionConfiguration(new SqliteConfigurationRepository(db)), f.core.stack.sourceEvidence),
+      new SqliteActionExecutionStore(db, new ReadModelStore(db)),
+    );
+    const fees = db.all('SELECT * FROM ev_model_attempts ORDER BY attempt_id');
+    const steps = db.all('SELECT * FROM ac_execution_steps ORDER BY execution_id,node_id,attempt_no');
+    expect(CapabilityRevisionSchema.safeParse(historical.revision).success).toBe(false);
+    expect(store.storedRevision(candidate)).toBeNull();
+    expect(store.historicalRevision(candidate)).toEqual({ revision: historical.revision, digest: historical.digest });
+    const permit = db.get<{ permit_id: string }>('SELECT permit_id FROM ev_training_permits WHERE capability_revision_id=?', candidate)!;
+    expect(store.permit(permit.permit_id)?.revision).toBeNull();
+    expect(await f.read(attempt.learningAttemptId)).toMatchObject({
+      state: 'PREVIEW_READY',
+      preview: {
+        capabilityRevisionId: candidate,
+        title: historical.revision.specification.title,
+        output: { count: 1, aliases: ['e0'] },
+      },
+    });
+    expect(db.get('SELECT manifest_json,manifest_digest FROM ev_capability_bodies WHERE candidate_id=?', candidate)).toEqual({
+      manifest_json: historical.manifest,
+      manifest_digest: historical.digest,
+    });
+    expect(() => db.run('UPDATE ev_capability_bodies SET manifest_json=? WHERE candidate_id=?', historical.manifest, candidate)).toThrow(
+      'CAPABILITY_REVISION_IMMUTABLE',
+    );
+    expect(db.all('SELECT * FROM ev_model_attempts ORDER BY attempt_id')).toEqual(fees);
+    expect(db.all('SELECT * FROM ac_execution_steps ORDER BY execution_id,node_id,attempt_no')).toEqual(steps);
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
   it('builds and trains from the exact selected Source without requiring or preserving its old global model grant', async () => {
     const f = await startCapabilityLearningHttpFixture(roots, cores);
     const problem = await f.create();

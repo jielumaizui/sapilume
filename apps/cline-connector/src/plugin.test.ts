@@ -366,43 +366,41 @@ describe('Sapilume Cline native plugin bridge', () => {
     expect(JSON.stringify(diagnostics())).not.toContain('private Cline prompt');
   });
 
-  if (process.platform === 'win32') {
-    it.each(['denied', 'allowed', 'throws'] as const)('reads Cline terminal content only inside authorized capture: %s', async (mode) => {
-      captureEligible = true;
-      const extension = plugin();
-      extension.setup(undefined, { session: { sessionId: 'session-1' } });
-      const message = user();
-      await extension.hooks.beforeModel({ snapshot: { messages: [message] }, request: { messages: [message] } });
-      captureEligible = mode !== 'denied';
-      let reads = 0;
-      await expect(
-        extension.hooks.afterRun({
-          snapshot: { messages: [message] },
-          result: {
-            status: 'completed',
-            get outputText() {
-              reads += 1;
-              if (mode !== 'allowed') throw new Error('private terminal getter failure');
-              return 'terminal answer 中文';
-            },
+  it.each(['denied', 'allowed', 'throws'] as const)('reads Cline terminal content only inside authorized capture: %s', async (mode) => {
+    captureEligible = true;
+    const extension = plugin();
+    extension.setup(undefined, { session: { sessionId: 'session-1' } });
+    const message = user();
+    await extension.hooks.beforeModel({ snapshot: { messages: [message] }, request: { messages: [message] } });
+    captureEligible = mode !== 'denied';
+    let reads = 0;
+    await expect(
+      extension.hooks.afterRun({
+        snapshot: { messages: [message] },
+        result: {
+          status: 'completed',
+          get outputText() {
+            reads += 1;
+            if (mode !== 'allowed') throw new Error('private terminal getter failure');
+            return 'terminal answer 中文';
           },
-        }),
-      ).resolves.toBeUndefined();
-      expect(reads).toBe(mode === 'denied' ? 0 : 1);
-      const terminal = calls.flatMap(({ path, body }) =>
-        path === '/internal/v2/connector/events' &&
-        typeof body === 'object' &&
-        body !== null &&
-        'eventKind' in body &&
-        body.eventKind === 'ASSISTANT_STOP_OBSERVED'
-          ? [body]
-          : [],
-      );
-      expect(terminal).toHaveLength(mode === 'allowed' ? 1 : 0);
-      if (mode === 'allowed') expect(terminal[0]).toMatchObject({ payload: 'terminal answer 中文' });
-      if (mode === 'throws') expect(diagnostics()).toEqual([expect.objectContaining({ errorCode: 'CLINE_ASSISTANT_CAPTURE_FAILED' })]);
-    });
-  }
+        },
+      }),
+    ).resolves.toBeUndefined();
+    expect(reads).toBe(mode === 'denied' ? 0 : 1);
+    const terminal = calls.flatMap(({ path, body }) =>
+      path === '/internal/v2/connector/events' &&
+      typeof body === 'object' &&
+      body !== null &&
+      'eventKind' in body &&
+      body.eventKind === 'ASSISTANT_STOP_OBSERVED'
+        ? [body]
+        : [],
+    );
+    expect(terminal).toHaveLength(mode === 'allowed' ? 1 : 0);
+    if (mode === 'allowed') expect(terminal[0]).toMatchObject({ payload: 'terminal answer 中文' });
+    if (mode === 'throws') expect(diagnostics()).toEqual([expect.objectContaining({ errorCode: 'CLINE_ASSISTANT_CAPTURE_FAILED' })]);
+  });
 
   it.each(['completed', 'failed', 'aborted'] as const)(
     'ends the actual %s run once, ignoring synthetic reminders and intermediate model stops',

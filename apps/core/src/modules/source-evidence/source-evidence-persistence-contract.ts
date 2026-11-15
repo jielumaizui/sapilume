@@ -28,13 +28,32 @@ import type {
   SourceRecord,
   SourceRevisionRecord,
 } from './source-evidence-contract.js';
+import type { SourceHookConversationCut } from './source-hook-conversation-cut-contract.js';
 
-export interface ConnectorTurnSourceFacts {
+export interface ConnectorTurnSourceFacts extends ConnectorEventIdentity {
+  readonly captureSourceId: string;
+  readonly payloadSha256: string;
   readonly connectorTurnId: string;
   readonly acceptanceSeq: number | null;
   readonly stopCycle: number | null;
   readonly origin: import('./source-evidence-contract.js').ConversationOrigin;
   readonly sourceRevisionId: string | null;
+}
+
+export interface ConnectorLiveTurnFacts extends ConnectorTurnSourceFacts {
+  readonly liveObservationSeq: number | null;
+  readonly liveObservationHasGap: boolean | null;
+}
+
+/** Exact accepted event plus only the Source identity needed for idempotent acceptance. */
+export type ConversationSourceIdentity = Pick<
+  SourceRecord,
+  'sourceId' | 'userId' | 'sourceKind' | 'originAgentId' | 'connectorInstallationId' | 'nativeSessionId'
+>;
+
+export interface ConnectorTurnWithCaptureIdentity {
+  readonly turn: SourceConnectorTurnRecord;
+  readonly captureSourceIdentity: ConversationSourceIdentity | null;
 }
 
 export interface HistoryImportClaim {
@@ -180,6 +199,22 @@ export interface WebSourceReceipt {
   readonly expiresAtMs: number;
 }
 
+/** Read attribution never grants portable material a live receipt or permission. */
+export interface WebSourceReadMetadata {
+  readonly provenance: 'LIVE_RECEIPT' | 'PORTABLE_UNTRUSTED';
+  readonly sourceRevisionId: string;
+  readonly contentId: string;
+  readonly canonicalUrl: string;
+  readonly contentSha256: string;
+  readonly retrievedAtMs: number;
+  readonly publishedAtMs: number | null;
+  readonly author: string | null;
+  readonly publisher: string | null;
+  readonly licensingClass: 'DECLARED_CC0' | null;
+  readonly retentionClass: 'EXCERPT';
+  readonly expiresAtMs: number;
+}
+
 export interface ExactQuoteIndexClaim {
   readonly receiptId: string;
   readonly evidenceId: string;
@@ -215,7 +250,7 @@ export interface SourceExactQuoteIndexRepository {
   renewClaim(receiptId: string, claimToken: string, leaseUntilMs: number): boolean;
   readContent(claim: ExactQuoteIndexClaim): Buffer | null;
   indexSmallDueBatch(input: { anchor: ExactQuoteIndexClaim; nowMs: number; receiptLimit: number; payloadByteLimit: number; contentByteLimit: number }): boolean;
-  appendChunk(claim: ExactQuoteIndexClaim, chunk: string, nextUtf8ByteOffset: number, finalChunk: boolean): boolean;
+  appendChunks(claim: ExactQuoteIndexClaim, chunks: readonly string[], nextUtf8ByteOffset: number, finalChunk: boolean): boolean;
   completeClaim(claim: ExactQuoteIndexClaim): void;
   retryClaim(claim: ExactQuoteIndexClaim, errorCode: string, dueAtMs: number): void;
   failClaim(claim: ExactQuoteIndexClaim, errorCode: string): void;
@@ -258,6 +293,7 @@ export interface SourceDirectoryRepository {
   latestDirectoryScanOperation(bindingId: string): DirectoryScanOperationRecord | null;
   claimDueDirectoryScans(nowMs: number, limit: number, leaseMs: number): DirectoryScanClaim[];
   claimedDirectoryScan(claimToken: string): DirectoryScanOperationRecord | null;
+  isDirectoryScanClaimCurrent(operationId: string, claimToken: string): boolean;
   renewDirectoryScanClaim(claimToken: string, leaseUntilMs: number, nowMs: number): boolean;
   beginDirectoryScanExecution(operationId: string, nowMs: number): void;
   completeDirectoryScan(
@@ -345,10 +381,11 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
     readonly createdAtMs: number;
   }): void;
   userCommandOriginRunId(sourceId: string, sourceRevisionId: string): string | null;
-  findSourceByStableOrigin(input: { userId: string; sourceKind: SourceKind; stableOriginKey: Buffer }): SourceRecord | null;
+  findSourceByStableOrigin(input: { userId: string; sourceKind: Exclude<SourceKind, 'AGENT_CONVERSATION'>; stableOriginKey: Buffer }): SourceRecord | null;
   findSourceById(sourceId: string): SourceRecord | null;
   insertSource(input: {
     sourceId?: string;
+    conversationCaptureGeneration: number;
     userId: string;
     sourceKind: SourceKind;
     stableOriginKey: Buffer;
@@ -387,11 +424,21 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
 
   findConnectorTurn(connectorTurnId: string): ConnectorTurnSourceFacts | null;
   findConnectorTurnForRevision(sourceRevisionId: string): ConnectorTurnSourceFacts | null;
-  findConnectorTurnByIdentity(identity: ConnectorEventIdentity): SourceConnectorTurnRecord | null;
+  findConnectorTurnByIdentity(identity: ConnectorEventIdentity): ConnectorTurnWithCaptureIdentity | null;
   isOriginalHistoryTurn(turn: SourceConnectorTurnRecord): boolean;
-  noteConnectorLiveObservation(connectorTurnId: string, capturedAtMs: number): void;
+  noteConnectorLiveObservation(connectorTurnId: string, capturedAtMs: number, hasGap: boolean): void;
+  connectorLiveWindow(captureSourceId: string, beforeSeq: number): readonly ConnectorLiveTurnFacts[];
+  connectorLiveTurn(connectorTurnId: string): ConnectorLiveTurnFacts | null;
+  hasUnknownConnectorLiveOrderSince(captureSourceId: string, lowerSeq: number): boolean;
+  freezeConnectorHookCut(cut: SourceHookConversationCut): void;
+  readConnectorHookCut(connectorTurnId: string): SourceHookConversationCut | null | undefined;
   findConnectorInboxByIdentity(identity: ConnectorEventIdentity): SourceConnectorInboxRecord | null;
-  insertConnectorAcceptance(input: SourceConnectorAcceptanceInput): SourceConnectorInboxRecord;
+  findConversationHead(
+    input: import('./source-evidence-contract.js').ConversationCaptureIdentity,
+  ): { generation: number; activeSourceId: string | null } | null;
+  findConnectorTurnFamily(identity: Omit<ConnectorEventIdentity, 'eventKind'>): readonly ConnectorTurnSourceFacts[];
+  ensureConversationSource(input: import('./source-evidence-contract.js').ConversationCaptureIdentity): SourceRecord;
+  insertConnectorAcceptance(input: SourceConnectorAcceptanceInput, captureSourceId: string): SourceConnectorInboxRecord;
   getConnectorInbox(inboxId: string): SourceConnectorInboxRecord | null;
   connectorInboxPendingVolume(): { rows: number; payloadBytes: number };
   hasEarlierConnectorInboxEvent(inboxId: string): boolean;
@@ -486,7 +533,6 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
   findSpanJoinsByRevisionIds(sourceRevisionIds: readonly string[]): EvidenceSpanJoin[];
   findSpanJoinsForSource(input: { sourceId: string; after: SourceSpanCursor | null; limit: number }): EvidenceSpanJoin[];
   countSpansForSource(sourceId: string): number;
-  findLatestSpanJoinByRole(role: 'AGENT_GENERATED'): EvidenceSpanJoin | null;
   findImportByRequestId(importRequestId: string): FileImportReceipt | null;
   findFileUpdateProvenance(sourceId: string): {
     fileOriginId: string;
@@ -527,7 +573,7 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
   findWebSourceReceiptBySourceId(sourceId: string, nowMs: number): WebSourceReceipt | null;
   findWebSourceReceiptsByOperation(operationId: string): readonly WebSourceReceipt[];
   expiredWebSourceTargets(nowMs: number, limit: number): readonly { sourceId: string; sourceGeneration: number }[];
-  webSourceExpired(sourceId: string, nowMs: number): boolean;
+  findWebSourceReadMetadata(sourceId: string, nowMs: number, sourceRevisionId: string | null): WebSourceReadMetadata | null;
   insertWebSourceReceipt(input: {
     operationId: string;
     resultId: string;

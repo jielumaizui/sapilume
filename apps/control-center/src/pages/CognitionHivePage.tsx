@@ -2,10 +2,19 @@ import { type CognitionListResponse, type HiveTileResponse, HiveTileResponseSche
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { commandErrorText } from '../api/command-error';
 import { hiveClient } from '../api/hive-client';
+import { ApiCommandError, ApiRequestTimeout } from '../api/transport';
 import { PageHeader } from '../components/PageHeader';
 import primitives from '../components/primitives.module.css';
 import { globalReadState } from '../display-cache/global-read-state';
-import { cacheResponse, readCachedResponse } from '../display-cache/read-model-cache';
+import {
+  cacheProtection,
+  cacheResponse,
+  readCachedResponse,
+  responseMatchesProtection,
+  sameCacheIdentity,
+  sameCacheProtection,
+  type DisplayCacheProtection,
+} from '../display-cache/read-model-cache';
 import { sessionCacheRevision } from '../session/session-state';
 import { useReadModelConvergence } from '../display-cache/use-read-model-convergence';
 import { CognitionMocPanel } from '../features/cognition-hive/CognitionMocPanel';
@@ -14,6 +23,7 @@ import {
   HIVE_TILE_RESPONSE_CELL_LIMIT,
   HIVE_TILE_RESPONSE_EDGE_LIMIT,
   hiveTileBatches,
+  HiveTileBatchDrift,
   mergeHiveTileBatches,
 } from '../features/cognition-hive/hive-tile-batches';
 import { centerHiveCell, fitHiveView, type HiveViewport, visibleHiveTileWindow } from '../features/cognition-hive/hive-viewport';
@@ -30,13 +40,30 @@ const INITIAL_VIEWPORT: HiveViewport = { width: 760, height: 520 };
 function hiveQueryKey(input: { minTileQ: number; maxTileQ: number; minTileR: number; maxTileR: number }): string {
   return [input.minTileQ, input.maxTileQ, input.minTileR, input.maxTileR].join(':');
 }
+interface TileSnapshot {
+  readonly revision: string;
+  readonly key: string;
+  readonly protection: DisplayCacheProtection;
+  readonly value: HiveTileResponse;
+}
+
+function retryableTileFailure(error: unknown): boolean {
+  return (
+    error instanceof HiveTileBatchDrift ||
+    error instanceof ApiRequestTimeout ||
+    error instanceof TypeError ||
+    (error instanceof ApiCommandError && [502, 503, 504].includes(error.status) && error.code !== 'HIVE_TILE_RESPONSE_BUDGET_EXHAUSTED')
+  );
+}
+
 export default function CognitionHivePage({ eyebrow, title, displayTitle }: PageEntryProps) {
   const { session } = useSession();
   const { resolvedTheme } = useUiPreferences();
   const { openInspector } = useInspector();
   const locale = session?.userControl.locale ?? 'en';
-  const [tileSnapshot, setTile] = useState<{ revision: string; key: string; value: HiveTileResponse } | null>(null);
+  const [tileSnapshot, setTile] = useState<TileSnapshot | null>(null);
   const [listSnapshot, setList] = useState<{ revision: string; value: CognitionListResponse } | null>(null);
+  const [listErrorSnapshot, setListError] = useState<{ revision: string; value: unknown } | null>(null);
   const [errorSnapshot, setError] = useState<{ revision: string; value: unknown } | null>(null);
   const [scale, setScale] = useState(1);
   const [pan, setPan] = useState({ x: INITIAL_VIEWPORT.width / 2, y: INITIAL_VIEWPORT.height / 2 });
@@ -45,52 +72,123 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
   const [tileBusy, setTileBusy] = useState(false);
   const [listBusy, setListBusy] = useState(false);
   const listEpoch = useRef(0);
+  const listRequest = useRef<AbortController | null>(null);
+  const retainedTile = useRef<TileSnapshot | null>(null);
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const retryAttempt = useRef({ identity: '', count: 0 });
+  const [retry, setRetry] = useState<{ identity: string; delayMs: number } | null>(null);
   const cacheRevision = sessionCacheRevision(session, 'hive');
-  const tile = tileSnapshot?.revision === cacheRevision ? tileSnapshot.value : null;
-  const renderedTileKey = tileSnapshot?.revision === cacheRevision ? tileSnapshot.key : null;
   const list = listSnapshot?.revision === cacheRevision ? listSnapshot.value : null;
+  const listError = listErrorSnapshot?.revision === cacheRevision ? listErrorSnapshot.value : null;
   const error = errorSnapshot?.revision === cacheRevision ? errorSnapshot.value : null;
   const tileWindow = useMemo(() => (viewport === null ? null : visibleHiveTileWindow(viewport, scale, pan)), [viewport, scale, pan]);
   const tileKey = useMemo(() => (tileWindow === null ? null : hiveQueryKey(tileWindow)), [tileWindow]);
+  const tile = tileSnapshot?.revision === cacheRevision && tileSnapshot.key === tileKey ? tileSnapshot.value : null;
+  const renderedTileKey = tile === null ? null : tileSnapshot?.key;
+  const tileIdentity = `${cacheRevision}:${tileKey ?? 'no-tile'}`;
+  const retryDelay = retry?.identity === tileIdentity ? retry.delayMs : undefined;
   const convergence = useReadModelConvergence(
-    tile?.readModel.readiness ?? list?.readModel.readiness ?? null,
-    tileBusy || listBusy,
-    `${cacheRevision}:${tileKey ?? 'no-tile'}`,
+    error !== null ? 'FAILED' : retryDelay === undefined ? (tile?.readModel.readiness ?? null) : 'UPDATING',
+    tileBusy,
+    tileIdentity,
+    retryDelay,
   );
+  const listConvergence = useReadModelConvergence(listError !== null ? 'FAILED' : (list?.readModel.readiness ?? null), listBusy, cacheRevision);
 
   useEffect(() => {
-    void cacheRevision;
     void convergence.revision;
     if (!convergence.visible || tileWindow === null || tileKey === null) {
       setTileBusy(false);
       return undefined;
     }
+    const requestSession = sessionRef.current;
+    if (requestSession === null) return undefined;
     const controller = new AbortController();
     let active = true;
+    let confirmedProtection: DisplayCacheProtection | null = null;
+    let protectionDrift = false;
+    let responseLayout: number | null = null;
+    if (retryAttempt.current.identity !== tileIdentity) retryAttempt.current = { identity: tileIdentity, count: 0 };
+    const clearTile = () => {
+      retainedTile.current = null;
+      setTile(null);
+    };
+    const publish = (value: HiveTileResponse, protection: DisplayCacheProtection) => {
+      const snapshot = { revision: cacheRevision, key: tileKey, value, protection };
+      retainedTile.current = snapshot;
+      setTile(snapshot);
+    };
     setTileBusy(true);
     setError(null);
     void (async () => {
       try {
         const batches = hiveTileBatches(tileWindow);
-        if (session !== null) {
-          const cached = await readCachedResponse(HiveTileResponseSchema, 'hive', batches.map(hiveQueryKey)).catch(() => null);
-          if (active && cached !== null) {
-            setTile({ revision: cacheRevision, key: tileKey, value: mergeHiveTileBatches(cached.map((entry) => entry.value)) });
+        const cached = await readCachedResponse(HiveTileResponseSchema, 'hive', batches.map(hiveQueryKey), controller.signal);
+        controller.signal.throwIfAborted();
+        confirmedProtection = cached.protection;
+        const requestedProtection = cacheProtection(requestSession, 'hive');
+        if (!sameCacheIdentity(cached.protection, requestedProtection)) {
+          clearTile();
+          protectionDrift = true;
+          controller.abort();
+          throw new HiveTileBatchDrift('CUT');
+        }
+        if (retainedTile.current !== null && !sameCacheProtection(retainedTile.current.protection, cached.protection)) clearTile();
+        if (cached.value !== null) {
+          try {
+            const complete = mergeHiveTileBatches(cached.value);
+            if (responseMatchesProtection(complete, cached.protection)) publish(complete, cached.protection);
+          } catch (failure) {
+            if (!(failure instanceof HiveTileBatchDrift)) throw failure;
+            if (failure.reason === 'LAYOUT') clearTile();
           }
         }
+        const protection = cached.protection;
         const responses = await Promise.all(
           batches.map((batch) =>
-            hiveClient.hiveTiles({ ...batch, limit: HIVE_TILE_RESPONSE_CELL_LIMIT, edgeLimit: HIVE_TILE_RESPONSE_EDGE_LIMIT }, controller.signal),
+            hiveClient
+              .hiveTiles({ ...batch, limit: HIVE_TILE_RESPONSE_CELL_LIMIT, edgeLimit: HIVE_TILE_RESPONSE_EDGE_LIMIT }, controller.signal)
+              .then((response) => {
+                controller.signal.throwIfAborted();
+                if (!responseMatchesProtection(response, protection)) {
+                  clearTile();
+                  // Record before aborting siblings: this lifecycle still needs a fresh confirmation.
+                  protectionDrift = true;
+                  controller.abort();
+                  throw new HiveTileBatchDrift('CUT');
+                }
+                if (
+                  (retainedTile.current !== null && retainedTile.current.value.layoutVersion !== response.layoutVersion) ||
+                  (responseLayout !== null && responseLayout !== response.layoutVersion)
+                )
+                  clearTile();
+                responseLayout ??= response.layoutVersion;
+                return response;
+              }),
           ),
         );
-        if (!active) return;
+        controller.signal.throwIfAborted();
         const next = mergeHiveTileBatches(responses);
-        setTile({ revision: cacheRevision, key: tileKey, value: next });
-        if (session !== null) {
-          void Promise.all(responses.map((response, index) => cacheResponse(session, 'hive', hiveQueryKey(batches[index]!), response))).catch(() => undefined);
-        }
+        publish(next, protection);
+        retryAttempt.current.count = 0;
+        setRetry(null);
+        void Promise.all(
+          responses.map((response, index) => cacheResponse(requestSession, 'hive', hiveQueryKey(batches[index]!), response, controller.signal)),
+        ).catch(() => undefined);
       } catch (failure) {
-        if (active && !controller.signal.aborted) setError({ revision: cacheRevision, value: failure });
+        if (!active || (controller.signal.aborted && !protectionDrift)) return;
+        if (confirmedProtection === null || (failure instanceof ApiCommandError && [401, 403].includes(failure.status))) clearTile();
+        if (failure instanceof HiveTileBatchDrift && failure.reason === 'LAYOUT') clearTile();
+        if (protectionDrift || retryableTileFailure(failure)) {
+          const attempt = retryAttempt.current.count;
+          retryAttempt.current.count = Math.min(3, attempt + 1);
+          setRetry({ identity: tileIdentity, delayMs: 250 * 2 ** attempt });
+        } else {
+          setRetry(null);
+          setError({ revision: cacheRevision, value: failure });
+        }
+        controller.abort();
       } finally {
         if (active) setTileBusy(false);
       }
@@ -99,15 +197,17 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
       active = false;
       controller.abort();
     };
-  }, [cacheRevision, convergence.revision, convergence.visible, session, tileKey, tileWindow]);
+  }, [cacheRevision, convergence.revision, convergence.visible, tileIdentity, tileKey, tileWindow]);
 
   const loadList = useCallback(
     async (cursor?: string, signal?: AbortSignal) => {
+      if (signal === undefined || signal.aborted) return;
       const epoch = listEpoch.current;
+      setListError(null);
       setListBusy(true);
       try {
         const next = await hiveClient.cognitions({ cursor, limit: 100 }, signal);
-        if (epoch !== listEpoch.current) return;
+        if (signal.aborted || epoch !== listEpoch.current) return;
         setList((current) => ({
           revision: cacheRevision,
           value:
@@ -119,34 +219,35 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
                 },
         }));
       } catch (failure) {
-        if (!signal?.aborted && epoch === listEpoch.current) setError({ revision: cacheRevision, value: failure });
+        if (!signal.aborted && epoch === listEpoch.current) setListError({ revision: cacheRevision, value: failure });
       } finally {
-        if (epoch === listEpoch.current) setListBusy(false);
+        if (!signal.aborted && epoch === listEpoch.current) setListBusy(false);
       }
     },
     [cacheRevision],
   );
   useEffect(() => {
-    void cacheRevision;
-    void convergence.revision;
+    void listConvergence.revision;
     listEpoch.current += 1;
-    if (!convergence.visible) {
+    if (!listConvergence.visible) {
       setListBusy(false);
       return undefined;
     }
     const controller = new AbortController();
+    listRequest.current = controller;
     void loadList(undefined, controller.signal);
-    return () => controller.abort();
-  }, [cacheRevision, convergence.revision, convergence.visible, loadList]);
+    return () => {
+      controller.abort();
+      listRequest.current = null;
+    };
+  }, [listConvergence.revision, listConvergence.visible, loadList]);
   const cells = useMemo(() => tile?.cells ?? [], [tile]);
-  const currentResponse = tile ?? list;
-  const readState = globalReadState({
-    data: currentResponse,
-    queryError: error,
-    rowCount: tile === null ? (list?.rows.length ?? 0) : cells.length,
-  });
-  const readModel = currentResponse?.readModel ?? null;
+  const tileUpdating = (tileBusy || retryDelay !== undefined) && error === null;
+  const readState = globalReadState({ data: tile, queryError: error, rowCount: cells.length });
+  const listState = globalReadState({ data: list, queryError: listError, rowCount: list?.rows.length ?? 0 });
+  const readModel = tile?.readModel ?? null;
   const rowsVisible = readState.kind === 'ready-data' || readState.kind === 'updating' || readState.kind === 'degraded';
+  const listRowsVisible = listState.kind === 'ready-data' || listState.kind === 'updating' || listState.kind === 'degraded';
   const select = (cognitionId: string, target: HTMLElement) => {
     setSelectedId(cognitionId);
     openInspector({ kind: 'cognition', id: cognitionId }, target);
@@ -160,17 +261,23 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
   return (
     <div className={primitives.pageStack} data-page-stack>
       <PageHeader eyebrow={eyebrow} title={title} displayTitle={displayTitle} description={t('hiveDescription', locale)} />
-      {readModel === null ? null : (
-        <SpaceDeliveryBanner kind="hive" locale={locale} visibleCount={cells.length} readiness={readModel.readiness} backlogCount={readModel.backlogCount} />
-      )}
       <section
         className={space.hivePage}
         aria-label={title}
-        aria-busy={readState.kind === 'loading' || readState.kind === 'updating' || tileBusy || listBusy}
-        data-read-state={readState.kind}
+        aria-busy={readState.kind === 'loading' || readState.kind === 'updating' || tileBusy || retryDelay !== undefined}
+        data-read-state={tileUpdating ? 'updating' : readState.kind}
         data-hive-requested-tile={tileKey ?? ''}
         data-hive-rendered-tile={renderedTileKey ?? ''}
       >
+        {readModel === null ? null : (
+          <SpaceDeliveryBanner
+            kind="hive"
+            locale={locale}
+            visibleCount={cells.length}
+            readiness={tileUpdating ? 'UPDATING' : readModel.readiness}
+            backlogCount={readModel.backlogCount}
+          />
+        )}
         <div className={space.hiveTools}>
           <button type="button" onClick={() => setScale((value) => Math.max(0.8, value - 0.15))}>
             {t('hiveZoomOut', locale)}
@@ -197,7 +304,8 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
           <p role="alert">{typeof readState.error === 'string' ? readState.error : commandErrorText(readState.error, locale)}</p>
         ) : null}
         {readState.kind === 'loading' ? <p role="status">{t('cognitionLoading', locale)}</p> : null}
-        {readState.kind === 'ready-empty' ? <p role="status">{t('cognitionEmptyHive', locale)}</p> : null}
+        {readState.kind === 'ready-empty' && !tileUpdating ? <p role="status">{t('cognitionEmptyHive', locale)}</p> : null}
+        {tileUpdating ? <p role="status">{t(tile === null ? 'hiveUpdatingView' : 'hiveRetainedView', locale)}</p> : null}
         <HiveCanvas
           cells={rowsVisible ? cells : []}
           edges={rowsVisible ? (tile?.edges ?? []) : []}
@@ -217,32 +325,40 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
             {t('hiveRelationshipSummary', locale)}
           </p>
         ) : null}
-        <section aria-label={t('hiveAccessibleList', locale)}>
-          <h2>{t('hiveAccessibleList', locale)}</h2>
-          <ul className={space.accessibleList}>
-            {(rowsVisible ? (list?.rows ?? []) : []).map((cell) => (
-              <li key={cell.cognitionId}>
-                <button
-                  type="button"
-                  className={`${space.listButton} ${cell.cognitionId === selectedId ? space.selected : ''}`}
-                  aria-pressed={cell.cognitionId === selectedId}
-                  onClick={(event) => select(cell.cognitionId, event.currentTarget)}
-                >
-                  {cell.title} · {cell.cognitionType} · {COGNITION_FRESHNESS_LABELS[cell.freshnessStatus][locale]}
-                  {cell.qualityFindingCount > 0 ? ` (${cell.qualityFindingCount})` : ''}
-                </button>
-              </li>
-            ))}
-          </ul>
-          {list?.nextCursor ? (
-            <button type="button" className={space.loadMore} disabled={listBusy} onClick={() => void loadList(list.nextCursor ?? undefined)}>
-              {t('cognitionLoadMore', locale)}
-            </button>
-          ) : null}
-          {listBusy ? <p className={space.muted}>{t('cognitionLoading', locale)}</p> : null}
-        </section>
-        <CognitionMocPanel locale={locale} revision={cacheRevision} />
       </section>
+      <section aria-label={t('hiveAccessibleList', locale)} aria-busy={listBusy} data-read-state={listState.kind}>
+        <h2>{t('hiveAccessibleList', locale)}</h2>
+        {listState.kind === 'failed' ? (
+          <p role="alert">{typeof listState.error === 'string' ? listState.error : commandErrorText(listState.error, locale)}</p>
+        ) : null}
+        <ul className={space.accessibleList}>
+          {(listRowsVisible ? (list?.rows ?? []) : []).map((cell) => (
+            <li key={cell.cognitionId}>
+              <button
+                type="button"
+                className={`${space.listButton} ${cell.cognitionId === selectedId ? space.selected : ''}`}
+                aria-pressed={cell.cognitionId === selectedId}
+                onClick={(event) => select(cell.cognitionId, event.currentTarget)}
+              >
+                {cell.title} · {cell.cognitionType} · {COGNITION_FRESHNESS_LABELS[cell.freshnessStatus][locale]}
+                {cell.qualityFindingCount > 0 ? ` (${cell.qualityFindingCount})` : ''}
+              </button>
+            </li>
+          ))}
+        </ul>
+        {list?.nextCursor ? (
+          <button
+            type="button"
+            className={space.loadMore}
+            disabled={listBusy || !listConvergence.visible}
+            onClick={() => void loadList(list.nextCursor ?? undefined, listRequest.current?.signal)}
+          >
+            {t('cognitionLoadMore', locale)}
+          </button>
+        ) : null}
+        {listBusy ? <p className={space.muted}>{t('cognitionLoading', locale)}</p> : null}
+      </section>
+      <CognitionMocPanel locale={locale} revision={cacheRevision} />
     </div>
   );
 }

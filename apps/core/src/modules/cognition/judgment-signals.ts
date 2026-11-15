@@ -1,13 +1,14 @@
 import type { SqliteCognitionJudgmentSignalStore, StoredJudgmentFeedback } from '../../adapters/sqlite/cognition-judgment-signal-store.js';
 import type { SourceEvidence } from '../source-evidence/source-evidence.js';
+import type { TemporalValidity } from './cognition-domain-contract.js';
 import type { JudgmentFeedbackTarget } from './judgment-signal.js';
 import { interpretJudgmentFeedback } from './judgment-signal.js';
 import type { JudgmentStandards } from './judgment-standards.js';
-import type { TemporalValidity } from './cognition-domain-contract.js';
 
 export interface JudgmentFeedbackFacts extends StoredJudgmentFeedback {
   readonly targetCognitionId: string;
   readonly targetNormativeText: string;
+  readonly supersedesReferenceId?: string;
 }
 
 /** Cognition owns attribution; SourceEvidence owns every byte of USER speech. */
@@ -22,9 +23,41 @@ export class JudgmentSignals {
     readonly sourceRevisionId: string;
     readonly userEvidenceSpanId: string;
     readonly presentationTargets: readonly Pick<JudgmentFeedbackTarget, 'revisionId' | 'packId' | 'renderConfirmed'>[];
+    readonly replay?: boolean;
   }): JudgmentFeedbackFacts | null {
     const span = this.sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'USER_INSPECTION', evidenceSpanIds: [input.userEvidenceSpanId] }).spans[0];
     if (span?.role !== 'USER' || !span.eligibleForCognition || span.sourceRevisionId !== input.sourceRevisionId) return null;
+    const prior = this.store.referencesForEvidenceSpan(input.userEvidenceSpanId);
+    if (prior.length > 0) {
+      if (prior.length !== 1) return null;
+      const reference = prior[0]!;
+      const standard = this.standards.feedbackTarget(reference.targetRevisionId);
+      if (standard === null) return null;
+      if (reference.explicitness !== 'DIRECT' || reference.interpretationVersion !== 'p5-exact-cue-v1') {
+        return {
+          reference,
+          signals: this.store.signalsForEvidenceSpan(input.userEvidenceSpanId).filter((signal) => signal.referenceId === reference.referenceId),
+          targetCognitionId: standard.cognitionId,
+          targetNormativeText: standard.normativeText,
+        };
+      }
+      // Re-entry corrects only this original, proven target; newer standards cannot retarget history.
+      const interpretation = interpretJudgmentFeedback(span.quote, [
+        {
+          revisionId: reference.targetRevisionId,
+          statement: standard.normativeText,
+          packId: reference.presentationPackId,
+          renderConfirmed: false,
+        },
+      ]) ?? { revisionId: reference.targetRevisionId, packId: null, explicitness: 'DIRECT' as const, kinds: [] };
+      return {
+        ...this.store.record(input.userEvidenceSpanId, interpretation, Date.now()),
+        targetCognitionId: standard.cognitionId,
+        targetNormativeText: standard.normativeText,
+        supersedesReferenceId: reference.referenceId,
+      };
+    }
+    if (input.replay === true) return null;
     const quoted = this.standards.quotedFeedbackTargets(span.quote).map((target) => ({
       revisionId: target.revisionId,
       statement: target.normativeText,
@@ -67,7 +100,7 @@ export class JudgmentSignals {
 
   /** A later readable affirmation releases the hold; no mutable pause flag exists. */
   presentationHold(targetRevisionId: string): boolean {
-    if (this.standards.feedbackTarget(targetRevisionId) === null) return false;
+    if (!this.standards.isFeedbackTargetReadable(targetRevisionId)) return false;
     for (const signal of this.store.presentationSignals(targetRevisionId)) {
       const span = this.sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'USER_INSPECTION', evidenceSpanIds: [signal.evidenceSpanId] }).spans[0];
       if (span?.role === 'USER' && span.eligibleForCognition) return signal.kind === 'REJECTS_STANDARD';

@@ -59,15 +59,14 @@ test('private performance runtime and its shared generation assets must all matc
   }
 });
 
-test('Darwin build receipt binds the performance-only resident reader without adding a non-Darwin product', () => {
-  const product = runtimeProducts.find((entry) => entry.product === 'performance-native');
+function assertDarwinNativeOutput(productName, relativePath) {
+  const product = runtimeProducts.find((entry) => entry.product === productName);
   if (process.platform !== 'darwin') {
     assert.equal(product, undefined);
     return;
   }
-  const relativePath = 'apps/core/performance/native/build/Release/resident_reader.node';
-  assert.deepEqual(product, { product: 'performance-native', kind: 'GRAPH', entries: [relativePath] });
-  const root = mkdtempSync(join(tmpdir(), 'sapilume-performance-native-receipt-'));
+  assert.deepEqual(product, { product: productName, kind: 'GRAPH', entries: [relativePath] });
+  const root = mkdtempSync(join(tmpdir(), 'sapilume-native-output-receipt-'));
   try {
     writeRuntimeProducts(root);
     const receipt = { schema: 'SAPILUME_BUILD_RECEIPT_V3', environment: buildEnvironment(), inputDigest: 'inputs', outputs: outputReceipts(root) };
@@ -79,11 +78,30 @@ test('Darwin build receipt binds the performance-only resident reader without ad
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+}
+
+test('Darwin build receipt binds the performance-only resident reader without adding a non-Darwin product', () => {
+  assertDarwinNativeOutput('performance-native', 'apps/core/performance/native/build/Release/resident_reader.node');
+});
+
+test('Darwin build receipt binds the published-leaf race fixture before allowing build reuse', () => {
+  assertDarwinNativeOutput('published-leaf-race-fixture', 'packages/agent-connector-bridge/build/test-fixtures/publish-race.dylib');
 });
 
 test('build receipt refuses reuse when a required platform output is missing or changed', () => {
   const root = mkdtempSync(join(tmpdir(), 'sapilume-build-receipt-'));
   try {
+    assert.ok(
+      runtimeProducts.some(
+        (product) =>
+          product.kind === 'GRAPH' &&
+          product.entries.includes(
+            process.platform === 'darwin'
+              ? 'apps/core/dist/adapters/sqlite/database-checkpoint'
+              : 'apps/core/dist/adapters/sqlite/database-checkpoint-entry.js',
+          ),
+      ),
+    );
     const protectedOutput = process.platform === 'win32' ? 'apps/core/dist/modules/source-evidence/worker/office-worker-entry.js' : 'apps/core/dist/main.js';
     if (process.platform === 'win32') {
       for (const windowsOutput of [
@@ -161,7 +179,9 @@ test('build receipt rejects missing or changed canonical worker source maps', ()
     writeRuntimeProducts(root);
     const receipt = { schema: 'SAPILUME_BUILD_RECEIPT_V3', environment: buildEnvironment(), inputDigest: 'inputs', outputs: outputReceipts(root) };
     for (const map of [
-      'apps/core/dist/adapters/capability-runtime/quickjs-child-entry.js.map',
+      ...['quickjs-child-entry.blob', 'quickjs-child-entry.cjs', 'quickjs-child-entry.cjs.map', 'capability_exit.node'].map(
+        (name) => `apps/core/dist/adapters/capability-runtime/${name}`,
+      ),
       ...(process.platform === 'win32' ? ['apps/core/dist/modules/source-evidence/worker/office-worker-entry.js.map'] : []),
     ]) {
       const path = join(root, map);

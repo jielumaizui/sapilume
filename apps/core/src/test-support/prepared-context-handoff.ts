@@ -5,6 +5,7 @@ export function reportPreparedContextHandoff(database: SqliteDatabase, packIdent
   const runtime = new SqliteAgentRuntimeRepository(database);
   const begun = runtime.beginInitialExposure(
     {
+      conversationCaptureGeneration: 0,
       runId: 'run-1',
       turnId: 'turn-1',
       agentRegistrationId: 'agent-1',

@@ -141,7 +141,8 @@ export abstract class SqliteActionClaimStore extends SqliteActionStepStore {
           ? Date.parse(`${day != null && day > today ? day : today}T00:00:00Z`) + 86400000
           : nowMs + 60000;
     this.db.run(
-      `UPDATE ac_execution_steps SET state = 'READY', claim_token = NULL, updated_at_ms = ?
+      `UPDATE ac_execution_steps SET state = 'READY', claim_token = NULL, updated_at_ms = ?,
+       guard_receipt_json=CASE WHEN guard_receipt_json IS NULL THEN NULL ELSE json_set(guard_receipt_json,'$.bodyStarted',json('false')) END
       WHERE execution_id = ? AND claim_token = ? AND state = 'RESERVED' AND effect_ref IS NULL`,
       nowMs,
       claim.workId,

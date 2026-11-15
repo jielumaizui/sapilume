@@ -1,3 +1,5 @@
+import type { WorkshopClient } from './workshop-client';
+
 const STORAGE_KEY = 'sapilume.cognition-command-resume.v1';
 
 export interface ResumableCognitionCommand {
@@ -8,6 +10,18 @@ export interface ResumableCognitionCommand {
   readonly idempotencyKey: string;
   readonly sessionId: string;
   readonly useForEvolution?: boolean;
+}
+
+/** First submission and receipt recovery send the same frozen user intent. */
+export function cognitionCommandPayload(command: ResumableCognitionCommand): Parameters<WorkshopClient['submitCognitionCommand']>[0] {
+  return {
+    operation: command.action,
+    commandText: command.commandText,
+    cognitionId: command.cognitionId,
+    expectedRevisionId: command.expectedRevisionId,
+    idempotencyKey: command.idempotencyKey,
+    useForEvolution: command.useForEvolution === true,
+  };
 }
 
 type StoredCommands = Record<string, ResumableCognitionCommand>;

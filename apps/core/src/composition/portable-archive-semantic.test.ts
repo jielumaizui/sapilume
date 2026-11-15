@@ -1,15 +1,26 @@
 import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
-import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { createHash, createHmac } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-
 import { afterEach, describe, expect, it } from 'vitest';
-
-import { SqlitePortableArchiveRelationshipIndex } from '../adapters/sqlite/portable-archive-relationship-index.js';
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import {
+  MemoryPortableInventoryJournal as MemoryInventoryJournal,
+  portableOwnerRecord as ownerRecord,
+  portableOwnerSegments as owners,
+  portableTestProducer as currentProducer,
+} from '../test-support/portable-archive-test-support.js';
+import {
+  createPortableSemanticFixture,
+  MemoryContentTarget,
+  MemoryRestoreTarget,
+  portableOrigin,
+  sourceOrganization,
+  sourceRecord,
+  sourceRevision,
+} from '../test-support/portable-archive-semantic-fixture.js';
 import { windowsPortableArchiveCryptoPolicy } from './portable-archive-crypto-policy.js';
 import {
   baselinePortableArchiveCryptoPolicy,
@@ -30,32 +41,14 @@ import {
   type PortableArchiveInventoryEntry,
   type PortableArchiveInventoryJournal,
   type PortableArchiveLogicalItem,
-  type PortableArchiveOwnerSegment,
-  type PortableArchiveWritePlan,
   type PortableArchiveRelationshipIndex,
+  type PortableArchiveWritePlan,
 } from './portable-archive-semantic.js';
 import { portableArchiveFragmentPrefixBytes, portableArchiveWorstCaseBytes, writePortableArchive } from './portable-archive-writer.js';
-import {
-  createPortableOwnerCodecs,
-  PORTABLE_RECORD_TYPES,
-  type PortableContentRestoreWritePort,
-  type PortableOwnerId,
-  type PortableOwnerRecord,
-  type PortableOwnerRestoreRecord,
-  type PortableOwnerRestoreWritePort,
-} from './portable-owner-records.js';
+import { createPortableOwnerCodecs, type PortableOwnerRecord } from './portable-owner-records.js';
 
-class MemoryInventoryJournal implements PortableArchiveInventoryJournal {
-  private readonly values: PortableArchiveInventoryEntry[] = [];
-
-  async append(entry: PortableArchiveInventoryEntry): Promise<void> {
-    this.values.push({ ...entry });
-  }
-
-  async *entries(): AsyncIterable<PortableArchiveInventoryEntry> {
-    yield* [...this.values].sort(comparePortableArchiveInventoryEntries);
-  }
-}
+const { sqliteRelationships, cleanup } = createPortableSemanticFixture();
+afterEach(cleanup);
 
 class ReturningMismatchInventoryJournal implements PortableArchiveInventoryJournal {
   private readonly values: PortableArchiveInventoryEntry[] = [];
@@ -103,197 +96,6 @@ class MemoryRelationshipIndex implements PortableArchiveRelationshipIndex {
   }
 
   close(): void {}
-}
-
-class MemoryRestoreTarget implements PortableOwnerRestoreWritePort {
-  readonly records: PortableOwnerRestoreRecord[] = [];
-  constructor(readonly ownerId: PortableOwnerId) {}
-  writeRecord(record: PortableOwnerRestoreRecord): void {
-    this.records.push(record);
-  }
-}
-
-class MemoryContentTarget implements PortableContentRestoreWritePort {
-  readonly ownerId = 'source-evidence' as const;
-  readonly values = new Map<string, Buffer>();
-  private active: { id: string; bytes: Buffer[] } | null = null;
-  beginContent(contentId: string): void {
-    this.active = { id: contentId, bytes: [] };
-  }
-  writeContent(chunk: Uint8Array): void {
-    this.active?.bytes.push(Buffer.from(chunk));
-  }
-  finishContent(): void {
-    if (this.active === null) throw new Error('missing active content');
-    this.values.set(this.active.id, Buffer.concat(this.active.bytes));
-    this.active = null;
-  }
-}
-
-const relationshipRoots: string[] = [];
-
-function sqliteRelationships(): SqlitePortableArchiveRelationshipIndex {
-  const root = mkdtempSync(join(tmpdir(), 'sapilume-portable-semantic-relations-'));
-  relationshipRoots.push(root);
-  const path = join(root, 'relations.sqlite');
-  writeFileSync(path, '', { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-  return SqlitePortableArchiveRelationshipIndex.open({
-    path,
-    busyTimeoutMs: 1_000,
-    fail: () => {
-      throw new Error('portable semantic relationship index rejected');
-    },
-  });
-}
-
-afterEach(() => {
-  productionResourceCleanupPolicy.run(
-    'portable semantic fixture cleanup failed',
-    relationshipRoots.map(() => () => rmSync(relationshipRoots.pop()!, { recursive: true, force: true })),
-  );
-});
-
-function recordId(ownerId: string, recordType: string, tuple: unknown): string {
-  const domain = Buffer.from('sapilume-owner-record-id/v1\0', 'ascii');
-  const owner = Buffer.from(ownerId, 'utf8');
-  const type = Buffer.from(recordType, 'utf8');
-  const primary = Buffer.from(canonicalJsonScj1(tuple), 'utf8');
-  const bytes = Buffer.allocUnsafe(domain.length + 4 + owner.length + 4 + type.length + 4 + primary.length);
-  let offset = 0;
-  domain.copy(bytes, offset);
-  offset += domain.length;
-  bytes.writeUInt32BE(owner.length, offset);
-  offset += 4;
-  owner.copy(bytes, offset);
-  offset += owner.length;
-  bytes.writeUInt32BE(type.length, offset);
-  offset += 4;
-  type.copy(bytes, offset);
-  offset += type.length;
-  bytes.writeUInt32BE(primary.length, offset);
-  offset += 4;
-  primary.copy(bytes, offset);
-  return createHash('sha256').update(bytes).digest('base64url');
-}
-
-function ownerRecord(input: {
-  readonly ownerId: PortableOwnerRecord['ownerId'];
-  readonly ownerOrdinal: number;
-  readonly recordType: string;
-  readonly ordinal: number;
-  readonly tuple: unknown;
-  readonly body: Readonly<Record<string, unknown>>;
-  readonly contentRefs?: readonly string[];
-}): PortableOwnerRecord {
-  const id = recordId(input.ownerId, input.recordType, input.tuple);
-  const bytes = Buffer.from(
-    canonicalJsonScj1({
-      body: input.body,
-      ordinal: input.ordinal,
-      ownerId: input.ownerId,
-      recordId: id,
-      recordType: input.recordType,
-      schema: 'OWNER_RECORD_V1',
-      segmentVersion: 1,
-    }),
-    'utf8',
-  );
-  return {
-    ownerId: input.ownerId,
-    ownerOrdinal: input.ownerOrdinal,
-    recordType: input.recordType,
-    recordId: id,
-    ordinal: input.ordinal,
-    primaryKeyScj1: Buffer.from(canonicalJsonScj1(input.tuple), 'utf8'),
-    body: input.body,
-    bytes,
-    contentRefs: input.contentRefs ?? [],
-  };
-}
-
-function sourceRecord(): PortableOwnerRecord {
-  const body = {
-    createdAtMs: 1,
-    lifecycleState: 'ACTIVE',
-    originAlias: 'a'.repeat(43),
-    sourceGeneration: 1,
-    sourceId: 'source-1',
-    sourceKind: 'FILE',
-    userId: 'user-1',
-  };
-  return ownerRecord({
-    ownerId: 'source-evidence',
-    ownerOrdinal: 2,
-    recordType: 'SOURCE',
-    ordinal: 3,
-    tuple: ['source-1'],
-    body,
-  });
-}
-
-function sourceOrganization(): PortableOwnerRecord {
-  const body = {
-    displayName: 'Source 1',
-    folderId: null,
-    organizationRevision: 1,
-    sourceId: 'source-1',
-    updatedAtMs: 1,
-  };
-  return ownerRecord({
-    ownerId: 'source-evidence',
-    ownerOrdinal: 2,
-    recordType: 'ORGANIZATION',
-    ordinal: 1,
-    tuple: ['source-1'],
-    body,
-  });
-}
-
-function sourceRevision(): PortableOwnerRecord {
-  const body = {
-    capturedAtMs: 1,
-    committedAtMs: 1,
-    completeness: 'COMPLETE',
-    contentId: 'content-1',
-    deletionGenerationObserved: 0,
-    occurredAtMs: 1,
-    originAlias: 'a'.repeat(43),
-    parentSourceRevisionId: null,
-    revisionKind: 'FILE_IMPORTED',
-    revisionSeq: 1,
-    sourceId: 'source-1',
-    sourceRevisionId: 'source-revision-1',
-  };
-  return ownerRecord({
-    ownerId: 'source-evidence',
-    ownerOrdinal: 2,
-    recordType: 'SOURCE_REVISION',
-    ordinal: 4,
-    tuple: ['source-revision-1'],
-    body,
-    contentRefs: ['content-1'],
-  });
-}
-
-function portableOrigin(): PortableOwnerRecord {
-  const body = {
-    agentType: null,
-    captureOrigin: null,
-    fidelity: 'CANONICAL',
-    originAlias: 'a'.repeat(43),
-    originClass: 'FILE',
-    readerVersion: null,
-    sourceKind: 'FILE',
-    surface: null,
-  };
-  return ownerRecord({
-    ownerId: 'source-evidence',
-    ownerOrdinal: 2,
-    recordType: 'PORTABLE_ORIGIN',
-    ordinal: 2,
-    tuple: ['a'.repeat(43)],
-    body,
-  });
 }
 
 function contentMetadata(byteLength = 7, contentId = 'content-1', digest = createHash('sha256').update('payload').digest('hex')): PortableOwnerRecord {
@@ -426,47 +228,11 @@ async function writeGraphRecords(records: readonly PortableOwnerRecord[]): Promi
   }
 }
 
-function owners(records: readonly PortableOwnerRecord[]): readonly PortableArchiveOwnerSegment[] {
-  return (['user-control', 'data-lifecycle', 'source-evidence', 'cognition'] as const).map((ownerId, ownerOrdinal) => {
-    const ownerRecords = records.filter((record) => record.ownerId === ownerId);
-    const digest = createHash('sha256');
-    let logicalBytes = 0;
-    let contentRefCount = 0;
-    for (const record of ownerRecords) {
-      const length = Buffer.allocUnsafe(4);
-      length.writeUInt32BE(record.bytes.length, 0);
-      digest.update(length).update(record.bytes);
-      logicalBytes += record.bytes.length;
-      contentRefCount += record.contentRefs.length;
-    }
-    return {
-      ownerId,
-      ownerOrdinal,
-      segmentVersion: 1,
-      criticality: 'CANONICAL_CRITICAL',
-      estimate: {
-        recordCount: ownerRecords.length,
-        contentRefCount,
-        logicalBytes,
-        recordsDigest: digest.digest('hex'),
-        recordTypes: PORTABLE_RECORD_TYPES[ownerId],
-      },
-    };
-  });
-}
-
 function pinDigest(contentId: string, sha256: string, byteLength: number): string {
   const tuple = Buffer.from(canonicalJsonScj1([contentId, sha256, byteLength]), 'utf8');
   const prefix = Buffer.allocUnsafe(4);
   prefix.writeUInt32BE(tuple.length, 0);
   return createHash('sha256').update(prefix).update(tuple).digest('hex');
-}
-
-function currentProducer(): { readonly platform: 'darwin' | 'win32'; readonly arch: 'x64' | 'arm64' } {
-  if ((process.platform !== 'darwin' && process.platform !== 'win32') || (process.arch !== 'x64' && process.arch !== 'arm64')) {
-    throw new Error('unsupported SAPPA01 test runtime');
-  }
-  return { platform: process.platform, arch: process.arch };
 }
 
 const CROSS_PLATFORM_PASSPHRASE = 'portable cross platform fixture passphrase';

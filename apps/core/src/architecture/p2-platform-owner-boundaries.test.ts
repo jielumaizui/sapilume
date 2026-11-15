@@ -498,7 +498,7 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(cognition).toMatch(/if \(resume\.kind === 'RECONFIRM'\) \{\s*setReconfirmationCommand\(command\);\s*return;/u);
     expect(cognition).toContain('sessionId: session.sessionId,');
     expect(cognition).not.toContain('resumableCognitionCommand');
-    expect(systemClient).toMatch(/BackupRestoreResponseSchema\.parse[\s\S]*this\.transport\.adoptRestoredSession\(result\.session\);/u);
+    expect(systemClient).toMatch(/BackupRestoreResponseSchema\.parse[\s\S]*this\.transport\.adoptRestoredSession\(result\.session, result\.cleanupPending\);/u);
     expect(clientOracle).toContain('keeps the current browser session identity when restore is rejected before publication');
     expect(e2e).toContain('a restored browser session requires explicit confirmation before replaying an older Cognition command');
     expect(e2e).toContain('expect(receiptReads).toBe(0);');
@@ -515,14 +515,14 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(policy).toContain("export const CACHE_CONDITION_KEY = '\\u0000sapilume-display-cache-condition';");
     expect(cache).not.toContain('const CACHE_CONDITION_KEY =');
     expect(cache).toContain("} from './display-cache-policy';");
-    expect(cache).toContain('const touched = await this.backend.touch<T>(cacheKey, nowMs);');
+    expect(cache).toContain('const touched = await this.backend.touch<T>(cacheKey, nowMs, signal);');
     expect(cache).toContain('if (touched === null) return null;');
     expect(cache).not.toContain('await this.backend.put(accessed);');
     expect(cache).toContain('if (conditionVersion(this.condition) !== expectedVersion || !conditionAccepts(this.condition, record.key)) return false;');
     expect(cache).toContain('if (!conditionAccepts(persistedCondition as DisplayCacheCondition, record.key)) return;');
     expect(cache).toContain('if (conditionVersion(persistedCondition) !== expectedVersion) return;');
     expect(cache).toContain('if (conditionVersion(request.result) !== expectedVersion) return;');
-    expect(cache).toContain('await this.backend.reconcile(installation, userId, sessionId, descriptors, nowMs, expectedVersion);');
+    expect(cache).toContain('await this.backend.reconcile(installation, userId, sessionId, descriptors, nowMs, expectedVersion, signal);');
     expect(cache).toContain('await this.backend.purge(input);');
     expect(cache).not.toContain('const existing = await this.records();');
     expect(cache).not.toMatch(/tombstone/iu);
@@ -543,7 +543,8 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(cache.match(/latestPointerMismatches\(/gu)).toHaveLength(2);
     expect(cache).toContain("const transaction = db.transaction([CACHE_LATEST_STORE, CACHE_STORE], 'readwrite');");
     expect(cache).toContain('if (record === undefined || latestPointerMismatches(record, lookupKey, cacheKey)) {');
-    expect(cache).toContain('if (candidate === undefined || latestPointerMismatches(candidate, lookupKey, cacheKey)) {');
+    expect(cache).toContain('const candidate = decodeIndexedRecord<T>(record.result);');
+    expect(cache).toContain('if (candidate === null || latestPointerMismatches(candidate, lookupKey, cacheKey)) {');
     expect(cache.match(/latest\.delete\(lookupKey\)/gu)).toHaveLength(2);
     expect(oracle).toContain('fails closed and removes only a stale latest pointer when its record identity is missing or mismatched');
     expect(e2e).toContain('DisplayCache rejects a mismatched latest pointer without deleting the pointed query');
@@ -594,17 +595,20 @@ describe('P2-06 platform-service ownership boundary', () => {
     const oracle = readFileSync(join(repositoryRoot, 'apps/control-center/src/features/garden/GardenExperience.convergence.test.tsx'), 'utf8');
 
     expect(hook).toContain("if (readiness !== 'UPDATING' || busy || !visible) return undefined;");
-    expect(hook).toContain('window.setTimeout(() => setRevision((current) => current + 1), READ_MODEL_CONVERGENCE_POLL_MS)');
+    expect(hook).toContain('retryAfterMs = READ_MODEL_CONVERGENCE_POLL_MS');
+    expect(hook).toContain('window.setTimeout(() => setRevision((current) => current + 1), retryAfterMs)');
     expect(hook).toContain("document.addEventListener('visibilitychange', update)");
-    expect(hook).toContain('[busy, queryIdentity, readiness, revision, visible]');
+    expect(hook).toContain('[busy, queryIdentity, readiness, retryAfterMs, revision, visible]');
     expect(hook).not.toContain('setInterval');
     expect(sources).toContain('useReadModelConvergence(data?.readModel.readiness ?? null, busy || commandBusy, resetKey)');
     expect(workshop).toContain('useReadModelConvergence(data?.readModel.readiness ?? null, busy, resetKey)');
     expect(sources).toContain('if (!convergence.visible)');
     expect(workshop).toContain('if (!convergence.visible)');
-    expect(hive).toContain('tileBusy || listBusy,');
+    expect(hive).toContain('    tileBusy,\n    tileIdentity,\n    retryDelay,');
+    expect(hive).toContain("useReadModelConvergence(listError !== null ? 'FAILED' : (list?.readModel.readiness ?? null), listBusy, cacheRevision)");
     expect(hive).toContain("`${cacheRevision}:${tileKey ?? 'no-tile'}`");
-    expect(hive.match(/if \(!convergence\.visible/gu)).toHaveLength(2);
+    expect(hive.match(/if \(!convergence\.visible/gu)).toHaveLength(1);
+    expect(hive.match(/if \(!listConvergence\.visible/gu)).toHaveLength(1);
     expect(garden).toContain('useReadModelConvergence(summary?.readModel.readiness ?? null, summaryBusy, revision)');
     expect(garden).toContain('if (!convergence.visible)');
     expect(garden).toContain('.finally(() => active && setSummaryBusy(false));');
@@ -683,6 +687,7 @@ describe('P2-06 platform-service ownership boundary', () => {
     const lifecycle = readFileSync(join(repositoryRoot, 'apps/core/src/composition/core-stack-lifecycle.ts'), 'utf8');
     const database = readFileSync(join(repositoryRoot, 'apps/core/src/adapters/sqlite/database.ts'), 'utf8');
     const windowsDatabase = readFileSync(join(repositoryRoot, 'apps/core/src/adapters/sqlite/windows-sqlite-database.ts'), 'utf8');
+    const checkpointDatabase = readFileSync(join(repositoryRoot, 'apps/core/src/adapters/sqlite/checkpoint-sqlite-database.ts'), 'utf8');
     const checkpointBurst = readFileSync(join(repositoryRoot, 'apps/core/src/adapters/sqlite/database-checkpoint-burst.ts'), 'utf8');
     const backupProcess = readFileSync(join(repositoryRoot, 'apps/core/src/adapters/sqlite/database-backup-process.ts'), 'utf8');
     const backupEntry = readFileSync(join(repositoryRoot, 'apps/core/src/adapters/sqlite/database-backup-entry.ts'), 'utf8');
@@ -728,9 +733,10 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(pragmaValue).not.toContain('this.driver.prepare');
     expect(transientScratch).toContain('initializeTransientScratchDatabaseDriver(driver, input)');
     expect(database).not.toContain('synchronous = OFF');
-    expect(windowsDatabase).toContain('export class WindowsSqliteDatabase extends SqliteDatabase');
-    expect(windowsDatabase).toContain('enableAutomaticWriteAheadLogCheckpoints(): void');
-    expect(windowsDatabase).toContain('async waitForWriteAheadLogCheckpoint(signal?: AbortSignal): Promise<void>');
+    expect(windowsDatabase).toContain('export class WindowsSqliteDatabase extends CheckpointSqliteDatabase');
+    expect(checkpointDatabase).toContain('export class CheckpointSqliteDatabase extends SqliteDatabase');
+    expect(checkpointDatabase).toContain('enableAutomaticWriteAheadLogCheckpoints(): void');
+    expect(checkpointDatabase).toContain('async waitForWriteAheadLogCheckpoint(signal?: AbortSignal): Promise<void>');
     expect(windowsDatabase).toContain('async drainWriteAheadLogCheckpoint(): Promise<void>');
     expect(windowsDatabase).toContain('initializeTransientScratchDatabaseDriver(driver, input)');
     expect(windowsDatabase).toContain("driver.pragma('synchronous = OFF')");
@@ -739,11 +745,11 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(baselineWriterOpen).toContain('initializeSqliteWriterDriver(driver, busyTimeoutMs)');
     expect(windowsDatabase).not.toContain("driver.pragma('temp_store = MEMORY')");
     expect(windowsDatabase).toContain('backupPageBatch(pageSizeBytes, BACKUP_COPY_BATCH_BYTES)');
-    expect(windowsDatabase).toContain('const burst = new WindowsCheckpointBurst(generation);');
+    expect(checkpointDatabase).toContain('const burst = new CheckpointBurst(generation);');
     expect(windowsDatabase).toContain('prepareWindowsSqliteBackupTarget({');
     expect(windowsDatabase).toContain('closeRetiredWriteAheadLog(): WindowsClosedWriteAheadLogReceipt');
-    expect(checkpointBurst).toContain('WINDOWS_CHECKPOINT_BURST_ATTEMPT_LIMIT = 2');
-    expect(backupProcess).toContain('spawnWindowsDatabaseChild({');
+    expect(checkpointBurst).toContain('SQLITE_CHECKPOINT_BURST_ATTEMPT_LIMIT = 2');
+    expect(backupProcess).toContain('spawnDatabaseChild({');
     expect(backupProcess).toContain("owner: 'BACKUP'");
     expect(backupEntry).toContain('assertWindowsSqliteReservedBackupTarget(target)');
     expect(backupEntry.match(/assertWindowsSqliteBackupTargetIdentityUnchanged\(target\)/gu)).toHaveLength(2);
@@ -752,9 +758,7 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(backupTarget).toContain('destinationPaths.map((path) => () => {');
     expect(backupTarget).toContain('physicalFiles.length !== 1');
     expect(physicalFiles).toContain("WINDOWS_SQLITE_SIDECAR_SUFFIXES = ['-wal', '-shm', '-journal']");
-    expect(databasePlatformPolicy).toContain(
-      "return platformKind === 'windows' || platformKind === 'win32' ? windowsDatabasePlatformPolicy : baselineDatabasePlatformPolicy;",
-    );
+    expect(databasePlatformPolicy).toContain("if (platformKind === 'windows' || platformKind === 'win32') return windowsDatabasePlatformPolicy;");
     expect(databasePlatformPolicy).not.toContain('createDatabasePlatformPolicy');
     expect(databasePlatformPolicy).toContain('openDatabase: openBaselineDatabase');
     expect(databasePlatformPolicy).toContain('openDatabase: openWindowsDatabase');
@@ -793,7 +797,7 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(baselineReadModelMaintenance).toContain('this.dependencies.hive.applyCognitions(cognitionIds, nowMs)');
     expect(readModelStack).toContain('input.publication.sourceSelection');
     expect(readModelStack).toContain('new CognitionHiveReadModel(input.database, input.publication.hiveCellWrite)');
-    expect(readModelStack).toContain('maintenance: new ReadModelMaintenance({');
+    expect(readModelStack).toContain('readModelMaintenance: new ReadModelMaintenance({');
     expect(readModelStack).toContain('receiptBatchLimits: input.publication.receiptBatchLimits');
     expect(coreStack).toContain('const { database, readModelPublication, directoryFileRead: fileRead } = deps;');
     expect(coreStack).toContain('publication: readModelPublication,');
@@ -954,7 +958,11 @@ describe('P2-06 platform-service ownership boundary', () => {
     const exportOracle = readFileSync(join(repositoryRoot, 'apps/core/src/composition/export-composer.test.ts'), 'utf8');
 
     expect(lifecycle).not.toContain('waitForWriteAheadLogCheckpoint');
-    expect(lifecycle).not.toContain('drainWriteAheadLogCheckpoint');
+    expect(lifecycle.match(/drainWriteAheadLogCheckpoint/gu)).toHaveLength(1);
+    expect(lifecycle).toContain('await input.databasePublication?.drainWriteAheadLogCheckpoint();');
+    expect(lifecycle.indexOf('() => input.context.close()')).toBeLessThan(
+      lifecycle.indexOf('await input.databasePublication?.drainWriteAheadLogCheckpoint();'),
+    );
     expect(windowsLifecycle.match(/drainWriteAheadLogCheckpoint/gu)).toHaveLength(1);
     expect(windowsLifecycle).toContain('const stopWriters = async (): Promise<void> => {');
     expect(windowsLifecycle).toContain('await Promise.allSettled(unsettled.map((owner) => Promise.resolve().then(owner.retire)))');
@@ -982,7 +990,9 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(root).toContain('runtimeOwner.attachIngress({ server: app, watcher: sessionEndWatcher });');
     expect(runningLifecycle).not.toMatch(/process\.platform|windows-core-runtime|WindowsCoreRuntime/u);
     expect(runningLifecycle).not.toContain('requestShutdown');
-    expect(runtimePolicy).toContain("return platformKind === 'windows' ? windowsCoreRuntimePlatformPolicy : baselineCoreRuntimePlatformPolicy;");
+    expect(runtimePolicy).toContain("if (platformKind === 'windows') return windowsCoreRuntimePlatformPolicy;");
+    expect(runtimePolicy).toContain("if (platformKind === 'macos' || platformKind === 'darwin') return macOSCoreRuntimePlatformPolicy;");
+    expect(runtimePolicy).toContain('return baselineCoreRuntimePlatformPolicy;');
     expect(windowsRuntime).toContain('new WindowsCoreRuntimeRetirement({');
     expect(windowsRuntime).toContain('createWindowsOnlineBackupRestore({');
     expect(windowsRuntime).toContain('requireWindowsRunningCoreShutdown');

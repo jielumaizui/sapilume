@@ -25,6 +25,15 @@ export const COGNITION_ACTION_STRINGS = {
   },
   cognitionObservationRecheck: { zh: '重新检查状态', en: 'Recheck status' },
   cognitionActionSaved: { zh: '认知已更新。', en: 'The cognition was updated.' },
+  cognitionReplayConflict: {
+    zh: '本次输入与原命令不同，尚未提交。正在查询原命令的结果。',
+    en: 'This input differs from the original command and was not submitted. Checking the original result.',
+  },
+  cognitionOriginalReceipt: {
+    zh: '以下是原命令的结果。本次输入尚未提交，请检查后再次确认。',
+    en: 'This is the original command result. Your current input has not been submitted; review it before confirming again.',
+  },
+  cognitionOriginalCompleted: { zh: '原命令已完成。', en: 'The original command completed.' },
   cognitionActionReconfirmationRequired: {
     zh: '此命令来自先前的浏览器会话或已恢复的数据代际。请检查后重新确认。',
     en: 'This command belongs to an earlier browser session or restored data generation. Review it before confirming again.',

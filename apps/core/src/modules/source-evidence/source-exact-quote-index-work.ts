@@ -8,6 +8,7 @@ export const EXACT_QUOTE_CHUNK_BYTES = 64 * 1024;
 export const EXACT_QUOTE_CHUNK_OVERLAP_BYTES = COGNITION_COMMAND_TEXT_MAX_CHARS * 4;
 export const EXACT_QUOTE_SMALL_BATCH_PAYLOAD_BYTES = 96 * 1024;
 export const BASELINE_EXACT_QUOTE_SMALL_BATCH_RECEIPTS = 64;
+export const BASELINE_EXACT_QUOTE_BATCH_CHUNKS = 4;
 
 interface SourceExactQuoteOwnerClaim extends OwnerWorkClaim {
   readonly exact: ExactQuoteIndexClaim;
@@ -36,7 +37,7 @@ export function indexExactQuoteSmallDueBatch(repository: SourceExactQuoteIndexRe
   });
 }
 
-/** Baseline execution keeps one large document claim until all chunks settle. */
+/** Keeps one document claim and publishes at most four original chunks per transaction. */
 export class BaselineSourceExactQuoteIndexExecution implements SourceExactQuoteIndexExecution {
   constructor(private readonly repository: SourceExactQuoteIndexRepository) {}
 
@@ -54,10 +55,17 @@ export class BaselineSourceExactQuoteIndexExecution implements SourceExactQuoteI
     }
     while (held.nextUtf8ByteOffset < content.length) {
       if (signal.aborted) throw new Error('EXACT_QUOTE_INDEX_ABORTED');
-      const end = exactQuoteUtf8Boundary(content, held.nextUtf8ByteOffset + EXACT_QUOTE_CHUNK_BYTES);
-      const start = exactQuoteUtf8Boundary(content, Math.max(0, held.nextUtf8ByteOffset - EXACT_QUOTE_CHUNK_OVERLAP_BYTES));
-      const finalChunk = end === content.length;
-      if (!this.repository.appendChunk(held, content.subarray(start, end).toString('utf8'), end, finalChunk)) {
+      const chunks: string[] = [];
+      let offset = held.nextUtf8ByteOffset;
+      while (chunks.length < BASELINE_EXACT_QUOTE_BATCH_CHUNKS && offset < content.length) {
+        const end = exactQuoteUtf8Boundary(content, offset + EXACT_QUOTE_CHUNK_BYTES);
+        if (end <= offset) throw new SourceEvidenceStateCorrupt();
+        const start = exactQuoteUtf8Boundary(content, Math.max(0, offset - EXACT_QUOTE_CHUNK_OVERLAP_BYTES));
+        chunks.push(content.subarray(start, end).toString('utf8'));
+        offset = end;
+      }
+      const finalChunk = offset === content.length;
+      if (!this.repository.appendChunks(held, chunks, offset, finalChunk)) {
         this.repository.completeClaim(held);
         return;
       }

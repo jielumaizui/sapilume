@@ -1,18 +1,21 @@
-import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
-import { chmodSync, copyFileSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
-import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
-import { installationLifecycleStoreCodec } from './installation-lifecycle-store.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
+import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
+import { createInstallationFixtureRoot } from '../test-support/temporary-installation-root.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
-import { rootIdentityV1 } from './fs-target-discipline.js';
 import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
-import { stableRuntimeContract, stableRuntimeExecutablePaths } from './stable-runtime-contract.js';
+import { rootIdentityV1 } from './fs-target-discipline.js';
 import type { ActivePair, InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
+import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
+import { installationLifecycleStoreCodec } from './installation-lifecycle-store.js';
+import { nativeLockDurability } from './native-lock-durability.js';
+import { stableRuntimeContract, stableRuntimeExecutablePaths } from './stable-runtime-contract.js';
 
 const host = {
   platform: process.platform === 'win32' ? ('win32' as const) : ('darwin' as const),
@@ -36,7 +39,7 @@ afterEach(() => {
 describe('bundled stable launcher', () => {
   const invalid = (detail: string): Error => new Error(detail);
 
-  function writeCoreEntry(pair: ActivePair, marker: string): ActivePair {
+  function writeCoreEntry(pair: ActivePair, marker: string, failure?: string): ActivePair {
     mkdirSync(join(pair.executableRoot, 'core'), { recursive: true, mode: 0o700 });
     mkdirSync(join(pair.executableRoot, 'control-center'), { recursive: true, mode: 0o700 });
     mkdirSync(join(pair.executableRoot, 'build', 'Release'), { recursive: true, mode: 0o700 });
@@ -51,6 +54,7 @@ describe('bundled stable launcher', () => {
       export async function startStableCore(context, baton) {
         if (!baton.isHeld()) throw new Error('BATON_NOT_HELD');
         writeFileSync(${JSON.stringify(marker)}, JSON.stringify({ pairId: context.pair.pairId, attempt: context.launchAttemptToken }));
+        ${failure === undefined ? '' : `throw new Error(${JSON.stringify(failure)});`}
       }
     `,
       { mode: 0o700 },
@@ -118,9 +122,9 @@ describe('bundled stable launcher', () => {
   }
 
   it('dry-reads the lifecycle store from an empty cwd and module search path', () => {
-    const installationRoot = realpathSync.native(mkdtempSync(join(tmpdir(), 'sapilume-stable-launcher-')));
+    const installationRoot = realpathSync.native(createInstallationFixtureRoot(join(tmpdir(), 'sapilume-stable-launcher-'), roots));
     const emptyCwd = mkdtempSync(join(tmpdir(), 'sapilume-stable-launcher-cwd-'));
-    roots.push(installationRoot, emptyCwd);
+    roots.push(emptyCwd);
     mkdirSync(join(installationRoot, 'control'), { recursive: true });
     writeFileSync(
       join(installationRoot, 'control', 'installation-lifecycle.json'),
@@ -145,8 +149,7 @@ describe('bundled stable launcher', () => {
   });
 
   it('holds the lifecycle baton while importing the active Core and releases it on exit', () => {
-    const installationRoot = realpathSync.native(mkdtempSync(join(tmpdir(), 'sapilume-stable-launcher-run-')));
-    roots.push(installationRoot);
+    const installationRoot = realpathSync.native(createInstallationFixtureRoot(join(tmpdir(), 'sapilume-stable-launcher-run-'), roots));
     let payload = lifecyclePayloadFixture(installationRoot, 'ACTIVE', host);
     if (payload.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('fixture is not active');
     const marker = join(installationRoot, 'started.json');
@@ -175,9 +178,40 @@ describe('bundled stable launcher', () => {
     expect(existsSync(join(installationRoot, 'control', 'installation-lifecycle.lock'))).toBe(false);
   });
 
+  it('releases the lifecycle baton when the actual imported Core fails', () => {
+    const installationRoot = realpathSync.native(createInstallationFixtureRoot(join(tmpdir(), 'sapilume-stable-launcher-failure-'), roots));
+    let payload = lifecyclePayloadFixture(installationRoot, 'ACTIVE', host);
+    if (payload.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('fixture is not active');
+    const marker = join(installationRoot, 'started.json');
+    const pair = writeCoreEntry(payload.launcherControl.installationState.activePair, marker, 'STABLE_CORE_FIXTURE_FAILURE');
+    payload = {
+      ...payload,
+      launcherControl: { ...payload.launcherControl, installationState: { mode: 'ACTIVE', activePair: pair, retainedDataGeneration: null } },
+    };
+    const stable = prepareStableAssets(payload, installationRoot);
+    mkdirSync(join(installationRoot, 'control'), { recursive: true });
+    writeFileSync(join(installationRoot, 'control', 'installation-lifecycle.json'), installationLifecycleStoreCodec.encode(stable.payload), { mode: 0o600 });
+    const result = spawnSync(stable.runtimeNode, [stable.launcher, '--installation-root', installationRoot], {
+      cwd: installationRoot,
+      env: { PATH: '', NODE_PATH: '', HOME: installationRoot },
+      encoding: 'utf8',
+      timeout: 5_000,
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe('STABLE_CORE_FIXTURE_FAILURE\n');
+    expect(JSON.parse(readFileSync(marker, 'utf8'))).toEqual({ pairId: pair.pairId, attempt: null });
+    expect(existsSync(join(installationRoot, 'control', 'installation-lifecycle.lock'))).toBe(false);
+    const baton = acquireInstallationLifecycleLock(join(installationRoot, 'control'), 'INSTALLER', nativeLockDurability);
+    try {
+      expect(baton.isHeld()).toBe(true);
+    } finally {
+      baton.release();
+    }
+  });
+
   it('persists target intent once, then rolls back to the previous pair after an unacknowledged exit', () => {
-    const installationRoot = realpathSync.native(mkdtempSync(join(tmpdir(), 'sapilume-stable-launcher-rollback-')));
-    roots.push(installationRoot);
+    const installationRoot = realpathSync.native(createInstallationFixtureRoot(join(tmpdir(), 'sapilume-stable-launcher-rollback-'), roots));
     let payload = lifecyclePayloadFixture(installationRoot, 'ACTIVE', host);
     if (payload.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('fixture is not active');
     let previousPair = payload.launcherControl.installationState.activePair;

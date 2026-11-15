@@ -21,18 +21,22 @@ export class CognitionDirectCommandCoordinator {
     return this.dependencies.repository;
   }
 
-  captureDirectTargetHead(input: ReturnType<typeof CognitionSubmitRequestSchema.parse>): CognitionTargetHint | null {
+  captureDirectTargetHead(input: ReturnType<typeof CognitionSubmitRequestSchema.parse>): {
+    readonly targetHint: CognitionTargetHint | null;
+    readonly targetCognitionId: string | null;
+  } {
     if (!isDirectCognitionCommand(input.kind) || input.targetHint?.kind !== 'COGNITION_ID') {
-      return input.targetHint;
+      return { targetHint: input.targetHint, targetCognitionId: null };
     }
     const head = this.dependencies.repository.getCurrentHead(input.targetHint.cognitionId);
-    if (head === null || !this.admission.headVisible(head)) {
-      return { ...input.targetHint, expectedRevisionId: undefined };
+    if (head === null || head.deleted || !this.admission.headVisible(head)) {
+      return { targetHint: input.targetHint, targetCognitionId: null };
     }
-    if (input.kind === 'CORRECT' && this.repository.hasJudgmentStandardPayload(head.revisionId)) {
+    const targetHint = { ...input.targetHint, expectedRevisionId: input.targetHint.expectedRevisionId ?? head.revisionId };
+    if (input.kind === 'CORRECT' && targetHint.expectedRevisionId === head.revisionId && this.repository.hasJudgmentStandardPayload(head.revisionId)) {
       throw new CognitionCommandInvalid('Structured judgment standards require the judgment-standard correction command');
     }
-    return { ...input.targetHint, expectedRevisionId: head.revisionId };
+    return { targetHint, targetCognitionId: head.cognitionId };
   }
 
   /** Direct commands use the submitted head as their CAS boundary. */
@@ -42,7 +46,7 @@ export class CognitionDirectCommandCoordinator {
       throw new CognitionStateCorrupt();
     }
     const target = command.targetHint;
-    if (target?.kind !== 'COGNITION_ID' || target.expectedRevisionId === undefined) {
+    if (target?.kind !== 'COGNITION_ID' || target.expectedRevisionId === undefined || command.targetCognitionId === null) {
       this.admission.terminate(operation, claimToken, {
         state: 'needs_target',
         finalResult: 'NEEDS_TARGET',
@@ -73,12 +77,11 @@ export class CognitionDirectCommandCoordinator {
           });
           return;
         }
-        if (head.lifecycle === 'WITHDRAWN') {
+        if (command.kind === 'CORRECT' && this.repository.hasJudgmentStandardPayload(head.revisionId)) {
           this.admission.transitionTerminalLocked(current, claimToken, command.commandId, {
-            state: command.kind === 'FORGET' ? 'completed' : 'needs_target',
-            finalResult: command.kind === 'FORGET' ? 'NO_CHANGE' : 'NEEDS_TARGET',
-            detailCode: command.kind === 'FORGET' ? 'COGNITION_ALREADY_WITHDRAWN' : 'COGNITION_TARGET_WITHDRAWN',
-            cognitionId: command.kind === 'FORGET' ? head.cognitionId : null,
+            state: 'needs_target',
+            finalResult: 'NEEDS_TARGET',
+            detailCode: 'JUDGMENT_STANDARD_CORRECTION_REQUIRED',
           });
           return;
         }

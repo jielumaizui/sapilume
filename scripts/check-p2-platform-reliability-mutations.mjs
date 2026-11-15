@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 
 import { isWindowsProcessStartupFailure } from './p2-gate-runtime.mjs';
+import { LOOPBACK_BEHAVIOR_MUTATIONS } from './check-p2-windows-phase2-mutations.mjs';
 import { PLATFORM_RELIABILITY_MUTATIONS } from './p2-platform-reliability/mutation-manifest.mjs';
 
 const SOURCE_ROOT = resolve(import.meta.dirname, '..');
@@ -110,6 +111,8 @@ runP2SourceAdverseMutationGate([
   },
 ]);
 
+runP2AdverseMutationGate(LOOPBACK_BEHAVIOR_MUTATIONS);
+
 // Windows-only behavioral proof: the persisted owner DWORD boundary and the
 // full activation behaviors must be killed by executable test failures, never
 // by text inspection alone.
@@ -147,26 +150,6 @@ if (process.platform === 'win32') {
       replacement: '',
       suite: 'src/composition/package-upgrade-launcher-swap.test.ts',
       expectedFailureTestPattern: 'replaces the installation stable launcher with the activated generation artifact on success',
-    },
-    {
-      name: 'Windows verified exchange creates a replacement connection',
-      target: 'packages/agent-connector-bridge/src/core-client.ts',
-      search: 'return request(prepared);',
-      replacement: 'return windowsLoopbackJson({ ...prepared, port: input.port });',
-      package: '@sapilume/agent-connector-bridge',
-      suite: 'src/core-client.test.ts',
-      expectedFailureTestPattern:
-        'sends the sensitive body on exactly the health-verified connection|isolates concurrent verified exchanges|' +
-        'does not replace a connection when health explicitly closes it|bounds the sensitive response without retaining excess bytes',
-    },
-    {
-      name: 'Windows exchange accepts the wrong runtime identity',
-      target: 'packages/agent-connector-bridge/src/core-client.ts',
-      search: 'parsed.data.runtimeId !== input.runtimeId ||',
-      replacement: '',
-      package: '@sapilume/agent-connector-bridge',
-      suite: 'src/core-client.test.ts',
-      expectedFailureTestPattern: 'rejects unverified health before preparing credentials:.*foreign-runtime',
     },
     {
       name: 'Windows connector data root ignores the explicit home directory owner',

@@ -15,7 +15,7 @@ test.afterEach(async () => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-test('Improvements requests an actual learner and shows an unavailable full comparison without an activation control', async ({ page }) => {
+test('Improvements requests an actual learner and shows its resource wait without an activation control', async ({ page }) => {
   const f = await startCapabilityLearningHttpFixture(
     roots,
     cores,
@@ -48,13 +48,15 @@ test('Improvements requests an actual learner and shows an unavailable full comp
     claim = work.claimDue(Date.now(), 1)[0]!;
   await work.executeClaim(claim, new AbortController().signal);
   await detail.getByRole('button', { name: 'Refresh learning status', exact: true }).click();
-  await expect(detail.getByRole('region', { name: 'Independent comparison progress', exact: true })).toContainText('Evidence unavailable');
+  await expect(detail.getByRole('region', { name: 'Independent comparison progress', exact: true })).toContainText('Waiting for budget or evaluation capacity');
+  await expect(detail).toContainText('Initial budget estimate:');
+  await expect(detail).not.toContainText('Evidence unavailable');
   await expect(detail).toContainText('independent comparison: 0 / 24');
   await expect(detail.getByRole('button', { name: 'Enable this learning workflow', exact: true })).toHaveCount(0);
   await page.setViewportSize({ width: 320, height: 900 });
-  await expectNoSeriousAccessibilityViolations(page, 'P6 learner comparison unavailable');
+  await expectNoSeriousAccessibilityViolations(page, 'P6 learner comparison resource wait');
   await expectLayoutIntegrity(page, 'P6 learner at 320px and 200% text');
-  await page.screenshot({ path: 'test-results/p6-06-learning-method-unavailable.png', fullPage: true });
+  await page.screenshot({ path: 'test-results/p6-06-learning-method-resource-wait.png', fullPage: true });
   expect(f.learnerRequests).toHaveLength(1);
   expect(f.core.stack.db.get("SELECT state FROM ev_policy_state WHERE slot_kind = 'LEARNING_METHOD'")).toEqual({ state: 'BASELINE' });
 });

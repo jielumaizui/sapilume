@@ -9,9 +9,17 @@ import type {
   LearningPermit,
   LearningTrainingChild,
 } from '../../modules/evolution/capability-learning-contract.js';
-import { type CapabilityRevision, CapabilityRevisionSchema, capabilityDigest } from '../../modules/evolution/capability-revision.js';
+import {
+  type CapabilityRevision,
+  CapabilityRevisionSchema,
+  capabilityDigest,
+  decodeExecutableCapabilityRevision,
+  HistoricalCapabilityRevisionSchema,
+} from '../../modules/evolution/capability-revision.js';
+import { LEARNING_METHOD_BUILD_VERSION } from '../../modules/evolution/learning-method-model.js';
 import { canonicalJson, canonicalJsonScj1 } from '../../support/canonical-json.js';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
+import { actionStepComputeChargeSql } from './action-computation-sql.js';
 import type { SqliteActionExecutionStore } from './action-execution-store.js';
 import { SqliteCapabilityTrainingArtifacts } from './capability-training-artifacts.js';
 import type { SqliteDatabase } from './database.js';
@@ -29,14 +37,26 @@ export abstract class SqliteCapabilityLearningExecutions extends SqliteCapabilit
   abstract find(id: string): LearningAttempt | null;
   abstract forClaim(claim: OwnerWorkClaim): LearningAttempt | null;
   storedRevision(candidateId: string | null): CapabilityRevision | null {
+    const body = this.storedBody(candidateId);
+    if (body === null) return null;
+    const revision = decodeExecutableCapabilityRevision(JSON.parse(body.manifest_json));
+    return revision !== null && capabilityDigest(revision) === body.manifest_digest ? revision : null;
+  }
+  historicalRevision(candidateId: string | null): ReturnType<CapabilityLearningRepository['historicalRevision']> {
+    const body = this.storedBody(candidateId);
+    if (body === null) return null;
+    const revision = HistoricalCapabilityRevisionSchema.parse(JSON.parse(body.manifest_json));
+    const digest = capabilityDigest(revision);
+    return digest === body.manifest_digest ? { revision, digest } : null;
+  }
+  private storedBody(candidateId: string | null) {
     if (candidateId === null) return null;
-    const body = this.db.get<{ manifest_json: string; manifest_digest: string }>(
-      "SELECT manifest_json, manifest_digest FROM ev_capability_bodies WHERE candidate_id = ? AND content_state = 'AVAILABLE'",
-      candidateId,
+    return (
+      this.db.get<{ manifest_json: string; manifest_digest: string }>(
+        "SELECT manifest_json, manifest_digest FROM ev_capability_bodies WHERE candidate_id = ? AND content_state = 'AVAILABLE'",
+        candidateId,
+      ) ?? null
     );
-    if (body === undefined) return null;
-    const revision = CapabilityRevisionSchema.parse(JSON.parse(body.manifest_json));
-    return capabilityDigest(revision) === body.manifest_digest ? revision : null;
   }
   publishRevision(claim: OwnerWorkClaim, revision: CapabilityRevision): void {
     const attempt = this.forClaim(claim);
@@ -95,7 +115,7 @@ export abstract class SqliteCapabilityLearningExecutions extends SqliteCapabilit
       digest,
       attempt.learningAttemptId,
       canonicalJsonScj1(attempt.modelSnapshot),
-      revision.role === 'LEARNING_METHOD' ? 'LEARNING_METHOD_BUILD_V1' : CAPABILITY_BUILD_PROMPT_VERSION,
+      revision.role === 'LEARNING_METHOD' ? LEARNING_METHOD_BUILD_VERSION : CAPABILITY_BUILD_PROMPT_VERSION,
       revision.createdAtMs,
       protocol?.validUntilMs ?? revision.createdAtMs + 7 * 86_400_000,
     );
@@ -375,7 +395,7 @@ export abstract class SqliteCapabilityLearningExecutions extends SqliteCapabilit
         elapsed_ms: number | null;
       }>(
         `SELECT execution.execution_id, permit.capability_revision_id, permit.case_id, permit.case_ordinal, execution.state, artifact.output_json,
-        execution.failure_code, (SELECT SUM(compute_elapsed_ms) FROM ac_execution_steps WHERE execution_id = execution.execution_id) AS elapsed_ms
+        execution.failure_code, (SELECT SUM(${actionStepComputeChargeSql()}) FROM ac_execution_steps WHERE execution_id = execution.execution_id) AS elapsed_ms
        FROM ev_training_permits AS permit JOIN ac_executions AS execution ON execution.execution_id = permit.execution_id
        LEFT JOIN ev_training_artifacts AS artifact ON artifact.artifact_id = execution.output_artifact_ref
        WHERE permit.parent_execution_id = ? AND permit.parent_node_id = ? AND permit.permit_kind = 'CANDIDATE' ORDER BY permit.case_ordinal LIMIT 8`,

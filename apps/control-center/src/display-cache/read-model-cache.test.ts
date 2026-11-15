@@ -1,7 +1,7 @@
 import type { ControlCenterSession } from '@sapilume/core/control-center/system-contract';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { sessionCacheRevision } from '../session/session-state';
-import { cacheResponse, readCachedResponse } from './read-model-cache';
+import { cacheProtection, cacheResponse, readCachedResponse } from './read-model-cache';
 
 const cache = vi.hoisted(() => ({
   loadSession: vi.fn(),
@@ -9,6 +9,7 @@ const cache = vi.hoisted(() => ({
   write: vi.fn(),
   version: vi.fn(),
   readMatching: vi.fn(),
+  delete: vi.fn(),
 }));
 
 vi.mock('../api/system-client', () => ({
@@ -16,7 +17,7 @@ vi.mock('../api/system-client', () => ({
 }));
 
 vi.mock('./indexed-display-cache', () => ({
-  displayCache: { reconcile: cache.reconcile, write: cache.write, version: cache.version, readMatching: cache.readMatching },
+  displayCache: { reconcile: cache.reconcile, write: cache.write, version: cache.version, readMatching: cache.readMatching, delete: cache.delete },
 }));
 
 const descriptor = (ownerWatermark: number): ControlCenterSession['readModels']['workshop'] => ({
@@ -71,6 +72,49 @@ describe('read-model display-cache write adoption', () => {
     cache.reconcile.mockResolvedValue(8);
   });
 
+  it.each(['initial-version', 'rejected-write', 'confirmation-version', 'session', 'reconcile'] as const)(
+    'stops a cancelled write after the %s await without opening later writes',
+    async (stage) => {
+      const controller = new AbortController();
+      const cancel = <T>(value: T) => {
+        controller.abort();
+        return Promise.resolve(value);
+      };
+      cache.write.mockResolvedValue(false);
+      cache.loadSession.mockResolvedValue(session(descriptor(7)));
+      if (stage === 'initial-version') cache.version.mockImplementationOnce(() => cancel(7));
+      if (stage === 'rejected-write') cache.write.mockImplementationOnce(() => cancel(false));
+      if (stage === 'confirmation-version') cache.version.mockResolvedValueOnce(7).mockImplementationOnce(() => cancel(7));
+      if (stage === 'session') cache.loadSession.mockImplementationOnce(() => cancel(session(descriptor(7))));
+      if (stage === 'reconcile') cache.reconcile.mockImplementationOnce(() => cancel(8));
+      await expect(cacheResponse(session(descriptor(7)), 'workshop', 'all', { readModel: descriptor(7) }, controller.signal)).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+      expect(cache.write).toHaveBeenCalledTimes(stage === 'initial-version' ? 0 : 1);
+      expect(cache.loadSession).toHaveBeenCalledTimes(stage === 'session' || stage === 'reconcile' ? 1 : 0);
+      expect(cache.reconcile).toHaveBeenCalledTimes(stage === 'reconcile' ? 1 : 0);
+    },
+  );
+
+  it('returns confirmed protection even when optional cache storage is unavailable', async () => {
+    const confirmed = session({ ...descriptor(7), permissionGeneration: 11 });
+    cache.version.mockRejectedValue(new Error('DISPLAY_CACHE_OPEN_BLOCKED'));
+    cache.loadSession.mockResolvedValue(confirmed);
+    await expect(readCachedResponse({ safeParse: () => ({ success: false as const }) }, 'workshop', 'all')).resolves.toEqual({
+      protection: cacheProtection(confirmed, 'workshop'),
+      value: null,
+    });
+    expect(cache.reconcile).not.toHaveBeenCalled();
+  });
+
+  it('does not turn a failed authoritative session confirmation into a cache miss', async () => {
+    const failure = new Error('SESSION_UNCONFIRMED');
+    cache.loadSession.mockRejectedValue(failure);
+    await expect(readCachedResponse({ safeParse: () => ({ success: false as const }) }, 'hive', ['left', 'right'])).rejects.toBe(failure);
+    expect(cache.reconcile).not.toHaveBeenCalled();
+    expect(cache.readMatching).not.toHaveBeenCalled();
+  });
+
   it.each(['hit', 'invalidated', 'missing'] as const)('confirms a cache batch once and rejects partial or invalidated snapshots: %s', async (state) => {
     const responses = ['left', 'right'].map((tile) => ({ readModel: descriptor(1), tile }));
     cache.version.mockResolvedValueOnce(7).mockResolvedValue(state === 'invalidated' ? 9 : 8);
@@ -78,12 +122,12 @@ describe('read-model display-cache write adoption', () => {
     cache.readMatching.mockResolvedValueOnce({ value: responses[0] }).mockResolvedValueOnce(state === 'missing' ? null : { value: responses[1] });
     const schema = { safeParse: (value: unknown) => ({ success: true as const, data: value as (typeof responses)[number] }) };
     const result = await readCachedResponse(schema, 'hive', ['left', 'right']);
-    expect(result).toEqual(state === 'hit' ? responses.map((value) => ({ value })) : null);
+    expect(result).toEqual({ protection: cacheProtection(session(descriptor(1)), 'hive'), value: state === 'hit' ? responses : null });
     expect(cache.loadSession).toHaveBeenCalledTimes(1);
     expect(cache.reconcile).toHaveBeenCalledTimes(1);
     expect(cache.readMatching.mock.calls).toEqual([
-      [expect.objectContaining({ space: 'hive', queryKey: 'left', watermark: 1 }), 8],
-      [expect.objectContaining({ space: 'hive', queryKey: 'right', watermark: 1 }), 8],
+      [expect.objectContaining({ space: 'hive', queryKey: 'left', watermark: 1 }), 8, undefined],
+      [expect.objectContaining({ space: 'hive', queryKey: 'right', watermark: 1 }), 8, undefined],
     ]);
   });
 
@@ -116,9 +160,9 @@ describe('read-model display-cache write adoption', () => {
       release(7);
       await request;
       expect(cache.loadSession).toHaveBeenCalledOnce();
-      expect(cache.reconcile).toHaveBeenCalledWith('installation-1', 'user-1', 'session-1', expect.any(Object), 7);
-      if (operation === 'read') expect(cache.readMatching).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'session-1' }), 8);
-      else expect(cache.write).toHaveBeenLastCalledWith(expect.any(Object), expect.any(Object), 8);
+      expect(cache.reconcile).toHaveBeenCalledWith('installation-1', 'user-1', 'session-1', expect.any(Object), 7, undefined);
+      if (operation === 'read') expect(cache.readMatching).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'session-1' }), 8, undefined);
+      else expect(cache.write).toHaveBeenLastCalledWith(expect.any(Object), expect.any(Object), 8, undefined);
     } finally {
       release(7);
       await settled;
@@ -130,7 +174,10 @@ describe('read-model display-cache write adoption', () => {
     cache.loadSession.mockResolvedValue(session(descriptor(7)));
     cache.reconcile.mockResolvedValue(null);
     if (operation === 'read') {
-      await expect(readCachedResponse({ safeParse: () => ({ success: false as const }) }, 'workshop', 'all')).resolves.toBeNull();
+      await expect(readCachedResponse({ safeParse: () => ({ success: false as const }) }, 'workshop', 'all')).resolves.toEqual({
+        protection: cacheProtection(session(descriptor(7)), 'workshop'),
+        value: null,
+      });
       expect(cache.write).not.toHaveBeenCalled();
       expect(cache.readMatching).not.toHaveBeenCalled();
     } else {
@@ -147,7 +194,7 @@ describe('read-model display-cache write adoption', () => {
     cache.loadSession.mockResolvedValue(session(descriptor(7), { sessionId: 'session-2' }));
     await cacheResponse(session(descriptor(7)), 'workshop', 'all', { readModel: descriptor(7) });
     expect(cache.write).toHaveBeenCalledOnce();
-    expect(cache.reconcile).toHaveBeenCalledWith('installation-1', 'user-1', 'session-2', expect.any(Object), 7);
+    expect(cache.reconcile).toHaveBeenCalledWith('installation-1', 'user-1', 'session-2', expect.any(Object), 7, undefined);
   });
 
   it('reconciles a stale condition once before storing the still-current response', async () => {
@@ -172,9 +219,10 @@ describe('read-model display-cache write adoption', () => {
         hive: cacheDescriptor(descriptor(1)),
       },
       7,
+      undefined,
     );
-    expect(cache.write).toHaveBeenNthCalledWith(1, expect.any(Object), response, 7);
-    expect(cache.write).toHaveBeenNthCalledWith(2, expect.any(Object), response, 8);
+    expect(cache.write).toHaveBeenNthCalledWith(1, expect.any(Object), response, 7, undefined);
+    expect(cache.write).toHaveBeenNthCalledWith(2, expect.any(Object), response, 8, undefined);
   });
 
   it('does not retry an obsolete response after the server condition advances', async () => {

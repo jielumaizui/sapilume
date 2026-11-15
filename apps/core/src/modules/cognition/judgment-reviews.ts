@@ -1,14 +1,14 @@
-import { selectReviewQuestion, reviewQuestionIntent } from './review-question-selection.js';
-import type { ReviewTarget, QuestionIntent } from './review-question-contract.js';
-import type { JudgmentReviewOpportunity, JudgmentReviewModelDependencies } from './judgment-review-contract.js';
 import { createHash } from 'node:crypto';
+import type { SqliteCognitionEvidenceGapStore } from '../../adapters/sqlite/cognition-evidence-gap-store.js';
 import type { SqliteCognitionJudgmentReviewStore } from '../../adapters/sqlite/cognition-judgment-review-store.js';
 import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 import type { SourceEvidence } from '../source-evidence/source-evidence.js';
 import type { P5Settings } from '../user-control/p5-settings.js';
-import type { JudgmentStandards } from './judgment-standards.js';
-import type { SqliteCognitionEvidenceGapStore } from '../../adapters/sqlite/cognition-evidence-gap-store.js';
+import type { JudgmentReviewModelDependencies, JudgmentReviewOpportunity } from './judgment-review-contract.js';
 import { JudgmentReviewWork } from './judgment-review-work.js';
+import type { JudgmentStandards } from './judgment-standards.js';
+import type { QuestionIntent, ReviewTarget } from './review-question-contract.js';
+import { reviewQuestionIntent, selectReviewQuestion } from './review-question-selection.js';
 
 export interface ReviewTaskPort {
   readonly candidates: () => readonly {
@@ -159,6 +159,12 @@ export class JudgmentReviews {
   targetReadable(opportunityId: string): boolean {
     const opportunity = this.require(opportunityId);
     if (opportunity.restoreEpoch !== this.standards.restoreEpoch()) return false;
+    if (
+      opportunity.reviewKind === 'MATERIAL_CHALLENGE' &&
+      opportunity.target.kind === 'JUDGMENT_REVISION' &&
+      this.store.challengeInterpretationSuperseded(opportunity.triggerRef, opportunity.target.judgmentRevisionId)
+    )
+      return false;
     if (opportunity.reviewKind === 'TEMPORAL') {
       const standard = opportunity.target.kind === 'JUDGMENT_REVISION' ? this.standards.activeReviewTarget(opportunity.target.judgmentRevisionId) : null;
       return standard?.projection.reviewDue === true && standard.projection.eligibility === 'ELIGIBLE';

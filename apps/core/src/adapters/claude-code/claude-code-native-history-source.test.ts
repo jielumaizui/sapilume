@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
+import { conversationHistoryHarness, driveHistoryImport } from '../../test-support/conversation-history-fixture.js';
+import { ClaudeCodeConversationHistoryReader } from './claude-code-conversation-history-reader.js';
 import { ClaudeCodeNativeHistorySource } from './claude-code-native-history-source.js';
 
 const directories: string[] = [];
@@ -275,6 +277,45 @@ describe('ClaudeCodeNativeHistorySource', () => {
     ).rejects.toThrow('CLAUDE_CODE_TRANSCRIPT_DUPLICATE_ENTRY_ID');
   });
 
+  it('resolves parents appearing later without changing transcript order or terminal filtering', async () => {
+    const files = fixture();
+    const promptId = '8cc57ffe-1847-450d-93cc-480e2424b40c';
+    files.write('forward.jsonl', [
+      { type: 'assistant', sessionId: 'one', uuid: 'final', parentUuid: 'middle', message: { content: 'answer', stop_reason: 'end_turn' } },
+      { type: 'assistant', sessionId: 'one', uuid: 'middle', parentUuid: 'user', message: { content: 'preamble', stop_reason: 'tool_use' } },
+      { type: 'user', sessionId: 'one', uuid: 'user', promptId, message: { content: 'question' } },
+    ]);
+    const source = new ClaudeCodeNativeHistorySource(files.projectsDir);
+    const input = { signal: new AbortController().signal, deadlineAtMs: Date.now() + 10_000 };
+    await source.listSessions(input);
+    const snapshot = await source.read({ ...input, nativeSessionId: 'one' });
+    expect(snapshot.turns.map((turn) => [turn.turnId, turn.nativeTurnId, turn.text, turn.missingReason])).toEqual([
+      ['final', promptId, 'answer', null],
+      ['middle', promptId, null, 'CLAUDE_TRANSCRIPT_ASSISTANT_NOT_TERMINAL'],
+      ['user', promptId, 'question', null],
+    ]);
+  });
+
+  it.each([1, 20_000])('rejects a parent cycle spanning %i transcript entries', async (length) => {
+    const files = fixture();
+    files.write(
+      'cycle.jsonl',
+      Array.from({ length }, (_, index) => ({
+        type: 'assistant',
+        sessionId: 'one',
+        uuid: `entry-${index}`,
+        parentUuid: `entry-${(index + 1) % length}`,
+        message: { content: 'unattributed', stop_reason: 'end_turn' },
+      })),
+    );
+    await expect(
+      new ClaudeCodeNativeHistorySource(files.projectsDir).listSessions({
+        signal: new AbortController().signal,
+        deadlineAtMs: Date.now() + 10_000,
+      }),
+    ).rejects.toThrow('CLAUDE_CODE_TRANSCRIPT_PARENT_CYCLE');
+  });
+
   it.each([false, true])('keeps turn identity scoped to its session (same-session duplicate: %s)', async (duplicate) => {
     const files = fixture();
     const entry = { type: 'user', sessionId: 'one', uuid: 'shared-id', promptId: '8cc57ffe-1847-450d-93cc-480e2424b40c', message: { content: 'prompt' } };
@@ -286,4 +327,50 @@ describe('ClaudeCodeNativeHistorySource', () => {
       }),
     ).rejects.toThrow(duplicate ? 'CLAUDE_CODE_TRANSCRIPT_DUPLICATE_ENTRY_ID' : 'CLAUDE_CODE_TRANSCRIPT_SESSION_AMBIGUOUS');
   });
+});
+
+it('imports only a selected native assistant range and later binds its USER to the same family', async () => {
+  const files = fixture();
+  const promptId = '8cc57ffe-1847-450d-93cc-480e2424b40c';
+  files.write('session.jsonl', [
+    { type: 'user', sessionId: 'session-1', uuid: 'user-1', promptId, message: { content: 'native prompt' } },
+    { type: 'assistant', sessionId: 'session-1', uuid: 'assistant-1', parentUuid: 'user-1', message: { content: 'native answer', stop_reason: 'end_turn' } },
+  ]);
+  const { database, history, readers } = conversationHistoryHarness();
+  database.run('UPDATE uc_agent_registrations SET agent_type=? WHERE agent_registration_id=?', 'claude-code', 'agent-1');
+  const source = new ClaudeCodeNativeHistorySource(files.projectsDir);
+  await source.listSessions({ signal: new AbortController().signal, deadlineAtMs: Date.now() + 10_000 });
+  const reader = new ClaudeCodeConversationHistoryReader(source);
+  readers.set(`${reader.readerId}@${reader.readerVersion}`, reader);
+  const stream = history.registerHistoryStream({
+    userId: 'user-1',
+    agentRegistrationId: 'agent-1',
+    connectorInstallationId: 'installation-1',
+    surfaceId: 'tui',
+    nativeSessionId: 'session-1',
+    readerId: reader.readerId,
+    readerVersion: reader.readerVersion,
+  });
+  await history.discoverHistoryRanges({ historyStreamId: stream.historyStreamId, restart: false });
+  const ranges = history.listHistoryRanges(stream.historyStreamId);
+  const assistant = ranges.find((range) => range.nativeRangeKey === 'entry:assistant-1')!;
+  const user = ranges.find((range) => range.nativeRangeKey === 'entry:user-1')!;
+  expect(assistant).toMatchObject({ fidelity: 'ORIGINAL_COMPLETE', plannedEventCount: 1 });
+  const first = history.requestHistoryImport({ userId: 'user-1', historyStreamId: stream.historyStreamId, historyRangeIds: [assistant.historyRangeId] });
+  await driveHistoryImport(history);
+  expect(history.historyImportOperation(first.operationId)).toMatchObject({ state: 'COMPLETED', importedEventCount: 1, lastErrorCode: null });
+  expect(database.all('SELECT native_turn_id, event_kind, origin FROM se_connector_turns')).toEqual([
+    { native_turn_id: promptId, event_kind: 'ASSISTANT_STOP_OBSERVED', origin: 'HISTORY_BACKFILL' },
+  ]);
+  expect(database.get("SELECT count(*) AS n FROM se_evidence WHERE role='USER'")).toEqual({ n: 0 });
+  expect(history.listHistoryRanges(stream.historyStreamId).find((range) => range.historyRangeId === user.historyRangeId)).toMatchObject({
+    importState: 'PENDING',
+    importedEventCount: 0,
+  });
+  const second = history.requestHistoryImport({ userId: 'user-1', historyStreamId: stream.historyStreamId, historyRangeIds: [user.historyRangeId] });
+  await driveHistoryImport(history);
+  expect(history.historyImportOperation(second.operationId)).toMatchObject({ state: 'COMPLETED', importedEventCount: 1, lastErrorCode: null });
+  expect(database.get('SELECT count(DISTINCT capture_source_id) AS n FROM se_connector_turns')).toEqual({ n: 1 });
+  expect(database.get('SELECT count(*) AS n FROM se_connector_turns')).toEqual({ n: 2 });
+  expect(database.get('SELECT count(*) AS n FROM se_source_revisions')).toEqual({ n: 2 });
 });

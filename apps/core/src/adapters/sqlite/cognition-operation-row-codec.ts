@@ -5,6 +5,7 @@ import {
   CognitionOperationStateSchema,
   CognitionOperationKindSchema,
   CognitionTargetHintSchema,
+  cognitionHookTargetAllowed,
   CognitionTriggerKindSchema,
   ExplicitCommandResultSchema,
   CognitionStateCorrupt,
@@ -169,6 +170,7 @@ const CommandRecordSchema = z
     finalizedAtMs: z.number().int().nullable(),
   })
   .strict()
+  .refine(cognitionHookTargetAllowed)
   .refine(
     (command) =>
       command.commandText.length > 0 ||

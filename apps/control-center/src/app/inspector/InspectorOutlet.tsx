@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { useInspector } from '../../inspector/InspectorProvider';
 import { inspectorDescriptorIdentity } from '../../inspector/inspector-model';
-import { sessionCacheRevision } from '../../session/session-state';
+import { sessionCacheRevision, sessionInteractionRevision } from '../../session/session-state';
 import { useSession } from '../../session/SessionProvider';
 
 const InspectorPanel = lazy(() => import('./InspectorPanel').then((module) => ({ default: module.InspectorPanel })));
@@ -17,7 +17,7 @@ export function InspectorOutlet() {
       : descriptor.kind === 'cognition-operation' || descriptor.kind === 'capability-execution'
         ? sessionCacheRevision(session, 'workshop')
         : descriptor.kind === 'cognition'
-          ? sessionCacheRevision(session, 'hive')
+          ? sessionInteractionRevision(session, 'hive')
           : '';
   return (
     <Suspense fallback={null}>

@@ -1,3 +1,4 @@
+import { DataLifecycleStateCorrupt } from '../../modules/data-lifecycle/data-lifecycle.js';
 import {
   parsePortableArchiveCutDescriptor,
   parsePortableSnapshotIdentity,
@@ -9,31 +10,30 @@ import {
   parsePortableFileIdentity,
   parsePortableTargetPathToken,
 } from '../../modules/data-lifecycle/portable-archive-facts.js';
-import { DataLifecycleStateCorrupt } from '../../modules/data-lifecycle/data-lifecycle.js';
 import {
   allowsPortableArchiveTransition,
-  type PortableArchivePublishedFile,
-  type PortableArchiveTargetBinding,
-  type PortableArchivePublishIntent,
   type PortableArchiveOperationState,
   type PortableArchiveOperationStore,
   type PortableArchiveOperationView,
+  type PortableArchivePublishedFile,
+  type PortableArchivePublishIntent,
+  type PortableArchiveTargetBinding,
   type PortableContentPin,
 } from '../../modules/data-lifecycle/portable-archive-operation-contract.js';
 import type { SqliteDatabase } from './database.js';
 
 import {
-  MAX_PORTABLE_PINS,
-  OPERATION_SELECT,
-  PIN_INSERT_BATCH_SIZE,
   exactBinary,
   invalidState,
+  MAX_PORTABLE_PINS,
+  OPERATION_SELECT,
+  type OperationRow,
+  PIN_INSERT_BATCH_SIZE,
+  type PinRow,
   toView,
   validNonnegative,
   validSha256,
   validText,
-  type OperationRow,
-  type PinRow,
 } from './portable-archive-operation-mapping.js';
 
 export class SqlitePortableArchiveOperationRepository implements PortableArchiveOperationStore {
@@ -69,6 +69,15 @@ export class SqlitePortableArchiveOperationRepository implements PortableArchive
 
   find(operationId: string): PortableArchiveOperationView | null {
     const row = this.db.get<OperationRow>(`${OPERATION_SELECT} WHERE operation_id = ?`, operationId);
+    return row === undefined ? null : toView(row);
+  }
+
+  findCurrent(userId: string): PortableArchiveOperationView | null {
+    const row = this.db.get<OperationRow>(
+      `${OPERATION_SELECT} INDEXED BY dl_portable_archive_operations_current
+       WHERE user_id = ? ORDER BY created_at_ms DESC, operation_id DESC LIMIT 1`,
+      userId,
+    );
     return row === undefined ? null : toView(row);
   }
 

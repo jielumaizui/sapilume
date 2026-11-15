@@ -1,23 +1,24 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
+import { afterEach, describe, expect, it } from 'vitest';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { runAllCleanups } from '../support/resource-cleanup.js';
+import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
+import { createInstallationFixtureRoot } from '../test-support/temporary-installation-root.js';
 import { rootIdentityV1 } from './fs-target-discipline.js';
 import {
+  type InstallationLifecyclePayload,
   InstallationLifecyclePayloadSchema,
   InstallationLifecyclePayloadV1Schema,
-  type InstallationLifecyclePayload,
 } from './installation-lifecycle-contract.js';
 import { acquireInstallationLifecycleLock, type InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
-import { nativeLockDurability } from './native-lock-durability.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import { attestStableCoreActivation, finalizeInstallActivation } from './lifecycle-activation.js';
-import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
+import { nativeLockDurability } from './native-lock-durability.js';
 
 const roots: string[] = [];
 const batons: InstallationLifecycleLockBaton[] = [];
@@ -130,8 +131,7 @@ function createArtifact(controlRoot: string, operationId: string) {
 }
 
 function fixture(phase: 'RESTART_VERIFYING' | 'FINALIZING') {
-  const installationRoot = mkdtempSync(join(tmpdir(), 'sapilume-activation-'));
-  roots.push(installationRoot);
+  const installationRoot = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-activation-'), roots);
   const controlRoot = join(installationRoot, 'control');
   mkdirSync(controlRoot, { recursive: true, mode: 0o700 });
   const operationId = randomUUID();
@@ -238,8 +238,7 @@ function fixture(phase: 'RESTART_VERIFYING' | 'FINALIZING') {
 
 describe('stable Core activation', () => {
   it('accepts a healthy v1 lifecycle store during ordinary pre-migration boot', async () => {
-    const installationRoot = mkdtempSync(join(tmpdir(), 'sapilume-v1-activation-'));
-    roots.push(installationRoot);
+    const installationRoot = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-v1-activation-'), roots);
     const controlRoot = join(installationRoot, 'control');
     mkdirSync(controlRoot, { recursive: true, mode: 0o700 });
     const current = lifecyclePayloadFixture(installationRoot, 'ACTIVE', HOST);

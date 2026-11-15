@@ -1,11 +1,12 @@
-import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
-import { rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { rmSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
+import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
 import type { RunningCore } from '../../composition/root.js';
+import { syntheticFullCapacityBuild } from '../../test-support/capability-capacity-fixture.js';
 import { startCapabilityLearningHttpFixture, syntheticCapabilityBuild } from '../../test-support/capability-learning-http-fixture.js';
-import { BUILTIN_LEARNING_METHOD } from './learning-method-ref.js';
 import { syntheticLearningMethodBuild } from '../../test-support/learning-method-fixture.js';
+import { BUILTIN_LEARNING_METHOD } from './learning-method-ref.js';
 
 const roots: string[] = [],
   cores: RunningCore[] = [];
@@ -24,15 +25,20 @@ it('settles an arbitrary external failure as a bounded machine code at the origi
   expect(f.core.stack.db.get('SELECT count(*) AS count FROM ev_model_attempts')).toEqual({ count: 0 });
 });
 
-it.each([false, true])(
-  'uses a pinned synthetic learner programme with repair %s to drive the next real Action build and protected training children',
-  async (repair) => {
+it.each([
+  { repair: false, fullCapacity: false, label: 'false' },
+  { repair: true, fullCapacity: false, label: 'true' },
+  { repair: false, fullCapacity: true, label: 'false at full capacity' },
+])(
+  'uses a pinned synthetic learner programme with repair $label to drive the next real Action build and protected training children',
+  async ({ repair, fullCapacity }) => {
     let initialBuilds = 0;
     const f = await startCapabilityLearningHttpFixture(
         roots,
         cores,
         async (request) => {
           if (initialBuilds++ < 3) return { kind: 'INSUFFICIENT_INPUT', reason: 'No comparable input.', question: 'Which windows and units are comparable?' };
+          if (fullCapacity) return syntheticFullCapacityBuild();
           return syntheticCapabilityBuild(
             request.producerInputJson?.includes('TRAINING_RESULT_MISMATCH')
               ? 'function transform(input) { return {count:input.evidence.length+1,aliases:input.evidence.map(item=>item.alias)}; }'
@@ -94,7 +100,9 @@ it.each([false, true])(
       'SELECT execution_id,evaluation_id FROM ev_learning_attempts WHERE learning_attempt_id = ?',
       second.attempt.learningAttemptId,
     )!;
-    for (let index = 0; index < 96; index += 1) {
+    // The new capacity case has eight twelve-node children plus the original seven-node learner and its child waits.
+    const maximumQuanta = fullCapacity ? 7 + 8 * (12 + 1) + 1 : 96;
+    for (let index = 0; index < maximumQuanta; index += 1) {
       const row = db.get<{ state: string }>('SELECT state FROM ac_executions WHERE execution_id = ?', root.execution_id)!;
       if (row.state === 'SUCCEEDED') break;
       const maintenance = f.core.stack.action.work('MAINTENANCE'),
@@ -120,6 +128,15 @@ it.each([false, true])(
       }
     }
     expect((await f.read(second.attempt.learningAttemptId)).state).toBe('PREVIEW_READY');
+    if (fullCapacity)
+      expect(
+        db.get<{ bytes: number }>(
+          `SELECT length(CAST(body.manifest_json AS BLOB)) AS bytes
+      FROM ev_capability_bodies AS body JOIN ev_learning_attempts AS attempt ON attempt.candidate_id=body.candidate_id
+      WHERE attempt.learning_attempt_id=?`,
+          second.attempt.learningAttemptId,
+        )!.bytes,
+      ).toBeGreaterThan(288 * 1024);
     expect(f.requests[calls]?.producerInputJson).toBe('{"instruction":"Check input before building the candidate."}');
     expect(f.requests).toHaveLength(calls + (repair ? 2 : 1));
     if (repair) {

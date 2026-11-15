@@ -1,11 +1,11 @@
-import type { Locale } from '@sapilume/core/user-control-contract';
 import type { P5SettingsResponse } from '@sapilume/core/control-center/judgment-contract';
+import type { Locale } from '@sapilume/core/user-control-contract';
 import { useEffect, useState } from 'react';
 import { commandErrorText } from '../../api/command-error';
 import { judgmentClient } from '../../api/judgment-client';
-import styles from './settings.module.css';
-import { ExternalSearchSettings } from './ExternalSearchSettings';
 import { DecisionSupportEnvelopeSettings } from './DecisionSupportEnvelopeSettings';
+import { ExternalSearchSettings } from './ExternalSearchSettings';
+import styles from './settings.module.css';
 
 export function P5InterventionSettings({ locale }: { readonly locale: Locale }) {
   const [settings, setSettings] = useState<P5SettingsResponse | null>(null);
@@ -93,7 +93,7 @@ export function P5InterventionSettings({ locale }: { readonly locale: Locale }) 
 
   return (
     <>
-      <section className={styles.languageCard} aria-labelledby="decision-support-heading">
+      <section className={`${styles.languageCard} ${styles.interventionCard}`} aria-labelledby="decision-support-heading">
         <div>
           <h2 id="decision-support-heading">{locale === 'zh' ? '判断支持' : 'Decision support'}</h2>
           <p>

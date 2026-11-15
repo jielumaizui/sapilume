@@ -3,6 +3,22 @@ const checkpointPublicationSuite = 'src/adapters/sqlite/database-checkpoint-publ
 
 export const mutations = [
   {
+    name: 'macOS retirement waits for the actual checkpoint drain',
+    target: 'apps/core/src/composition/core-stack-lifecycle.ts',
+    search: 'await input.databasePublication?.drainWriteAheadLogCheckpoint();',
+    replacement: 'void input.databasePublication?.drainWriteAheadLogCheckpoint();',
+    suite: 'src/composition/core-stack-lifecycle.test.ts',
+    testNamePattern: 'retains macOS database replacement until checkpoint drain settles',
+  },
+  {
+    name: 'macOS retirement retains its checkpoint owner',
+    target: 'apps/core/src/composition/core-stack-lifecycle.ts',
+    search: 'await input.databasePublication?.drainWriteAheadLogCheckpoint();',
+    replacement: 'void input.databasePublication;',
+    suite: 'src/composition/core-stack-lifecycle.test.ts',
+    testNamePattern: 'drains the macOS checkpoint owner only after every writer and child settles',
+  },
+  {
     name: 'Windows checkpoint no-WAL sentinel pairing',
     target: 'apps/core/src/adapters/sqlite/database-checkpoint-process.ts',
     search: 'const noWal = log === -1 && checkpointed === -1;',
@@ -53,15 +69,15 @@ export const mutations = [
   {
     name: 'Windows checkpoint quiet boundary follows the last coalesced write',
     target: 'apps/core/src/adapters/sqlite/database-checkpoint-publication.ts',
-    search: 'const quietAt = this.lastWriteAtMonotonicMs + WINDOWS_CHECKPOINT_QUIET_MS;',
-    replacement: 'const quietAt = this.pendingSinceMonotonicMs + WINDOWS_CHECKPOINT_QUIET_MS;',
+    search: 'const quietAt = this.lastWriteAtMonotonicMs + SQLITE_CHECKPOINT_QUIET_MS;',
+    replacement: 'const quietAt = this.pendingSinceMonotonicMs + SQLITE_CHECKPOINT_QUIET_MS;',
     suite: checkpointPublicationSuite,
     testNamePattern: 'coalesces the exact pending generation and publishes only after the writer is quiet',
   },
   {
     name: 'Windows checkpoint sustained-writer max deferral',
     target: 'apps/core/src/adapters/sqlite/database-checkpoint-publication.ts',
-    search: 'const forcedAt = this.pendingSinceMonotonicMs + WINDOWS_CHECKPOINT_MAX_DEFERRAL_MS;',
+    search: 'const forcedAt = this.pendingSinceMonotonicMs + SQLITE_CHECKPOINT_MAX_DEFERRAL_MS;',
     replacement: 'const forcedAt = Number.POSITIVE_INFINITY;',
     suite: checkpointPublicationSuite,
     testNamePattern: 'keeps the first-pending deadline fixed under continuous writes and enforces max deferral',
@@ -69,8 +85,8 @@ export const mutations = [
   {
     name: 'Windows checkpoint physical-WAL high water bypasses only the minimum interval',
     target: 'apps/core/src/adapters/sqlite/database-checkpoint-publication.ts',
-    search: 'const intervalAt = physicalWalEmergency ? nowMonotonicMs : lastStartedAtMonotonicMs + WINDOWS_CHECKPOINT_MIN_INTERVAL_MS;',
-    replacement: 'const intervalAt = lastStartedAtMonotonicMs + WINDOWS_CHECKPOINT_MIN_INTERVAL_MS;',
+    search: 'const intervalAt = physicalWalEmergency ? nowMonotonicMs : lastStartedAtMonotonicMs + SQLITE_CHECKPOINT_MIN_INTERVAL_MS;',
+    replacement: 'const intervalAt = lastStartedAtMonotonicMs + SQLITE_CHECKPOINT_MIN_INTERVAL_MS;',
     suite: checkpointPublicationSuite,
     testNamePattern: 'uses one physical-WAL high-water edge to bypass only the interval and rearms below the threshold',
   },
@@ -85,7 +101,7 @@ export const mutations = [
   {
     name: 'Windows checkpoint physical-WAL emergency rearms below high water',
     target: 'apps/core/src/adapters/sqlite/database-checkpoint-publication.ts',
-    search: 'if (physicalWalBytes < WINDOWS_CHECKPOINT_PHYSICAL_WAL_EMERGENCY_BYTES) this.physicalWalEmergencyArmed = true;',
+    search: 'if (physicalWalBytes < SQLITE_CHECKPOINT_PHYSICAL_WAL_EMERGENCY_BYTES) this.physicalWalEmergencyArmed = true;',
     replacement: 'if (false) this.physicalWalEmergencyArmed = true;',
     suite: checkpointPublicationSuite,
     testNamePattern: 'uses one physical-WAL high-water edge to bypass only the interval and rearms below the threshold',
@@ -101,8 +117,8 @@ export const mutations = [
   {
     name: 'Windows checkpoint burst permits exactly two attempts',
     target: 'apps/core/src/adapters/sqlite/database-checkpoint-burst.ts',
-    search: 'return this.attempts < WINDOWS_CHECKPOINT_BURST_ATTEMPT_LIMIT;',
-    replacement: 'return this.attempts <= WINDOWS_CHECKPOINT_BURST_ATTEMPT_LIMIT;',
+    search: 'return this.attempts < SQLITE_CHECKPOINT_BURST_ATTEMPT_LIMIT;',
+    replacement: 'return this.attempts <= SQLITE_CHECKPOINT_BURST_ATTEMPT_LIMIT;',
     suite: checkpointPublicationSuite,
     testNamePattern: 'keeps one immutable generation and one two-attempt mixed-outcome budget',
   },
@@ -110,7 +126,7 @@ export const mutations = [
     ? [
         {
           name: 'Windows checkpoint retry burst stops before a third child',
-          target: 'apps/core/src/adapters/sqlite/windows-sqlite-database.ts',
+          target: 'apps/core/src/adapters/sqlite/checkpoint-sqlite-database.ts',
           search: 'while (burst.canAttempt) {',
           replacement: 'while (true) {',
           suite: checkpointProcessSuite,
@@ -137,7 +153,7 @@ export const mutations = [
   {
     name: 'Windows checkpoint child requests termination on protocol failure',
     target: 'apps/core/src/adapters/sqlite/database-child-process-supervisor.ts',
-    search: '        input.child.kill();',
+    search: "        input.child.kill('SIGKILL');",
     replacement: '        void input.child;',
     suite: checkpointProcessSuite,
     testNamePattern: 'requires exactly one checkpoint result before a zero exit',
@@ -194,7 +210,7 @@ export const mutations = [
     ? [
         {
           name: 'Windows write attempts publish even when SQLite throws after a partial commit',
-          target: 'apps/core/src/adapters/sqlite/windows-sqlite-database.ts',
+          target: 'apps/core/src/adapters/sqlite/checkpoint-sqlite-database.ts',
           search: 'if (failedWritePersisted(changesBefore)) this.recordWrite();',
           replacement: 'if (false) this.recordWrite();',
           suite: checkpointProcessSuite,
@@ -202,7 +218,7 @@ export const mutations = [
         },
         {
           name: 'Windows zero-change run write generation',
-          target: 'apps/core/src/adapters/sqlite/windows-sqlite-database.ts',
+          target: 'apps/core/src/adapters/sqlite/checkpoint-sqlite-database.ts',
           search: 'return this.performWriteAttempt(writes, () => {\n      const result = statement.run(...parameters);',
           replacement: 'return this.performWriteAttempt(false, () => {\n      const result = statement.run(...parameters);',
           suite: checkpointProcessSuite,
@@ -210,7 +226,7 @@ export const mutations = [
         },
         {
           name: 'Windows fully rolled-back write failures do not publish a generation',
-          target: 'apps/core/src/adapters/sqlite/windows-sqlite-database.ts',
+          target: 'apps/core/src/adapters/sqlite/checkpoint-sqlite-database.ts',
           search: 'if (failedWritePersisted(changesBefore)) this.recordWrite();',
           replacement: 'this.recordWrite();',
           suite: checkpointProcessSuite,
@@ -218,7 +234,7 @@ export const mutations = [
         },
         {
           name: 'Windows partial runMany failures publish committed rows',
-          target: 'apps/core/src/adapters/sqlite/windows-sqlite-database.ts',
+          target: 'apps/core/src/adapters/sqlite/checkpoint-sqlite-database.ts',
           search: '(changesBefore) => changes > 0 || this.changedRowsSince(changesBefore),',
           replacement: '() => false,',
           suite: checkpointProcessSuite,
@@ -226,7 +242,7 @@ export const mutations = [
         },
         {
           name: 'Windows implicit whole-transaction rollback marks every adapter frame aborted',
-          target: 'apps/core/src/adapters/sqlite/windows-sqlite-database.ts',
+          target: 'apps/core/src/adapters/sqlite/checkpoint-sqlite-database.ts',
           search: 'if (this.transactionFrames.length === 0 || this.driver.inTransaction) return;',
           replacement: 'if (true) return;',
           suite: checkpointProcessSuite,
@@ -234,7 +250,7 @@ export const mutations = [
         },
         {
           name: 'Windows transaction publication belongs only to the outer committed frame',
-          target: 'apps/core/src/adapters/sqlite/windows-sqlite-database.ts',
+          target: 'apps/core/src/adapters/sqlite/checkpoint-sqlite-database.ts',
           search: 'committed && outermost && this.automaticCheckpointEnabled',
           replacement: 'committed && false && this.automaticCheckpointEnabled',
           suite: checkpointProcessSuite,
@@ -242,7 +258,7 @@ export const mutations = [
         },
         {
           name: 'Windows empty startup cannot register a synthetic checkpoint',
-          target: 'apps/core/src/adapters/sqlite/windows-sqlite-database.ts',
+          target: 'apps/core/src/adapters/sqlite/checkpoint-sqlite-database.ts',
           search: 'private writeGeneration = 0n;',
           replacement: 'private writeGeneration = 1n;',
           suite: checkpointProcessSuite,
@@ -250,7 +266,7 @@ export const mutations = [
         },
         {
           name: 'Windows frame-bearing inherited WAL must register a checkpoint',
-          target: 'apps/core/src/adapters/sqlite/windows-sqlite-database.ts',
+          target: 'apps/core/src/adapters/sqlite/checkpoint-sqlite-database.ts',
           search: 'if (dependencies.inheritedWriteAheadLog === true) this.writeGeneration = 1n;',
           replacement: 'if (dependencies.inheritedWriteAheadLog === true) this.writeGeneration = 0n;',
           suite: checkpointProcessSuite,
@@ -258,7 +274,7 @@ export const mutations = [
         },
         {
           name: 'Windows wait observes its invocation generation fence',
-          target: 'apps/core/src/adapters/sqlite/windows-sqlite-database.ts',
+          target: 'apps/core/src/adapters/sqlite/checkpoint-sqlite-database.ts',
           search: 'const targetGeneration = this.writeGeneration;',
           replacement: 'const targetGeneration = 0n;',
           suite: checkpointProcessSuite,
@@ -266,7 +282,7 @@ export const mutations = [
         },
         {
           name: 'Windows wait and drain force their visible generation due',
-          target: 'apps/core/src/adapters/sqlite/windows-sqlite-database.ts',
+          target: 'apps/core/src/adapters/sqlite/checkpoint-sqlite-database.ts',
           search: 'const forcedGeneration = this.checkpointPublication.takeNow(physicalWalBytes);',
           replacement: 'const forcedGeneration = undefined;',
           suite: checkpointProcessSuite,
@@ -274,7 +290,7 @@ export const mutations = [
         },
         {
           name: 'Windows explicit barrier wakes an owner sleeping on background cadence',
-          target: 'apps/core/src/adapters/sqlite/windows-sqlite-database.ts',
+          target: 'apps/core/src/adapters/sqlite/checkpoint-sqlite-database.ts',
           search:
             '    if (!this.checkpointPublication.pending) this.checkpointPublication.register(targetGeneration, performance.now());\n' +
             '    this.checkpointDelayWake?.();',
@@ -284,15 +300,15 @@ export const mutations = [
         },
         {
           name: 'Windows incomplete checkpoint participates in the shared retry budget',
-          target: 'apps/core/src/adapters/sqlite/windows-sqlite-database.ts',
-          search: 'burst.recordFailure(new Error(`SQLITE_CHECKPOINT_PROCESS_INCOMPLETE:PASSIVE:${result.busy}:${result.log}:${result.checkpointed}`));',
+          target: 'apps/core/src/adapters/sqlite/checkpoint-sqlite-database.ts',
+          search: 'burst.recordFailure(new Error(`SQLITE_CHECKPOINT_PROCESS_INCOMPLETE:${mode}:${result.busy}:${result.log}:${result.checkpointed}`));',
           replacement: 'return;',
           suite: checkpointProcessSuite,
           testNamePattern: 'bounds an incomplete then thrown checkpoint burst at two children',
         },
         {
           name: 'Windows thrown checkpoint participates in the shared retry budget',
-          target: 'apps/core/src/adapters/sqlite/windows-sqlite-database.ts',
+          target: 'apps/core/src/adapters/sqlite/checkpoint-sqlite-database.ts',
           search: '        burst.recordFailure(error);',
           replacement: '        throw error;',
           suite: checkpointProcessSuite,
@@ -300,7 +316,7 @@ export const mutations = [
         },
         {
           name: 'Windows drain settles the generation-fence owner before truncate',
-          target: 'apps/core/src/adapters/sqlite/windows-sqlite-database.ts',
+          target: 'apps/core/src/adapters/sqlite/checkpoint-sqlite-database.ts',
           search:
             '      for (let checkpoint = this.checkpoint; checkpoint !== undefined; checkpoint = this.checkpoint) {\n' +
             '        await checkpoint;\n' +
@@ -312,7 +328,7 @@ export const mutations = [
         },
         {
           name: 'Windows retired quiesced database closes only with a recoverable receipt',
-          target: 'apps/core/src/adapters/sqlite/windows-sqlite-database.ts',
+          target: 'apps/core/src/adapters/sqlite/checkpoint-sqlite-database.ts',
           search: "(this.checkpointLifecycle !== 'DRAINED' && this.checkpointLifecycle !== 'QUIESCED') ||",
           replacement: "this.checkpointLifecycle !== 'DRAINED' ||",
           suite: checkpointProcessSuite,
@@ -320,7 +336,7 @@ export const mutations = [
         },
         {
           name: 'Windows checkpoint cannot recover or respawn while its prior child remains unreaped',
-          target: 'apps/core/src/adapters/sqlite/windows-sqlite-database.ts',
+          target: 'apps/core/src/adapters/sqlite/checkpoint-sqlite-database.ts',
           search: "        if (this.unreapedCheckpointChildren.size !== 0) throw new Error('SQLITE_CHECKPOINT_CHILD_UNREAPED');",
           replacement: "        if (false) throw new Error('SQLITE_CHECKPOINT_CHILD_UNREAPED');",
           suite: checkpointProcessSuite,
@@ -328,15 +344,17 @@ export const mutations = [
         },
         {
           name: 'Windows database close remains fenced by an unreaped checkpoint child',
-          target: 'apps/core/src/adapters/sqlite/windows-sqlite-database.ts',
-          search: '      this.checkpoint !== undefined ||\n      this.unreapedCheckpointChildren.size !== 0 ||\n      this.backupCleanups.size !== 0',
-          replacement: '      this.checkpoint !== undefined ||\n      this.backupCleanups.size !== 0',
+          target: 'apps/core/src/adapters/sqlite/checkpoint-sqlite-database.ts',
+          search: `(this.checkpointLifecycle !== 'DRAINED' && this.checkpointLifecycle !== 'QUIESCED') ||
+      this.checkpoint !== undefined ||
+      this.unreapedCheckpointChildren.size !== 0`,
+          replacement: "(this.checkpointLifecycle !== 'DRAINED' && this.checkpointLifecycle !== 'QUIESCED') || this.checkpoint !== undefined",
           suite: checkpointProcessSuite,
           testNamePattern: 'keeps a quiesced database close fenced solely by an unreaped drain child',
         },
         {
           name: 'Windows checkpoint barriers reject active synchronous transactions',
-          target: 'apps/core/src/adapters/sqlite/windows-sqlite-database.ts',
+          target: 'apps/core/src/adapters/sqlite/checkpoint-sqlite-database.ts',
           search: "if (this.transactionFrames.length !== 0) throw new Error('SQLITE_CHECKPOINT_DURING_TRANSACTION');",
           replacement: "if (false) throw new Error('SQLITE_CHECKPOINT_DURING_TRANSACTION');",
           suite: checkpointProcessSuite,
@@ -344,7 +362,7 @@ export const mutations = [
         },
         {
           name: 'Windows transaction owner rejects a thenable callback before commit',
-          target: 'apps/core/src/adapters/sqlite/windows-sqlite-database.ts',
+          target: 'apps/core/src/adapters/sqlite/checkpoint-sqlite-database.ts',
           search: 'if (this.isThenable(value)) {',
           replacement: 'if (false) {',
           suite: checkpointProcessSuite,
@@ -352,7 +370,7 @@ export const mutations = [
         },
         {
           name: 'Windows async transaction continuation fences writes through settlement',
-          target: 'apps/core/src/adapters/sqlite/windows-sqlite-database.ts',
+          target: 'apps/core/src/adapters/sqlite/checkpoint-sqlite-database.ts',
           search:
             "    if (this.asyncTransactionBarrierCount !== 0) throw new Error('SQLITE_ASYNC_TRANSACTION_UNSUPPORTED');\n" +
             "    if (this.checkpointFailure !== undefined) throw new Error('SQLITE_CHECKPOINT_RECOVERY_REQUIRED');",
@@ -362,7 +380,7 @@ export const mutations = [
         },
         {
           name: 'Windows async transaction continuation fences checkpoint and close barriers',
-          target: 'apps/core/src/adapters/sqlite/windows-sqlite-database.ts',
+          target: 'apps/core/src/adapters/sqlite/checkpoint-sqlite-database.ts',
           search:
             "    if (this.transactionFrames.length !== 0) throw new Error('SQLITE_CHECKPOINT_DURING_TRANSACTION');\n" +
             "    if (this.asyncTransactionBarrierCount !== 0) throw new Error('SQLITE_ASYNC_TRANSACTION_UNSUPPORTED');",

@@ -105,6 +105,7 @@ test('a real Context Pack reaches Agent handoff, then only the mounted Run Inspe
         userId,
         contextPermissionGeneration: grant.generation,
         deletionGenerationObserved: 0,
+        conversationCaptureGeneration: 0,
         taskText: 'Should I choose production dependency Alpha or production dependency Beta? Check maintenance history and exit cost.',
         currentCwd: null,
         signal: new AbortController().signal,

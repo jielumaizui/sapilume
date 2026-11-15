@@ -12,6 +12,7 @@ export function checkP2BuildReliabilityContract(root, fail) {
   const generation = read('scripts/build-development-executable-generation.mjs');
   const generationTest = read('scripts/build-development-executable-generation.test.mjs');
   const executableContract = read('apps/core/src/composition/development-executable-contract.ts');
+  const nativeExecutableContract = read('apps/core/src/composition/native-executable-artifact-paths.ts');
   const packageSource = read('package.json');
 
   requireText(generation, "join(stagingRoot, 'core', 'stable-launcher.cjs')", 'Windows generation lacks the launcher artifact');
@@ -50,7 +51,19 @@ export function checkP2BuildReliabilityContract(root, fail) {
   requireText(packageSource, 'scripts/build-with-receipt.test.mjs', 'build receipt Office-worker adverse test is not gated');
   if (receipt.includes('startsWith(`${repositoryRoot}/`)')) fail('build receipt retains a POSIX-only separator check');
   if (generation.includes('metadata.nlink !== 1n')) fail('development executable rejects pnpm hard-linked source artifacts');
-  requireText(generation, "new Set(['candidate/main.mjs', 'core/main.mjs'])", 'development executable modes lack an explicit owner');
+  requireText(
+    generation,
+    'const executablePaths = contractModule.developmentExecutablePaths(platform);',
+    'development executable modes bypass their shared owner',
+  );
+  requireText(generation, 'executablePaths.has(relativePath)', 'development executable modes ignore the declared paths');
+  requireText(generation, 'seenExecutables.size !== executablePaths.size', 'development executable inventory can omit a declared entrypoint');
+  requireText(executableContract, '...nativeExecutableArtifactPaths(platform)', 'development executable declaration omits native entrypoints');
+  requireText(
+    nativeExecutableContract,
+    "return new Set(platform === 'darwin' ? ['core/database-checkpoint'] : []);",
+    'native executable declaration omits the Mac checkpoint or expands the Windows denominator',
+  );
   requireText(executableContract, 'developmentExecutablePaths', 'development executable path declarations have no shared runtime owner');
   for (const path of ['candidate/main.mjs', 'core/main.mjs']) {
     requireText(executableContract, path, `development executable declaration omits ${path}`);

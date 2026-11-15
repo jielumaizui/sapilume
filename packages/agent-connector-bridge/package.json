@@ -44,10 +44,22 @@
     "./secure-native-files": {
       "types": "./src/secure-native-files.ts",
       "import": "./dist/secure-native-files.js"
+    },
+    "./workbuddy-native": {
+      "types": "./src/workbuddy-native.ts",
+      "import": "./dist/workbuddy-native.js"
+    },
+    "./workbuddy-transcript-files": {
+      "types": "./src/workbuddy-transcript-files.ts",
+      "import": "./dist/workbuddy-transcript-files.js"
+    },
+    "./deferred-json": {
+      "types": "./src/deferred-json.ts",
+      "import": "./dist/deferred-json.js"
     }
   },
   "scripts": {
-    "build": "node ../../scripts/clean-generated-output.mjs packages/agent-connector-bridge/dist && node-gyp rebuild && tsc -p tsconfig.json",
+    "build": "node ../../scripts/clean-generated-output.mjs packages/agent-connector-bridge/dist && node-gyp rebuild && tsc -p tsconfig.json && node ../../tests/fixtures/build-posix-publish-race.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage"

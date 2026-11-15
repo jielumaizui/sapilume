@@ -41,6 +41,41 @@ test('freezes every synthetic npm Agent CLI to one canonical artifact identity',
   });
 });
 
+test('locks the Cline JKS library to the official Forge fix and retains supported platform artifacts', () => {
+  const { inventory } = readAgentLockInventory('cline');
+  assert.deepEqual(
+    inventory.packages.filter(({ name }) => name === 'node-forge'),
+    [
+      {
+        integrity: 'sha512-rRtAR5XLJ8gCKd9du4qrKAsgCG1ObGP4gLeNJMa4vYSeq4bmBMOJk5IHkrviBV0q7uoAJlVd8HEQYQSVUb4FGQ==',
+        name: 'node-forge',
+        resolved: 'https://registry.npmjs.org/node-forge/-/node-forge-1.4.2.tgz',
+        version: '1.4.2',
+      },
+    ],
+  );
+  for (const name of ['@cline/cli-darwin-arm64', '@cline/cli-darwin-x64', '@cline/cli-windows-x64']) {
+    const artifacts = inventory.packages.filter((artifact) => artifact.name === name);
+    assert.equal(artifacts.length, 1, `missing official platform artifact: ${name}`);
+    assert.equal(artifacts[0].version, inventory.root.version);
+  }
+});
+
+test('locks the Cline MCP Hono dependency to the official static-path fix', () => {
+  const { inventory } = readAgentLockInventory('cline');
+  assert.deepEqual(
+    inventory.packages.filter(({ name }) => name === 'hono'),
+    [
+      {
+        integrity: 'sha512-yhRLQ21U6qa9Hsu2N7Qcbh8tE+WKEcoErjIo56LeSGiGXGp9sA7UpE86Ui9uexb61KakiGwuHMn2QdV7w6i6kQ==',
+        name: 'hono',
+        resolved: 'https://registry.npmjs.org/hono/-/hono-4.13.14.tgz',
+        version: '4.13.14',
+      },
+    ],
+  );
+});
+
 test('freezes Claude Code to the official signed Windows x64 native release', () => {
   const pin = claudeNativePin();
   assert.equal(pin.version, '2.1.231');

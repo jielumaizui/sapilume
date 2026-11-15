@@ -1,15 +1,17 @@
 import { randomUUID } from 'node:crypto';
-import { createRequire } from 'node:module';
 import { realpathSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { cleanupAndRethrow } from '../support/resource-cleanup.js';
+import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 import { acquireInstallationLifecycleLock, type InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
+import type { ProcessDirectoryLockDurability } from './process-directory-lock.js';
+import { allocationReexecutionEnvironment, finishAllocationReexecution } from './stable-core-allocation-policy.js';
 import { attestStableLaunchArtifacts } from './stable-launcher-attestation.js';
 import { readStableLauncherStoreFile, writeStableLauncherStoreFile } from './stable-launcher-files.js';
+import { type StableLauncherPlatformPolicy, stableLauncherPlatformPolicyForPair } from './stable-launcher-platform-policy.js';
 import { applyStableLauncherTransition, decideStableLaunch } from './stable-launcher-store.js';
-import { stableLauncherPlatformPolicyForPair, type StableLauncherPlatformPolicy } from './stable-launcher-platform-policy.js';
-import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
-import type { ProcessDirectoryLockDurability } from './process-directory-lock.js';
 
 type LauncherControl = InstallationLifecyclePayload['launcherControl'];
 type ActivePair = Extract<LauncherControl['installationState'], { mode: 'ACTIVE' }>['activePair'];
@@ -54,7 +56,7 @@ interface StableCoreModule {
   ): Promise<void>;
 }
 
-async function runStableLaunch(argv: readonly string[]): Promise<void> {
+async function runStableLaunch(argv: readonly string[]): Promise<NodeJS.ProcessEnv | undefined> {
   const installationRoot = installationRootArgument(argv);
   const controlRoot = join(installationRoot, 'control');
   const storePath = join(controlRoot, 'installation-lifecycle.json');
@@ -75,8 +77,16 @@ async function runStableLaunch(argv: readonly string[]): Promise<void> {
   const baton = acquireInstallationLifecycleLock(controlRoot, 'CORE', durability);
   let failed = false;
   try {
+    const prepare = (pair: ActivePair, control: LauncherControl): NodeJS.ProcessEnv | undefined => {
+      const allocation = attestStableLaunchArtifacts({ installationRoot, launcherPath, control, pair });
+      const environment = allocationReexecutionEnvironment(allocation, process.env, process.pid);
+      if (environment !== undefined && (process.platform !== 'darwin' || typeof process.execve !== 'function')) {
+        throw new Error('STABLE_LAUNCHER_EXEC_UNAVAILABLE');
+      }
+      return environment;
+    };
     const start = async (pair: ActivePair, control: LauncherControl, launchAttemptToken: string | null): Promise<void> => {
-      attestStableLaunchArtifacts({ installationRoot, launcherPath, control, pair });
+      finishAllocationReexecution(process.env);
       const entrypoint = resolve(pair.executableRoot, pair.entrypointRelative);
       if (!entrypoint.startsWith(`${resolve(pair.executableRoot)}${sep}`)) throw new Error('STABLE_LAUNCHER_ENTRYPOINT_ESCAPE');
       const loaded = (await import(pathToFileURL(entrypoint).href)) as Partial<StableCoreModule>;
@@ -109,6 +119,8 @@ async function runStableLaunch(argv: readonly string[]): Promise<void> {
         continue;
       }
       if (decision.action === 'WRITE_TARGET_INTENT' || decision.action === 'WRITE_PREVIOUS_INTENT') {
+        const environment = prepare(decision.pair, control);
+        if (environment !== undefined) return environment;
         const attemptId = randomUUID();
         const written = writeStableLauncherStoreFile(
           storePath,
@@ -152,13 +164,15 @@ async function runStableLaunch(argv: readonly string[]): Promise<void> {
         return;
       }
       if (decision.action !== 'START_ACTIVE') throw new Error('STABLE_LAUNCHER_DECISION_UNREACHABLE');
+      const environment = prepare(decision.pair, control);
+      if (environment !== undefined) return environment;
       await start(decision.pair, control, null);
       return;
     }
     throw new Error('STABLE_LAUNCHER_TRANSITION_BOUND_EXCEEDED');
   } catch (error) {
     failed = true;
-    throw error;
+    cleanupAndRethrow(error, 'stable launch and lock release failed', policy.releaseBatonAfterLaunch(true) ? [() => baton.release()] : []);
   } finally {
     if (policy.releaseBatonAfterLaunch(failed)) baton.release();
   }
@@ -169,7 +183,10 @@ if (typeof require !== 'undefined' && require.main === module) {
     if (process.argv.includes('--dry-read')) {
       process.stdout.write(`${JSON.stringify({ action: inspectStableLaunch(process.argv.slice(2)).action })}\n`);
     } else {
-      await runStableLaunch(process.argv.slice(2));
+      const environment = await runStableLaunch(process.argv.slice(2));
+      // runStableLaunch has released every lock; no Core or DB has been loaded.
+      // POSIX exec preserves the service PID, argv and standard descriptors.
+      if (environment !== undefined) process.execve!(process.execPath, [process.execPath, ...process.execArgv, ...process.argv.slice(1)], environment);
     }
   })().catch((error: unknown) => {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);

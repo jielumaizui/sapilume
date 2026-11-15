@@ -100,6 +100,7 @@ export function createCoreRuntimeBundler({ repoRoot, betterSqliteRoot, platform,
       sourcemap: false,
       legalComments: platform === 'win32' ? 'inline' : 'none',
       charset: 'utf8',
+      minifyWhitespace: true,
       metafile: true,
       logLevel: 'silent',
       plugins: [...sqlitePlugins(assetRelative), secureFilesPlugin(outfile, secureFilesRoot), ...plugins],
@@ -131,11 +132,17 @@ export function createGenerationPathsPlugin(coreRoot, corePackageRelative = '../
             export const defaultRestoreSchemaClassificationPath = join(corePackageDir, 'db', 'p2-restore-schema-classification.v1.json');
             export const defaultControlCenterUiDir = join(corePackageDir, 'control-center');
             export const databaseBackupEntrypoint = join(corePackageDir, 'core', 'database-backup-entry.js');
-            export const databaseCheckpointEntrypoint = join(corePackageDir, 'core', 'database-checkpoint-entry.js');
+            export const databaseCheckpointEntrypoint = join(corePackageDir, 'core',
+              process.platform === 'darwin' ? 'database-checkpoint' : 'database-checkpoint-entry.js');
             export const databaseIntegrityEntrypoint = join(corePackageDir, 'core', 'database-integrity-entry.js');
-            export const capabilityRuntimeEntrypoint = join(corePackageDir, 'core', 'capability-runtime', 'quickjs-child-entry.js');
+            export const capabilityRuntimeEntrypoint = join(corePackageDir, 'core', 'capability-runtime', 'quickjs-child-entry.blob');
+            export const capabilityRuntimeContractFiles = [capabilityRuntimeEntrypoint,
+              join(corePackageDir, 'core', 'capability-runtime', 'quickjs-child-entry.cjs'),
+              join(corePackageDir, 'core', 'capability-runtime', 'capability_exit.node'),
+              join(corePackageDir, 'build', 'Release', 'secure_files.node')];
             export const codexPluginTemplatesDir = join(corePackageDir, 'agent-assets', 'codex-marketplace');
             export const defaultCodexBridgeMainPath = join(corePackageDir, 'agent-assets', 'codex-connector', 'main.js');
+            export const defaultWorkBuddyBridgeMainPath = join(corePackageDir, 'agent-assets', 'workbuddy-connector', 'main.js');
             export const defaultClaudeCodeBridgeMainPath = join(corePackageDir, 'agent-assets', 'claude-code-connector', 'main.js');
             export const defaultOpenCodeBridgePluginPath = join(corePackageDir, 'agent-assets', 'opencode-connector', 'plugin.js');
             export const defaultHermesBridgeMainPath = join(corePackageDir, 'agent-assets', 'hermes-connector', 'main.js');

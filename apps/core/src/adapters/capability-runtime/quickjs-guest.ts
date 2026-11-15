@@ -1,8 +1,15 @@
-import { readFile } from 'node:fs/promises';
 import variant from '@jitl/quickjs-wasmfile-release-sync';
 import { newQuickJSWASMModuleFromVariant, newVariant, type QuickJSHandle, type QuickJSSyncVariant } from 'quickjs-emscripten-core';
 import { pureJsonGuestBootstrap } from './quickjs-bootstrap.js';
-import { pureJsonFailureSchema, pureJsonLimits, validPureJsonInput, type QuickJsRequest, type QuickJsResponse } from './quickjs-contract.js';
+import {
+  pureJsonCallLimits,
+  pureJsonFailureSchema,
+  pureJsonLimits,
+  type QuickJsRequest,
+  type QuickJsResponse,
+  validPureJsonInput,
+  validPureJsonOutput,
+} from './quickjs-contract.js';
 
 function isSyncVariant(value: unknown): value is QuickJSSyncVariant {
   return (
@@ -17,11 +24,18 @@ function isSyncVariant(value: unknown): value is QuickJSSyncVariant {
   );
 }
 
-export async function executeQuickJsGuest(request: QuickJsRequest, wasmPath: string): Promise<QuickJsResponse['payload']> {
+/** Build-time trusted JS initialization only: no WASM instance, guest context, input or generated code. */
+export async function prepareQuickJsLibrary(): Promise<void> {
+  const releaseVariant: unknown = variant;
+  if (!isSyncVariant(releaseVariant)) throw new Error('QUICKJS_RELEASE_VARIANT_INVALID');
+  await Promise.all([releaseVariant.importFFI(), releaseVariant.importModuleLoader()]);
+}
+
+export async function executeQuickJsGuest(request: QuickJsRequest, bytes: Uint8Array): Promise<QuickJsResponse['payload']> {
   const { sourceUtf8, inputJson, referenceTime, seed } = request.payload;
-  if (!validPureJsonInput(inputJson)) return { kind: 'ERROR', code: 'INVALID_INPUT' };
-  if (Buffer.byteLength(sourceUtf8) > pureJsonLimits.codeBytes) return { kind: 'ERROR', code: 'INVALID_PROGRAM' };
-  const bytes = await readFile(wasmPath);
+  const limits = pureJsonCallLimits(request.purpose);
+  if (!validPureJsonInput(inputJson, request.purpose)) return { kind: 'ERROR', code: 'INVALID_INPUT' };
+  if (Buffer.byteLength(sourceUtf8) > limits.codeBytes) return { kind: 'ERROR', code: 'INVALID_PROGRAM' };
   // The pinned package publishes a .d.ts with CJS interpretation under NodeNext.
   const releaseVariant: unknown = variant;
   if (!isSyncVariant(releaseVariant)) throw new Error('QUICKJS_RELEASE_VARIANT_INVALID');
@@ -42,7 +56,10 @@ export async function executeQuickJsGuest(request: QuickJsRequest, wasmPath: str
   const context = runtime.newContext();
   const owned: QuickJSHandle[] = [];
   try {
-    const bootstrap = context.evalCode(`(${pureJsonGuestBootstrap.toString()})(${JSON.stringify(inputJson)},${referenceTime},${seed})`, 'trusted-bootstrap.js');
+    const bootstrap = context.evalCode(
+      `(${pureJsonGuestBootstrap.toString()})(${JSON.stringify(inputJson)},${referenceTime},${seed},${limits.outputBytes})`,
+      'trusted-bootstrap.js',
+    );
     if (bootstrap.error !== undefined) {
       bootstrap.error.dispose();
       return { kind: 'ERROR', code: interrupted ? 'DEADLINE' : 'CHILD_FAILED' };
@@ -78,7 +95,7 @@ export async function executeQuickJsGuest(request: QuickJsRequest, wasmPath: str
       const code = pureJsonFailureSchema.safeParse(decoded.code);
       return { kind: 'ERROR', code: code.success ? code.data : 'PROGRAM_ERROR' };
     }
-    if (!('outputJson' in decoded) || typeof decoded.outputJson !== 'string' || Buffer.byteLength(decoded.outputJson) > pureJsonLimits.outputBytes) {
+    if (!('outputJson' in decoded) || typeof decoded.outputJson !== 'string' || !validPureJsonOutput(decoded.outputJson, request.purpose)) {
       return { kind: 'ERROR', code: 'INVALID_OUTPUT' };
     }
     JSON.parse(decoded.outputJson);

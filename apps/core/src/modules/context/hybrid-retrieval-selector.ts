@@ -1,7 +1,4 @@
-import { buildTaskQuery } from './task-query.js';
 import type { CognitionReadPort } from '../cognition/cognition-contract.js';
-import { hasClearRetrievalTarget, lexicalCutCoversTask } from './retrieval-shortcut.js';
-import { ContextIndexStale } from './context-contract.js';
 import type {
   ContextCandidateSelection,
   ContextCandidateSelectorPort,
@@ -9,11 +6,14 @@ import type {
   LiveRetrievalVectorState,
   PreRerankCandidateSelection,
 } from './context-contract.js';
+import { ContextIndexStale } from './context-errors.js';
 import type { ContextWorkerPool, RetrievalWorkerSelectionInput } from './context-worker-pool.js';
 import type { EmbeddingQueryStage } from './embedding-query-stage.js';
 import { evidenceAnswerRetrievalMode } from './evidence-answer-contract.js';
 import type { RerankerStage } from './reranker-stage.js';
+import { hasClearRetrievalTarget, lexicalCutCoversTask } from './retrieval-shortcut.js';
 import { extractRetrievalTerms } from './retrieval-terms.js';
+import { buildTaskQuery } from './task-query.js';
 
 const QUERY_CHILD_RESERVE_MS = 250;
 

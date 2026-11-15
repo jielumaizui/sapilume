@@ -167,6 +167,7 @@ describe('vNext Agent connector routes', () => {
         headers: headers(),
         payload: {
           schemaVersion: 2,
+          nativeEvent: null,
           agentType,
           surfaceId,
           connectorInstallationId,

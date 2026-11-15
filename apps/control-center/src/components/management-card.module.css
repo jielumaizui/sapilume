@@ -6,14 +6,3 @@
   background: var(--surface);
   box-shadow: var(--shadow-soft);
 }
-
-.header {
-  display: flex;
-  align-items: start;
-  justify-content: space-between;
-  gap: 20px;
-}
-
-.header h2 {
-  margin-bottom: 0;
-}

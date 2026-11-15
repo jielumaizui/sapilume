@@ -65,6 +65,8 @@ interface SecureNativeFiles {
   closeDirectoryScan(handle: NativeDirectoryScanHandle): void;
   /** POSIX keeps raw byte names for scandir ordering; Windows preserves UTF-16 names in native order. */
   readDirectoryScanPage(handle: NativeDirectoryScanHandle): readonly (string | Buffer)[] | null;
+  /** Native data-change generation; null means unavailable, never proof of no change. */
+  directoryScanGeneration(handle: NativeDirectoryScanHandle): number | null;
   statDirectoryScanEntry(handle: NativeDirectoryScanHandle, leaf: string): NativeDirectoryEntrySnapshot;
   assertDirectory(path: string): void;
   ensureDirectory(path: string): void;
@@ -80,6 +82,8 @@ interface SecureNativeFiles {
   };
   /** Holds one non-blocking exclusive OS lock until the returned descriptor is closed. */
   lockRegularFile(path: string, expectedContent: string): number;
+  /** Empty, persistent fence. Only contention returns null; inherited descriptors retain exclusion until every copy closes. Never unlink while in use. */
+  acquireProcessFence(path: string): number | null;
   /** With a parent, path is one relative leaf, retaining the same regular-file identity checks. */
   openRegularFileNoFollow(
     path: string,
@@ -95,13 +99,14 @@ interface SecureNativeFiles {
   replaceFile(path: string, content: string): void;
   replaceFileIfExact(path: string, expectedContent: string, content: string): void;
   replaceOwnerOnlyFile(path: string, content: string): void;
-  createFileIfMissingOrExact(path: string, content: string): boolean;
-  /** Optional parent identity is supported on Windows. */
+  createFileIfMissingOrExact(path: string, content: string, ...parentIdentity: [] | [dev: bigint, ino: bigint]): boolean;
+  /** When supplied, verifies the opened parent identity before removing the exact file on either platform. */
   removeFileIfExact(path: string, content: string, ...parentIdentity: [] | [dev: bigint, ino: bigint]): void;
   describeDirectory(path: string, ownerOnly: boolean): NativeDirectoryIdentity;
   describePublishDirectory(path: string): NativeDirectoryIdentity;
   ensureOwnerOnlyDirectory(path: string): NativeDirectoryIdentity;
-  createOwnerOnlyDirectory(parentPath: string, dev: bigint, ino: bigint, leafName: string): NativeDirectoryIdentity;
+  /** Process locks may use a direct legacy parent; the exclusively created child is always owner-only. */
+  createOwnerOnlyDirectory(parentPath: string, dev: bigint, ino: bigint, leafName: string, requireOwnerOnlyParent?: boolean): NativeDirectoryIdentity;
   publishOwnerOnlyDirectory(
     stagingPath: string,
     destinationPath: string,

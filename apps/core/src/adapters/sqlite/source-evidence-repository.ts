@@ -14,6 +14,7 @@ import type {
   SourceRepresentationRecord,
   SourceSpanCursor,
   UserCommandTypedKind,
+  WebSourceReadMetadata,
   WebSourceReceipt,
 } from '../../modules/source-evidence/source-evidence-persistence-contract.js';
 import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
@@ -244,9 +245,26 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
   isSourceRevisionAvailable(sourceId: string, sourceRevisionId: string): boolean {
     const source = this.findSourceById(sourceId);
     if (source?.lifecycleState !== 'ACTIVE') return false;
+    if (source.sourceKind === 'USER_COMMAND') {
+      // Both primary-key probes return at most two rows. A current target is
+      // also the latest row, so read and validate that revision only once.
+      const rows = this.db.all<RevisionRow>(
+        `SELECT ${REVISION_COLUMNS} FROM se_source_revisions
+         WHERE source_revision_id = ? OR source_revision_id = (
+           SELECT source_revision_id FROM se_source_revisions
+           WHERE source_id = ? ORDER BY revision_seq DESC LIMIT 1
+         ) ORDER BY revision_seq DESC`,
+        sourceRevisionId,
+        sourceId,
+      );
+      const requested = rows.find((row) => row.source_revision_id === sourceRevisionId);
+      const revision = revisionFromRow(requested);
+      if (revision?.sourceId !== sourceId || revision.contentId === null) return false;
+      const latest = rows[0] === requested ? revision : revisionFromRow(rows[0]);
+      return latest?.sourceRevisionId === sourceRevisionId;
+    }
     const revision = this.findRevisionById(sourceRevisionId);
-    if (revision?.sourceId !== sourceId || revision.contentId === null) return false;
-    return source.sourceKind !== 'USER_COMMAND' || this.findLatestRevision(sourceId)?.sourceRevisionId === sourceRevisionId;
+    return revision?.sourceId === sourceId && revision.contentId !== null;
   }
 
   findLatestRevision(sourceId: string): SourceRevisionRecord | null {
@@ -591,23 +609,6 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
     return count;
   }
 
-  findLatestSpanJoinByRole(role: 'AGENT_GENERATED'): EvidenceSpanJoin | null {
-    return (
-      this.spanJoins(
-        `evidence.role = ? AND turn.acceptance_order_known = 1
-       AND NOT EXISTS (
-         SELECT 1 FROM se_connector_turns AS unordered_turn
-         JOIN se_evidence AS unordered_evidence USING (source_revision_id)
-         JOIN se_evidence_spans AS unordered_span USING (evidence_id)
-         WHERE unordered_turn.acceptance_order_known = 0 AND unordered_evidence.role = ?
-       )`,
-        [role, role],
-        'turn.acceptance_seq DESC, span.start_utf8_byte DESC',
-        1,
-      )[0] ?? null
-    );
-  }
-
   findImportByRequestId(importRequestId: string): FileImportReceipt | null {
     return importReceiptFromRow(this.db.get<ImportRow>(IMPORT_RECEIPT_SELECT, importRequestId));
   }
@@ -693,8 +694,8 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
     return this.documents.expiredWebSourceTargets(nowMs, limit);
   }
 
-  webSourceExpired(sourceId: string, nowMs: number): boolean {
-    return this.documents.webSourceExpired(sourceId, nowMs);
+  findWebSourceReadMetadata(sourceId: string, nowMs: number, sourceRevisionId: string | null): WebSourceReadMetadata | null {
+    return this.documents.findWebSourceReadMetadata(sourceId, nowMs, sourceRevisionId);
   }
 
   insertWebSourceReceipt(input: Parameters<SqliteSourceDocumentStore['insertWebSourceReceipt']>[0]): WebSourceReceipt {
@@ -726,17 +727,6 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
     );
   }
 
-  sourceMutationWatermark(): number {
-    const row = this.db.get<{ latest: number }>(
-      `SELECT latest_written_owner_watermark AS latest
-       FROM app_projection_watermarks WHERE projection_kind = 'SOURCES'`,
-    );
-    if (row === undefined || !Number.isSafeInteger(row.latest) || row.latest < 0) {
-      throw new SourceEvidenceStateCorrupt();
-    }
-    return row.latest;
-  }
-
   capabilityOutputInputRefs(sourceId: string) {
     return capabilityOutputInputRefs(this.db, sourceId);
   }
@@ -750,16 +740,23 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
   }
 
   markSourceDeletePending(sourceId: string, expectedGeneration: number): boolean {
-    const changed =
-      this.db.run(
-        `UPDATE se_sources
-       SET lifecycle_state = 'DELETE_PENDING', source_generation = source_generation + 1
-       WHERE source_id = ? AND source_generation = ? AND lifecycle_state = 'ACTIVE'`,
-        sourceId,
-        expectedGeneration,
-      ).changes === 1;
-    if (changed) this.recordSourceChange(sourceId, Date.now(), -1);
-    return changed;
+    return this.db.transaction(() => {
+      const source = this.findSourceById(sourceId);
+      if (source === null || source.sourceGeneration !== expectedGeneration || source.lifecycleState !== 'ACTIVE') return false;
+      const head = this.db.get<{ generation: number }>(`SELECT generation FROM se_conversation_heads WHERE active_source_id = ?`, sourceId);
+      if (head !== undefined && head.generation >= Number.MAX_SAFE_INTEGER) throw new SourceEvidenceStateCorrupt();
+      this.db.run(`UPDATE se_conversation_heads SET active_source_id = NULL, generation = generation + 1 WHERE active_source_id = ?`, sourceId);
+      const changed =
+        this.db.run(
+          `UPDATE se_sources SET lifecycle_state = 'DELETE_PENDING', source_generation = source_generation + 1
+         WHERE source_id = ? AND source_generation = ? AND lifecycle_state = 'ACTIVE'`,
+          sourceId,
+          expectedGeneration,
+        ).changes === 1;
+      if (!changed) throw new SourceEvidenceStateCorrupt();
+      this.recordSourceChange(sourceId, Date.now(), this.findLatestRevision(sourceId) === null ? 0 : -1);
+      return true;
+    });
   }
 
   markSourceContentRemoved(sourceId: string, expectedGeneration: number): boolean {

@@ -1,36 +1,10 @@
 import type { ActivePair } from './installation-lifecycle-contract.js';
+import type { InstallationArtifactMaterializer, PreparedFreshInstall } from './installation-artifact-materializer.js';
 import type { InstallLayout } from './install-layout.js';
 import { materializeDataGeneration } from './data-generation-materializer.js';
 import { materializeDevelopmentInstallArtifacts, planDevelopmentStableArtifacts } from './development-install-artifacts.js';
 
-export interface PreparedFreshInstall {
-  readonly pair: ActivePair;
-  readonly stableRuntime: {
-    readonly root: string;
-    readonly entrypointRelative: string;
-    readonly inventoryDigest: string;
-    readonly nodeVersion: string;
-    readonly platform: 'darwin' | 'win32';
-    readonly arch: 'x64' | 'arm64';
-  };
-  readonly stableLauncher: {
-    readonly path: string;
-    readonly digest: string;
-    readonly contractVersion: 1;
-  };
-  readonly externalAssets: NonNullable<import('./installation-lifecycle-contract.js').InstallationLifecyclePayload['coordinatorPayload']['externalAssets']>;
-  readonly executableInventoryBytes: Uint8Array;
-  readonly runtimeInventoryBytes: Uint8Array;
-}
-
-interface FreshMaterializationInput {
-  readonly installationId: string;
-  readonly controlCenterPort: number;
-  readonly pairId: string;
-  readonly executableGenerationId: string;
-  readonly dataGenerationId: string;
-  readonly activePairBindingId: string;
-}
+type FreshMaterializationInput = Parameters<InstallationArtifactMaterializer['prepare']>[0];
 
 /** Development-local producer for E's first real fresh-install consumer. */
 export class DevelopmentFreshInstallMaterializer {
@@ -58,16 +32,21 @@ export class DevelopmentFreshInstallMaterializer {
     });
   }
 
-  prepare(input: FreshMaterializationInput): PreparedFreshInstall {
+  prepare(input: FreshMaterializationInput): Promise<PreparedFreshInstall> {
     return this.prepareFresh(input, undefined);
   }
 
-  prepareFreshReinstall(input: FreshMaterializationInput & { readonly existingStableLauncher: PreparedFreshInstall['stableLauncher'] }): PreparedFreshInstall {
+  prepareFreshReinstall(
+    input: FreshMaterializationInput & { readonly existingStableLauncher: PreparedFreshInstall['stableLauncher'] },
+  ): Promise<PreparedFreshInstall> {
     return this.prepareFresh(input, input.existingStableLauncher);
   }
 
-  private prepareFresh(input: FreshMaterializationInput, existingStableLauncher: PreparedFreshInstall['stableLauncher'] | undefined): PreparedFreshInstall {
-    const artifacts = materializeDevelopmentInstallArtifacts({
+  private async prepareFresh(
+    input: FreshMaterializationInput,
+    existingStableLauncher: PreparedFreshInstall['stableLauncher'] | undefined,
+  ): Promise<PreparedFreshInstall> {
+    const artifacts = await materializeDevelopmentInstallArtifacts({
       layout: this.layout,
       executableGenerationId: input.executableGenerationId,
       executableSourceRoot: this.source.executableRoot,
@@ -77,9 +56,11 @@ export class DevelopmentFreshInstallMaterializer {
       platform: this.source.platform,
       arch: this.source.arch,
       existingStableLauncher,
+      preparedParents: input.preparedParents,
     });
     const data = materializeDataGeneration({
       generationsRoot: this.layout.generationsRoot,
+      expectedParent: input.preparedParents.data,
       dataGenerationId: input.dataGenerationId,
       activePairBindingId: input.activePairBindingId,
       installationId: input.installationId,
@@ -118,28 +99,11 @@ export class DevelopmentFreshInstallMaterializer {
     });
   }
 
-  prepareRetained(input: {
-    readonly pairId: string;
-    readonly executableGenerationId: string;
-    readonly existingStableLauncher: PreparedFreshInstall['stableLauncher'];
-    readonly retained: {
-      readonly dataGenerationId: string;
-      readonly activePairBindingId: string;
-      readonly dataDir: string;
-      readonly dataDirIdentity: ActivePair['dataDirIdentity'];
-      readonly lastBuildIdentity: string;
-      readonly provenance: 'DEVELOPMENT_LOCAL';
-      readonly platform: 'darwin' | 'win32';
-      readonly arch: 'x64' | 'arm64';
-      readonly schemaFamily: string;
-      readonly schemaVersion: number;
-      readonly restoreEpoch: number;
-    };
-  }): PreparedFreshInstall {
+  async prepareRetained(input: Parameters<InstallationArtifactMaterializer['prepareRetained']>[0]): Promise<PreparedFreshInstall> {
     if (input.retained.platform !== this.source.platform || input.retained.arch !== this.source.arch) {
       throw new Error('RETAINED_INSTALL_PLATFORM_MISMATCH');
     }
-    const artifacts = materializeDevelopmentInstallArtifacts({
+    const artifacts = await materializeDevelopmentInstallArtifacts({
       layout: this.layout,
       executableGenerationId: input.executableGenerationId,
       executableSourceRoot: this.source.executableRoot,
@@ -149,6 +113,7 @@ export class DevelopmentFreshInstallMaterializer {
       platform: this.source.platform,
       arch: this.source.arch,
       existingStableLauncher: input.existingStableLauncher,
+      preparedParents: input.preparedParents,
     });
     const pair: ActivePair = {
       pairId: input.pairId,
@@ -181,7 +146,7 @@ export class DevelopmentFreshInstallMaterializer {
     });
   }
 
-  prepareBaseline(input: {
+  async prepareBaseline(input: {
     readonly pairId: string;
     readonly executableGenerationId: string;
     readonly data: Readonly<{
@@ -193,8 +158,8 @@ export class DevelopmentFreshInstallMaterializer {
       schemaVersion: number;
       restoreEpoch: number;
     }>;
-  }): PreparedFreshInstall {
-    const artifacts = materializeDevelopmentInstallArtifacts({
+  }): Promise<PreparedFreshInstall> {
+    const artifacts = await materializeDevelopmentInstallArtifacts({
       layout: this.layout,
       executableGenerationId: input.executableGenerationId,
       executableSourceRoot: this.source.executableRoot,

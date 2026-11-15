@@ -235,6 +235,7 @@ it('measures the first real Context loop, policy lookup, shadow, scan and bounde
         userId,
         contextPermissionGeneration: contextGrant.generation,
         deletionGenerationObserved: 0,
+        conversationCaptureGeneration: 0,
         taskText: 'Blue deployment policy',
         currentCwd: null,
         signal: new AbortController().signal,
@@ -326,6 +327,7 @@ it('measures the first real Context loop, policy lookup, shadow, scan and bounde
       userId,
       contextPermissionGeneration: contextGrant.generation,
       deletionGenerationObserved: 0,
+      conversationCaptureGeneration: 0,
       taskText: 'Blue deployment policy',
       currentCwd: null,
       signal: new AbortController().signal,
@@ -488,6 +490,7 @@ it('measures the complete Run, signal, evaluation and cleanup corpus through the
       nativeTurnId: turnId,
       contextPermissionGeneration: contextGrant.generation,
       deletionGenerationObserved: deletionGeneration,
+      conversationCaptureGeneration: 0,
       currentCwd: null,
       signal: new AbortController().signal,
     };

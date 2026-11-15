@@ -4,6 +4,7 @@ import { ProblemSourceRefSchema } from '../../modules/cognition/problem-thread.j
 import { capabilityCaseSourceIds, readCapabilityCaseInput, readCapabilityCaseLabel } from '../../modules/evolution/capability-case-evidence.js';
 import { scoreChangeAnalysisReport } from '../../modules/evolution/change-analysis-cases.js';
 import { canonicalJson } from '../../support/canonical-json.js';
+import { actionStepComputeChargeSql } from './action-computation-sql.js';
 import { SqliteEvolutionRepositoryDecisionSupport } from './evolution-repository-decision-support.js';
 
 /** EV owns protected trial outputs, their independent scores and training-only feedback. */
@@ -21,7 +22,7 @@ export class SqliteEvolutionRepositoryCapabilityResults extends SqliteEvolutionR
 
   private capabilityTrialElapsedMs(executionId: string): number {
     return this.db.get<{ total: number }>(
-      `SELECT COALESCE(SUM(COALESCE(compute_elapsed_ms,reserved_compute_ms,0)),0) AS total
+      `SELECT COALESCE(SUM(${actionStepComputeChargeSql()}),0) AS total
       FROM ac_execution_steps WHERE execution_id = ?`,
       executionId,
     )!.total;

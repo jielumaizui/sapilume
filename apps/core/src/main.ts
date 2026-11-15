@@ -1,24 +1,27 @@
 #!/usr/bin/env node
 import { realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openControlCenter, type OpenedControlCenter } from './composition/control-center-launcher.js';
-import { formatDoctorReport, runDoctor } from './composition/doctor.js';
-import { restoreOfflineBackup, type OfflineRestoreResult } from './composition/offline-restore.js';
-import { InstallationLifecycleInProgress, type InstallationLifecycleLockBaton } from './composition/installation-lifecycle-lock.js';
-import { stableCoreServiceDescriptor, type InstallLayout } from './composition/install-layout.js';
-import { startCore, type RunningCore, type StartCoreOptions } from './composition/root.js';
-import { createDefaultPlatformAdapter } from './platform/default-platform.js';
-import { isInstallLifecyclePlatformAdapter, type InstallLifecyclePlatformAdapter, type PlatformAdapter } from './platform/platform-adapter.js';
-import { executeInstallationReset, planInstallationReset, type InstallationResetOwners } from './composition/installation-reset.js';
-import type { ActivePair, InstallationLifecyclePayload } from './composition/installation-lifecycle-contract.js';
-import { InstallationLifecycleStore } from './composition/installation-lifecycle-store.js';
-import { canonicalJsonScj1 } from './support/canonical-json.js';
-import { attestStableCoreActivation } from './composition/lifecycle-activation.js';
-import { createProductionLifecycleExternalEffectRegistries, ProductionInstallationLifecycle } from './composition/production-installation-lifecycle.js';
-import { readStableLauncherStoreFile } from './composition/stable-launcher-files.js';
-import { acknowledgeStableRollbackBootstrap } from './composition/stable-core-bootstrap.js';
+import { pendingDatabaseChildren } from './adapters/sqlite/database-integrity.js';
+import { artifactMaterializationRetirements } from './composition/artifact-materialization-retirement.js';
+import { type OpenedControlCenter, openControlCenter } from './composition/control-center-launcher.js';
 import { coreRuntimePlatformPolicyFor } from './composition/core-runtime-platform-policy.js';
+import { formatDoctorReport, runDoctor } from './composition/doctor.js';
+import { type InstallLayout, stableCoreServiceDescriptor } from './composition/install-layout.js';
+import { pendingBaselineMaterializationRetirements } from './composition/installation-lifecycle-baseline-preparation.js';
+import type { ActivePair, InstallationLifecyclePayload } from './composition/installation-lifecycle-contract.js';
+import { InstallationLifecycleInProgress, type InstallationLifecycleLockBaton } from './composition/installation-lifecycle-lock.js';
+import { InstallationLifecycleStore } from './composition/installation-lifecycle-store.js';
+import { executeInstallationReset, type InstallationResetOwners, planInstallationReset } from './composition/installation-reset.js';
+import { attestStableCoreActivation } from './composition/lifecycle-activation.js';
+import { type OfflineRestoreResult, restoreOfflineBackup } from './composition/offline-restore.js';
+import { createProductionLifecycleExternalEffectRegistries, ProductionInstallationLifecycle } from './composition/production-installation-lifecycle.js';
+import { type RunningCore, type StartCoreOptions, startCore } from './composition/root.js';
+import { acknowledgeStableRollbackBootstrap } from './composition/stable-core-bootstrap.js';
+import { readStableLauncherStoreFile } from './composition/stable-launcher-files.js';
+import { createDefaultPlatformAdapter } from './platform/default-platform.js';
+import { type InstallLifecyclePlatformAdapter, isInstallLifecyclePlatformAdapter, type PlatformAdapter } from './platform/platform-adapter.js';
+import { canonicalJsonScj1 } from './support/canonical-json.js';
 
 export { openControlCenter } from './composition/control-center-launcher.js';
 
@@ -56,6 +59,7 @@ export async function startStableCore(input: StableCoreLaunchInput, baton: Insta
   const layout = platform.resolveInstallLayout(process.env, installationRoot);
   if (layout.installationRoot !== installationRoot || layout.controlRoot !== controlRoot || layout.lifecycleStorePath !== storePath)
     throw new Error('INSTALL_LIFECYCLE_LAYOUT_MISMATCH');
+  coreRuntimePlatformPolicyFor(platform.kind).attestInitialInstallLogs({ layout, control, pair: input.pair, operationToken: input.operationToken });
   const service = platform.createCoreLauncher(layout);
   const serviceDescriptor = stableCoreServiceDescriptor(layout);
   const rollbackAttempt = control.launcherView?.launchAttempt?.phase === 'ROLLBACK_PREVIOUS';
@@ -126,6 +130,7 @@ export interface CliFlags {
   noOpen: boolean;
   backupPath?: string | undefined;
   resetMode?: 'plan' | 'execute' | undefined;
+  upgradeMode?: 'plan' | undefined;
   planDigest?: string | undefined;
   deleteData?: true | undefined;
   deleteMode?: 'plan' | 'execute' | undefined;
@@ -134,7 +139,7 @@ export interface CliFlags {
 }
 
 export interface CliInvocation {
-  command: 'serve' | 'open' | 'doctor' | 'restore' | 'install' | 'repair' | 'uninstall' | 'reset';
+  command: 'serve' | 'open' | 'doctor' | 'restore' | 'install' | 'repair' | 'uninstall' | 'reset' | 'upgrade';
   flags: CliFlags;
 }
 
@@ -177,7 +182,11 @@ function parseFlags(args: string[], command: CliInvocation['command']): CliFlags
       flags.backupPath = requiredValue(args, index, '--backup');
       index += 1;
     } else if (arg === '--plan' || arg === '--execute') {
-      if (command === 'reset') {
+      if (command === 'upgrade') {
+        if (arg !== '--plan') throw new Error('upgrade execution is unavailable: formal package trust and launcher transition are not established');
+        if (flags.upgradeMode !== undefined) throw new Error('--plan is only valid once with upgrade');
+        flags.upgradeMode = 'plan';
+      } else if (command === 'reset') {
         if (flags.resetMode !== undefined) throw new Error(`${arg} is only valid once with reset`);
         flags.resetMode = arg === '--plan' ? 'plan' : 'execute';
       } else if (command === 'uninstall') {
@@ -213,6 +222,7 @@ function parseFlags(args: string[], command: CliInvocation['command']): CliFlags
   if (command === 'restore' && flags.backupPath === undefined) {
     throw new Error('restore requires --backup FILE');
   }
+  if (command === 'upgrade' && flags.upgradeMode !== 'plan') throw new Error('upgrade requires --plan; execution is unavailable');
   if (command === 'reset') {
     if (flags.resetMode === undefined) {
       throw new Error('reset requires exactly one of --plan/--execute');
@@ -246,7 +256,7 @@ function parseFlags(args: string[], command: CliInvocation['command']): CliFlags
 
 export function parseCliArguments(args: string[]): CliInvocation {
   const first = args[0];
-  const commands = ['open', 'doctor', 'restore', 'install', 'repair', 'uninstall', 'reset'] as const;
+  const commands = ['open', 'doctor', 'restore', 'install', 'repair', 'uninstall', 'reset', 'upgrade'] as const;
   let command: CliInvocation['command'];
   let flagArgs: string[];
   if (first === 'dev' && args[1] === 'serve') {
@@ -287,6 +297,7 @@ function usage(): string {
     '  sapilume restore --backup FILE [--data-dir DIR]',
     '  sapilume install [--data-dir DIR]    (supported host platform)',
     '  sapilume repair [--data-dir DIR]     (supported host platform)',
+    '  sapilume upgrade --plan [--data-dir DIR]  (read-only migration preview; execution unavailable)',
     '  sapilume uninstall [--data-dir DIR]  (supported host platform)',
     '  sapilume uninstall --delete-data --plan [--data-dir DIR]',
     '  sapilume uninstall --delete-data --execute --plan-digest SHA256 [--data-dir DIR]',
@@ -331,6 +342,21 @@ export function createCoreShutdownHandler(
       () => ports.exit(0),
       (error: unknown) => {
         ports.reportError(`Sapilume core shutdown failed: ${error instanceof Error ? error.message : String(error)}`);
+        const readers = pendingDatabaseChildren(error);
+        if (readers.length > 0) {
+          void Promise.all(readers.map((reader) => reader.settlement))
+            .then(() => core.close())
+            .then(
+              () => ports.exit(1),
+              (retryError: unknown) => {
+                ports.reportError(
+                  `Sapilume core retirement after reader close failed: ${retryError instanceof Error ? retryError.message : String(retryError)}`,
+                );
+                ports.exit(1);
+              },
+            );
+          return;
+        }
         ports.exit(1);
       },
     );
@@ -384,16 +410,35 @@ async function commandDoctor(flags: CliFlags): Promise<void> {
   console.log(await executeDoctorCommand(flags, createDefaultPlatformAdapter()));
 }
 
-export function executeRestoreCommand(flags: CliFlags, platform: PlatformAdapter): Promise<OfflineRestoreResult> {
+export async function executeRestoreCommand(flags: CliFlags, platform: PlatformAdapter): Promise<OfflineRestoreResult> {
   if (flags.backupPath === undefined) {
     throw new Error('restore requires --backup FILE');
   }
   const lifecyclePlatform = requireInstallLifecyclePlatform(platform);
-  return restoreOfflineBackup({
-    layout: lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir),
-    backupPath: flags.backupPath,
-    platform: lifecyclePlatform,
-  });
+  const cancellation = new AbortController();
+  const cancel = (): void => cancellation.abort();
+  process.on('SIGINT', cancel);
+  process.on('SIGTERM', cancel);
+  let failure: unknown;
+  try {
+    return await restoreOfflineBackup({
+      layout: lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir),
+      backupPath: flags.backupPath,
+      platform: lifecyclePlatform,
+      signal: cancellation.signal,
+    });
+  } catch (error) {
+    failure = error;
+    throw error;
+  } finally {
+    const removeSignals = (): void => {
+      process.off('SIGINT', cancel);
+      process.off('SIGTERM', cancel);
+    };
+    const readers = pendingDatabaseChildren(failure);
+    if (readers.length === 0) removeSignals();
+    else void Promise.all(readers.map((reader) => reader.settlement)).then(removeSignals);
+  }
 }
 
 /**
@@ -428,6 +473,11 @@ export function executeRepairCommand(flags: CliFlags, platform: PlatformAdapter)
   return buildInstallationLifecycle(lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir), lifecyclePlatform).repair();
 }
 
+export function planUpgradeCommand(flags: CliFlags, platform: PlatformAdapter) {
+  const lifecyclePlatform = requireInstallLifecyclePlatform(platform);
+  return buildInstallationLifecycle(lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir), lifecyclePlatform).planUpgrade();
+}
+
 export function executeUninstallCommand(flags: CliFlags, platform: PlatformAdapter): Promise<void> {
   const lifecyclePlatform = requireInstallLifecyclePlatform(platform);
   return buildInstallationLifecycle(lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir), lifecyclePlatform).uninstall();
@@ -455,6 +505,9 @@ async function commandRestore(flags: CliFlags): Promise<void> {
     if (!result.mergedCurrentState) {
       console.log('The previous database was unreadable or absent: restored permissions stay off (default deny).');
     }
+    if (result.cleanupPending) {
+      console.log('Restore completed. Previous database cleanup is pending and will be retried when Sapilume next starts.');
+    }
   } catch (error) {
     if (error instanceof InstallationLifecycleInProgress) {
       console.error('Sapilume core is running. Restore from the Control Center (Data & privacy → Backup & restore), or stop the core first.');
@@ -476,6 +529,9 @@ async function main(): Promise<void> {
     await commandRestore(flags);
   } else if (command === 'reset') {
     await commandInstallationReset(flags);
+  } else if (command === 'upgrade') {
+    console.log(JSON.stringify(planUpgradeCommand(flags, createDefaultPlatformAdapter()), null, 2));
+    process.exitCode = 2;
   } else if (command === 'install' || command === 'repair' || command === 'uninstall') {
     await commandInstallLifecycle(command, flags);
   } else {
@@ -529,21 +585,19 @@ async function commandInstallLifecycle(command: 'install' | 'repair' | 'uninstal
   if (command === 'install') {
     await executeInstallCommand(flags, platform);
     console.log(
-      'Sapilume installation lifecycle completed: six native Agent adapters are configured and the stable Core service is loaded. ' +
+      'Sapilume installation lifecycle completed: native Agent adapters are configured and the stable Core service is loaded. ' +
         'The Control Center opens once automatically on the first core start; binding trust completes in each Agent itself.',
     );
   } else if (command === 'repair') {
     await executeRepairCommand(flags, platform);
-    console.log(
-      'Sapilume lifecycle repair complete: the active pair, six Agent effects, credentials, assets, and native Core service were verified or restored.',
-    );
+    console.log('Sapilume lifecycle repair complete: the active pair, Agent effects, credentials, assets, and native Core service were verified or restored.');
   } else {
     if (flags.deleteData === true) {
       executeDeleteDataCommand(flags, platform);
       console.log('Sapilume retained data was deleted under the exact authorized plan; lifecycle control remains for a fresh reinstall.');
     } else {
       await executeUninstallCommand(flags, platform);
-      console.log('Sapilume uninstalled with data retained: the native Core service, lifecycle credentials, assets, and six Agent effects were removed.');
+      console.log('Sapilume uninstalled with data retained: the native Core service, lifecycle credentials, assets, and Agent effects were removed.');
     }
   }
 }
@@ -571,6 +625,7 @@ export function formatInstallLifecycleTargets(
     `- Hermes profile: ${layout.hermesHome}`,
     `- Cline profile: ${layout.clineHome}`,
     `- OpenClaw state/config: ${layout.openClawStateDir} · ${layout.openClawConfigPath}`,
+    `- WorkBuddy profile: ${(platform.kind === 'windows' ? win32.join : join)(layout.homeDir, '.workbuddy')}`,
     `- Native Core service: ${layout.coreServiceId} -> ${layout.coreServiceDefinitionPath}`,
     `- ${platform.credentialStoreLabel}: exactly the lifecycle store credentialRefs; uninstall deletes them before retaining data`,
   ].join('\n');
@@ -591,6 +646,32 @@ export function isInvokedAsScript(metaUrl: string, argv1: string | undefined): b
 if (isInvokedAsScript(import.meta.url, process.argv[1])) {
   main().catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : error);
+    const readers = pendingDatabaseChildren(error);
+    const baseline = pendingBaselineMaterializationRetirements(error);
+    const artifacts = artifactMaterializationRetirements(error);
+    const inspectionIncomplete = baseline.inspectionIncomplete || artifacts.inspectionIncomplete;
+    if (readers.length > 0 || baseline.retirements.length > 0 || artifacts.retirements.length > 0 || inspectionIncomplete) {
+      // Preserve the original lock owner while its terminated or still-unconfirmed reader is
+      // awaiting close. Normal repeated signals cannot bypass retirement.
+      const retainOwner = (): void => undefined;
+      process.on('SIGINT', retainOwner);
+      process.on('SIGTERM', retainOwner);
+      process.exitCode = 1;
+      if (baseline.inspectionIncomplete) console.error('BASELINE_RETIREMENT_ERROR_INSPECTION_INCOMPLETE');
+      if (artifacts.inspectionIncomplete) console.error('ARTIFACT_RETIREMENT_ERROR_INSPECTION_INCOMPLETE');
+      void Promise.allSettled([
+        ...readers.map((reader) => reader.settlement),
+        ...baseline.retirements.map((item) => item.retirement),
+        ...artifacts.retirements.map((item) => item.retirement),
+      ]).then((outcomes) => {
+        for (const outcome of outcomes) if (outcome.status === 'rejected') console.error(outcome.reason);
+        if (!inspectionIncomplete) {
+          process.off('SIGINT', retainOwner);
+          process.off('SIGTERM', retainOwner);
+        }
+      });
+      return;
+    }
     process.exit(1);
   });
 }

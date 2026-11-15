@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type {
   ExternalSearchResultForWebCommit,
   SourceRepresentationRecord,
+  WebSourceReadMetadata,
   WebSourceReceipt,
 } from '../../modules/source-evidence/source-evidence-persistence-contract.js';
 import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
@@ -116,18 +117,43 @@ export class SqliteSourceDocumentStore {
     return this.db.all<{ sourceId: string; sourceGeneration: number }>(WEB_SOURCE_EXPIRY_SQL, nowMs, nowMs, limit);
   }
 
-  webSourceExpired(sourceId: string, nowMs: number): boolean {
+  findWebSourceReadMetadata(sourceId: string, nowMs: number, sourceRevisionId: string | null): WebSourceReadMetadata | null {
     return (
-      this.db.get(
-        `SELECT 1 FROM se_sources AS source
+      this.db.get<WebSourceReadMetadata>(
+        `SELECT 'LIVE_RECEIPT' AS provenance, revision.source_revision_id AS sourceRevisionId,
+              revision.content_id AS contentId, revision.revision_seq AS revisionSeq, web.canonical_url AS canonicalUrl,
+              web.content_sha256 AS contentSha256, web.retrieved_at_ms AS retrievedAtMs,
+              web.published_at_ms AS publishedAtMs, web.author, web.publisher,
+              web.licensing_class AS licensingClass, web.retention_class AS retentionClass,
+              web.expires_at_ms AS expiresAtMs
+       FROM se_sources AS source
+       JOIN se_web_source_receipts AS web ON web.source_id = source.source_id
+       JOIN se_source_revisions AS revision ON revision.source_revision_id = web.source_revision_id
        WHERE source.source_id = ? AND source.source_kind = 'WEB'
-         AND NOT EXISTS (
-           SELECT 1 FROM se_web_source_receipts AS receipt
-           WHERE receipt.source_id = source.source_id AND receipt.expires_at_ms > ?
-         ) LIMIT 1`,
+         AND source.portable_origin_id IS NULL AND source.lifecycle_state = 'ACTIVE'
+         AND web.expires_at_ms > ? AND revision.content_id IS NOT NULL
+         AND (? IS NULL OR revision.source_revision_id = ?)
+       UNION ALL
+       SELECT 'PORTABLE_UNTRUSTED', revision.source_revision_id, revision.content_id, revision.revision_seq,
+              web.canonical_url, web.content_sha256, web.retrieved_at_ms,
+              web.published_at_ms, web.author, web.publisher, NULL, 'EXCERPT', web.expires_at_ms
+       FROM se_sources AS source
+       JOIN se_portable_web_sources AS web ON web.source_id = source.source_id
+       JOIN se_source_revisions AS revision ON revision.source_id = source.source_id
+       WHERE source.source_id = ? AND source.source_kind = 'WEB'
+         AND source.portable_origin_id IS NOT NULL AND source.lifecycle_state = 'ACTIVE'
+         AND web.expires_at_ms > ? AND revision.content_id IS NOT NULL
+         AND (? IS NULL OR revision.source_revision_id = ?)
+       ORDER BY revisionSeq DESC LIMIT 1`,
         sourceId,
         nowMs,
-      ) !== undefined
+        sourceRevisionId,
+        sourceRevisionId,
+        sourceId,
+        nowMs,
+        sourceRevisionId,
+        sourceRevisionId,
+      ) ?? null
     );
   }
 

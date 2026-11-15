@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { nativeRunKey } from '../../modules/agent-runtime/agent-runtime-identity.js';
 import {
   canonicalModelDestinationJson,
   freezeModelDestination,
@@ -9,7 +10,8 @@ import {
   MODEL_PROFILE_TIMEOUT_MS_MIN,
 } from '../../modules/user-control/user-control-contract.js';
 import type { SqliteDatabase } from './database.js';
-import { nativeRunKey } from '../../modules/agent-runtime/agent-runtime-identity.js';
+import { conversationCaptureLogicalIssue } from './source-conversation-capture-integrity.js';
+import { prepareConversationCaptureBindings } from './source-conversation-capture-migration.js';
 
 export const GLOBAL_SCHEMA_FAMILY = 'sapilume-global-v1';
 export const GLOBAL_SCHEMA_PAYLOAD_KIND = 'RUNTIME';
@@ -206,7 +208,9 @@ function assertGlobalSchema(db: SqliteDatabase, expectedVersion: number): void {
   ) {
     throw new SchemaFamilyError('INCOMPATIBLE_SCHEMA_FAMILY', 'migration did not publish canonical metadata');
   }
-  const violations = db.all<Record<string, unknown>>('PRAGMA foreign_key_check');
+  // The table-valued PRAGMA finalizes its internal full-schema check when the
+  // cursor is exhausted, instead of retaining that program until JS collection.
+  const violations = db.all<Record<string, unknown>>('SELECT * FROM pragma_foreign_key_check');
   if (violations.length > 0) {
     throw new SchemaFamilyError('INCOMPATIBLE_SCHEMA_FAMILY', `foreign key invariant failed after migration ${expectedVersion}`);
   }
@@ -378,6 +382,38 @@ export function highestAvailableMigrationVersion(migrationsDir: string): number 
   return migrationFiles(migrationsDir).at(-1)!.version;
 }
 
+/** Candidate-file preview only. This does not validate an installed database's ledger. */
+export function previewRuntimeMigrations(migrationsDir: string, fromVersion: number) {
+  const available = migrationFiles(migrationsDir);
+  const targetVersion = available.at(-1)!.version;
+  if (!Number.isSafeInteger(fromVersion) || fromVersion < 0 || fromVersion > targetVersion) {
+    throw new SchemaFamilyError('INCOMPATIBLE_SCHEMA_FAMILY', 'migration preview cannot downgrade or accept an invalid source version');
+  }
+  return {
+    schemaFamily: GLOBAL_SCHEMA_FAMILY,
+    fromVersion,
+    targetVersion,
+    checksumConvention: 'RUNTIME_LEDGER_NORMALIZED_UTF8_LF' as const,
+    steps: available
+      .filter(({ version }) => version > fromVersion)
+      .map(({ version, name, sha256, foreignKeyRebuild }) => ({
+        fromVersion: version - 1,
+        toVersion: version,
+        name,
+        sha256,
+        foreignKeyRebuild,
+      })),
+  };
+}
+
+/** Read-only family/checksum validation for authenticated pre-migration backup inventory. */
+export function validatedRuntimeSchemaVersion(db: SqliteDatabase, migrationsDir: string): number {
+  const metadata = readMetadata(db, applicationObjects(db));
+  if (metadata === null) throw new SchemaFamilyError('INCOMPATIBLE_SCHEMA_FAMILY', 'runtime backup cannot contain an empty database');
+  validateLedger(db, metadata, migrationFiles(migrationsDir));
+  return metadata.schema_version;
+}
+
 /**
  * Probes family and the immutable name/checksum ledger before the first write.
  * Retired schema families are never migrated in place. Each accepted global
@@ -388,6 +424,13 @@ export function runMigrations(db: SqliteDatabase, migrationsDir: string): number
   const objects = applicationObjects(db);
   const metadata = readMetadata(db, objects);
   const applied = metadata === null ? new Set<number>() : validateLedger(db, metadata, available);
+  if (metadata !== null && metadata.schema_version >= 64) {
+    // A no-op boot validates family/ledger above and capture semantics below.
+    // Full FK validation remains mandatory before and after an actual migration.
+    if (available.at(-1)!.version > metadata.schema_version) assertGlobalSchema(db, metadata.schema_version);
+    const issue = conversationCaptureLogicalIssue(db);
+    if (issue !== null) throw new SchemaFamilyError('INCOMPATIBLE_SCHEMA_FAMILY', issue);
+  }
 
   // WAL is a persistent database change, so it happens only after the family
   // probe and checksum verification have accepted the target.
@@ -402,10 +445,15 @@ export function runMigrations(db: SqliteDatabase, migrationsDir: string): number
     const apply = (): void =>
       db.transaction(() => {
         const canonicalLegacyModelProfiles = migration.version === 14 ? captureCanonicalLegacyModelProfiles(db) : [];
+        if (migration.version === 64) prepareConversationCaptureBindings(db);
         db.exec(migration.sql);
         if (migration.version === 14) publishCanonicalLegacyModelProfiles(db, canonicalLegacyModelProfiles);
         if (migration.version === 34) publishP3NativeRunKeys(db);
         assertGlobalSchema(db, migration.version);
+        if (migration.version === 64 || migration.version === 66) {
+          const issue = conversationCaptureLogicalIssue(db);
+          if (issue !== null) throw new SchemaFamilyError('INCOMPATIBLE_SCHEMA_FAMILY', issue);
+        }
         db.run(
           `INSERT INTO sl_schema_migrations (version, name, sha256, applied_at_ms)
          VALUES (?, ?, ?, ?)`,
@@ -437,5 +485,8 @@ export function runMigrations(db: SqliteDatabase, migrationsDir: string): number
     applied.add(migration.version);
     appliedNow.push(migration.version);
   }
+  // Migration scans leave clean pages cached before the runtime owners start.
+  // Release them only after a real upgrade; preserve the normal cache budget.
+  if (appliedNow.length > 0) db.exec('PRAGMA shrink_memory');
   return appliedNow;
 }

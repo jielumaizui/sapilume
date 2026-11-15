@@ -24,6 +24,7 @@ describe('SourceConnectorCaptureWork (SourceEvidence CAPTURE owner)', () => {
   let database: SqliteDatabase;
   let sourceEvidence: SourceEvidence;
   let agentRegistrationId: string;
+  let userId: string;
   const directories: string[] = [];
   const databases: SqliteDatabase[] = [];
 
@@ -34,6 +35,7 @@ describe('SourceConnectorCaptureWork (SourceEvidence CAPTURE owner)', () => {
     databases.push(database);
     runMigrations(database, defaultMigrationsDir);
     const userControl = new UserControl(new SqliteUserControlRepository(database));
+    userId = userControl.getState().userId;
     agentRegistrationId = userControl.registerAgent(CODEX_AGENT_TYPE, 'enabled').agentRegistrationId;
     sourceEvidence = new SourceEvidence(
       new SqliteSourceEvidenceRepository(database, new ReadModelStore(database)),
@@ -58,6 +60,7 @@ describe('SourceConnectorCaptureWork (SourceEvidence CAPTURE owner)', () => {
     const payload = `payload-${label}`;
     const accepted = sourceEvidence.connectorCapture.accept(
       {
+        userId: userId,
         agentRegistrationId,
         connectorInstallationId: 'installation-1',
         nativeSessionId: 'session-1',

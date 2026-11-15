@@ -2,6 +2,7 @@ import type {
   DisplayCacheDescriptor,
   DisplayCacheDescriptors,
   DisplayCacheKey,
+  DisplayCacheMetadata,
   DisplayCachePurgeInput,
   DisplayCacheRecord,
   DisplayCacheSpace,
@@ -137,7 +138,7 @@ export function conditionAccepts(condition: DisplayCacheCondition, key: DisplayC
   );
 }
 
-export function purgeMatches(record: DisplayCacheRecord<unknown>, input: DisplayCachePurgeInput): boolean {
+export function purgeMatches(record: DisplayCacheMetadata, input: DisplayCachePurgeInput): boolean {
   return (
     record.key.installation === input.installation &&
     record.key.userId === input.userId &&
@@ -215,9 +216,9 @@ function isDisplayCacheKey(value: unknown): value is DisplayCacheKey {
   );
 }
 
-export function isDisplayCacheRecord(value: unknown): value is DisplayCacheRecord<unknown> {
+export function isDisplayCacheMetadata(value: unknown): value is DisplayCacheMetadata {
   if (typeof value !== 'object' || value === null) return false;
-  const record = value as Partial<DisplayCacheRecord<unknown>>;
+  const record = value as Partial<DisplayCacheMetadata>;
   return (
     isDisplayCacheKey(record.key) &&
     record.cacheKey === displayCacheKey(record.key) &&
@@ -229,6 +230,10 @@ export function isDisplayCacheRecord(value: unknown): value is DisplayCacheRecor
     Number.isSafeInteger(record.expiresAtMs) &&
     record.expiresAtMs! > record.storedAtMs!
   );
+}
+
+export function isDisplayCacheRecord(value: unknown): value is DisplayCacheRecord<unknown> {
+  return isDisplayCacheMetadata(value);
 }
 
 export function latestPointerMismatches(record: unknown, lookupKey: string, cacheKey: string): boolean {

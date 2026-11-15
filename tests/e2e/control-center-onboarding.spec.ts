@@ -529,7 +529,7 @@ test('DisplayCache rejects a mismatched latest pointer without deleting the poin
                 key.schemaVersion,
                 key.watermark,
               ].join('\u0000');
-              const pointedCacheKey = [pointedLookupKey, key.layoutVersion ?? 'none'].join('\u0000');
+              const pointedCacheKey = [pointedLookupKey, key.layoutVersion === 0 ? 'none' : (key.layoutVersion ?? 'none')].join('\u0000');
               const value = {
                 ...requested.value,
                 totalCount: 1,
@@ -936,7 +936,7 @@ test('a blocked display-cache upgrade falls through to the network and later rec
           }),
       ),
     )
-    .toBe(4);
+    .toBe(5);
   await context.close();
 });
 

@@ -5,9 +5,9 @@ import {
   AgentConnectorCoreClient,
   CoreClientError,
   type CredentialReader,
+  contextHandoffReportId,
   defaultConnectorDataDir,
   defaultCredentialReader,
-  contextHandoffReportId,
   requireConnectorInstallationIdentity,
   runBoundaryEventId,
   withDesktopCoreAvailability,
@@ -313,19 +313,26 @@ class OpenCodePluginBridge {
         },
         secret,
       );
-      if (input.eventKind === 'USER_PROMPT_SUBMITTED' && (decision.captureEligible || decision.contextEligible)) {
-        await client.observeRunBoundary(
-          {
-            ...OPENCODE_CONNECTOR_IDENTITY,
-            connectorInstallationId,
-            nativeSessionId: input.nativeSessionId,
-            nativeTurnId: input.nativeTurnId,
-            eventId: runBoundaryEventId('START', input.nativeSessionId, input.nativeTurnId),
-            boundary: 'START',
-            observedAtMs: Date.now(),
-          },
-          secret,
-        );
+      const boundary = input.eventKind === 'USER_PROMPT_SUBMITTED' ? 'START' : 'TERMINAL';
+      if (boundary === 'TERMINAL' || decision.captureEligible || decision.contextEligible) {
+        try {
+          await client.observeRunBoundary(
+            {
+              ...OPENCODE_CONNECTOR_IDENTITY,
+              connectorInstallationId,
+              nativeSessionId: input.nativeSessionId,
+              nativeTurnId: input.nativeTurnId,
+              eventId: runBoundaryEventId(boundary, input.nativeSessionId, input.nativeTurnId),
+              boundary,
+              observedAtMs: Date.now(),
+            },
+            secret,
+          );
+        } catch (error) {
+          if (boundary === 'START') throw error;
+          this.gap('RUN_BOUNDARY', error, 'OPENCODE_ASSISTANT_TERMINAL_FAILED');
+          return null;
+        }
       }
       return { connectorInstallationId, client, bindingSecret: secret, decision };
     });
@@ -368,6 +375,7 @@ class OpenCodePluginBridge {
         const acceptance = await prepared.client.event(
           {
             schemaVersion: 2,
+            nativeEvent: null,
             ...OPENCODE_CONNECTOR_IDENTITY,
             connectorInstallationId: prepared.connectorInstallationId,
             nativeSessionId: input.nativeSessionId,
@@ -444,22 +452,11 @@ class OpenCodePluginBridge {
     readonly payload: string;
     readonly occurredAtMs: number | null;
   }): Promise<void> {
-    await input.prepared.client.observeRunBoundary(
-      {
-        ...OPENCODE_CONNECTOR_IDENTITY,
-        connectorInstallationId: input.prepared.connectorInstallationId,
-        nativeSessionId: input.nativeSessionId,
-        nativeTurnId: input.nativeTurnId,
-        eventId: runBoundaryEventId('TERMINAL', input.nativeSessionId, input.nativeTurnId),
-        boundary: 'TERMINAL',
-        observedAtMs: Date.now(),
-      },
-      input.prepared.bindingSecret,
-    );
     if (!input.prepared.decision.captureEligible) return;
     const acceptance = await input.prepared.client.event(
       {
         schemaVersion: 2,
+        nativeEvent: null,
         ...OPENCODE_CONNECTOR_IDENTITY,
         connectorInstallationId: input.prepared.connectorInstallationId,
         nativeSessionId: input.nativeSessionId,
@@ -566,7 +563,7 @@ export function createSapilumeOpenCodePlugin(options: OpenCodePluginFactoryOptio
         bridge.gap('SESSION_STARTED', error, 'OPENCODE_SESSION_START_FAILED');
       }
     };
-    const captureAssistant = async (message: OpenCodeAssistantMessage): Promise<void> => {
+    const completeAssistant = async (message: OpenCodeAssistantMessage): Promise<void> => {
       let prepared: PreparedTurn | null;
       try {
         prepared = await bridge.prepare({
@@ -675,7 +672,7 @@ export function createSapilumeOpenCodePlugin(options: OpenCodePluginFactoryOptio
           return;
         await enqueueSessionOperation(sessionID, async () => {
           await trackSession(sessionID);
-          await captureAssistant({ id, sessionID, parentID, role, time: { created, completed } });
+          await completeAssistant({ id, sessionID, parentID, role, time: { created, completed } });
         });
       },
       'chat.message': async (event, output) => {

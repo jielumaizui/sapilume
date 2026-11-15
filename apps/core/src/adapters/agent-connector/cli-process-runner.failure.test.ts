@@ -2,13 +2,11 @@ import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const processMocks = vi.hoisted(() => ({
-  execFile: vi.fn(),
   spawn: vi.fn(),
   terminateTree: vi.fn(),
 }));
 
 vi.mock('node:child_process', () => ({
-  execFile: processMocks.execFile,
   spawn: processMocks.spawn,
 }));
 
@@ -49,7 +47,6 @@ function controlledChild(): {
 }
 
 beforeEach(() => {
-  processMocks.execFile.mockReset();
   processMocks.spawn.mockReset().mockImplementation(() => {
     const controlled = controlledChild();
     queueMicrotask(controlled.close);
@@ -141,25 +138,35 @@ describe('Windows CLI instance ownership', () => {
   });
 });
 
-describe('POSIX CLI runner baseline delegation', () => {
-  it('passes pre-aborted and invalid budgets through the unchanged execFile envelope', async () => {
+describe('POSIX CLI admission', () => {
+  it('admits a quiet POSIX command with zero budgets', async () => {
+    vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('synthetic group retired'), { code: 'ESRCH' });
+    });
+    const fixture = controlledChild();
+    processMocks.spawn.mockReturnValue(fixture.child);
+    const result = new CliProcessRunner().run({
+      invocation: { executable: 'synthetic-command', args: [], env: {} },
+      timeoutMs: 0,
+      maxBuffer: 0,
+      platform: 'darwin',
+    });
+    fixture.child.emit('close', 0, null);
+    await expect(result).resolves.toEqual({ error: null, stdout: '', stderr: '' });
+    expect(processMocks.spawn).toHaveBeenCalledOnce();
+  });
+
+  it('does not spawn an already-aborted command', async () => {
     const controller = new AbortController();
     controller.abort();
-    const baselineError = new Error('synthetic execFile baseline result');
-    processMocks.execFile.mockImplementation((_executable, _args, options, callback) => {
-      expect(options).toMatchObject({ timeout: 0, maxBuffer: 0, windowsHide: true, signal: controller.signal });
-      callback(baselineError, 'baseline stdout', 'baseline stderr');
-    });
-
     const result = await new CliProcessRunner().run({
-      invocation: { executable: 'baseline-command', args: ['--version'], env: { BASELINE: '1' } },
+      invocation: { executable: 'must-not-run', args: [], env: {} },
       timeoutMs: 0,
       maxBuffer: 0,
       platform: 'darwin',
       signal: controller.signal,
     });
-
-    expect(result).toEqual({ error: baselineError, stdout: 'baseline stdout', stderr: 'baseline stderr' });
+    expect(result.error).toMatchObject({ code: 'ABORT_ERR', killed: true });
     expect(processMocks.spawn).not.toHaveBeenCalled();
   });
 });
@@ -388,5 +395,82 @@ describe('Windows CLI runner failure settlement', () => {
     expect(result.error?.message).toBe('AGENT_CLI_PROCESS_TERMINATION_FAILED');
     expect(failures).toHaveLength(5);
     expect(new Set(failures.map((failure) => (failure as Error).message)).size).toBe(5);
+  });
+});
+
+describe('POSIX CLI process-group settlement', () => {
+  it('keeps a normally closed child owned through permission ambiguity until explicit group absence', async () => {
+    vi.useFakeTimers();
+    const fixture = controlledChild();
+    processMocks.spawn.mockReturnValue(fixture.child);
+    let groupAbsent = false;
+    const kill = vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      expect(pid).toBe(-43001);
+      expect(signal).toBe(0);
+      throw Object.assign(new Error('synthetic group observation'), { code: groupAbsent ? 'ESRCH' : 'EPERM' });
+    });
+    const owner = new CliProcessRunner();
+    const request = owner.run({ invocation: { executable: 'synthetic', args: [], env: {} }, timeoutMs: 0, maxBuffer: 0, platform: 'darwin' });
+    let settled = false;
+    void request.then(() => {
+      settled = true;
+    });
+    fixture.child.emit('close', 0, null);
+    try {
+      await vi.advanceTimersByTimeAsync(30);
+      expect(settled).toBe(false);
+      expect(kill).toHaveBeenCalled();
+      groupAbsent = true;
+      await vi.advanceTimersByTimeAsync(10);
+      expect(await request).toEqual({ error: null, stdout: '', stderr: '' });
+      await owner.close();
+    } finally {
+      groupAbsent = true;
+      await vi.advanceTimersByTimeAsync(10);
+      await request;
+      await owner.close();
+    }
+  });
+
+  it.each(['EXISTS', 'DENIED'] as const)('retains a group with %s observation after direct close and supports a later retry', async (observation) => {
+    vi.useFakeTimers();
+    const fixture = controlledChild();
+    processMocks.spawn.mockReturnValue(fixture.child);
+    let groupAlive = true;
+    const kill = vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      expect(pid).toBe(-43001);
+      if (signal === 'SIGKILL') queueMicrotask(fixture.close);
+      else if (!groupAlive) throw Object.assign(new Error('no such process'), { code: 'ESRCH' });
+      else if (observation === 'DENIED') throw Object.assign(new Error('group observation denied'), { code: 'EPERM' });
+      return true;
+    });
+    const owner = new CliProcessRunner();
+    const request = owner.run({ invocation: { executable: 'synthetic', args: [], env: {} }, timeoutMs: 1, maxBuffer: 1024, platform: 'darwin' });
+    try {
+      await vi.advanceTimersByTimeAsync(5001);
+      const result = await request;
+      expect(result.error?.message).toBe('AGENT_CLI_PROCESS_CLOSE_TIMEOUT');
+      const pending = (result.error as Error & { processSettlement: Promise<void> }).processSettlement;
+      let retired = false;
+      void pending.then(() => {
+        retired = true;
+      });
+      await Promise.resolve();
+      expect(retired).toBe(false);
+      const closing = expect(owner.close()).rejects.toThrow('AGENT_CLI_OWNER_CLOSE_FAILED');
+      await vi.advanceTimersByTimeAsync(5000);
+      await closing;
+      expect(retired).toBe(false);
+      groupAlive = false;
+      await owner.close();
+      await pending;
+      expect(retired).toBe(true);
+      expect(processMocks.terminateTree).not.toHaveBeenCalled();
+      expect(kill.mock.calls.filter((call) => call[1] === 'SIGKILL')).toHaveLength(1);
+    } finally {
+      groupAlive = false;
+      fixture.close();
+      await owner.close();
+    }
   });
 });

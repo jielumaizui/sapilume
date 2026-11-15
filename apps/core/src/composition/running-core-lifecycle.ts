@@ -1,4 +1,6 @@
+import { openDatabase as openBaselineDatabase } from '../adapters/sqlite/database.js';
 import type { BackupRestoreRoutes } from '../adapters/loopback-http/server.js';
+import { type DatabaseChildRetirement, pendingDatabaseChildren } from '../adapters/sqlite/database-integrity.js';
 import type { ApplicationAdmissionGate } from '../support/request-quiescence.js';
 import type { BackupCreateDeps } from './backup-restore.js';
 import type { CoreStack } from './core-stack.js';
@@ -89,10 +91,16 @@ export class BaselineCoreRuntimeComposition implements CoreRuntimeComposition {
   private closeAttempt: Promise<void> | null = null;
   private gracefulExit: (() => void) | null = null;
   private readonly pendingRetirements = new Map<CoreStack['db'], CoreStack | null>();
+  private readonly databaseChildren = new Set<DatabaseChildRetirement>();
 
-  constructor(private readonly input: CoreRuntimeCompositionInput) {
+  constructor(
+    private readonly input: CoreRuntimeCompositionInput,
+    openDatabase: typeof openBaselineDatabase = openBaselineDatabase,
+  ) {
     this.backupRestore = createOnlineBackupRestore({
+      openDatabase,
       backupDeps: input.backupDeps,
+      statusAdmission: input.admissionGate,
       live: input.live,
       buildStack: input.buildStack,
       rewireServerStack: input.rewireServerStack,
@@ -102,6 +110,7 @@ export class BaselineCoreRuntimeComposition implements CoreRuntimeComposition {
       activeControlCenterPort: input.activeControlCenterPort,
       durableWorkPollIntervalMs: input.durableWorkPollIntervalMs,
       retainRetirementTarget: (database, stack) => this.pendingRetirements.set(database, stack),
+      retainDatabaseChild: (reader) => this.databaseChildren.add(reader),
       scheduleFailClosedShutdown: () => {
         input.admissionGate.close();
         this.scheduleGracefulExit();
@@ -148,6 +157,16 @@ export class BaselineCoreRuntimeComposition implements CoreRuntimeComposition {
       setImmediate(() => {
         void close().catch((error) => {
           process.stderr.write(`[sapilume] Core graceful exit failed (${error instanceof Error ? error.message : String(error)})\n`);
+          const readers = pendingDatabaseChildren(error);
+          if (readers.length > 0) {
+            void Promise.all(readers.map((reader) => reader.settlement))
+              .then(() => close())
+              .catch((retryError) => {
+                process.stderr.write(
+                  `[sapilume] Core retirement after database child close failed (${retryError instanceof Error ? retryError.message : String(retryError)})\n`,
+                );
+              });
+          }
         });
       });
     };
@@ -167,8 +186,9 @@ export class BaselineCoreRuntimeComposition implements CoreRuntimeComposition {
     await this.stopBackgroundWork(failures);
     this.clearRuntime(failures);
     await this.closeDatabase(failures);
+    this.checkDatabaseChildren(failures);
     this.releaseSerialization(failures);
-    return { failures, credentialCleanupSafe: this.databaseClosed && this.ingressClosed };
+    return { failures, credentialCleanupSafe: this.databaseClosed && this.ingressClosed && this.databaseChildren.size === 0 };
   }
 
   private async closeRuntime(): Promise<void> {
@@ -177,6 +197,7 @@ export class BaselineCoreRuntimeComposition implements CoreRuntimeComposition {
     await this.closeAttachedIngress(failures);
     await this.stopBackgroundWork(failures);
     await this.closeDatabase(failures);
+    this.checkDatabaseChildren(failures);
     this.releaseSerialization(failures);
     if (failures.length > 0) throw new AggregateError(failures, 'CORE_SHUTDOWN_CLEANUP_FAILED');
   }
@@ -247,12 +268,19 @@ export class BaselineCoreRuntimeComposition implements CoreRuntimeComposition {
   }
 
   private releaseSerialization(failures: unknown[]): void {
-    if (this.serializationReleased || !this.databaseClosed || !this.ingressClosed) return;
+    if (this.serializationReleased || !this.databaseClosed || !this.ingressClosed || this.databaseChildren.size > 0) return;
     try {
       this.input.serialization.release();
       this.serializationReleased = true;
     } catch (error) {
       failures.push(error);
+    }
+  }
+
+  private checkDatabaseChildren(failures: unknown[]): void {
+    for (const reader of this.databaseChildren) {
+      if (reader.terminationConfirmed) this.databaseChildren.delete(reader);
+      else failures.push(reader);
     }
   }
 }

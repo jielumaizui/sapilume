@@ -4,7 +4,7 @@ import type { DataLifecyclePortableExportReadPort } from '../modules/data-lifecy
 import type { SourceEvidencePortableExportReadPort } from '../modules/source-evidence/portable-export-contract.js';
 import type { UserControlPortableExportReadPort } from '../modules/user-control/portable-export-contract.js';
 import { windowsPortableArchiveCryptoPolicy } from './portable-archive-crypto-policy.js';
-import { freezePortableExportOrigins, PortableExportOriginError } from './portable-export-origins.js';
+import { freezePortableExportOrigins, type PortableExportOriginFact, PortableExportOriginError } from './portable-export-origins.js';
 import { collectPortableOriginFacts } from './portable-owner-registry.js';
 import { createPortableOwnerCodecs } from './portable-owner-records.js';
 
@@ -48,6 +48,10 @@ function sourceEvidence(
         originAgentRegistrationId: 'agent-1',
         connectorInstallationId: 'installation-1',
         nativeSessionId: 'session-1',
+        revisionCount: 1,
+        acceptedLiveTurnCount: 1,
+        acceptedHistoryTurnCount: 0,
+        acceptedIdentityMismatchCount: 0,
         liveRevisionCount: 1,
         historyBackfillRevisionCount: 0,
         evidenceCount: 1,
@@ -95,6 +99,34 @@ const cognition: CognitionPortableExportReadPort = {
 };
 
 describe('portable export origin coordinator', () => {
+  it('counts multibyte provenance against the exact frozen byte budget', () => {
+    const suffix = '界'.repeat(1_000);
+    const key = `00000${suffix}`;
+    // JSON keys are already in SCJ1 order; all values are valid Unicode scalars.
+    const factBytes =
+      Buffer.byteLength(
+        JSON.stringify({
+          fact: { agentRegistrationId: key, agentType: 'codex' },
+          key,
+          ownerId: 'user-control',
+          schema: 'PORTABLE_ORIGIN_FACT_V1',
+        }),
+        'utf8',
+      ) + 4;
+    const maximumFacts = Math.floor((64 * 1024 * 1024) / factBytes);
+    function* facts(count: number): Iterable<PortableExportOriginFact> {
+      for (let index = 0; index < count; index += 1) {
+        const id = `${String(index).padStart(5, '0')}${suffix}`;
+        yield { ownerId: 'user-control', kind: 'AGENT_REGISTRATION', key: id, agentRegistrationId: id, agentType: 'codex' };
+      }
+    }
+    expect(maximumFacts).toBeLessThan(65_536);
+    expect([...freezePortableExportOrigins({ originAliasKey: Buffer.alloc(32), facts: facts(maximumFacts) }).descriptors()]).toEqual([]);
+    expect(() => freezePortableExportOrigins({ originAliasKey: Buffer.alloc(32), facts: facts(maximumFacts + 1) })).toThrowError(
+      expect.objectContaining({ code: 'ORIGIN_FACT_LIMIT' }),
+    );
+  });
+
   it('keeps a Web source in the portable source inventory without exporting its search operation identity', () => {
     const origins = freezePortableExportOrigins({
       originAliasKey: Buffer.alloc(32, 0x5a),

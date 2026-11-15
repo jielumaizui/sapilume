@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sealWindowsOwnerOnlyPath } from '@sapilume/agent-connector-bridge/safe-files';
-import type Database from 'better-sqlite3';
+import Database from 'better-sqlite3';
 import { describe, expect, it, vi } from 'vitest';
 import { directoryIdentity, reserveOwnerOnlyRegularFile } from '../../composition/fs-target-discipline.js';
 import { databaseBackupEntrypoint } from '../../composition/paths.js';
@@ -13,7 +13,8 @@ import { TestProcessResourceOwner } from '../../test-support/test-process-resour
 import { openDatabase as openBaselineDatabase, SqliteDatabase } from './database.js';
 import { backupDatabaseFileOnWindows } from './database-backup-process.js';
 import { DATABASE_CHILD_PARENT_DISCONNECT_DEADLINE_MS } from './database-child-process-entry-lifecycle.js';
-import { WindowsDatabaseChildUnreapedError, windowsDatabaseSourceIdentity } from './database-child-process-supervisor.js';
+import { DatabaseChildUnreapedError } from './database-child-process-supervisor.js';
+import { databaseSourceIdentity } from './database-source-identity.js';
 import { openWindowsDatabase, WindowsSqliteDatabase } from './windows-sqlite-database.js';
 import { windowsSqliteFileSetPaths } from './windows-sqlite-physical-files.js';
 
@@ -42,64 +43,41 @@ function cleanupDatabaseFixture(message: string, directory: string, databases: R
 const TEST_CHILD_CLOSE_DEADLINE_MS = DATABASE_CHILD_PARENT_DISCONNECT_DEADLINE_MS + 1_000;
 const IPC_DISCONNECT_TEST_LIFECYCLE_DEADLINE_MS = TEST_CHILD_CLOSE_DEADLINE_MS + 5_000;
 
-function fakeLargeBackupDriver(sourcePath: string): { readonly driver: Database.Database; readonly isOpen: () => boolean } {
-  writeFileSync(sourcePath, 'source');
-  let open = true;
-  return {
-    driver: {
-      name: sourcePath,
-      get open() {
-        return open;
-      },
-      prepare: vi.fn((sql: string) => ({
-        readonly: true,
-        reader: true,
-        get: () => ({
-          value: (
-            {
-              'PRAGMA page_size': 4096,
-              'PRAGMA page_count': 4097,
-              'PRAGMA busy_timeout': 1000,
-            } as Record<string, number>
-          )[sql],
-        }),
-      })),
-      close: vi.fn(() => {
-        open = false;
-      }),
-    } as unknown as Database.Database,
-    isOpen: () => open,
-  };
+function largeBackupDriver(sourcePath: string): { readonly driver: Database.Database; readonly isOpen: () => boolean } {
+  const driver = new Database(sourcePath);
+  try {
+    driver.pragma('busy_timeout = 1000');
+    driver.exec('CREATE TABLE payload (bytes BLOB NOT NULL); INSERT INTO payload VALUES (zeroblob(17825792))');
+    return { driver, isOpen: () => driver.open };
+  } catch (error) {
+    cleanupAndRethrow(error, 'large backup driver initialization failed', [() => driver.close()]);
+  }
 }
 
 describe('SqliteDatabase backup', () => {
-  it('returns a positive bounded page batch after reporting progress', async () => {
+  it.each([
+    [512, 8_192],
+    [4_096, 1_024],
+    [65_536, 64],
+  ])('returns a positive bounded page batch for %i-byte pages after reporting progress', async (pageSize, expectedPages) => {
     const onProgress = vi.fn();
     let requestedPages: number | undefined;
-    const driver = {
-      name: ':memory:',
-      prepare: vi.fn((sql: string) => ({
-        readonly: true,
-        reader: true,
-        get: () => ({ value: { 'PRAGMA page_size': 4096, 'PRAGMA page_count': 4097, 'PRAGMA busy_timeout': 1000 }[sql] }),
-      })),
-      pragma: vi.fn(() => 4096),
-      backup: vi.fn(
-        async (
-          _filePath: string,
-          options: {
-            progress: (progress: { totalPages: number; remainingPages: number }) => number;
-          },
-        ) => {
-          requestedPages = options.progress({ totalPages: 32_768, remainingPages: 32_768 });
-        },
-      ),
-    } as unknown as Database.Database;
+    const driver = new Database(':memory:');
+    try {
+      driver.pragma(`page_size = ${pageSize}`);
+      vi.spyOn(driver, 'backup').mockImplementation(async (_filePath, options) => {
+        if (options?.progress === undefined) throw new Error('backup progress callback missing');
+        requestedPages = options.progress({ totalPages: 32_768, remainingPages: 32_768 });
+        return { totalPages: 32_768, remainingPages: 0 };
+      });
 
-    await new SqliteDatabase(driver).backup('/tmp/sapilume-backup-test.db', onProgress);
+      await new SqliteDatabase(driver).backup('/tmp/sapilume-backup-test.db', onProgress);
 
-    expect(onProgress).toHaveBeenCalledWith({ totalPages: 32_768, remainingPages: 32_768 });
-    expect(requestedPages).toBe(2_048);
+      expect(onProgress).toHaveBeenCalledWith({ totalPages: 32_768, remainingPages: 32_768 });
+      expect(requestedPages).toBe(expectedPages);
+    } finally {
+      driver.close();
+    }
   });
 
   it.runIf(process.platform === 'win32')('propagates a progress callback failure from the isolated large-snapshot process', async () => {
@@ -172,7 +150,7 @@ describe('SqliteDatabase backup', () => {
         source = openWindowsDatabase(sourcePath, 1_000);
         source.exec('CREATE TABLE sample (id INTEGER PRIMARY KEY, value TEXT NOT NULL)');
         source.run('INSERT INTO sample (value) VALUES (?)', 'source');
-        const identity = windowsDatabaseSourceIdentity(sourcePath);
+        const identity = databaseSourceIdentity(sourcePath);
         const target = reserveOwnerOnlyRegularFile({
           parent: directoryIdentity(directory, (detail) => new Error(detail)),
           leafName: 'snapshot.db',
@@ -223,7 +201,7 @@ describe('SqliteDatabase backup', () => {
     try {
       source = openWindowsDatabase(sourcePath, 1_000);
       source.exec('CREATE TABLE sample (id INTEGER PRIMARY KEY)');
-      const identity = windowsDatabaseSourceIdentity(sourcePath);
+      const identity = databaseSourceIdentity(sourcePath);
       const target = reserveOwnerOnlyRegularFile({
         parent: directoryIdentity(directory, (detail) => new Error(detail)),
         leafName: 'snapshot.db',
@@ -320,9 +298,9 @@ describe('SqliteDatabase backup', () => {
     });
     const backupFile: typeof backupDatabaseFileOnWindows = vi.fn(async (input) => {
       for (const path of windowsSqliteFileSetPaths(input.destinationPath)) writeFileSync(path, 'partial backup');
-      throw new WindowsDatabaseChildUnreapedError('BACKUP', settlement, new Error('SQLITE_BACKUP_PROCESS_TIMEOUT'));
+      throw new DatabaseChildUnreapedError('BACKUP', settlement, new Error('SQLITE_BACKUP_PROCESS_TIMEOUT'));
     });
-    const { driver, isOpen } = fakeLargeBackupDriver(join(directory, 'source.db'));
+    const { driver, isOpen } = largeBackupDriver(join(directory, 'source.db'));
     const subject = new WindowsSqliteDatabase(driver, { backupFile });
 
     try {
@@ -359,9 +337,9 @@ describe('SqliteDatabase backup', () => {
     });
     const backupFile: typeof backupDatabaseFileOnWindows = vi.fn(async (input) => {
       for (const path of windowsSqliteFileSetPaths(input.destinationPath)) writeFileSync(path, 'partial backup');
-      throw new WindowsDatabaseChildUnreapedError('BACKUP', settlement, new Error('SQLITE_BACKUP_PROCESS_TIMEOUT'));
+      throw new DatabaseChildUnreapedError('BACKUP', settlement, new Error('SQLITE_BACKUP_PROCESS_TIMEOUT'));
     });
-    const { driver, isOpen } = fakeLargeBackupDriver(join(directory, 'source.db'));
+    const { driver, isOpen } = largeBackupDriver(join(directory, 'source.db'));
     const subject = new WindowsSqliteDatabase(driver, { backupFile });
     const settlementFailure = new Error('BACKUP_SETTLEMENT_REJECTED');
 
@@ -394,7 +372,7 @@ describe('SqliteDatabase backup', () => {
       for (const path of windowsSqliteFileSetPaths(destinationPath).slice(1)) writeFileSync(path, 'sidecar');
       throw primary;
     });
-    const { driver, isOpen } = fakeLargeBackupDriver(join(directory, 'source.db'));
+    const { driver, isOpen } = largeBackupDriver(join(directory, 'source.db'));
     const subject = new WindowsSqliteDatabase(driver, { backupFile });
     let failure: unknown;
 
@@ -425,7 +403,7 @@ describe('SqliteDatabase backup', () => {
       writeFileSync(input.destinationPath, 'snapshot');
       writeFileSync(`${input.destinationPath}-journal`, 'sidecar');
     });
-    const { driver, isOpen } = fakeLargeBackupDriver(join(directory, 'source.db'));
+    const { driver, isOpen } = largeBackupDriver(join(directory, 'source.db'));
     const subject = new WindowsSqliteDatabase(driver, { backupFile });
 
     try {
@@ -528,6 +506,43 @@ describe('SqliteDatabase backup', () => {
         throw primaryFailure;
       }
       if (cleanupFailures.length > 0) throw new AggregateError(cleanupFailures, 'live WAL backup fixture cleanup failed');
+    }
+  });
+
+  it('bounds each real snapshot step while preserving the complete payload', async () => {
+    const directory = temporaryDirectory('sapilume-sqlite-backup-step-');
+    const openHostDatabase = process.platform === 'win32' ? openWindowsDatabase : openBaselineDatabase;
+    let source: SqliteDatabase | undefined;
+    let restored: SqliteDatabase | undefined;
+    try {
+      source = openHostDatabase(join(directory, 'source.db'), 1_000);
+      source.exec('CREATE TABLE sample (id INTEGER PRIMARY KEY, value BLOB NOT NULL)');
+      const payload = Buffer.alloc(8 * 1024 * 1024, 0x5a);
+      source.run('INSERT INTO sample (value) VALUES (?)', payload);
+      const pageSize = source.pragmaValue<number>('page_size');
+      const totalPages = source.pragmaValue<number>('page_count');
+      // The baseline owner uses the adopted 4 MiB batch; Windows retains its
+      // independently bounded 1 MiB snapshot path.
+      const maxStepBytes = (process.platform === 'win32' ? 1 : 4) * 1024 * 1024;
+      const progress: Array<{ totalPages: number; remainingPages: number }> = [];
+      const snapshotPath = join(directory, 'snapshot.db');
+
+      await source.backup(snapshotPath, (update) => progress.push(update));
+      restored = openHostDatabase(snapshotPath, 1_000);
+
+      expect(restored.pragmaValue<string>('integrity_check')).toBe('ok');
+      expect(Buffer.compare(restored.get<{ value: Buffer }>('SELECT value FROM sample WHERE id = 1')!.value, payload)).toBe(0);
+      expect(progress.length).toBeGreaterThan(1);
+      let previousRemaining = totalPages;
+      for (const update of progress) {
+        expect(update.totalPages).toBe(totalPages);
+        expect(update.remainingPages).toBeLessThanOrEqual(previousRemaining);
+        expect((previousRemaining - update.remainingPages) * pageSize).toBeLessThanOrEqual(maxStepBytes);
+        previousRemaining = update.remainingPages;
+      }
+      expect(previousRemaining * pageSize).toBeLessThanOrEqual(maxStepBytes);
+    } finally {
+      cleanupDatabaseFixture('bounded snapshot fixture cleanup failed', directory, [restored, source]);
     }
   });
 

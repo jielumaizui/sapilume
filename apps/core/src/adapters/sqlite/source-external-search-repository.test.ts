@@ -1,14 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { copyFileSync, readdirSync } from 'node:fs';
-import { SqliteCognitionExternalEvidenceRelationStore } from './cognition-external-evidence-relation-store.js';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ExternalEvidenceQueryPlan } from '../../modules/cognition/external-evidence-query-plan.js';
-import type { EvidenceGapRecord } from '../../modules/cognition/evidence-gap-contract.js';
-import { evidenceGapSourceCutDigest } from '../../modules/cognition/evidence-gap-digest.js';
-import type { ExternalSearchAuthorization } from '../../modules/data-lifecycle/external-search-authorization.js';
 import type { ExternalSearchProfile } from '../../modules/user-control/external-search-profile-contract.js';
+import { createExternalSearchOperation as create, externalSearchProfileFixture as profile } from '../../test-support/external-search-operation-fixture.js';
 import { createGlobalSchemaTestHarness, defaultMigrationsDir, runMigrations } from '../../test-support/global-schema-test-support.js';
+import { SqliteCognitionExternalEvidenceRelationStore } from './cognition-external-evidence-relation-store.js';
 import { ExternalEvidenceSearchConflict, SqliteSourceExternalSearchRepository } from './source-external-search-repository.js';
 
 const harness = createGlobalSchemaTestHarness();
@@ -16,10 +13,13 @@ afterEach(harness.cleanup);
 
 const nowMs = Date.UTC(2026, 8, 23, 3, 0, 0);
 const digest = (character: string) => character.repeat(64);
-const searchSnapshot = (attempt: { roundOrdinal: number; requestDigest: string }) => ({
-  planId: 'plan-1',
+const searchCut = (repository: SqliteSourceExternalSearchRepository, attempt: { operationId: string; roundOrdinal: number; requestDigest: string }) => ({
+  planId: attempt.roundOrdinal === 1 ? repository.read(attempt.operationId)!.initialPlanId : repository.read(attempt.operationId)!.currentPlanId,
   roundOrdinal: attempt.roundOrdinal,
   queryDigest: attempt.requestDigest,
+});
+const searchSnapshot = (repository: SqliteSourceExternalSearchRepository, attempt: Parameters<typeof searchCut>[1]) => ({
+  ...searchCut(repository, attempt),
   maxResults: 5 as const,
 });
 
@@ -28,47 +28,6 @@ function fixture(migrationsDir = defaultMigrationsDir) {
   runMigrations(database, migrationsDir);
   database.run("INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)");
   return { database, repository: new SqliteSourceExternalSearchRepository(database) };
-}
-
-function profile(input: { remainingCredits?: number; slotCount?: 1 | 2 | 3 } = {}): ExternalSearchProfile {
-  return {
-    profileId: randomUUID(),
-    generation: 1,
-    restoreEpoch: 0,
-    enabled: true,
-    providerAdapterId: 'TAVILY_SEARCH_V1',
-    destinationFingerprint: 'sha256:cd7e765e5d792cc49ea23bd65054a5060d32a93ccbb5593260f30399bfc833ce',
-    searchDepth: 'BASIC',
-    topic: 'GENERAL',
-    fetchEgressClass: 'PUBLIC_HTTPS_SSRF_GUARDED',
-    resultHostAllowlist: [],
-    redirectPolicy: 'SAME_ORIGIN_ONLY',
-    credentialSlots: Array.from({ length: input.slotCount ?? 1 }, (_, index) => ({
-      ordinal: index + 1,
-      credentialRef: `credential-${index + 1}`,
-      quotaPoolRef: 'default' as const,
-      status: 'READY' as const,
-    })),
-    confirmedCreditAllowance: {
-      observedAtMs: nowMs - 1_000,
-      contractDigest: digest('a'),
-      pools: [{ quotaPoolRef: 'default', remainingCredits: input.remainingCredits ?? 1_000, resetAtMs: nowMs + 86_400_000 }],
-    },
-    automaticSearchDailyLimit: 20,
-    automaticSearchMonthlyCreditLimit: 600,
-    totalSearchDailyLimit: 25,
-    totalSearchMonthlyCreditLimit: 800,
-    monthlyReserveCreditFloor: 200,
-    maxProviderSendIntents: 2,
-    maxSemanticRounds: 2,
-    maxResultsPerRound: 5,
-    maxFetches: 5,
-    fetchRequestDailyLimit: 25,
-    byteDailyLimit: 50 * 1024 * 1024,
-    knownCostDailyLimitUsd: 0,
-    allowUnknownCost: false,
-    updatedAtMs: nowMs,
-  };
 }
 
 function independentPoolProfile(secondPoolCredits = 202): ExternalSearchProfile {
@@ -85,137 +44,6 @@ function independentPoolProfile(secondPoolCredits = 202): ExternalSearchProfile 
       ],
     },
   };
-}
-
-function authorization(searchProfile: ExternalSearchProfile): ExternalSearchAuthorization {
-  return {
-    authorizationId: randomUUID(),
-    userId: 'user-1',
-    generation: 1,
-    state: 'ACTIVE',
-    scope: {
-      allowedGapTargetKinds: ['USER_REQUEST', 'STANDARD_REQUIREMENT'],
-      queryPayloadClass: 'PUBLIC_ABSTRACTED_GAP_V1',
-      allowRawUserTerms: false,
-      providerApiDestinationFingerprint: searchProfile.destinationFingerprint,
-      resultFetchEgressClass: 'PUBLIC_HTTPS_SSRF_GUARDED',
-      hostAllowlist: [],
-      allowedMediaTypes: ['text/html', 'text/plain', 'application/pdf'],
-      maxRepresentationBytes: 1024,
-      retentionPolicy: { kind: 'EXCERPT', maxDurationDays: 30 },
-      validUntilMs: null,
-    },
-    scopeDigest: digest('b'),
-    searchPermissionId: 'search-grant',
-    fetchPermissionId: 'fetch-grant',
-    approvalEvidenceSpanId: 'approval-span',
-    approvalCommandId: randomUUID(),
-    profileId: searchProfile.profileId,
-    profileGeneration: searchProfile.generation,
-    dataPermissionGeneration: 2,
-    deletionGeneration: 0,
-    restoreEpoch: 0,
-    createdAtMs: nowMs,
-    updatedAtMs: nowMs,
-    revokedAtMs: null,
-  };
-}
-
-function gap(index: number): EvidenceGapRecord {
-  return {
-    gapId: randomUUID(),
-    target: {
-      kind: 'USER_REQUEST',
-      judgmentRevisionId: `revision-${index}`,
-      requirementOrdinal: 0,
-      userEvidenceSpanId: `span-${index}`,
-      situationDigest: null,
-    },
-    requirement: {
-      role: 'SUPPORT',
-      description: 'Independent public evidence',
-      requiresObjectiveObservation: false,
-      acceptableSourceKindIds: ['WEB'],
-      minIndependentGroups: 1,
-    },
-    applicability: {
-      summary: 'Public evidence for this request',
-      activities: [],
-      objects: [],
-      toolsTechnologies: [],
-      environments: [],
-      audiences: [],
-    },
-    state: 'OPEN',
-    sourceCutDigest: evidenceGapSourceCutDigest([]),
-    causalRootRef: `user-request:span-${index}`,
-    autoSearchDepth: 0,
-    generation: 1,
-    createdAtMs: nowMs,
-    updatedAtMs: nowMs,
-  };
-}
-
-function plan(target: EvidenceGapRecord, automatic = false): ExternalEvidenceQueryPlan {
-  return {
-    planId: randomUUID(),
-    planGeneration: 1,
-    parentPlanRef: null,
-    gapId: target.gapId,
-    gapGeneration: target.generation,
-    causalRootRef: target.causalRootRef,
-    autoSearchDepth: 0,
-    checkpointId: randomUUID(),
-    checkpointOrdinal: automatic ? 3 : null,
-    rollingSummaryRef: automatic ? randomUUID() : null,
-    rollingSummaryDigest: automatic ? digest('f') : null,
-    publicQueryApprovalCommandId: automatic ? randomUUID() : null,
-    rounds: [
-      {
-        ordinal: 1,
-        publicQuestion: 'What public evidence supports this requirement?',
-        maxResults: 5,
-        queryDigest: digest('d'),
-        prerequisiteRoundRef: null,
-        reformulationReason: null,
-      },
-    ],
-    requiredSourceKindIds: ['WEB'],
-    excludedSensitiveTerms: [],
-    freshnessRequirement: 'CURRENT_PUBLIC_EVIDENCE',
-    maxFetches: 5,
-    maxProviderSendIntents: 2,
-    planVersion: 1,
-    deleteGeneration: 0,
-    retentionClass: 'LOCAL_PROTECTED_QUERY',
-    createdAtMs: nowMs,
-    canonicalDigest: digest('e'),
-  };
-}
-
-function create(
-  repository: SqliteSourceExternalSearchRepository,
-  searchProfile: ExternalSearchProfile,
-  index: number,
-  input: { automatic?: boolean; role?: 'SUPPORT' | 'CHALLENGE'; slot?: number; atMs?: number; causalRootRef?: string } = {},
-) {
-  const initial = gap(index);
-  const target = {
-    ...initial,
-    causalRootRef: input.causalRootRef ?? initial.causalRootRef,
-    ...(input.role === undefined ? {} : { requirement: { ...initial.requirement, role: input.role } }),
-  };
-  return repository.createOperation({
-    userId: 'user-1',
-    gap: target,
-    plan: plan(target, input.automatic ?? false),
-    profile: searchProfile,
-    authorization: authorization(searchProfile),
-    credentialSlotOrdinal: input.slot ?? 1,
-    maximumFetchBytes: 5 * 1024,
-    automatic: input.automatic ?? false,
-    nowMs: input.atMs ?? nowMs,
-  });
 }
 
 it.each(['COMPLETED', 'FAILED'] as const)(
@@ -242,7 +70,7 @@ it.each(['COMPLETED', 'FAILED'] as const)(
       digest('3'),
       nowMs,
     );
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72]);
     expect(database.get('SELECT state, model_settlement_json, model_settled_at_ms FROM cg_external_evidence_relation_attempts')).toEqual({
       state: 'SEND_INTENT_DURABLE',
       model_settlement_json: null,
@@ -289,7 +117,8 @@ function consumeSearchBudget(repository: SqliteSourceExternalSearchRepository, s
       reservedBytes: 0,
       nowMs: nowMs + index,
     });
-    repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(attempt), nowMs: nowMs + index });
+    repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(repository, attempt), nowMs: nowMs + index });
+    repository.markSent({ attemptId: attempt.attemptId, acceptedInputCut: searchCut(repository, attempt), sentAtMs: nowMs + index });
     repository.settleAttempt({
       attemptId: attempt.attemptId,
       state: 'SUCCEEDED',
@@ -328,10 +157,15 @@ describe('SqliteSourceExternalSearchRepository', () => {
       reserved.push({ claim, attempt });
     }
     for (const { claim, attempt } of reserved.slice(0, 2))
-      repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(attempt), nowMs });
+      repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(repository, attempt), nowMs });
     const third = reserved[2]!;
     expect(() =>
-      repository.markSendIntentDurable({ claim: third.claim, attemptId: third.attempt.attemptId, inputSnapshot: searchSnapshot(third.attempt), nowMs }),
+      repository.markSendIntentDurable({
+        claim: third.claim,
+        attemptId: third.attempt.attemptId,
+        inputSnapshot: searchSnapshot(repository, third.attempt),
+        nowMs,
+      }),
     ).toThrow('EXTERNAL_SEARCH_SEND_LIMIT');
     expect(database.get('SELECT SUM(send_intent_count) AS count FROM se_external_search_operations')).toEqual({ count: 2 });
     expect(database.get('SELECT state FROM se_external_search_attempts WHERE attempt_id = ?', third.attempt.attemptId)).toEqual({ state: 'RESERVED' });
@@ -357,7 +191,7 @@ describe('SqliteSourceExternalSearchRepository', () => {
       reservedBytes: 0,
       nowMs,
     });
-    const leaked = { ...searchSnapshot(attempt), publicQuestion: 'Private query text' };
+    const leaked = { ...searchSnapshot(repository, attempt), publicQuestion: 'Private query text' };
     expect(() => repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: leaked, nowMs })).toThrow();
     expect(repository.read(operation.operationId)).toMatchObject({ sendIntentCount: 0 });
     expect(repository.listAttempts(operation.operationId)).toMatchObject([{ state: 'RESERVED' }]);
@@ -391,7 +225,7 @@ describe('SqliteSourceExternalSearchRepository', () => {
         nowMs,
       });
       expect(() =>
-        repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(attempt), nowMs: expiredAtMs }),
+        repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(repository, attempt), nowMs: expiredAtMs }),
       ).toThrow(expiredAtMs === nowMs + 1_001 ? 'PROVIDER_ALLOWANCE_STALE' : 'EXTERNAL_SEARCH_BUDGET_STALE');
       expect(repository.read(operation.operationId)).toMatchObject({ sendIntentCount: 0 });
       expect(repository.listAttempts(operation.operationId)).toMatchObject([{ state: 'RESERVED' }]);
@@ -462,7 +296,8 @@ describe('SqliteSourceExternalSearchRepository', () => {
       reservedBytes: 0,
       nowMs,
     });
-    repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(attempt), nowMs });
+    repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(repository, attempt), nowMs });
+    repository.markSent({ attemptId: attempt.attemptId, acceptedInputCut: searchCut(repository, attempt), sentAtMs: nowMs });
     repository.settleAttempt({
       attemptId: attempt.attemptId,
       state: 'SUCCEEDED',
@@ -631,7 +466,8 @@ describe('SqliteSourceExternalSearchRepository', () => {
       reservedBytes: 0,
       nowMs,
     });
-    repository.markSendIntentDurable({ claim, attemptId: first.attemptId, inputSnapshot: searchSnapshot(first), nowMs });
+    repository.markSendIntentDurable({ claim, attemptId: first.attemptId, inputSnapshot: searchSnapshot(repository, first), nowMs });
+    repository.markSent({ attemptId: first.attemptId, acceptedInputCut: searchCut(repository, first), sentAtMs: nowMs });
     repository.settleAttempt({
       attemptId: first.attemptId,
       state: 'FAILED_TERMINAL',
@@ -656,7 +492,8 @@ describe('SqliteSourceExternalSearchRepository', () => {
       reservedBytes: 0,
       nowMs: nowMs + 1,
     });
-    repository.markSendIntentDurable({ claim, attemptId: second.attemptId, inputSnapshot: searchSnapshot(second), nowMs: nowMs + 1 });
+    repository.markSendIntentDurable({ claim, attemptId: second.attemptId, inputSnapshot: searchSnapshot(repository, second), nowMs: nowMs + 1 });
+    repository.markSent({ attemptId: second.attemptId, acceptedInputCut: searchCut(repository, second), sentAtMs: nowMs + 1 });
     repository.settleAttempt({
       attemptId: second.attemptId,
       state: 'SUCCEEDED',
@@ -697,7 +534,8 @@ describe('SqliteSourceExternalSearchRepository', () => {
       reservedBytes: 0,
       nowMs,
     });
-    repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(attempt), nowMs });
+    repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(repository, attempt), nowMs });
+    repository.markSent({ attemptId: attempt.attemptId, acceptedInputCut: searchCut(repository, attempt), sentAtMs: nowMs });
     repository.settleAttempt({
       attemptId: attempt.attemptId,
       state: 'FAILED_TERMINAL',
@@ -777,7 +615,8 @@ describe('SqliteSourceExternalSearchRepository', () => {
         reservedBytes: 0,
         nowMs: atMs,
       });
-      repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(attempt), nowMs: atMs });
+      repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(repository, attempt), nowMs: atMs });
+      repository.markSent({ attemptId: attempt.attemptId, acceptedInputCut: searchCut(repository, attempt), sentAtMs: atMs });
       repository.settleAttempt({
         attemptId: attempt.attemptId,
         state: day % 7 === 0 ? 'FAILED_TERMINAL' : 'SUCCEEDED',
@@ -821,8 +660,8 @@ describe('SqliteSourceExternalSearchRepository', () => {
       reservedBytes: 0,
       nowMs,
     });
-    repository.markSendIntentDurable({ claim: first, attemptId: firstAttempt.attemptId, inputSnapshot: searchSnapshot(firstAttempt), nowMs });
-    repository.markSent({ attemptId: firstAttempt.attemptId, acceptedInputCut: { roundOrdinal: 1 }, sentAtMs: nowMs });
+    repository.markSendIntentDurable({ claim: first, attemptId: firstAttempt.attemptId, inputSnapshot: searchSnapshot(repository, firstAttempt), nowMs });
+    repository.markSent({ attemptId: firstAttempt.attemptId, acceptedInputCut: searchCut(repository, firstAttempt), sentAtMs: nowMs });
     repository.settleAttempt({
       attemptId: firstAttempt.attemptId,
       state: 'FAILED_TERMINAL',
@@ -867,8 +706,13 @@ describe('SqliteSourceExternalSearchRepository', () => {
       reservedBytes: 0,
       nowMs: nextDay,
     });
-    repository.markSendIntentDurable({ claim: second, attemptId: secondAttempt.attemptId, inputSnapshot: searchSnapshot(secondAttempt), nowMs: nextDay });
-    repository.markSent({ attemptId: secondAttempt.attemptId, acceptedInputCut: { roundOrdinal: 1 }, sentAtMs: nextDay });
+    repository.markSendIntentDurable({
+      claim: second,
+      attemptId: secondAttempt.attemptId,
+      inputSnapshot: searchSnapshot(repository, secondAttempt),
+      nowMs: nextDay,
+    });
+    repository.markSent({ attemptId: secondAttempt.attemptId, acceptedInputCut: searchCut(repository, secondAttempt), sentAtMs: nextDay });
     repository.settleAttempt({
       attemptId: secondAttempt.attemptId,
       state: 'SUCCEEDED',
@@ -904,7 +748,7 @@ describe('SqliteSourceExternalSearchRepository', () => {
       reservedBytes: 0,
       nowMs,
     });
-    repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(attempt), nowMs: nowMs + 1 });
+    repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(repository, attempt), nowMs: nowMs + 1 });
     expect(repository.read(operation.operationId)).toMatchObject({ status: 'SEARCHING', sendIntentCount: 1 });
 
     expect(repository.recoverExpiredClaims(ownerClaim.leaseUntilMs + 1)).toBe(1);
@@ -936,7 +780,7 @@ describe('SqliteSourceExternalSearchRepository', () => {
       reservedBytes: 0,
       nowMs,
     });
-    repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(attempt), nowMs });
+    repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(repository, attempt), nowMs });
     database.run(
       `UPDATE se_external_search_operations
        SET status = 'INVALIDATED', terminal_reason = 'QUERY_PLAN_INVALIDATED',
@@ -1005,7 +849,7 @@ describe('SqliteSourceExternalSearchRepository', () => {
       reservedBytes: 0,
       nowMs,
     });
-    repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(attempt), nowMs });
+    repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(repository, attempt), nowMs });
     database.run('UPDATE sl_schema_metadata SET restore_epoch = 1 WHERE metadata_id = 1');
     expect(repository.recoverExpiredClaims(nowMs + 1)).toBe(2);
     expect(repository.read(inactiveId)).toMatchObject({ status: 'INVALIDATED', terminalReason: 'RESTORE_REVALIDATION_REQUIRED' });
@@ -1051,8 +895,8 @@ describe('SqliteSourceExternalSearchRepository', () => {
         reservedBytes: 0,
         nowMs: nowMs + ordinal,
       });
-      repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(attempt), nowMs: nowMs + ordinal });
-      repository.markSent({ attemptId: attempt.attemptId, acceptedInputCut: { ordinal }, sentAtMs: nowMs + ordinal });
+      repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(repository, attempt), nowMs: nowMs + ordinal });
+      repository.markSent({ attemptId: attempt.attemptId, acceptedInputCut: searchCut(repository, attempt), sentAtMs: nowMs + ordinal });
       repository.settleAttempt({
         attemptId: attempt.attemptId,
         state: 'FAILED_RETRYABLE',
@@ -1165,7 +1009,8 @@ describe('SqliteSourceExternalSearchRepository', () => {
       reservedBytes: 0,
       nowMs: nowMs + 1,
     });
-    repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(attempt), nowMs: nowMs + 1 });
+    repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(repository, attempt), nowMs: nowMs + 1 });
+    repository.markSent({ attemptId: attempt.attemptId, acceptedInputCut: searchCut(repository, attempt), sentAtMs: nowMs + 1 });
     repository.settleAttempt({
       attemptId: attempt.attemptId,
       state: 'FAILED_TERMINAL',
@@ -1201,7 +1046,13 @@ describe('SqliteSourceExternalSearchRepository', () => {
       reservedBytes: 0,
       nowMs: nowMs + 5_002,
     });
-    repository.markSendIntentDurable({ claim: nextClaim, attemptId: authAttempt.attemptId, inputSnapshot: searchSnapshot(authAttempt), nowMs: nowMs + 5_002 });
+    repository.markSendIntentDurable({
+      claim: nextClaim,
+      attemptId: authAttempt.attemptId,
+      inputSnapshot: searchSnapshot(repository, authAttempt),
+      nowMs: nowMs + 5_002,
+    });
+    repository.markSent({ attemptId: authAttempt.attemptId, acceptedInputCut: searchCut(repository, authAttempt), sentAtMs: nowMs + 5_002 });
     repository.settleAttempt({
       attemptId: authAttempt.attemptId,
       state: 'FAILED_TERMINAL',
@@ -1233,5 +1084,133 @@ describe('SqliteSourceExternalSearchRepository', () => {
       nowMs: nowMs + 5_003,
     });
     expect(repository.circuitBlocked(slot.credentialRef, slot.quotaPoolRef, searchProfile.destinationFingerprint, nowMs + 1_000_000)).toBe(true);
+  });
+});
+
+describe('external search monotonic late receipts', () => {
+  function pending() {
+    const { database, repository } = fixture();
+    const searchProfile = profile();
+    const operation = create(repository, searchProfile, 1);
+    const owner = repository.claimDue(nowMs, 1, 10_000)[0]!;
+    const claim = { operationId: owner.workId, claimToken: owner.claimToken, leaseUntilMs: owner.leaseUntilMs };
+    const attempt = repository.reserveAttempt({
+      claim,
+      kind: 'SEARCH',
+      roundOrdinal: 1,
+      resultId: null,
+      requestDigest: digest('f'),
+      destination: { adapter: 'TAVILY_SEARCH_V1', destinationFingerprint: operation.destinationFingerprint },
+      reservedBytes: 0,
+      nowMs,
+    });
+    repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(repository, attempt), nowMs });
+    return { database, repository, operation, claim, attempt, searchProfile };
+  }
+
+  it('supplements recovered UNKNOWN facts once, preserves its terminal cut, and does not refund its upper bound', () => {
+    const f = pending();
+    f.repository.recoverExpiredClaims(nowMs + 20_000);
+    const recovered = f.repository.listAttempts(f.operation.operationId)[0]!;
+    const beforeBudget = f.database.get<Record<string, number | string>>('SELECT * FROM se_external_search_budget_buckets')!;
+    const cut = searchCut(f.repository, f.attempt);
+    const receipt = {
+      attemptId: f.attempt.attemptId,
+      state: 'SUCCEEDED' as const,
+      actualCredits: 0,
+      actualBytes: 0,
+      knownCostMicrousd: 23,
+      responseStatus: 200,
+      responseDigest: digest('b'),
+      errorCode: null,
+      settledAtMs: nowMs + 30_000,
+    };
+    f.repository.markSent({ attemptId: f.attempt.attemptId, acceptedInputCut: cut, sentAtMs: nowMs + 30_000 });
+    expect(f.repository.settleAttempt(receipt).firstSettlement).toBe(false);
+    const late = f.repository.listAttempts(f.operation.operationId)[0]!;
+    expect(late).toMatchObject({
+      state: 'SENT_UNKNOWN',
+      acceptedInputCut: { schema: 'EXTERNAL_SEARCH_CUT_UNKNOWN_V1' },
+      errorCode: recovered.errorCode,
+      settledAtMs: recovered.settledAtMs,
+      sentAtMs: nowMs + 30_000,
+      actualCredits: 0,
+      actualBytes: 0,
+      knownCostMicrousd: 23,
+    });
+    const afterBudget = f.database.get<Record<string, number | string>>('SELECT * FROM se_external_search_budget_buckets')!;
+    for (const key of ['total_day_consumed', 'total_month_consumed', 'fetch_day_consumed', 'fetch_bytes_consumed', 'total_day_reserved'])
+      expect(afterBudget[key]).toBe(beforeBudget[key]);
+    expect(afterBudget.known_cost_microusd_consumed).toBe(23);
+    expect(f.repository.settleAttempt(receipt).firstSettlement).toBe(false);
+    expect(f.database.get('SELECT * FROM se_external_search_budget_buckets')).toEqual(afterBudget);
+    expect(() => f.repository.settleAttempt({ ...receipt, knownCostMicrousd: 24, responseStatus: 201 })).toThrow('EXTERNAL_SEARCH_RECEIPT_CONFLICT');
+    expect(f.repository.listAttempts(f.operation.operationId)[0]).toEqual(late);
+    expect(f.database.get('SELECT * FROM se_external_search_budget_buckets')).toEqual(afterBudget);
+    expect(f.repository.cancelBeforeSend(f.attempt.attemptId, nowMs + 40_000)).toEqual(late);
+    expect(f.repository.claimDue(nowMs + 40_000, 1, 10_000)).toEqual([]);
+  });
+
+  it('rechecks known cost at the final send intent even for an operation reserved before the late fee arrived', () => {
+    const f = pending();
+    f.repository.recoverExpiredClaims(nowMs + 20_000);
+    const next = create(f.repository, f.searchProfile, 2, { atMs: nowMs + 20_001 });
+    const owner = f.repository.claimDue(nowMs + 20_001, 1, 10_000)[0]!;
+    const claim = { operationId: owner.workId, claimToken: owner.claimToken, leaseUntilMs: owner.leaseUntilMs };
+    expect(claim.operationId).toBe(next.operationId);
+    const attempt = f.repository.reserveAttempt({
+      claim,
+      kind: 'SEARCH',
+      roundOrdinal: 1,
+      resultId: null,
+      requestDigest: digest('e'),
+      destination: {},
+      reservedBytes: 0,
+      nowMs: nowMs + 20_001,
+    });
+    f.repository.settleAttempt({
+      attemptId: f.attempt.attemptId,
+      state: 'SENT_UNKNOWN',
+      actualCredits: null,
+      actualBytes: null,
+      knownCostMicrousd: 1,
+      responseStatus: null,
+      responseDigest: null,
+      errorCode: null,
+      settledAtMs: nowMs + 20_002,
+    });
+    expect(() =>
+      f.repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(f.repository, attempt), nowMs: nowMs + 20_003 }),
+    ).toThrow('PRODUCT_BUDGET_EXHAUSTED');
+    expect(f.repository.listAttempts(next.operationId)[0]).toMatchObject({ state: 'RESERVED', intentAtMs: null });
+  });
+
+  it('keeps an old-day late fee in attempt history without charging the new daily bucket', () => {
+    const f = pending();
+    f.repository.recoverExpiredClaims(nowMs + 20_000);
+    const nextDay = nowMs + 86_400_000;
+    const refreshed = {
+      ...f.searchProfile,
+      confirmedCreditAllowance: {
+        ...f.searchProfile.confirmedCreditAllowance!,
+        observedAtMs: nextDay - 1,
+        pools: [{ quotaPoolRef: 'default', remainingCredits: 1000, resetAtMs: nextDay + 86_400_000 }],
+      },
+    };
+    create(f.repository, refreshed, 2, { atMs: nextDay });
+    const before = f.database.get('SELECT * FROM se_external_search_budget_buckets');
+    f.repository.settleAttempt({
+      attemptId: f.attempt.attemptId,
+      state: 'SENT_UNKNOWN',
+      actualCredits: null,
+      actualBytes: null,
+      knownCostMicrousd: 23,
+      responseStatus: null,
+      responseDigest: null,
+      errorCode: null,
+      settledAtMs: nextDay + 1,
+    });
+    expect(f.database.get('SELECT * FROM se_external_search_budget_buckets')).toEqual(before);
+    expect(f.repository.listAttempts(f.operation.operationId)[0]).toMatchObject({ knownCostMicrousd: 23, state: 'SENT_UNKNOWN' });
   });
 });

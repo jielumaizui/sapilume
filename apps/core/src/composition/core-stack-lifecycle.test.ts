@@ -92,6 +92,57 @@ it('keeps the baseline lifecycle independent of Windows checkpoint state', async
   expect(input.officeParsePool.close).toHaveBeenCalledOnce();
 });
 
+it('drains the macOS checkpoint owner only after every writer and child settles', async () => {
+  let releaseChild!: () => void;
+  const childClosed = new Promise<void>((resolve) => {
+    releaseChild = resolve;
+  });
+  const input = owners({ contextClose: () => childClosed });
+  const lifecycle = createCoreStackLifecycle({ ...input, databasePublication: input.database } as never);
+  lifecycle.startBackgroundWork(100);
+  expect(input.database.enableAutomaticWriteAheadLogCheckpoints).toHaveBeenCalledOnce();
+  const close = lifecycle.closeForDatabaseReplacement();
+  await Promise.resolve();
+  expect(input.database.drainWriteAheadLogCheckpoint).not.toHaveBeenCalled();
+  releaseChild();
+  await close;
+  expect(input.database.drainWriteAheadLogCheckpoint).toHaveBeenCalledOnce();
+  expect(input.database.drainWriteAheadLogCheckpoint.mock.invocationCallOrder[0]).toBeGreaterThan(input.context.close.mock.invocationCallOrder[0]!);
+  expect(input.database.drainWriteAheadLogCheckpoint.mock.invocationCallOrder[0]).toBeGreaterThan(input.humanReadableExport.stop.mock.invocationCallOrder[0]!);
+});
+
+it('preserves a macOS writer failure and never drains its still-owned database', async () => {
+  const primary = new Error('writer still owns database');
+  const input = owners({
+    humanExportStop: async () => {
+      throw primary;
+    },
+  });
+  const lifecycle = createCoreStackLifecycle({ ...input, databasePublication: input.database } as never);
+  await expect(lifecycle.closeForDatabaseReplacement()).rejects.toMatchObject({ errors: [primary] });
+  expect(input.database.drainWriteAheadLogCheckpoint).not.toHaveBeenCalled();
+  expect(input.context.close).not.toHaveBeenCalled();
+});
+
+it('retains macOS database replacement until checkpoint drain settles', async () => {
+  let finishDrain!: () => void;
+  const drain = new Promise<void>((resolve) => {
+    finishDrain = resolve;
+  });
+  const input = owners({ database: databaseOwner(() => drain) });
+  const lifecycle = createCoreStackLifecycle({ ...input, databasePublication: input.database } as never);
+  let closed = false;
+  const close = lifecycle.closeForDatabaseReplacement().then(() => {
+    closed = true;
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(input.database.drainWriteAheadLogCheckpoint).toHaveBeenCalledOnce();
+  expect(closed).toBe(false);
+  finishDrain();
+  await close;
+  expect(closed).toBe(true);
+});
+
 it.each(['synchronous', 'asynchronous'] as const)('waits for the baseline export even when another writer fails %s', async (failureKind) => {
   const failure = new Error('DURABLE_STOP_FAILED');
   let releaseExport!: () => void;

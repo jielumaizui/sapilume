@@ -1,3 +1,4 @@
+import { registerConversationCaptureRestoreCases } from '../test-support/backup-restore-conversation-capture-cases.js';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +7,7 @@ import { SqliteCognitionRepository } from '../adapters/sqlite/cognition-reposito
 import { SqliteConfigurationRepository } from '../adapters/sqlite/configuration-repository.js';
 import { SqliteEvolutionRepository } from '../adapters/sqlite/evolution-repository.js';
 import { openDatabase, SqliteDatabase } from '../adapters/sqlite/database.js';
-import { WindowsDatabaseChildUnreapedError } from '../adapters/sqlite/database-child-process-supervisor.js';
+import { DatabaseChildUnreapedError } from '../adapters/sqlite/database-child-process-supervisor.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { canonicalDataUseScopeJson, dataUseScopeAllAny } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { BASELINE_BEHAVIOR_BUNDLE, behaviorPolicyDigest } from '../modules/evolution/behavior-policy.js';
@@ -46,7 +47,7 @@ function temporaryDirectory(): string {
   return directory;
 }
 
-it('keeps the Windows committed marker outside the baseline recovery protocol', () => {
+it('preserves both generations when precommit and committed markers conflict', () => {
   const directory = temporaryDirectory();
   const databasePath = join(directory, 'sapilume.db');
   const committed = `${databasePath}.pre-restore-committed`;
@@ -54,9 +55,10 @@ it('keeps the Windows committed marker outside the baseline recovery protocol', 
   writeFileSync(`${databasePath}.pre-restore`, 'baseline');
   writeFileSync(committed, 'windows-sentinel');
 
-  recoverInterruptedSwitch(databasePath);
+  expect(() => recoverInterruptedSwitch(databasePath)).toThrow('split between precommit and committed');
 
-  expect(readFileSync(databasePath, 'utf8')).toBe('baseline');
+  expect(readFileSync(databasePath, 'utf8')).toBe('partial');
+  expect(readFileSync(`${databasePath}.pre-restore`, 'utf8')).toBe('baseline');
   expect(readFileSync(committed, 'utf8')).toBe('windows-sentinel');
 });
 
@@ -76,7 +78,7 @@ it('preserves both file generations when the restore candidate still owns the ad
       },
       () => false,
     ),
-  ).rejects.toBe(failure);
+  ).rejects.toMatchObject({ cause: failure, databaseFileRollbackSafe: false });
   expect(readFileSync(databasePath, 'utf8')).toBe('candidate');
   expect(readFileSync(`${databasePath}.pre-restore`, 'utf8')).toBe('previous');
   recoverInterruptedSwitch(databasePath);
@@ -1162,7 +1164,7 @@ describe('global backup restore reconciliation', () => {
     vi.spyOn(source.db, 'backup').mockImplementation(async (path) => {
       writeFileSync(path, 'partial backup');
       void settlement.then(() => rmSync(path, { force: true }));
-      throw new WindowsDatabaseChildUnreapedError('BACKUP', settlement, new Error('SQLITE_BACKUP_PROCESS_TIMEOUT'));
+      throw new DatabaseChildUnreapedError('BACKUP', settlement, new Error('SQLITE_BACKUP_PROCESS_TIMEOUT'));
     });
 
     await expect(
@@ -1199,7 +1201,7 @@ describe('global backup restore reconciliation', () => {
     vi.spyOn(source.db, 'backup').mockImplementation(async (path) => {
       writeFileSync(path, 'partial rollback');
       void settlement.then(() => rmSync(path, { force: true }));
-      throw new WindowsDatabaseChildUnreapedError('BACKUP', settlement, new Error('SQLITE_BACKUP_PROCESS_TIMEOUT'));
+      throw new DatabaseChildUnreapedError('BACKUP', settlement, new Error('SQLITE_BACKUP_PROCESS_TIMEOUT'));
     });
 
     await expect(
@@ -1225,3 +1227,5 @@ describe('global backup restore reconciliation', () => {
     expect(existsSync(snapshotPath)).toBe(false);
   });
 });
+
+registerConversationCaptureRestoreCases((installationId, grantState) => seededDatabase(temporaryDirectory(), installationId, grantState));

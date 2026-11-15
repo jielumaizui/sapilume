@@ -3,9 +3,13 @@ import { ProblemSourceRefSchema } from '../modules/cognition/problem-thread.js';
 import type { PortableCapabilityProvenance } from '../modules/source-evidence/portable-export-contract.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { invalid } from './portable-archive-semantic-base.js';
+const MAX_METHOD_VERSION_LENGTH = 128;
+const MAX_INPUT_REFS_JSON_BYTES = 16384;
+// SCJ1: refs + worst-case UTF-16 escaping + 64 digest bytes + the three-field object syntax.
+export const MAX_PORTABLE_CAPABILITY_PROVENANCE_BYTES = MAX_INPUT_REFS_JSON_BYTES + MAX_METHOD_VERSION_LENGTH * 6 + 64 + 51;
 const schema = z
   .object({
-    methodVersion: z.string().min(1).max(128),
+    methodVersion: z.string().min(1).max(MAX_METHOD_VERSION_LENGTH),
     methodDigest: z.string().regex(/^[a-f0-9]{64}$/u),
     inputRefs: z.array(ProblemSourceRefSchema).min(1).max(64),
   })
@@ -14,7 +18,7 @@ export function parsePortableCapabilityProvenance(raw: unknown): PortableCapabil
   const parsed = schema.safeParse(raw);
   if (
     !parsed.success ||
-    Buffer.byteLength(JSON.stringify(parsed.data.inputRefs), 'utf8') > 16384 ||
+    Buffer.byteLength(JSON.stringify(parsed.data.inputRefs), 'utf8') > MAX_INPUT_REFS_JSON_BYTES ||
     new Set(parsed.data.inputRefs.map((ref) => canonicalJsonScj1(ref))).size !== parsed.data.inputRefs.length
   )
     invalid();

@@ -132,6 +132,7 @@ describe('LocalAgentGateway catalog sync', () => {
     const sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)), dataLifecycle);
     const sessions = new InMemoryAgentSessionStore();
     const agentRuntime = new AgentRuntime(new SqliteAgentRuntimeRepository(db), new DeterministicContextPort(), 1500, () => ({
+      conversationCaptureGeneration: 0,
       eligible: true,
       contextPermissionGeneration: 1,
       deletionGenerationObserved: 0,
@@ -163,7 +164,7 @@ describe('LocalAgentGateway catalog sync', () => {
   }
 
   it('keeps all current supported products in the display catalog without registering missing providers', () => {
-    expect(SUPPORTED_AGENT_CATALOG.list()).toHaveLength(6);
+    expect(SUPPORTED_AGENT_CATALOG.list()).toHaveLength(process.platform === 'darwin' || process.platform === 'win32' ? 7 : 6);
   });
 
   it('composes a future catalog provider through the real UserControl and directory path', async () => {
@@ -171,10 +172,10 @@ describe('LocalAgentGateway catalog sync', () => {
     const futureCatalog = createSupportedAgentCatalog([
       ...SUPPORTED_AGENT_CATALOG.list(),
       {
-        ...SUPPORTED_AGENT_CATALOG.list()[0]!,
+        ...SUPPORTED_AGENT_CATALOG.descriptor(agentTypeId('claude-code'))!,
         agentType: futureType,
         displayName: 'Future Agent',
-        surfaces: SUPPORTED_AGENT_CATALOG.list()[0]!.surfaces.map((surface) => ({
+        surfaces: SUPPORTED_AGENT_CATALOG.descriptor(agentTypeId('claude-code'))!.surfaces.map((surface) => ({
           ...surface,
           evidence: surface.evidence.map((evidence) => ({
             ...evidence,
@@ -247,7 +248,7 @@ describe('LocalAgentGateway catalog sync', () => {
     await gateway.syncCatalog({ initialDeploymentSync: true });
 
     const agents = gateway.listAgents();
-    expect(agents).toHaveLength(6);
+    expect(agents).toHaveLength(process.platform === 'darwin' || process.platform === 'win32' ? 7 : 6);
     expect(agents.find((agent) => agent.agentType === 'codex')).toMatchObject({
       agentType: 'codex',
       displayName: 'Codex',
@@ -418,7 +419,7 @@ describe('LocalAgentGateway catalog sync', () => {
     await gateway.syncCatalog({ initialDeploymentSync: true });
 
     const agents = gateway.listAgents();
-    expect(agents).toHaveLength(6);
+    expect(agents).toHaveLength(process.platform === 'darwin' || process.platform === 'win32' ? 7 : 6);
     expect(codexProvider(gateway).observed).toMatchObject({
       state: 'CONNECTING',
       surfaces: expect.arrayContaining([

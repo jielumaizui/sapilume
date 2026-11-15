@@ -171,7 +171,34 @@ async function bindScopedAgent(core: RunningCore, credentials: InMemorySecureCre
 }
 
 describe('root Agent adapter composition', () => {
-  it('composes exactly the six providers with evidenced adapter contracts', async () => {
+  it.each(['supported', 'unsupported', 'missing'] as const)(
+    'uses Cline minimum version for catalog defaults on supported platforms: %s',
+    async (versionCase) => {
+      const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-cline-version-policy-'));
+      dataDirs.push(dataDir);
+      let version: string | null = versionCase === 'supported' ? '3.0.61' : versionCase === 'missing' ? null : '0.0.1';
+      const core = await startCore({
+        ...ISOLATED_AGENT_PROBES,
+        clineProbe: { probeCline: async () => ({ ...(await CLINE_DETECTED_PROBE.probeCline()), cli: { version, error: null } }) },
+        clinePluginProbe: CLINE_PLUGIN_CONFIGURED_PROBE,
+        dataDir,
+        platform: new FakePlatformAdapter(dataDir),
+        port: await freePort(),
+        autoOpen: false,
+      });
+      running.push(core);
+      expect(() => requireAgentProvider(core.stack.agentGateway.listAgents(), 'cline')).not.toThrow();
+      const provider = requireAgentProvider(core.stack.agentGateway.listAgents(), 'cline');
+      expect(provider.preference).toBe(versionCase === 'supported' ? 'enabled' : 'disabled');
+      if (versionCase !== 'supported') expect(provider.observed.state).toBe(versionCase === 'missing' ? 'WAITING_FOR_AGENT' : 'INCOMPATIBLE');
+      core.stack.userControl.setAgentConnectionPreference(provider.agentRegistrationId, versionCase === 'supported' ? 'disabled' : 'enabled');
+      version = versionCase === 'supported' ? '0.0.1' : '3.0.61';
+      await core.stack.agentGateway.syncCatalog({ initialDeploymentSync: false });
+      expect(requireAgentProvider(core.stack.agentGateway.listAgents(), 'cline').preference).toBe(versionCase === 'supported' ? 'disabled' : 'enabled');
+    },
+  );
+
+  it('composes the registered providers on supported platforms', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-current-agent-catalog-root-'));
     dataDirs.push(dataDir);
     const core = await startCore({
@@ -194,6 +221,7 @@ describe('root Agent adapter composition', () => {
     running.push(core);
 
     expect(core.stack.agentGateway.listAgents().map(({ agentType, provider }) => [agentType, provider !== null])).toEqual([
+      ...(process.platform === 'darwin' || process.platform === 'win32' ? [['workbuddy', true]] : []),
       ['claude-code', true],
       ['codex', true],
       ['openclaw', true],
@@ -296,6 +324,7 @@ describe('root Agent adapter composition', () => {
       claude.connector.exchangeEvent(
         {
           schemaVersion: 2,
+          nativeEvent: null,
           ...preflight(claude, capturedTurn),
           role: 'USER',
           finality: null,
@@ -310,12 +339,13 @@ describe('root Agent adapter composition', () => {
       ),
     ).resolves.toMatchObject({ outcome: 'ACCEPTED' });
     await core.stack.durableWorkRunner.runDueNow({ lanes: ['CAPTURE'] });
-    const sourceId = core.stack.sourceEvidence.connectorCapture.findConversationSourceId({
+    const sourceId = core.stack.sourceEvidence.connectorCapture.conversationScope({
       userId: core.stack.userControl.getState().userId,
       agentRegistrationId: claude.connection.agentRegistrationId,
       connectorInstallationId: claude.identity.connectorInstallationId,
       nativeSessionId: claude.identity.nativeSessionId,
-    });
+      nativeTurnId: capturedTurn,
+    }).sourceId;
     if (sourceId === null) throw new Error('Claude Code capture source was not committed');
     const target = core.stack.sourceEvidence.findSourceDeletionTarget(sourceId);
     if (target === null) throw new Error('Claude Code deletion target was not found');
@@ -324,6 +354,13 @@ describe('root Agent adapter composition', () => {
       core.stack.dataLifecycle.beginSourceDeletion(sourceId, pending.sourceGeneration);
     });
 
+    // An accepted USER replay still authorizes an original read. Delete must
+    // retire that scope before replay eligibility can reuse its old grant.
+    await expect(claude.connector.exchangePreflight(preflight(claude, capturedTurn), claude.bindingSecret)).resolves.toMatchObject({
+      outcome: 'STALE_AGENT_SESSION',
+      captureEligible: false,
+      contextEligible: false,
+    });
     await expect(claude.connector.exchangePreflight(preflight(claude, capturedTurn, 'ASSISTANT_STOP_OBSERVED'), claude.bindingSecret)).resolves.toMatchObject({
       outcome: 'STALE_AGENT_SESSION',
     });
@@ -997,4 +1034,162 @@ describe('root Agent adapter composition', () => {
       observed: { state: 'CONNECTED', reason: null },
     });
   });
+});
+
+it('does not inherit old Source exact capture or Context grants across a real Core head advance', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-source-exact-core-'));
+  dataDirs.push(dataDir);
+  const credentials = new InMemorySecureCredentialStore();
+  const core = await startCore({
+    ...ISOLATED_AGENT_PROBES,
+    claudeCodeProbe: CLAUDE_CODE_DETECTED_PROBE,
+    claudeCodeHookProbe: CLAUDE_CODE_HOOK_CONFIGURED_PROBE,
+    dataDir,
+    platform: new FakePlatformAdapter(dataDir, credentials),
+    port: await freePort(),
+    autoOpen: false,
+  });
+  running.push(core);
+  // Freeze only this isolated fixture's scheduler. Foreground runDueNow remains
+  // the original production runner; no race decides whether revoke precedes drain.
+  await core.stack.stopBackgroundWork();
+  const agent = await bindScopedAgent(core, credentials, CROSS_AGENT_IDENTITIES[0]);
+  const userId = core.stack.userControl.getState().userId;
+  const registration = agent.connection.agentRegistrationId;
+  const preflight = (nativeTurnId: string) => ({
+    ...agent.identity,
+    capabilityFingerprint: agentConnectorCapabilityFingerprint(agent.identity),
+    eventKind: 'USER_PROMPT_SUBMITTED' as const,
+    nativeTurnId,
+    cwdHint: '/isolated-workspace',
+  });
+  const inspect = (nativeTurnId: string) => agent.connector.exchangePreflight(preflight(nativeTurnId), agent.bindingSecret);
+  const event = (nativeTurnId: string, assistant = false) =>
+    agent.connector.exchangeEvent(
+      {
+        schemaVersion: 2,
+        nativeEvent: null,
+        ...preflight(nativeTurnId),
+        eventKind: assistant ? 'ASSISTANT_STOP_OBSERVED' : 'USER_PROMPT_SUBMITTED',
+        role: assistant ? 'ASSISTANT' : 'USER',
+        finality: assistant ? 'TERMINAL' : null,
+        bridgeRequestId: `${nativeTurnId}:${assistant}`,
+        cursor: null,
+        gap: null,
+        payload: `synthetic exact-source:${nativeTurnId}:${assistant}`,
+        occurredAtMs: null,
+        capturedAtMs: Date.now(),
+      },
+      agent.bindingSecret,
+    );
+  const accept = async (nativeTurnId: string, assistant = false) => {
+    const result = await event(nativeTurnId, assistant);
+    expect(result.outcome).toBe('ACCEPTED');
+    if (result.inboxId === null) throw new Error('accepted fixture inbox missing');
+    const row = core.stack.sourceEvidence.connectorCapture.inbox(result.inboxId);
+    if (row === null) throw new Error('accepted fixture owner row missing');
+    return row;
+  };
+  const drain = async (...inboxIds: string[]) => {
+    for (let pass = 0; pass < 4; pass++) {
+      await core.stack.durableWorkRunner.runDueNow({ lanes: ['CAPTURE'] });
+      if (inboxIds.every((id) => core.stack.sourceEvidence.connectorCapture.inbox(id)?.status === 'committed')) break;
+    }
+    for (const id of inboxIds) expect(core.stack.sourceEvidence.connectorCapture.inbox(id)?.status).toBe('committed');
+  };
+  const scope = (nativeTurnId: string) =>
+    core.stack.sourceEvidence.connectorCapture.conversationScope({
+      userId,
+      agentRegistrationId: registration,
+      connectorInstallationId: agent.identity.connectorInstallationId,
+      nativeSessionId: agent.identity.nativeSessionId,
+      nativeTurnId,
+    });
+
+  const first = await accept('exact-source-first');
+  await drain(first.inboxId);
+  const source0 = first.captureSourceId;
+  // bindScopedAgent granted both agent-wide ranges; remove both so neither can
+  // hide an incorrect Source EXACT match.
+  core.stack.dataLifecycle.revokeGrant(agent.captureGrant.permissionId);
+  core.stack.dataLifecycle.revokeGrant(agent.contextGrant.permissionId);
+  const exact0 = (['NEW_CONVERSATION_CAPTURE', 'CONTEXT_DELIVERY'] as const).map((useKind) =>
+    core.stack.dataLifecycle.grantUse({ useKind, userId, scope: exactDataUseScope({ agent: registration, source: source0 }) }),
+  );
+  await expect(inspect('unaccepted-old-source-control')).resolves.toMatchObject({
+    outcome: 'ELIGIBLE',
+    captureEligible: true,
+    contextEligible: true,
+  });
+
+  const target = core.stack.sourceEvidence.findSourceDeletionTarget(source0);
+  if (target === null) throw new Error('real Source deletion target missing');
+  core.stack.sourceDeletionCommands.request({ sourceId: source0, expectedSourceGeneration: target.sourceGeneration });
+  expect(scope('unaccepted-empty-head')).toEqual({ sourceId: null, conversationCaptureGeneration: 1, available: true });
+  await expect(inspect('unaccepted-empty-head')).resolves.toMatchObject({
+    outcome: 'DATA_USE_DENIED',
+    captureEligible: false,
+    contextEligible: false,
+  });
+  await expect(event('unaccepted-empty-head')).resolves.toMatchObject({ outcome: 'DATA_USE_DENIED', inboxId: null });
+  for (const grant of exact0) expect(core.stack.dataLifecycle.dataUseGrant(grant.permissionId)?.state).toBe('granted');
+
+  // A new Source cannot be created with a grant for the deleted Source. One
+  // explicit temporary agent-wide CAPTURE grant is the legitimate bootstrap.
+  const temporary = core.stack.dataLifecycle.grantUse({
+    useKind: 'NEW_CONVERSATION_CAPTURE',
+    userId,
+    scope: exactDataUseScope({ agent: registration }),
+  });
+  const next = await accept('new-source-accepted-before-revoke');
+  const source1 = next.captureSourceId;
+  expect(source1).not.toBe(source0);
+  expect(scope('unaccepted-new-head')).toEqual({ sourceId: source1, conversationCaptureGeneration: 1, available: true });
+  expect(
+    core.stack.db.get(
+      `SELECT initial_context_eligible, conversation_capture_generation
+    FROM ar_run_coordination_records WHERE native_turn_id=?`,
+      'new-source-accepted-before-revoke',
+    ),
+  ).toEqual({ initial_context_eligible: 0, conversation_capture_generation: 1 });
+  core.stack.dataLifecycle.revokeGrant(temporary.permissionId);
+  expect(core.stack.sourceEvidence.connectorCapture.inbox(next.inboxId)?.status).toBe('accepted');
+
+  // Already accepted USER/assistant family retains its accepted permission;
+  // this is not new-Source grant inheritance. A deleted Source would not drain.
+  const assistant = await accept('new-source-accepted-before-revoke', true);
+  expect(assistant.captureSourceId).toBe(source1);
+  expect(assistant.permissionGeneration).toBe(next.permissionGeneration);
+  await drain(next.inboxId, assistant.inboxId);
+
+  const beforeDenied = core.stack.db.get('SELECT count(*) AS n FROM se_connector_inbox');
+  await expect(inspect('never-accepted-new-head')).resolves.toMatchObject({
+    outcome: 'DATA_USE_DENIED',
+    captureEligible: false,
+    contextEligible: false,
+  });
+  await expect(event('never-accepted-new-head')).resolves.toMatchObject({ outcome: 'DATA_USE_DENIED', inboxId: null });
+  expect(core.stack.db.get('SELECT count(*) AS n FROM se_connector_inbox')).toEqual(beforeDenied);
+  for (const grant of exact0) expect(core.stack.dataLifecycle.dataUseGrant(grant.permissionId)?.state).toBe('granted');
+
+  for (const useKind of ['NEW_CONVERSATION_CAPTURE', 'CONTEXT_DELIVERY'] as const)
+    core.stack.dataLifecycle.grantUse({ useKind, userId, scope: exactDataUseScope({ agent: registration, source: source1 }) });
+  await expect(inspect('fresh-source-specific-success')).resolves.toMatchObject({
+    outcome: 'ELIGIBLE',
+    captureEligible: true,
+    contextEligible: true,
+  });
+  const success = await accept('fresh-source-specific-success');
+  expect(success.captureSourceId).toBe(source1);
+  // This assertion executes the real Core composition callback as well as
+  // ingress; no test eligibilitySnapshot implementation is involved.
+  expect(
+    core.stack.db.get(
+      `SELECT initial_context_eligible, conversation_capture_generation
+    FROM ar_run_coordination_records WHERE native_turn_id=?`,
+      'fresh-source-specific-success',
+    ),
+  ).toEqual({ initial_context_eligible: 1, conversation_capture_generation: 1 });
+  await drain(success.inboxId);
+  expect(core.stack.db.all('PRAGMA foreign_key_check')).toEqual([]);
 });

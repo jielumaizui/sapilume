@@ -482,7 +482,7 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
         if (reportedEventCount + page.events.length > range.plannedEventCount) {
           readerReportInvalid('the event stream exceeds its admitted planned event count');
         }
-        const pageKeys = page.events.map((event) => `${event.nativeTurnId}\0${event.eventKind}`);
+        const pageKeys = page.events.map((event) => JSON.stringify([event.nativeTurnId, event.eventKind, event.nativeEvent ?? null]));
         if (new Set(pageKeys).size !== pageKeys.length || pageKeys.some((key) => eventKeys.has(key))) {
           readerReportInvalid('the event stream repeats a native event identity');
         }

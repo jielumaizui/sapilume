@@ -4,12 +4,13 @@ import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultMigrationsDir } from '../../composition/paths.js';
+import { AgentRuntime, AgentRuntimeCommitRejected, AgentRuntimeExposureSettlementLost } from '../../modules/agent-runtime/agent-runtime.js';
+import { type ContextPort } from '../../modules/context/context-contract.js';
+import { ContextDeadlineExceeded, ContextSelectionUnavailable } from '../../modules/context/context-errors.js';
+import { DeterministicContextPort } from '../../test-support/deterministic-context.js';
+import { SqliteAgentRuntimeRepository } from './agent-runtime-repository.js';
 import { openDatabase, type SqliteDatabase } from './database.js';
 import { runMigrations } from './migrations.js';
-import { SqliteAgentRuntimeRepository } from './agent-runtime-repository.js';
-import { AgentRuntime, AgentRuntimeCommitRejected, AgentRuntimeExposureSettlementLost } from '../../modules/agent-runtime/agent-runtime.js';
-import { ContextDeadlineExceeded, ContextSelectionUnavailable, type ContextPort } from '../../modules/context/context-contract.js';
-import { DeterministicContextPort } from '../../test-support/deterministic-context.js';
 
 const directories: string[] = [];
 const databases: SqliteDatabase[] = [];
@@ -20,8 +21,17 @@ const runBudget = {
   contextMaxItems: 20,
   contextMaxChars: 2_200,
 } as const;
-const eligibleContext = () => ({ eligible: true, contextPermissionGeneration: 1, deletionGenerationObserved: 0 });
-const ineligibleContext = () => ({ eligible: false, contextPermissionGeneration: 0, deletionGenerationObserved: 0 });
+const eligibleContext = () => ({ conversationCaptureGeneration: 0, eligible: true, contextPermissionGeneration: 1, deletionGenerationObserved: 0 });
+const ineligibleContext = () => ({ conversationCaptureGeneration: 0, eligible: false, contextPermissionGeneration: 0, deletionGenerationObserved: 0 });
+
+function openRuntimeFixture(prefix: string): SqliteDatabase {
+  const directory = mkdtempSync(join(tmpdir(), prefix));
+  directories.push(directory);
+  const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
+  databases.push(database);
+  runMigrations(database, defaultMigrationsDir);
+  return database;
+}
 
 afterEach(() => {
   while (databases.length > 0) databases.pop()?.close();
@@ -29,17 +39,53 @@ afterEach(() => {
 });
 
 describe('global AgentRuntime repository', () => {
+  it('checks the exact deletion guard inside the native boundary transaction and preserves rejected state', () => {
+    const database = openRuntimeFixture('sapilume-runtime-boundary-guard-');
+    database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
+    database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
+    const repository = new SqliteAgentRuntimeRepository(database);
+    let denied = false;
+    let guardFailed = false;
+    const checked: string[] = [];
+    const runtime = new AgentRuntime(repository, new DeterministicContextPort(), 1_500, eligibleContext, (key) => {
+      expect(database.inTransaction).toBe(true);
+      checked.push(key);
+      if (guardFailed) throw new Error('synthetic deletion guard failure');
+      return denied;
+    });
+    const identity = {
+      turnId: 'turn-guard',
+      agentRegistrationId: 'agent-1',
+      connectorInstallationId: 'installation-1',
+      agentSessionGeneration: 1,
+      nativeSessionId: 'session-guard',
+      nativeTurnId: 'native-turn-guard',
+    };
+    const created = runtime.ensureNativeRun(identity).record;
+    const boundary = { ...identity, eventId: 'terminal-guard', boundary: 'TERMINAL' as const, observedAtMs: 20 };
+    checked.length = 0;
+    denied = true;
+    expect(runtime.observeRunBoundary(boundary)).toBeNull();
+    expect(checked).toEqual([created.runKey]);
+    expect(runtime.findRun(created.runId)).toEqual(created);
+    denied = false;
+    guardFailed = true;
+    expect(() => runtime.observeRunBoundary(boundary)).toThrow('synthetic deletion guard failure');
+    expect(runtime.findRun(created.runId)).toEqual(created);
+    guardFailed = false;
+    expect(runtime.observeRunBoundary(boundary)).toMatchObject({ changed: true, record: { state: 'ENDED', closeReason: 'NATIVE_TURN_END' } });
+    expect(runtime.observeRunBoundary(boundary)).toMatchObject({ changed: false, record: { state: 'ENDED' } });
+    expect(database.inTransaction).toBe(false);
+  });
+
   it('rolls back loser Context fact links when an Exposure was already settled', () => {
-    const directory = mkdtempSync(join(tmpdir(), 'sapilume-runtime-settlement-loser-'));
-    directories.push(directory);
-    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
-    databases.push(database);
-    runMigrations(database, defaultMigrationsDir);
+    const database = openRuntimeFixture('sapilume-runtime-settlement-loser-');
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
     const repository = new SqliteAgentRuntimeRepository(database);
     const begun = repository.beginInitialExposure(
       {
+        conversationCaptureGeneration: 0,
         runId: 'run-race',
         turnId: 'turn-race',
         agentRegistrationId: 'agent-1',
@@ -82,11 +128,7 @@ describe('global AgentRuntime repository', () => {
   });
 
   it('returns the authoritative settled winner when Context loses the commit race', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'sapilume-runtime-settlement-winner-'));
-    directories.push(directory);
-    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
-    databases.push(database);
-    runMigrations(database, defaultMigrationsDir);
+    const database = openRuntimeFixture('sapilume-runtime-settlement-winner-');
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
     const repository = new SqliteAgentRuntimeRepository(database);
@@ -105,6 +147,7 @@ describe('global AgentRuntime repository', () => {
     })('late context');
     const result = await new AgentRuntime(repository, context, 1_500, eligibleContext).requestContextForRun(
       {
+        conversationCaptureGeneration: 0,
         turnId: 'turn-race',
         userId: 'user-1',
         agentRegistrationId: 'agent-1',
@@ -126,17 +169,14 @@ describe('global AgentRuntime repository', () => {
   });
 
   it('keeps boundary truth monotonic and records bounded handoff evidence only for PREPARED Context', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-runtime-observation-'));
-    directories.push(directory);
-    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
-    databases.push(database);
-    runMigrations(database, defaultMigrationsDir);
+    const database = openRuntimeFixture('sapilume-global-runtime-observation-');
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
     const repository = new SqliteAgentRuntimeRepository(database);
     const runtime = new AgentRuntime(repository, new DeterministicContextPort(), 1_500, eligibleContext);
     const begun = repository.beginInitialExposure(
       {
+        conversationCaptureGeneration: 0,
         runId: 'run-observed',
         turnId: 'turn-observed',
         agentRegistrationId: 'agent-1',
@@ -219,6 +259,7 @@ describe('global AgentRuntime repository', () => {
     await expect(
       runtime.requestContextForRun(
         {
+          conversationCaptureGeneration: 0,
           turnId: 'turn-observed',
           userId: 'user-1',
           agentRegistrationId: 'agent-1',
@@ -239,11 +280,7 @@ describe('global AgentRuntime repository', () => {
   });
 
   it('keeps user end, native terminal, stop, and suggestion dismissals as separate controls', () => {
-    const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-runtime-controls-'));
-    directories.push(directory);
-    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
-    databases.push(database);
-    runMigrations(database, defaultMigrationsDir);
+    const database = openRuntimeFixture('sapilume-global-runtime-controls-');
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
     const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(database), new DeterministicContextPort(), 1_500, eligibleContext);
@@ -343,17 +380,14 @@ describe('global AgentRuntime repository', () => {
   });
 
   it('keeps more than the Control Center page size as history while detaching retired sessions', () => {
-    const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-runtime-'));
-    directories.push(directory);
-    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
-    databases.push(database);
-    runMigrations(database, defaultMigrationsDir);
+    const database = openRuntimeFixture('sapilume-global-runtime-');
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
     const repository = new SqliteAgentRuntimeRepository(database);
 
     const begun = repository.beginInitialExposure(
       {
+        conversationCaptureGeneration: 0,
         runId: 'run-1',
         turnId: 'turn-1',
         agentRegistrationId: 'agent-1',
@@ -396,6 +430,7 @@ describe('global AgentRuntime repository', () => {
     for (let index = 2; index <= 102; index += 1) {
       const next = repository.beginInitialExposure(
         {
+          conversationCaptureGeneration: 0,
           runId: `run-${index}`,
           turnId: `turn-${index}`,
           agentRegistrationId: 'agent-1',
@@ -437,17 +472,14 @@ describe('global AgentRuntime repository', () => {
   });
 
   it('owns Context turns independently from SourceEvidence ConnectorTurns', () => {
-    const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-runtime-owner-'));
-    directories.push(directory);
-    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
-    databases.push(database);
-    runMigrations(database, defaultMigrationsDir);
+    const database = openRuntimeFixture('sapilume-global-runtime-owner-');
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
     const repository = new SqliteAgentRuntimeRepository(database);
 
     const begun = repository.beginInitialExposure(
       {
+        conversationCaptureGeneration: 0,
         runId: 'context-run-1',
         turnId: 'context-turn-without-source-capture',
         agentRegistrationId: 'agent-1',
@@ -482,11 +514,7 @@ describe('global AgentRuntime repository', () => {
   });
 
   it('freezes the Context NEXT_RUN budget on the first native Run observation', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-runtime-budget-'));
-    directories.push(directory);
-    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
-    databases.push(database);
-    runMigrations(database, defaultMigrationsDir);
+    const database = openRuntimeFixture('sapilume-global-runtime-budget-');
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
     let budget = {
@@ -517,6 +545,7 @@ describe('global AgentRuntime repository', () => {
     budget = { refreshLimit: 0, contextConfigRevision: 4, contextTimeoutMs: 250, contextMaxItems: 1, contextMaxChars: 256 };
     const delivered = await runtime.requestContextForRun(
       {
+        conversationCaptureGeneration: 0,
         ...input,
         userId: 'user-1',
         contextPermissionGeneration: 1,
@@ -540,6 +569,7 @@ describe('global AgentRuntime repository', () => {
     await expect(
       runtime.requestExplicitContext(
         {
+          conversationCaptureGeneration: 0,
           ...input,
           userId: 'user-1',
           contextPermissionGeneration: 1,
@@ -558,6 +588,7 @@ describe('global AgentRuntime repository', () => {
     const nextInput = { ...input, turnId: 'next-budget-turn', nativeTurnId: 'native-next-budget-turn' };
     const next = await runtime.requestContextForRun(
       {
+        conversationCaptureGeneration: 0,
         ...nextInput,
         userId: 'user-1',
         contextPermissionGeneration: 1,
@@ -572,6 +603,7 @@ describe('global AgentRuntime repository', () => {
     await expect(
       runtime.requestExplicitContext(
         {
+          conversationCaptureGeneration: 0,
           ...nextInput,
           userId: 'user-1',
           contextPermissionGeneration: 1,
@@ -589,16 +621,21 @@ describe('global AgentRuntime repository', () => {
   });
 
   it('rolls back Context content but settles the accepted Exposure when the final owner check rejects', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-runtime-guard-'));
-    directories.push(directory);
-    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
-    databases.push(database);
-    runMigrations(database, defaultMigrationsDir);
+    const database = openRuntimeFixture('sapilume-global-runtime-guard-');
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
-    const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(database), new DeterministicContextPort('context'), 1_500, eligibleContext);
+    let allowed = true;
+    const context = new (class extends DeterministicContextPort {
+      override async prepare(request: Parameters<ContextPort['prepare']>[0]) {
+        const prepared = await super.prepare(request);
+        allowed = false;
+        return prepared;
+      }
+    })('context');
+    const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(database), context, 1_500, eligibleContext);
     const result = await runtime.requestContextForRun(
       {
+        conversationCaptureGeneration: 0,
         turnId: 'rejected-turn',
         userId: 'user-1',
         agentRegistrationId: 'agent-1',
@@ -612,7 +649,7 @@ describe('global AgentRuntime repository', () => {
         currentCwd: null,
         signal: new AbortController().signal,
       },
-      () => 'REJECTED',
+      () => (allowed ? 'ALLOWED' : 'REJECTED'),
     );
 
     expect(result).toMatchObject({ delivery: { outcome: 'REJECTED', detailCode: 'REJECTED' } });
@@ -622,11 +659,7 @@ describe('global AgentRuntime repository', () => {
   });
 
   it('rejects an accepted Context attempt when the user ends coordination before commit', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-runtime-end-race-'));
-    directories.push(directory);
-    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
-    databases.push(database);
-    runMigrations(database, defaultMigrationsDir);
+    const database = openRuntimeFixture('sapilume-global-runtime-end-race-');
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
     const deterministic = new DeterministicContextPort('must not commit');
@@ -647,6 +680,7 @@ describe('global AgentRuntime repository', () => {
     })();
     const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(database), context, 1_500, eligibleContext);
     const input = {
+      conversationCaptureGeneration: 0,
       turnId: 'end-race-turn',
       userId: 'user-1',
       agentRegistrationId: 'agent-1',
@@ -686,11 +720,7 @@ describe('global AgentRuntime repository', () => {
   });
 
   it('keeps every accepted timeout and worker failure as Run-first history without a Context Pack', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-runtime-timeout-'));
-    directories.push(directory);
-    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
-    databases.push(database);
-    runMigrations(database, defaultMigrationsDir);
+    const database = openRuntimeFixture('sapilume-global-runtime-timeout-');
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
     const deterministic = new DeterministicContextPort('context');
@@ -717,6 +747,7 @@ describe('global AgentRuntime repository', () => {
     const signal = new AbortController().signal;
     const result = await runtime.requestContextForRun(
       {
+        conversationCaptureGeneration: 0,
         turnId: 'timeout-turn',
         userId: 'user-1',
         agentRegistrationId: 'agent-1',
@@ -746,6 +777,7 @@ describe('global AgentRuntime repository', () => {
     });
     const refreshTimeout = await runtime.requestExplicitContext(
       {
+        conversationCaptureGeneration: 0,
         userId: 'user-1',
         agentRegistrationId: 'agent-1',
         connectorInstallationId: 'installation-1',
@@ -778,6 +810,7 @@ describe('global AgentRuntime repository', () => {
       eligibleContext,
     ).requestContextForRun(
       {
+        conversationCaptureGeneration: 0,
         turnId: 'unavailable-turn',
         userId: 'user-1',
         agentRegistrationId: 'agent-1',
@@ -807,6 +840,7 @@ describe('global AgentRuntime repository', () => {
       eligibleContext,
     ).requestContextForRun(
       {
+        conversationCaptureGeneration: 0,
         turnId: 'unexpected-prepare-turn',
         userId: 'user-1',
         agentRegistrationId: 'agent-1',
@@ -836,6 +870,7 @@ describe('global AgentRuntime repository', () => {
       eligibleContext,
     ).requestContextForRun(
       {
+        conversationCaptureGeneration: 0,
         turnId: 'unexpected-commit-turn',
         userId: 'user-1',
         agentRegistrationId: 'agent-1',
@@ -858,6 +893,7 @@ describe('global AgentRuntime repository', () => {
     };
     const noPackResult = await new AgentRuntime(new SqliteAgentRuntimeRepository(database), prepareDeadlineContext, 250, eligibleContext).requestContextForRun(
       {
+        conversationCaptureGeneration: 0,
         turnId: 'timeout-no-pack-turn',
         userId: 'user-1',
         agentRegistrationId: 'agent-1',
@@ -883,11 +919,7 @@ describe('global AgentRuntime repository', () => {
   });
 
   it('scopes native turn coordination to the canonical restore epoch', () => {
-    const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-runtime-restore-epoch-'));
-    directories.push(directory);
-    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
-    databases.push(database);
-    runMigrations(database, defaultMigrationsDir);
+    const database = openRuntimeFixture('sapilume-global-runtime-restore-epoch-');
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
     const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(database), new DeterministicContextPort(), 1_500, ineligibleContext);
@@ -917,11 +949,7 @@ describe('global AgentRuntime repository', () => {
   });
 
   it.each([9_000, 20_000])('records Context duration from the monotonic clock when wall time becomes %i', async (completedAtMs) => {
-    const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-runtime-monotonic-'));
-    directories.push(directory);
-    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
-    databases.push(database);
-    runMigrations(database, defaultMigrationsDir);
+    const database = openRuntimeFixture('sapilume-global-runtime-monotonic-');
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
 
@@ -939,6 +967,7 @@ describe('global AgentRuntime repository', () => {
     try {
       const result = await new AgentRuntime(new SqliteAgentRuntimeRepository(database), context, 1_500, eligibleContext).requestContextForRun(
         {
+          conversationCaptureGeneration: 0,
           turnId: `monotonic-turn-${completedAtMs}`,
           userId: 'user-1',
           agentRegistrationId: 'agent-1',
@@ -964,11 +993,7 @@ describe('global AgentRuntime repository', () => {
   });
 
   it('shares one terminal resolution for concurrent requests of the same turn', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-runtime-concurrent-'));
-    directories.push(directory);
-    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
-    databases.push(database);
-    runMigrations(database, defaultMigrationsDir);
+    const database = openRuntimeFixture('sapilume-global-runtime-concurrent-');
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
     const deterministic = new DeterministicContextPort('shared context');
@@ -994,6 +1019,7 @@ describe('global AgentRuntime repository', () => {
     };
     const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(database), context, 1_500, eligibleContext);
     const input = {
+      conversationCaptureGeneration: 0,
       turnId: 'concurrent-turn',
       userId: 'user-1',
       agentRegistrationId: 'agent-1',
@@ -1027,11 +1053,7 @@ describe('global AgentRuntime repository', () => {
   });
 
   it('admits only one of two different concurrent explicit requests and never queues the loser', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-runtime-refresh-race-'));
-    directories.push(directory);
-    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
-    databases.push(database);
-    runMigrations(database, defaultMigrationsDir);
+    const database = openRuntimeFixture('sapilume-global-runtime-refresh-race-');
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
     let release!: () => void;
@@ -1060,9 +1082,10 @@ describe('global AgentRuntime repository', () => {
       currentCwd: null,
       signal: new AbortController().signal,
     } as const;
-    const initial = await runtime.requestContextForRun({ ...input, taskText: 'initial query' }, () => 'ALLOWED');
+    const initial = await runtime.requestContextForRun({ conversationCaptureGeneration: 0, ...input, taskText: 'initial query' }, () => 'ALLOWED');
     const winner = runtime.requestExplicitContext(
       {
+        conversationCaptureGeneration: 0,
         ...input,
         runId: initial.record.runId,
         baseExposureId: initial.delivery.exposureId,
@@ -1074,6 +1097,7 @@ describe('global AgentRuntime repository', () => {
     await expect(
       runtime.requestExplicitContext(
         {
+          conversationCaptureGeneration: 0,
           ...input,
           runId: initial.record.runId,
           baseExposureId: initial.delivery.exposureId,
@@ -1090,11 +1114,7 @@ describe('global AgentRuntime repository', () => {
   });
 
   it('keeps one initial and two explicit Context attempts independent while enforcing idempotency, base and budget', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-runtime-refresh-'));
-    directories.push(directory);
-    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
-    databases.push(database);
-    runMigrations(database, defaultMigrationsDir);
+    const database = openRuntimeFixture('sapilume-global-runtime-refresh-');
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
     const repository = new SqliteAgentRuntimeRepository(database);
@@ -1112,14 +1132,15 @@ describe('global AgentRuntime repository', () => {
       currentCwd: null,
       signal: new AbortController().signal,
     } as const;
-    const initial = await runtime.requestContextForRun({ ...input, taskText: 'initial query' }, () => 'ALLOWED');
+    const initial = await runtime.requestContextForRun({ conversationCaptureGeneration: 0, ...input, taskText: 'initial query' }, () => 'ALLOWED');
     const other = await runtime.requestContextForRun(
-      { ...input, turnId: 'other-refresh-turn', nativeTurnId: 'native-other-refresh-turn', taskText: 'other initial query' },
+      { conversationCaptureGeneration: 0, ...input, turnId: 'other-refresh-turn', nativeTurnId: 'native-other-refresh-turn', taskText: 'other initial query' },
       () => 'ALLOWED',
     );
     await expect(
       runtime.requestExplicitContext(
         {
+          conversationCaptureGeneration: 0,
           ...input,
           runId: initial.record.runId,
           baseExposureId: other.delivery.exposureId,
@@ -1131,6 +1152,7 @@ describe('global AgentRuntime repository', () => {
     ).rejects.toMatchObject({ code: 'AGENT_RUNTIME_CONTEXT_BASE_MISMATCH' });
     const first = await runtime.requestExplicitContext(
       {
+        conversationCaptureGeneration: 0,
         ...input,
         runId: initial.record.runId,
         baseExposureId: initial.delivery.exposureId,
@@ -1141,6 +1163,7 @@ describe('global AgentRuntime repository', () => {
     );
     const firstReplay = await runtime.requestExplicitContext(
       {
+        conversationCaptureGeneration: 0,
         ...input,
         runId: initial.record.runId,
         baseExposureId: initial.delivery.exposureId,
@@ -1152,6 +1175,7 @@ describe('global AgentRuntime repository', () => {
     await expect(
       runtime.requestExplicitContext(
         {
+          conversationCaptureGeneration: 0,
           ...input,
           runId: initial.record.runId,
           baseExposureId: initial.delivery.exposureId,
@@ -1163,6 +1187,7 @@ describe('global AgentRuntime repository', () => {
     ).rejects.toMatchObject({ code: 'AGENT_RUNTIME_CONTEXT_REQUEST_CONFLICT' });
     const second = await runtime.requestExplicitContext(
       {
+        conversationCaptureGeneration: 0,
         ...input,
         runId: initial.record.runId,
         baseExposureId: first.delivery.exposureId,
@@ -1171,7 +1196,10 @@ describe('global AgentRuntime repository', () => {
       },
       () => 'ALLOWED',
     );
-    const initialReplayAfterRefresh = await runtime.requestContextForRun({ ...input, taskText: 'initial query' }, () => 'ALLOWED');
+    const initialReplayAfterRefresh = await runtime.requestContextForRun(
+      { conversationCaptureGeneration: 0, ...input, taskText: 'initial query' },
+      () => 'ALLOWED',
+    );
 
     if ('transient' in initial || 'transient' in first || 'transient' in firstReplay || 'transient' in second) {
       throw new Error('deterministic Context fixture must settle every explicit request');
@@ -1195,6 +1223,7 @@ describe('global AgentRuntime repository', () => {
     await expect(
       runtime.requestExplicitContext(
         {
+          conversationCaptureGeneration: 0,
           ...input,
           runId: initial.record.runId,
           baseExposureId: second.delivery.exposureId,
@@ -1207,6 +1236,7 @@ describe('global AgentRuntime repository', () => {
     await expect(
       runtime.requestExplicitContext(
         {
+          conversationCaptureGeneration: 0,
           ...input,
           runId: initial.record.runId,
           baseExposureId: initial.delivery.exposureId,

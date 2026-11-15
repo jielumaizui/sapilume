@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { PublicWebTransport } from '../external-search/public-web-transport.js';
+import type { PublicWebSendFact, PublicWebTransport } from '../external-search/public-web-transport.js';
 import type { ModelTransport } from '../cognition-model/cognition-json-adapter.js';
 import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { RunningCore } from '../../composition/root.js';
@@ -255,6 +255,49 @@ describe('judgment standard routes', () => {
 });
 
 describe('external search profile routes', () => {
+  it.each([false, true])('reports bounded cleanup responsibility through real HTTP, SQLite queue failure=%s', async (queueUnavailable) => {
+    const { core, platform, commandHeaders } = await fixture();
+    await core.stack.stopBackgroundWork();
+    core.stack.db.exec(
+      `CREATE TRIGGER ap01_fail_profile BEFORE INSERT ON app_configuration_values
+         WHEN NEW.key='p5.external_search_profile' BEGIN SELECT RAISE(ABORT,'PRIVATE_PROFILE_DIAGNOSTIC'); END`,
+    );
+    if (queueUnavailable)
+      core.stack.db.exec(
+        "CREATE TRIGGER ap01_fail_queue BEFORE INSERT ON uc_credential_cleanup_operations BEGIN SELECT RAISE(ABORT,'PRIVATE_QUEUE_DIAGNOSTIC'); END",
+      );
+    const deletion = vi.spyOn(platform.credentials, 'delete').mockRejectedValue(new Error('PRIVATE_NATIVE_DIAGNOSTIC'));
+    try {
+      const secret = 'tvly-synthetic-ap01-only-secret';
+      const result = await post(core, commandHeaders, '/api/v1/p5/external-search/profile', {
+        expectedGeneration: 0,
+        enabled: true,
+        fetchEgressClass: 'PUBLIC_HTTPS_SSRF_GUARDED',
+        resultHostAllowlist: [],
+        credentialSlots: [1, 2, 3].map((ordinal) => ({ ordinal, quotaPoolRef: 'default', credential: { action: 'set', secret } })),
+      });
+      const refs = deletion.mock.calls.map((call) => call[1]);
+      expect(refs).toHaveLength(3);
+      expect(result).toEqual({
+        status: 500,
+        body: {
+          error: {
+            code: 'EXTERNAL_SEARCH_PROFILE_SAVE_CLEANUP_FAILED',
+            details: {
+              profileSaved: false,
+              cleanup: refs.map((credentialRef) => ({ credentialRef, cleanupRecord: queueUnavailable ? 'NOT_RECORDED' : 'RECORDED' })),
+            },
+          },
+        },
+      });
+      expect(JSON.stringify(result.body)).not.toMatch(/PRIVATE_|stack|synthetic-ap01-only-secret/u);
+      expect(core.stack.db.get('SELECT count(*) AS count FROM uc_credential_cleanup_operations')).toEqual({ count: queueUnavailable ? 0 : 3 });
+      expect(core.stack.db.get("SELECT value_json FROM app_configuration_values WHERE key='p5.external_search_profile'")).toBeUndefined();
+    } finally {
+      deletion.mockRestore();
+    }
+  });
+
   it('stores only credential references, preserves CAS, and does not send a request', async () => {
     const { core, platform, readHeaders, commandHeaders } = await fixture();
     const initial = await http({ port: core.port, path: '/api/v1/p5/external-search/profile', headers: readHeaders });
@@ -711,60 +754,72 @@ async function localEvidenceSafetyServer() {
   const calls: Array<{ method: 'GET' | 'POST'; url: string }> = [];
   const transport: PublicWebTransport = {
     async request(input) {
-      calls.push({ method: input.method, url: input.url });
-      const path =
-        input.method === 'GET' && input.url === 'https://api.tavily.com/usage'
-          ? '/usage'
-          : input.method === 'POST' && input.url === 'https://api.tavily.com/search'
-            ? '/search'
-            : input.method === 'GET' && input.url === 'https://evidence.example/robots.txt'
-              ? '/robots.txt'
-              : input.method === 'GET' && input.url === 'https://evidence.example/report'
-                ? '/report'
-                : null;
-      if (path === null || input.policy.allowedPorts.join(',') !== '443') throw new Error('SAFETY_SERVER_DESTINATION_INVALID');
-      return await new Promise<Awaited<ReturnType<PublicWebTransport['request']>>>((resolve, reject) => {
-        const outgoing = httpsRequest(
-          {
-            hostname: 'localhost',
-            family: 4,
-            port,
-            path,
-            method: input.method,
-            headers: input.headers,
-            ca: certificate.cert,
-            servername: 'localhost',
-            signal: input.signal,
-          },
-          (incoming) => {
-            const chunks: Buffer[] = [];
-            let byteCount = 0;
-            const peerAddress = incoming.socket.remoteAddress ?? '';
-            incoming.on('data', (chunk: Buffer) => {
-              byteCount += chunk.byteLength;
-              if (byteCount > input.maximumResponseBytes) {
-                outgoing.destroy(new Error('SAFETY_SERVER_RESPONSE_TOO_LARGE'));
-                return;
-              }
-              chunks.push(Buffer.from(chunk));
-            });
-            incoming.once('end', () =>
-              resolve({
-                statusCode: incoming.statusCode ?? 0,
-                headers: Object.fromEntries(Object.entries(incoming.headers).flatMap(([name, value]) => (typeof value === 'string' ? [[name, value]] : []))),
-                body: Buffer.concat(chunks),
-                url: input.url,
-                peerAddress,
-              }),
-            );
-            incoming.once('error', reject);
-          },
-        );
-        outgoing.setTimeout(input.timeoutMs, () => outgoing.destroy(new Error('SAFETY_SERVER_TIMEOUT')));
-        outgoing.once('error', reject);
-        if (input.body !== null) outgoing.write(input.body);
-        outgoing.end();
-      });
+      let sendFact: PublicWebSendFact = 'NOT_SENT';
+      try {
+        calls.push({ method: input.method, url: input.url });
+        const path =
+          input.method === 'GET' && input.url === 'https://api.tavily.com/usage'
+            ? '/usage'
+            : input.method === 'POST' && input.url === 'https://api.tavily.com/search'
+              ? '/search'
+              : input.method === 'GET' && input.url === 'https://evidence.example/robots.txt'
+                ? '/robots.txt'
+                : input.method === 'GET' && input.url === 'https://evidence.example/report'
+                  ? '/report'
+                  : null;
+        if (path === null || input.policy.allowedPorts.join(',') !== '443') throw new Error('SAFETY_SERVER_DESTINATION_INVALID');
+        return await new Promise<Awaited<ReturnType<PublicWebTransport['request']>>>((resolve, reject) => {
+          const outgoing = httpsRequest(
+            {
+              hostname: 'localhost',
+              family: 4,
+              port,
+              path,
+              method: input.method,
+              headers: input.headers,
+              ca: certificate.cert,
+              servername: 'localhost',
+              signal: input.signal,
+            },
+            (incoming) => {
+              sendFact = 'RESPONSE_RECEIVED';
+              const chunks: Buffer[] = [];
+              let byteCount = 0;
+              const peerAddress = incoming.socket.remoteAddress ?? '';
+              incoming.on('data', (chunk: Buffer) => {
+                byteCount += chunk.byteLength;
+                if (byteCount > input.maximumResponseBytes) {
+                  outgoing.destroy(new Error('SAFETY_SERVER_RESPONSE_TOO_LARGE'));
+                  return;
+                }
+                chunks.push(Buffer.from(chunk));
+              });
+              incoming.once('end', () =>
+                resolve({
+                  outcome: 'RESPONSE',
+                  response: {
+                    statusCode: incoming.statusCode ?? 0,
+                    headers: Object.fromEntries(
+                      Object.entries(incoming.headers).flatMap(([name, value]) => (typeof value === 'string' ? [[name, value]] : [])),
+                    ),
+                    body: Buffer.concat(chunks),
+                    url: input.url,
+                    peerAddress,
+                  },
+                }),
+              );
+              incoming.once('error', reject);
+            },
+          );
+          outgoing.setTimeout(input.timeoutMs, () => outgoing.destroy(new Error('SAFETY_SERVER_TIMEOUT')));
+          outgoing.once('error', reject);
+          sendFact = 'UNKNOWN';
+          if (input.body !== null) outgoing.write(input.body);
+          outgoing.end();
+        });
+      } catch (error) {
+        return { outcome: 'FAILED', sendFact, error };
+      }
     },
   };
   return { transport, calls, received };

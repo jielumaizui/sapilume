@@ -440,6 +440,7 @@ describe('global SourceEvidence owner', () => {
     const payloadHash = sha256(payload);
     const accepted = sourceEvidence.connectorCapture.accept(
       {
+        userId: 'user-1',
         agentRegistrationId: 'agent-1',
         connectorInstallationId: 'installation-1',
         nativeSessionId: 'session-1',
@@ -462,6 +463,7 @@ describe('global SourceEvidence owner', () => {
     );
     const replayAcceptance = sourceEvidence.connectorCapture.accept(
       {
+        userId: 'user-1',
         agentRegistrationId: 'agent-1',
         connectorInstallationId: 'installation-1',
         nativeSessionId: 'session-1',
@@ -513,6 +515,7 @@ describe('global SourceEvidence owner', () => {
     expect(sourceEvidence.connectorCapture.purgeTerminal(Date.now() + 1, 10)).toBe(1);
     const replayAfterReceiptPurge = sourceEvidence.connectorCapture.accept(
       {
+        userId: 'user-1',
         agentRegistrationId: 'agent-1',
         connectorInstallationId: 'installation-1',
         nativeSessionId: 'session-1',
@@ -578,7 +581,7 @@ describe('global SourceEvidence owner', () => {
     };
 
     const accepted = sourceEvidence.connectorCapture.accept(
-      { ...common, nativeCursor: 'cursor-9' },
+      { userId: 'user-1', ...common, nativeCursor: 'cursor-9' },
       {
         maxPendingEvents: 10,
         maxPendingPayloadBytes: 10_000,
@@ -591,6 +594,7 @@ describe('global SourceEvidence owner', () => {
     });
     sourceEvidence.connectorCapture.accept(
       {
+        userId: 'user-1',
         ...common,
         nativeTurnId: 'native-turn-gap',
         bridgeRequestId: 'request-gap',
@@ -605,10 +609,7 @@ describe('global SourceEvidence owner', () => {
     });
     expect(() =>
       sourceEvidence.connectorCapture.accept(
-        {
-          ...common,
-          continuityGap: { code: 'CORE_UNREACHABLE', afterCursor: 'cursor-8' },
-        },
+        { userId: 'user-1', ...common, continuityGap: { code: 'CORE_UNREACHABLE', afterCursor: 'cursor-8' } },
         { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 },
       ),
     ).toThrow(SourceEvidenceEventConflict);
@@ -631,6 +632,7 @@ describe('global SourceEvidence owner', () => {
     } as const;
     const prompt = sourceEvidence.connectorCapture.accept(
       {
+        userId: 'user-1',
         ...common,
         eventKind: 'USER_PROMPT_SUBMITTED',
         bridgeRequestId: 'request-user',
@@ -643,6 +645,7 @@ describe('global SourceEvidence owner', () => {
     );
     const stop = sourceEvidence.connectorCapture.accept(
       {
+        userId: 'user-1',
         ...common,
         eventKind: 'ASSISTANT_STOP_OBSERVED',
         bridgeRequestId: 'request-stop',
@@ -1110,13 +1113,13 @@ describe('global SourceEvidence owner', () => {
     });
     await convergeExactQuoteIndex(exactQuoteIndex);
     const readContentObject = vi.spyOn(repository, 'readContentObject');
-    const webSourceExpired = vi.spyOn(repository, 'webSourceExpired');
+    const webSourceMetadata = vi.spyOn(repository, 'findWebSourceReadMetadata');
     await expect(sourceEvidence.resolveExactQuote({ quote: 'target' })).resolves.toMatchObject({
       outcome: 'UNIQUE',
       span: { quote: 'target', startUtf8Byte: 7, endUtf8Byte: 13 },
     });
     expect(readContentObject).not.toHaveBeenCalled();
-    expect(webSourceExpired).not.toHaveBeenCalled();
+    expect(webSourceMetadata).not.toHaveBeenCalled();
     await expect(sourceEvidence.resolveExactQuote({ quote: '🙂🙃🙂' })).resolves.toMatchObject({
       outcome: 'UNIQUE',
       span: { quote: '🙂🙃🙂', startUtf8Byte: 6, endUtf8Byte: 18 },

@@ -4,12 +4,8 @@ import { join, toNamespacedPath } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import Database from 'better-sqlite3';
 import { afterEach, expect, it, vi } from 'vitest';
-import {
-  checkpointDatabaseFileOnWindows,
-  type DatabaseCheckpointResult,
-  parseDatabaseCheckpointResult,
-} from '../adapters/sqlite/database-checkpoint-process.js';
-import { WindowsDatabaseChildUnreapedError } from '../adapters/sqlite/database-child-process-supervisor.js';
+import { checkpointDatabaseFile, type DatabaseCheckpointResult, parseDatabaseCheckpointResult } from '../adapters/sqlite/database-checkpoint-process.js';
+import { DatabaseChildUnreapedError } from '../adapters/sqlite/database-child-process-supervisor.js';
 import { WindowsSqliteDatabase } from '../adapters/sqlite/windows-sqlite-database.js';
 import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 
@@ -63,7 +59,7 @@ async function expectCheckpointBurstFailure(operation: Promise<void>, expectedFa
   expect((failure as AggregateError).errors).toEqual(expectedFailures);
 }
 
-it.runIf(process.platform === 'win32').each(['complete', 'cancel'] as const)(
+it.runIf(process.platform === 'win32' || process.platform === 'darwin').each(['complete', 'cancel'] as const)(
   'lets a directory writer %s an active checkpoint wait without losing the child or late writes',
   async (mode) => {
     const directory = mkdtempSync(join(tmpdir(), 'sapilume-directory-checkpoint-wait-'));
@@ -75,7 +71,7 @@ it.runIf(process.platform === 'win32').each(['complete', 'cancel'] as const)(
     const release = deferred<void>();
     let passiveCalls = 0;
     const checkpoint = vi.fn(async (source: string, timeout: number, kind: 'PASSIVE' | 'TRUNCATE') => {
-      const result = await checkpointDatabaseFileOnWindows(source, timeout, kind);
+      const result = await checkpointDatabaseFile(source, timeout, kind);
       if (kind === 'PASSIVE' && ++passiveCalls === 1) {
         started.resolve();
         await release.promise;
@@ -145,373 +141,381 @@ it.runIf(process.platform === 'win32').each(['complete', 'cancel'] as const)(
   },
 );
 
-it.runIf(process.platform === 'win32')('rolls back an explicit async transaction and fences its continuation until settlement', async () => {
-  const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-async-transaction-'));
-  if (process.platform === 'win32') {
-    fixtureDirectories.add(directory);
-  }
-  const driver = new Database(toNamespacedPath(join(directory, 'writer.db')));
-  if (process.platform === 'win32') {
-    fixtureDatabases.add(driver);
-  }
-  const database = new WindowsSqliteDatabase(driver, { checkpointFile: vi.fn(async () => checkpointResult()) });
-  if (process.platform === 'win32') {
-    fixtureDatabases.delete(driver);
-    fixtureDatabases.add(database);
-  }
-  const release = deferred<void>();
-  let asyncOperation!: Promise<void>;
-  const primaryFailures: unknown[] = [];
-  try {
-    database.enableWriteAheadLog();
-    database.exec('CREATE TABLE payload (id INTEGER PRIMARY KEY)');
-    database.checkpointWriteAheadLog();
-    database.enableAutomaticWriteAheadLogCheckpoints();
-
-    expect(() =>
-      database.transaction(() => {
-        asyncOperation = (async () => {
-          database.run('INSERT INTO payload VALUES (1)');
-          await release.promise;
-          database.run('INSERT INTO payload VALUES (2)');
-        })();
-        return asyncOperation;
-      }),
-    ).toThrow('SQLITE_ASYNC_TRANSACTION_UNSUPPORTED');
-    expect(database.all('SELECT id FROM payload')).toEqual([]);
-    expect(() => database.run('INSERT INTO payload VALUES (3)')).toThrow('SQLITE_ASYNC_TRANSACTION_UNSUPPORTED');
-    await expect(database.waitForWriteAheadLogCheckpoint()).rejects.toThrow('SQLITE_ASYNC_TRANSACTION_UNSUPPORTED');
-    await expect(database.drainWriteAheadLogCheckpoint()).rejects.toThrow('SQLITE_ASYNC_TRANSACTION_UNSUPPORTED');
-    expect(() => database.close()).toThrow('SQLITE_ASYNC_TRANSACTION_UNSUPPORTED');
-
-    release.resolve(undefined);
-    await expect(asyncOperation).rejects.toThrow('SQLITE_ASYNC_TRANSACTION_UNSUPPORTED');
-    await Promise.resolve();
-    database.run('INSERT INTO payload VALUES (3)');
-    await database.waitForWriteAheadLogCheckpoint();
-    expect(database.all('SELECT id FROM payload')).toEqual([{ id: 3 }]);
-    await database.drainWriteAheadLogCheckpoint();
-  } catch (error) {
-    primaryFailures.push(error);
-    throw error;
-  } finally {
-    release.resolve(undefined);
-    await Promise.allSettled([asyncOperation]);
-    const failures: unknown[] = [...primaryFailures];
-    for (const cleanup of [() => database.drainWriteAheadLogCheckpoint(), () => database.close(), () => removeTestDirectory(directory)]) {
-      try {
-        await cleanup();
-      } catch (error) {
-        failures.push(error);
-      }
+it.runIf(process.platform === 'win32' || process.platform === 'darwin')(
+  'rolls back an explicit async transaction and fences its continuation until settlement',
+  async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-async-transaction-'));
+    if (process.platform === 'win32') {
+      fixtureDirectories.add(directory);
     }
-    if (failures.length > primaryFailures.length) throw new AggregateError(failures, 'checkpoint fixture cleanup failed');
-  }
-});
-
-it.runIf(process.platform === 'win32')('forces explicit wait and drain generations without the background quiet delay', async () => {
-  const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-force-due-'));
-  if (process.platform === 'win32') {
-    fixtureDirectories.add(directory);
-  }
-  const driver = new Database(toNamespacedPath(join(directory, 'writer.db')));
-  if (process.platform === 'win32') {
-    fixtureDatabases.add(driver);
-  }
-  const passiveStarted = [deferred<void>(), deferred<void>()];
-  const passiveResult = [deferred<DatabaseCheckpointResult>(), deferred<DatabaseCheckpointResult>()];
-  const truncateStarted = deferred<void>();
-  const truncateResult = deferred<DatabaseCheckpointResult>();
-  const modes: Array<'PASSIVE' | 'TRUNCATE'> = [];
-  let drain: Promise<void> | undefined;
-  let passiveCalls = 0;
-  const checkpoint = vi.fn(async (_path: string, _timeout: number, mode: 'PASSIVE' | 'TRUNCATE') => {
-    modes.push(mode);
-    if (mode === 'TRUNCATE') {
-      truncateStarted.resolve();
-      return truncateResult.promise;
+    const driver = new Database(toNamespacedPath(join(directory, 'writer.db')));
+    if (process.platform === 'win32') {
+      fixtureDatabases.add(driver);
     }
-    const call = passiveCalls;
-    passiveCalls += 1;
-    passiveStarted[call]?.resolve();
-    return passiveResult[call]?.promise ?? checkpointResult();
-  });
-  const database = new WindowsSqliteDatabase(driver, { checkpointFile: checkpoint });
-  if (process.platform === 'win32') {
-    fixtureDatabases.delete(driver);
-    fixtureDatabases.add(database);
-  }
-  const primaryFailures: unknown[] = [];
-  try {
-    vi.useFakeTimers();
-    // The imported monotonic clock must advance with the timer used by the checkpoint owner.
-    vi.spyOn(performance, 'now').mockImplementation(() => Date.now());
-    database.enableWriteAheadLog();
-    database.exec('CREATE TABLE payload (id INTEGER PRIMARY KEY)');
-    database.checkpointWriteAheadLog();
-    database.enableAutomaticWriteAheadLogCheckpoints();
-
-    database.run('INSERT INTO payload VALUES (1)');
-    await Promise.resolve();
-    expect(checkpoint).not.toHaveBeenCalled();
-    const wait = database.waitForWriteAheadLogCheckpoint();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(passiveStarted[0]!.resolve).toHaveBeenCalled();
-    expect(modes).toEqual(['PASSIVE']);
-    passiveResult[0]!.resolve(checkpointResult());
-    await wait;
-
-    database.run('INSERT INTO payload VALUES (2)');
-    await Promise.resolve();
-    drain = database.drainWriteAheadLogCheckpoint();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(passiveStarted[1]!.resolve).toHaveBeenCalled();
-    expect(modes).toEqual(['PASSIVE', 'PASSIVE']);
-    passiveResult[1]!.resolve(checkpointResult());
-    await vi.advanceTimersByTimeAsync(0);
-    expect(truncateStarted.resolve).toHaveBeenCalled();
-    expect(modes).toEqual(['PASSIVE', 'PASSIVE', 'TRUNCATE']);
-    truncateResult.resolve(checkpointResult());
-    await drain;
-  } catch (error) {
-    primaryFailures.push(error);
-    throw error;
-  } finally {
-    for (const result of passiveResult) result.resolve(checkpointResult());
-    truncateResult.resolve(checkpointResult());
-    const failures: unknown[] = [...primaryFailures];
+    const database = new WindowsSqliteDatabase(driver, { checkpointFile: vi.fn(async () => checkpointResult()) });
+    if (process.platform === 'win32') {
+      fixtureDatabases.delete(driver);
+      fixtureDatabases.add(database);
+    }
+    const release = deferred<void>();
+    let asyncOperation!: Promise<void>;
+    const primaryFailures: unknown[] = [];
     try {
-      const closing = Promise.allSettled([drain ?? database.drainWriteAheadLogCheckpoint()]);
-      // Cleanup advances the ordinary cadence even when the force-wake path under test is broken.
-      await vi.advanceTimersByTimeAsync(8_000);
-      const [result] = await closing;
-      if (result?.status === 'rejected') throw result.reason;
+      database.enableWriteAheadLog();
+      database.exec('CREATE TABLE payload (id INTEGER PRIMARY KEY)');
+      database.checkpointWriteAheadLog();
+      database.enableAutomaticWriteAheadLogCheckpoints();
+
+      expect(() =>
+        database.transaction(() => {
+          asyncOperation = (async () => {
+            database.run('INSERT INTO payload VALUES (1)');
+            await release.promise;
+            database.run('INSERT INTO payload VALUES (2)');
+          })();
+          return asyncOperation;
+        }),
+      ).toThrow('SQLITE_ASYNC_TRANSACTION_UNSUPPORTED');
+      expect(database.all('SELECT id FROM payload')).toEqual([]);
+      expect(() => database.run('INSERT INTO payload VALUES (3)')).toThrow('SQLITE_ASYNC_TRANSACTION_UNSUPPORTED');
+      await expect(database.waitForWriteAheadLogCheckpoint()).rejects.toThrow('SQLITE_ASYNC_TRANSACTION_UNSUPPORTED');
+      await expect(database.drainWriteAheadLogCheckpoint()).rejects.toThrow('SQLITE_ASYNC_TRANSACTION_UNSUPPORTED');
+      expect(() => database.close()).toThrow('SQLITE_ASYNC_TRANSACTION_UNSUPPORTED');
+
+      release.resolve(undefined);
+      await expect(asyncOperation).rejects.toThrow('SQLITE_ASYNC_TRANSACTION_UNSUPPORTED');
+      await Promise.resolve();
+      database.run('INSERT INTO payload VALUES (3)');
+      await database.waitForWriteAheadLogCheckpoint();
+      expect(database.all('SELECT id FROM payload')).toEqual([{ id: 3 }]);
+      await database.drainWriteAheadLogCheckpoint();
     } catch (error) {
-      failures.push(error);
-    }
-    for (const cleanup of [
-      () => database.close(),
-      () => removeTestDirectory(directory),
-      () => vi.mocked(performance.now).mockRestore(),
-      () => vi.useRealTimers(),
-    ]) {
-      try {
-        cleanup();
-      } catch (error) {
-        failures.push(error);
+      primaryFailures.push(error);
+      throw error;
+    } finally {
+      release.resolve(undefined);
+      await Promise.allSettled([asyncOperation]);
+      const failures: unknown[] = [...primaryFailures];
+      for (const cleanup of [() => database.drainWriteAheadLogCheckpoint(), () => database.close(), () => removeTestDirectory(directory)]) {
+        try {
+          await cleanup();
+        } catch (error) {
+          failures.push(error);
+        }
       }
+      if (failures.length > primaryFailures.length) throw new AggregateError(failures, 'checkpoint fixture cleanup failed');
     }
-    if (failures.length > primaryFailures.length) throw new AggregateError(failures, 'checkpoint fixture cleanup failed');
-  }
-});
+  },
+);
 
-it.runIf(process.platform === 'win32')('wait completes its invocation generation while writes arriving during the child stay pending', async () => {
-  const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-fence-'));
-  if (process.platform === 'win32') {
-    fixtureDirectories.add(directory);
-  }
-  const driver = new Database(toNamespacedPath(join(directory, 'writer.db')));
-  if (process.platform === 'win32') {
-    fixtureDatabases.add(driver);
-  }
-  const firstStarted = deferred<void>();
-  const firstResult = deferred<DatabaseCheckpointResult>();
-  const secondStarted = deferred<void>();
-  const secondResult = deferred<DatabaseCheckpointResult>();
-  let passiveCalls = 0;
-  const checkpoint = vi.fn(async (_path: string, _timeout: number, mode: 'PASSIVE' | 'TRUNCATE') => {
-    if (mode === 'TRUNCATE') return checkpointResult();
-    passiveCalls += 1;
-    if (passiveCalls === 1) {
-      firstStarted.resolve();
-      return firstResult.promise;
+it.runIf(process.platform === 'win32' || process.platform === 'darwin')(
+  'forces explicit wait and drain generations without the background quiet delay',
+  async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-force-due-'));
+    if (process.platform === 'win32') {
+      fixtureDirectories.add(directory);
     }
-    secondStarted.resolve();
-    return secondResult.promise;
-  });
-  const database = new WindowsSqliteDatabase(driver, { checkpointFile: checkpoint });
-  if (process.platform === 'win32') {
-    fixtureDatabases.delete(driver);
-    fixtureDatabases.add(database);
-  }
-  const primaryFailures: unknown[] = [];
-  try {
-    database.enableWriteAheadLog();
-    database.exec('CREATE TABLE payload (id INTEGER PRIMARY KEY)');
-    database.enableAutomaticWriteAheadLogCheckpoints();
-    database.run('INSERT INTO payload VALUES (1)');
-    const firstFence = database.waitForWriteAheadLogCheckpoint();
-    let firstFenceSettled = false;
-    void firstFence.then(() => {
-      firstFenceSettled = true;
-    });
-    await vi.waitFor(() => expect(firstStarted.resolve).toHaveBeenCalled());
-    await Promise.resolve();
-    expect(firstFenceSettled).toBe(false);
-
-    for (let id = 2; id <= 32; id += 1) database.run('INSERT INTO payload VALUES (?)', id);
-    firstResult.resolve(checkpointResult());
-    await firstFence;
-
-    expect(firstFenceSettled).toBe(true);
-    expect(passiveCalls).toBe(1);
-    expect(() => database.close()).toThrow('SQLITE_CHECKPOINT_ACTIVE_ON_CLOSE');
-    const newerFence = database.waitForWriteAheadLogCheckpoint();
-    let newerFenceSettled = false;
-    void newerFence.then(() => {
-      newerFenceSettled = true;
-    });
-    await vi.waitFor(() => expect(secondStarted.resolve).toHaveBeenCalled());
-    await Promise.resolve();
-    expect(newerFenceSettled).toBe(false);
-    secondResult.resolve(checkpointResult());
-    await newerFence;
-    expect(newerFenceSettled).toBe(true);
-    expect(passiveCalls).toBe(2);
-    await database.drainWriteAheadLogCheckpoint();
-  } catch (error) {
-    primaryFailures.push(error);
-    throw error;
-  } finally {
-    firstResult.resolve(checkpointResult());
-    secondResult.resolve(checkpointResult());
-    const failures: unknown[] = [...primaryFailures];
-    for (const cleanup of [() => database.drainWriteAheadLogCheckpoint(), () => database.close(), () => removeTestDirectory(directory)]) {
-      try {
-        await cleanup();
-      } catch (error) {
-        failures.push(error);
+    const driver = new Database(toNamespacedPath(join(directory, 'writer.db')));
+    if (process.platform === 'win32') {
+      fixtureDatabases.add(driver);
+    }
+    const passiveStarted = deferred<void>();
+    const passiveResult = deferred<DatabaseCheckpointResult>();
+    const truncateStarted = deferred<void>();
+    const truncateResult = deferred<DatabaseCheckpointResult>();
+    const modes: Array<'PASSIVE' | 'TRUNCATE'> = [];
+    let drain: Promise<void> | undefined;
+    const checkpoint = vi.fn(async (_path: string, _timeout: number, mode: 'PASSIVE' | 'TRUNCATE') => {
+      modes.push(mode);
+      if (mode === 'TRUNCATE') {
+        truncateStarted.resolve();
+        return truncateResult.promise;
       }
-    }
-    if (failures.length > primaryFailures.length) throw new AggregateError(failures, 'checkpoint fixture cleanup failed');
-  }
-});
-
-it.runIf(process.platform === 'win32')('drain settles the completed generation promise before taking the truncate owner', async () => {
-  const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-drain-settlement-'));
-  if (process.platform === 'win32') {
-    fixtureDirectories.add(directory);
-  }
-  const driver = new Database(toNamespacedPath(join(directory, 'writer.db')));
-  if (process.platform === 'win32') {
-    fixtureDatabases.add(driver);
-  }
-  const passiveStarted = deferred<void>();
-  const passiveResult = deferred<DatabaseCheckpointResult>();
-  const calls: Array<Readonly<{ timeoutMs: number; mode: 'PASSIVE' | 'TRUNCATE' }>> = [];
-  const checkpoint = vi.fn(async (_path: string, timeoutMs: number, mode: 'PASSIVE' | 'TRUNCATE') => {
-    calls.push({ timeoutMs, mode });
-    if (mode === 'PASSIVE') {
       passiveStarted.resolve();
       return passiveResult.promise;
+    });
+    const database = new WindowsSqliteDatabase(driver, { checkpointFile: checkpoint });
+    if (process.platform === 'win32') {
+      fixtureDatabases.delete(driver);
+      fixtureDatabases.add(database);
     }
-    return checkpointResult();
-  });
-  const database = new WindowsSqliteDatabase(driver, { checkpointFile: checkpoint });
-  if (process.platform === 'win32') {
-    fixtureDatabases.delete(driver);
-    fixtureDatabases.add(database);
-  }
-  const primaryFailures: unknown[] = [];
-  try {
-    database.enableWriteAheadLog();
-    database.exec('CREATE TABLE payload (id INTEGER PRIMARY KEY)');
-    database.enableAutomaticWriteAheadLogCheckpoints();
-    database.run('INSERT INTO payload VALUES (1)');
-    const fence = database.waitForWriteAheadLogCheckpoint();
-    await vi.waitFor(() => expect(passiveStarted.resolve).toHaveBeenCalled());
-    passiveResult.resolve(checkpointResult());
-    await fence;
+    const primaryFailures: unknown[] = [];
+    try {
+      vi.useFakeTimers();
+      // The imported monotonic clock must advance with the timer used by the checkpoint owner.
+      vi.spyOn(performance, 'now').mockImplementation(() => Date.now());
+      database.enableWriteAheadLog();
+      database.exec('CREATE TABLE payload (id INTEGER PRIMARY KEY)');
+      database.checkpointWriteAheadLog();
+      database.enableAutomaticWriteAheadLogCheckpoints();
 
-    await expect(database.drainWriteAheadLogCheckpoint()).resolves.toBeUndefined();
-    expect(calls.map(({ mode }) => mode)).toEqual(['PASSIVE', 'TRUNCATE']);
-    expect(calls.at(-1)).toEqual({ timeoutMs: 0, mode: 'TRUNCATE' });
-  } catch (error) {
-    primaryFailures.push(error);
-    throw error;
-  } finally {
-    passiveResult.resolve(checkpointResult());
-    const failures: unknown[] = [...primaryFailures];
-    for (const cleanup of [() => database.drainWriteAheadLogCheckpoint(), () => database.close(), () => removeTestDirectory(directory)]) {
+      database.run('INSERT INTO payload VALUES (1)');
+      await Promise.resolve();
+      expect(checkpoint).not.toHaveBeenCalled();
+      const wait = database.waitForWriteAheadLogCheckpoint();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(passiveStarted.resolve).toHaveBeenCalled();
+      expect(modes).toEqual(['PASSIVE']);
+      passiveResult.resolve(checkpointResult());
+      await wait;
+
+      database.run('INSERT INTO payload VALUES (2)');
+      await Promise.resolve();
+      drain = database.drainWriteAheadLogCheckpoint();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(truncateStarted.resolve).toHaveBeenCalled();
+      expect(modes).toEqual(['PASSIVE', 'TRUNCATE']);
+      truncateResult.resolve(checkpointResult());
+      await drain;
+    } catch (error) {
+      primaryFailures.push(error);
+      throw error;
+    } finally {
+      passiveResult.resolve(checkpointResult());
+      truncateResult.resolve(checkpointResult());
+      const failures: unknown[] = [...primaryFailures];
       try {
-        await cleanup();
+        const closing = Promise.allSettled([drain ?? database.drainWriteAheadLogCheckpoint()]);
+        // Cleanup advances the ordinary cadence even when the force-wake path under test is broken.
+        await vi.advanceTimersByTimeAsync(8_000);
+        const [result] = await closing;
+        if (result?.status === 'rejected') throw result.reason;
       } catch (error) {
         failures.push(error);
       }
-    }
-    if (failures.length > primaryFailures.length) throw new AggregateError(failures, 'checkpoint fixture cleanup failed');
-  }
-});
-
-it.runIf(process.platform === 'win32')('retries one failed child, retains the newest generation, and requires observation before recovery', async () => {
-  const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-retry-'));
-  if (process.platform === 'win32') {
-    fixtureDirectories.add(directory);
-  }
-  const driver = new Database(toNamespacedPath(join(directory, 'writer.db')));
-  if (process.platform === 'win32') {
-    fixtureDatabases.add(driver);
-  }
-  const firstStarted = deferred<void>();
-  const firstResult = deferred<DatabaseCheckpointResult>();
-  const firstFailure = new Error('FIRST_CHECKPOINT_FAILURE');
-  const secondFailure = new Error('SECOND_CHECKPOINT_FAILURE');
-  let passiveCalls = 0;
-  let failedFence: Promise<void> | undefined;
-  const checkpoint = vi.fn(async (_path: string, _timeout: number, mode: 'PASSIVE' | 'TRUNCATE') => {
-    if (mode === 'TRUNCATE') return checkpointResult();
-    passiveCalls += 1;
-    if (passiveCalls === 1) {
-      firstStarted.resolve();
-      return firstResult.promise;
-    }
-    if (passiveCalls === 2) throw secondFailure;
-    return checkpointResult();
-  });
-  const database = new WindowsSqliteDatabase(driver, { checkpointFile: checkpoint });
-  if (process.platform === 'win32') {
-    fixtureDatabases.delete(driver);
-    fixtureDatabases.add(database);
-  }
-  const primaryFailures: unknown[] = [];
-  try {
-    database.enableWriteAheadLog();
-    database.exec('CREATE TABLE payload (id INTEGER PRIMARY KEY)');
-    database.enableAutomaticWriteAheadLogCheckpoints();
-    database.run('INSERT INTO payload VALUES (1)');
-    failedFence = database.waitForWriteAheadLogCheckpoint();
-    await vi.waitFor(() => expect(firstStarted.resolve).toHaveBeenCalled());
-    database.run('INSERT INTO payload VALUES (2)');
-    firstResult.reject(firstFailure);
-
-    await expectCheckpointBurstFailure(failedFence, [firstFailure, secondFailure]);
-    expect(passiveCalls).toBe(2);
-    await database.waitForWriteAheadLogCheckpoint();
-    expect(passiveCalls).toBe(3);
-    database.run('INSERT INTO payload VALUES (3)');
-    await database.waitForWriteAheadLogCheckpoint();
-    expect(passiveCalls).toBe(4);
-    expect(database.get('SELECT COUNT(*) AS count FROM payload')).toEqual({ count: 3 });
-    await database.drainWriteAheadLogCheckpoint();
-  } catch (error) {
-    primaryFailures.push(error);
-    throw error;
-  } finally {
-    firstResult.resolve(checkpointResult());
-    await Promise.allSettled([failedFence]);
-    const failures: unknown[] = [...primaryFailures];
-    for (const cleanup of [() => database.drainWriteAheadLogCheckpoint(), () => database.close(), () => removeTestDirectory(directory)]) {
-      try {
-        await cleanup();
-      } catch (error) {
-        failures.push(error);
+      for (const cleanup of [
+        () => database.close(),
+        () => removeTestDirectory(directory),
+        () => vi.mocked(performance.now).mockRestore(),
+        () => vi.useRealTimers(),
+      ]) {
+        try {
+          cleanup();
+        } catch (error) {
+          failures.push(error);
+        }
       }
+      if (failures.length > primaryFailures.length) throw new AggregateError(failures, 'checkpoint fixture cleanup failed');
     }
-    if (failures.length > primaryFailures.length) throw new AggregateError(failures, 'checkpoint fixture cleanup failed');
-  }
-});
+  },
+);
 
-it.runIf(process.platform === 'win32')('bounds an incomplete then thrown checkpoint burst at two children', async () => {
+it.runIf(process.platform === 'win32' || process.platform === 'darwin')(
+  'wait completes its invocation generation while writes arriving during the child stay pending',
+  async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-fence-'));
+    if (process.platform === 'win32') {
+      fixtureDirectories.add(directory);
+    }
+    const driver = new Database(toNamespacedPath(join(directory, 'writer.db')));
+    if (process.platform === 'win32') {
+      fixtureDatabases.add(driver);
+    }
+    const firstStarted = deferred<void>();
+    const firstResult = deferred<DatabaseCheckpointResult>();
+    const secondStarted = deferred<void>();
+    const secondResult = deferred<DatabaseCheckpointResult>();
+    let passiveCalls = 0;
+    const checkpoint = vi.fn(async (_path: string, _timeout: number, mode: 'PASSIVE' | 'TRUNCATE') => {
+      if (mode === 'TRUNCATE') return checkpointResult();
+      passiveCalls += 1;
+      if (passiveCalls === 1) {
+        firstStarted.resolve();
+        return firstResult.promise;
+      }
+      secondStarted.resolve();
+      return secondResult.promise;
+    });
+    const database = new WindowsSqliteDatabase(driver, { checkpointFile: checkpoint });
+    if (process.platform === 'win32') {
+      fixtureDatabases.delete(driver);
+      fixtureDatabases.add(database);
+    }
+    const primaryFailures: unknown[] = [];
+    try {
+      database.enableWriteAheadLog();
+      database.exec('CREATE TABLE payload (id INTEGER PRIMARY KEY)');
+      database.enableAutomaticWriteAheadLogCheckpoints();
+      database.run('INSERT INTO payload VALUES (1)');
+      const firstFence = database.waitForWriteAheadLogCheckpoint();
+      let firstFenceSettled = false;
+      void firstFence.then(() => {
+        firstFenceSettled = true;
+      });
+      await vi.waitFor(() => expect(firstStarted.resolve).toHaveBeenCalled());
+      await Promise.resolve();
+      expect(firstFenceSettled).toBe(false);
+
+      for (let id = 2; id <= 32; id += 1) database.run('INSERT INTO payload VALUES (?)', id);
+      firstResult.resolve(checkpointResult());
+      await firstFence;
+
+      expect(firstFenceSettled).toBe(true);
+      expect(passiveCalls).toBe(1);
+      expect(() => database.close()).toThrow('SQLITE_CHECKPOINT_ACTIVE_ON_CLOSE');
+      const newerFence = database.waitForWriteAheadLogCheckpoint();
+      let newerFenceSettled = false;
+      void newerFence.then(() => {
+        newerFenceSettled = true;
+      });
+      await vi.waitFor(() => expect(secondStarted.resolve).toHaveBeenCalled());
+      await Promise.resolve();
+      expect(newerFenceSettled).toBe(false);
+      secondResult.resolve(checkpointResult());
+      await newerFence;
+      expect(newerFenceSettled).toBe(true);
+      expect(passiveCalls).toBe(2);
+      await database.drainWriteAheadLogCheckpoint();
+    } catch (error) {
+      primaryFailures.push(error);
+      throw error;
+    } finally {
+      firstResult.resolve(checkpointResult());
+      secondResult.resolve(checkpointResult());
+      const failures: unknown[] = [...primaryFailures];
+      for (const cleanup of [() => database.drainWriteAheadLogCheckpoint(), () => database.close(), () => removeTestDirectory(directory)]) {
+        try {
+          await cleanup();
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (failures.length > primaryFailures.length) throw new AggregateError(failures, 'checkpoint fixture cleanup failed');
+    }
+  },
+);
+
+it.runIf(process.platform === 'win32' || process.platform === 'darwin')(
+  'drain settles the completed generation promise before taking the truncate owner',
+  async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-drain-settlement-'));
+    if (process.platform === 'win32') {
+      fixtureDirectories.add(directory);
+    }
+    const driver = new Database(toNamespacedPath(join(directory, 'writer.db')));
+    if (process.platform === 'win32') {
+      fixtureDatabases.add(driver);
+    }
+    const passiveStarted = deferred<void>();
+    const passiveResult = deferred<DatabaseCheckpointResult>();
+    const calls: Array<Readonly<{ timeoutMs: number; mode: 'PASSIVE' | 'TRUNCATE' }>> = [];
+    const checkpoint = vi.fn(async (_path: string, timeoutMs: number, mode: 'PASSIVE' | 'TRUNCATE') => {
+      calls.push({ timeoutMs, mode });
+      if (mode === 'PASSIVE') {
+        passiveStarted.resolve();
+        return passiveResult.promise;
+      }
+      return checkpointResult();
+    });
+    const database = new WindowsSqliteDatabase(driver, { checkpointFile: checkpoint });
+    if (process.platform === 'win32') {
+      fixtureDatabases.delete(driver);
+      fixtureDatabases.add(database);
+    }
+    const primaryFailures: unknown[] = [];
+    try {
+      database.enableWriteAheadLog();
+      database.exec('CREATE TABLE payload (id INTEGER PRIMARY KEY)');
+      database.enableAutomaticWriteAheadLogCheckpoints();
+      database.run('INSERT INTO payload VALUES (1)');
+      const fence = database.waitForWriteAheadLogCheckpoint();
+      await vi.waitFor(() => expect(passiveStarted.resolve).toHaveBeenCalled());
+      passiveResult.resolve(checkpointResult());
+      await fence;
+
+      await expect(database.drainWriteAheadLogCheckpoint()).resolves.toBeUndefined();
+      expect(calls.map(({ mode }) => mode)).toEqual(['PASSIVE', 'TRUNCATE']);
+      expect(calls.at(-1)).toEqual({ timeoutMs: 0, mode: 'TRUNCATE' });
+    } catch (error) {
+      primaryFailures.push(error);
+      throw error;
+    } finally {
+      passiveResult.resolve(checkpointResult());
+      const failures: unknown[] = [...primaryFailures];
+      for (const cleanup of [() => database.drainWriteAheadLogCheckpoint(), () => database.close(), () => removeTestDirectory(directory)]) {
+        try {
+          await cleanup();
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (failures.length > primaryFailures.length) throw new AggregateError(failures, 'checkpoint fixture cleanup failed');
+    }
+  },
+);
+
+it.runIf(process.platform === 'win32' || process.platform === 'darwin')(
+  'retries one failed child, retains the newest generation, and requires observation before recovery',
+  async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-retry-'));
+    if (process.platform === 'win32') {
+      fixtureDirectories.add(directory);
+    }
+    const driver = new Database(toNamespacedPath(join(directory, 'writer.db')));
+    if (process.platform === 'win32') {
+      fixtureDatabases.add(driver);
+    }
+    const firstStarted = deferred<void>();
+    const firstResult = deferred<DatabaseCheckpointResult>();
+    const firstFailure = new Error('FIRST_CHECKPOINT_FAILURE');
+    const secondFailure = new Error('SECOND_CHECKPOINT_FAILURE');
+    let passiveCalls = 0;
+    let failedFence: Promise<void> | undefined;
+    const checkpoint = vi.fn(async (_path: string, _timeout: number, mode: 'PASSIVE' | 'TRUNCATE') => {
+      if (mode === 'TRUNCATE') return checkpointResult();
+      passiveCalls += 1;
+      if (passiveCalls === 1) {
+        firstStarted.resolve();
+        return firstResult.promise;
+      }
+      if (passiveCalls === 2) throw secondFailure;
+      return checkpointResult();
+    });
+    const database = new WindowsSqliteDatabase(driver, { checkpointFile: checkpoint });
+    if (process.platform === 'win32') {
+      fixtureDatabases.delete(driver);
+      fixtureDatabases.add(database);
+    }
+    const primaryFailures: unknown[] = [];
+    try {
+      database.enableWriteAheadLog();
+      database.exec('CREATE TABLE payload (id INTEGER PRIMARY KEY)');
+      database.enableAutomaticWriteAheadLogCheckpoints();
+      database.run('INSERT INTO payload VALUES (1)');
+      failedFence = database.waitForWriteAheadLogCheckpoint();
+      await vi.waitFor(() => expect(firstStarted.resolve).toHaveBeenCalled());
+      database.run('INSERT INTO payload VALUES (2)');
+      firstResult.reject(firstFailure);
+
+      await expectCheckpointBurstFailure(failedFence, [firstFailure, secondFailure]);
+      expect(passiveCalls).toBe(2);
+      await database.waitForWriteAheadLogCheckpoint();
+      expect(passiveCalls).toBe(3);
+      database.run('INSERT INTO payload VALUES (3)');
+      await database.waitForWriteAheadLogCheckpoint();
+      expect(passiveCalls).toBe(4);
+      expect(database.get('SELECT COUNT(*) AS count FROM payload')).toEqual({ count: 3 });
+      await database.drainWriteAheadLogCheckpoint();
+    } catch (error) {
+      primaryFailures.push(error);
+      throw error;
+    } finally {
+      firstResult.resolve(checkpointResult());
+      await Promise.allSettled([failedFence]);
+      const failures: unknown[] = [...primaryFailures];
+      for (const cleanup of [() => database.drainWriteAheadLogCheckpoint(), () => database.close(), () => removeTestDirectory(directory)]) {
+        try {
+          await cleanup();
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (failures.length > primaryFailures.length) throw new AggregateError(failures, 'checkpoint fixture cleanup failed');
+    }
+  },
+);
+
+it.runIf(process.platform === 'win32' || process.platform === 'darwin')('bounds an incomplete then thrown checkpoint burst at two children', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-mixed-failure-'));
   if (process.platform === 'win32') {
     fixtureDirectories.add(directory);
@@ -565,7 +569,7 @@ it.runIf(process.platform === 'win32')('bounds an incomplete then thrown checkpo
   }
 });
 
-it.runIf(process.platform === 'win32')('bounds a thrown then incomplete checkpoint retry at two children', async () => {
+it.runIf(process.platform === 'win32' || process.platform === 'darwin')('bounds a thrown then incomplete checkpoint retry at two children', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-reverse-mixed-failure-'));
   if (process.platform === 'win32') {
     fixtureDirectories.add(directory);
@@ -619,120 +623,126 @@ it.runIf(process.platform === 'win32')('bounds a thrown then incomplete checkpoi
   }
 });
 
-it.runIf(process.platform === 'win32')('keeps database close fenced until a timed-out checkpoint child is actually reaped', async () => {
-  const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-unreaped-'));
-  if (process.platform === 'win32') {
-    fixtureDirectories.add(directory);
-  }
-  const driver = new Database(toNamespacedPath(join(directory, 'writer.db')));
-  if (process.platform === 'win32') {
-    fixtureDatabases.add(driver);
-  }
-  const settlement = deferred<void>();
-  let passiveCalls = 0;
-  const checkpoint = vi.fn(async (_path: string, _timeout: number, mode: 'PASSIVE' | 'TRUNCATE') => {
-    if (mode === 'TRUNCATE') return checkpointResult();
-    passiveCalls += 1;
-    if (passiveCalls === 1) {
-      throw new WindowsDatabaseChildUnreapedError('CHECKPOINT', settlement.promise, new Error('SQLITE_CHECKPOINT_PROCESS_TIMEOUT'));
+it.runIf(process.platform === 'win32' || process.platform === 'darwin')(
+  'keeps database close fenced until a timed-out checkpoint child is actually reaped',
+  async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-unreaped-'));
+    if (process.platform === 'win32') {
+      fixtureDirectories.add(directory);
     }
-    return checkpointResult();
-  });
-  const database = new WindowsSqliteDatabase(driver, { checkpointFile: checkpoint });
-  if (process.platform === 'win32') {
-    fixtureDatabases.delete(driver);
-    fixtureDatabases.add(database);
-  }
-  const primaryFailures: unknown[] = [];
-  try {
-    database.enableWriteAheadLog();
-    database.exec('CREATE TABLE payload (id INTEGER PRIMARY KEY)');
-    database.enableAutomaticWriteAheadLogCheckpoints();
-    database.run('INSERT INTO payload VALUES (1)');
-
-    await expect(database.waitForWriteAheadLogCheckpoint()).rejects.toThrow('SQLITE_CHECKPOINT_PROCESS_UNREAPED');
-    expect(passiveCalls).toBe(1);
-    expect(() => database.run('INSERT INTO payload VALUES (2)')).toThrow('SQLITE_CHECKPOINT_RECOVERY_REQUIRED');
-    await expect(database.waitForWriteAheadLogCheckpoint()).rejects.toThrow('SQLITE_CHECKPOINT_CHILD_UNREAPED');
-    expect(passiveCalls).toBe(1);
-    expect(() => database.close()).toThrow('SQLITE_CHECKPOINT_ACTIVE_ON_CLOSE');
-    settlement.resolve(undefined);
-    await settlement.promise;
-    await Promise.resolve();
-    await database.waitForWriteAheadLogCheckpoint();
-    expect(passiveCalls).toBe(2);
-    database.run('INSERT INTO payload VALUES (2)');
-    await database.waitForWriteAheadLogCheckpoint();
-    expect(passiveCalls).toBe(3);
-    await database.drainWriteAheadLogCheckpoint();
-  } catch (error) {
-    primaryFailures.push(error);
-    throw error;
-  } finally {
-    settlement.resolve(undefined);
-    await settlement.promise;
-    await Promise.resolve();
-    const failures: unknown[] = [...primaryFailures];
-    for (const cleanup of [() => database.drainWriteAheadLogCheckpoint(), () => database.close(), () => removeTestDirectory(directory)]) {
-      try {
-        await cleanup();
-      } catch (error) {
-        failures.push(error);
+    const driver = new Database(toNamespacedPath(join(directory, 'writer.db')));
+    if (process.platform === 'win32') {
+      fixtureDatabases.add(driver);
+    }
+    const settlement = deferred<void>();
+    let passiveCalls = 0;
+    const checkpoint = vi.fn(async (_path: string, _timeout: number, mode: 'PASSIVE' | 'TRUNCATE') => {
+      if (mode === 'TRUNCATE') return checkpointResult();
+      passiveCalls += 1;
+      if (passiveCalls === 1) {
+        throw new DatabaseChildUnreapedError('CHECKPOINT', settlement.promise, new Error('SQLITE_CHECKPOINT_PROCESS_TIMEOUT'));
       }
-    }
-    if (failures.length > primaryFailures.length) throw new AggregateError(failures, 'checkpoint fixture cleanup failed');
-  }
-});
-
-it.runIf(process.platform === 'win32')('keeps a quiesced database close fenced solely by an unreaped drain child', async () => {
-  const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-unreaped-drain-'));
-  if (process.platform === 'win32') {
-    fixtureDirectories.add(directory);
-  }
-  const driver = new Database(toNamespacedPath(join(directory, 'writer.db')));
-  if (process.platform === 'win32') {
-    fixtureDatabases.add(driver);
-  }
-  const settlement = deferred<void>();
-  const checkpoint = vi.fn(async (_path: string, _timeout: number, mode: 'PASSIVE' | 'TRUNCATE') => {
-    if (mode === 'TRUNCATE') {
-      throw new WindowsDatabaseChildUnreapedError('CHECKPOINT', settlement.promise, new Error('SQLITE_CHECKPOINT_PROCESS_TIMEOUT'));
-    }
-    return checkpointResult();
-  });
-  const database = new WindowsSqliteDatabase(driver, { checkpointFile: checkpoint });
-  if (process.platform === 'win32') {
-    fixtureDatabases.delete(driver);
-    fixtureDatabases.add(database);
-  }
-  let closed = false;
-  try {
-    database.enableWriteAheadLog();
-    database.exec('CREATE TABLE payload (id INTEGER PRIMARY KEY)');
-    database.enableAutomaticWriteAheadLogCheckpoints();
-    database.run('INSERT INTO payload VALUES (1)');
-
-    await expect(database.drainWriteAheadLogCheckpoint()).rejects.toThrow('SQLITE_CHECKPOINT_PROCESS_UNREAPED');
-    expect(() => database.close()).toThrow('SQLITE_CHECKPOINT_ACTIVE_ON_CLOSE');
-    expect(() => database.closeRetiredWriteAheadLog()).toThrow('SQLITE_RETIRED_WAL_CLOSE_NOT_READY');
-    settlement.resolve(undefined);
-    await settlement.promise;
-    await Promise.resolve();
-    expect(() => database.close()).toThrow('SQLITE_CHECKPOINT_ACTIVE_ON_CLOSE');
-    expect(database.closeRetiredWriteAheadLog()).toMatchObject({
-      kind: 'WINDOWS_SQLITE_CLOSED_WAL',
-      checkpointOutcome: 'QUIESCED',
+      return checkpointResult();
     });
-    closed = true;
-  } finally {
-    settlement.resolve(undefined);
-    await settlement.promise;
-    await Promise.resolve();
-    productionResourceCleanupPolicy.run('checkpoint fixture cleanup failed', [
-      () => {
-        if (!closed) database.closeRetiredWriteAheadLog();
-      },
-      () => removeTestDirectory(directory),
-    ]);
-  }
-});
+    const database = new WindowsSqliteDatabase(driver, { checkpointFile: checkpoint });
+    if (process.platform === 'win32') {
+      fixtureDatabases.delete(driver);
+      fixtureDatabases.add(database);
+    }
+    const primaryFailures: unknown[] = [];
+    try {
+      database.enableWriteAheadLog();
+      database.exec('CREATE TABLE payload (id INTEGER PRIMARY KEY)');
+      database.enableAutomaticWriteAheadLogCheckpoints();
+      database.run('INSERT INTO payload VALUES (1)');
+
+      await expect(database.waitForWriteAheadLogCheckpoint()).rejects.toThrow('SQLITE_CHECKPOINT_PROCESS_UNREAPED');
+      expect(passiveCalls).toBe(1);
+      expect(() => database.run('INSERT INTO payload VALUES (2)')).toThrow('SQLITE_CHECKPOINT_RECOVERY_REQUIRED');
+      await expect(database.waitForWriteAheadLogCheckpoint()).rejects.toThrow('SQLITE_CHECKPOINT_CHILD_UNREAPED');
+      expect(passiveCalls).toBe(1);
+      expect(() => database.close()).toThrow('SQLITE_CHECKPOINT_ACTIVE_ON_CLOSE');
+      settlement.resolve(undefined);
+      await settlement.promise;
+      await Promise.resolve();
+      await database.waitForWriteAheadLogCheckpoint();
+      expect(passiveCalls).toBe(2);
+      database.run('INSERT INTO payload VALUES (2)');
+      await database.waitForWriteAheadLogCheckpoint();
+      expect(passiveCalls).toBe(3);
+      await database.drainWriteAheadLogCheckpoint();
+    } catch (error) {
+      primaryFailures.push(error);
+      throw error;
+    } finally {
+      settlement.resolve(undefined);
+      await settlement.promise;
+      await Promise.resolve();
+      const failures: unknown[] = [...primaryFailures];
+      for (const cleanup of [() => database.drainWriteAheadLogCheckpoint(), () => database.close(), () => removeTestDirectory(directory)]) {
+        try {
+          await cleanup();
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (failures.length > primaryFailures.length) throw new AggregateError(failures, 'checkpoint fixture cleanup failed');
+    }
+  },
+);
+
+it.runIf(process.platform === 'win32' || process.platform === 'darwin')(
+  'keeps a quiesced database close fenced solely by an unreaped drain child',
+  async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-unreaped-drain-'));
+    if (process.platform === 'win32') {
+      fixtureDirectories.add(directory);
+    }
+    const driver = new Database(toNamespacedPath(join(directory, 'writer.db')));
+    if (process.platform === 'win32') {
+      fixtureDatabases.add(driver);
+    }
+    const settlement = deferred<void>();
+    const checkpoint = vi.fn(async (_path: string, _timeout: number, mode: 'PASSIVE' | 'TRUNCATE') => {
+      if (mode === 'TRUNCATE') {
+        throw new DatabaseChildUnreapedError('CHECKPOINT', settlement.promise, new Error('SQLITE_CHECKPOINT_PROCESS_TIMEOUT'));
+      }
+      return checkpointResult();
+    });
+    const database = new WindowsSqliteDatabase(driver, { checkpointFile: checkpoint });
+    if (process.platform === 'win32') {
+      fixtureDatabases.delete(driver);
+      fixtureDatabases.add(database);
+    }
+    let closed = false;
+    try {
+      database.enableWriteAheadLog();
+      database.exec('CREATE TABLE payload (id INTEGER PRIMARY KEY)');
+      database.enableAutomaticWriteAheadLogCheckpoints();
+      database.run('INSERT INTO payload VALUES (1)');
+
+      await expect(database.drainWriteAheadLogCheckpoint()).rejects.toThrow('SQLITE_CHECKPOINT_PROCESS_UNREAPED');
+      expect(() => database.close()).toThrow('SQLITE_CHECKPOINT_ACTIVE_ON_CLOSE');
+      expect(() => database.closeRetiredWriteAheadLog()).toThrow('SQLITE_RETIRED_WAL_CLOSE_NOT_READY');
+      settlement.resolve(undefined);
+      await settlement.promise;
+      await Promise.resolve();
+      expect(() => database.close()).toThrow('SQLITE_CHECKPOINT_ACTIVE_ON_CLOSE');
+      expect(database.closeRetiredWriteAheadLog()).toMatchObject({
+        kind: 'WINDOWS_SQLITE_CLOSED_WAL',
+        checkpointOutcome: 'QUIESCED',
+      });
+      closed = true;
+    } finally {
+      settlement.resolve(undefined);
+      await settlement.promise;
+      await Promise.resolve();
+      productionResourceCleanupPolicy.run('checkpoint fixture cleanup failed', [
+        () => {
+          if (!closed) database.closeRetiredWriteAheadLog();
+        },
+        () => removeTestDirectory(directory),
+      ]);
+    }
+  },
+);

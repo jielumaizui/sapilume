@@ -184,21 +184,30 @@ export class JudgmentStandards {
     return stored === null ? null : this.view(stored);
   }
 
+  isFeedbackTargetReadable(revisionId: string): boolean {
+    return this.readableFeedbackTarget(revisionId) !== null;
+  }
+
   feedbackTarget(revisionId: string): JudgmentStandardView | null {
+    const stored = this.readableFeedbackTarget(revisionId);
+    return stored === null ? null : this.view(stored, true);
+  }
+
+  private readableFeedbackTarget(revisionId: string): StoredJudgmentStandard | null {
     const stored = this.dependencies.store.findRevision(revisionId);
-    return stored === null || !this.basisReadable(stored) ? null : this.view(stored);
+    return stored === null || !this.basisReadable(stored) ? null : stored;
   }
 
   activeReviewTarget(revisionId: string): JudgmentStandardView | null {
     const stored = this.dependencies.store.findRevision(revisionId);
-    return stored === null || !stored.isCurrentRevision || !this.basisReadable(stored) ? null : this.view(stored);
+    return stored === null || !stored.isCurrentRevision || !this.basisReadable(stored) ? null : this.view(stored, true);
   }
 
   quotedFeedbackTargets(text: string): readonly JudgmentStandardView[] {
     return this.dependencies.store
       .findQuotedRevisions(text)
       .filter((stored) => this.basisReadable(stored))
-      .map((stored) => this.view(stored));
+      .map((stored) => this.view(stored, true));
   }
 
   isStructuredRevision(revisionId: string): boolean {
@@ -351,7 +360,7 @@ export class JudgmentStandards {
     return { created: false, standard: this.view(stored) };
   }
 
-  private view(stored: StoredJudgmentStandard): JudgmentStandardView {
+  private view(stored: StoredJudgmentStandard, exactUserNormBasisReadable = this.basisReadable(stored)): JudgmentStandardView {
     return {
       semanticForm: 'JUDGMENT_STANDARD_V1',
       cognitionId: stored.cognitionId,
@@ -366,7 +375,7 @@ export class JudgmentStandards {
       materialApplicabilityCovered: stored.materialApplicabilityCovered,
       projection: deriveJudgmentStandardProjectionV1({
         currentRevision: stored.isCurrentRevision,
-        exactUserNormBasisReadable: this.basisReadable(stored),
+        exactUserNormBasisReadable,
         materialApplicabilityCovered: stored.materialApplicabilityCovered,
         normativeText: stored.normativeText,
         payload: stored.payload,

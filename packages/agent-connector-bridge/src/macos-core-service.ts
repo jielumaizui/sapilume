@@ -1,9 +1,15 @@
 import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
-import { ensureNonSymlinkDirectory, readUtf8RegularFileNoFollow, removeUtf8RegularFileIfExact, replaceUtf8RegularFileNoFollow } from './safe-files.js';
 import { dirname, join } from 'node:path';
 import { CORE_LAUNCH_AGENT_LABEL } from '@sapilume/contracts/runtime-descriptor';
 import type { CoreServiceController, CoreServiceDescriptor } from './core-service.js';
+import {
+  createUtf8RegularFileIfMissingOrExact,
+  ensureNonSymlinkDirectory,
+  readUtf8RegularFileNoFollow,
+  removeUtf8RegularFileIfExact,
+  replaceUtf8RegularFileNoFollow,
+} from './safe-files.js';
 
 export type { CoreServiceController, CoreServiceDescriptor } from './core-service.js';
 
@@ -132,6 +138,17 @@ ${environment}
     replaceUtf8RegularFileNoFollow(this.definitionPath, this.renderDefinition(descriptor));
     if (await this.isLoaded()) await this.runner.run(['bootout', this.serviceTarget]);
     await this.runner.run(['bootstrap', this.domainTarget, this.definitionPath]);
+  }
+
+  async restoreAfterReset(descriptor: CoreServiceDescriptor, wasLoaded: boolean): Promise<void> {
+    const expected = this.renderDefinition(descriptor);
+    if (await this.isLoaded()) {
+      if (!wasLoaded || this.readInstalledDefinition() !== expected) throw new Error('MACOS_CORE_SERVICE_REGISTRATION_CHANGED');
+      return;
+    }
+    ensureNonSymlinkDirectory(dirname(this.definitionPath));
+    createUtf8RegularFileIfMissingOrExact(this.definitionPath, expected);
+    if (wasLoaded) await this.runner.run(['bootstrap', this.domainTarget, this.definitionPath]);
   }
 
   /** Starts exactly the existing registered service; it never creates one. */

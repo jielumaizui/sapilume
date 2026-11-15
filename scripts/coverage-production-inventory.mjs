@@ -1,8 +1,25 @@
 import { transformSync } from 'esbuild';
 import { parseCompilerConfig, parseSource } from './typescript-syntax.mjs';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { matchesGlob, relative, resolve } from 'node:path';
 import * as ts from 'typescript/unstable/ast';
+
+export function coverageWorkspaceAreas(root) {
+  const areas = new Set();
+  for (const directory of ['apps', 'packages']) {
+    const parent = resolve(root, directory);
+    if (!existsSync(parent)) continue;
+    for (const entry of readdirSync(parent, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const manifest = resolve(parent, entry.name, 'package.json');
+      if (!existsSync(manifest)) continue;
+      if (typeof JSON.parse(readFileSync(manifest, 'utf8')).scripts?.build !== 'string') continue;
+      if (areas.has(entry.name)) throw new Error(`ambiguous production coverage workspace: ${entry.name}`);
+      areas.add(entry.name);
+    }
+  }
+  return [...areas].sort();
+}
 
 function coveragePatterns(path) {
   const source = parseSource(path, readFileSync(path, 'utf8')).source;

@@ -50,7 +50,7 @@ vi.mock('./native/resident-reader.js', async (original) => ({
   bindResidentReader: state.bind,
 }));
 
-import { isolatedCoreResidentBytes, startIsolatedCore } from './read-model-performance-runtime.js';
+import { isolatedCoreResidentBytes, measureConcurrentHttp, startIsolatedCore } from './read-model-performance-runtime.js';
 
 beforeEach(async () => {
   state.killError = undefined;
@@ -99,6 +99,38 @@ describe.skipIf(process.platform !== 'darwin')('isolated Core Darwin RSS lifecyc
     await closing;
     await expect(core.readResidentBytes()).rejects.toThrow('disposed');
     expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { label: 'unchanged existing child', before: 160, peak: 160, delta: 0 },
+    { label: 'new child after baseline', before: 100, peak: 160, delta: 60 },
+    { label: 'existing child grows', before: 160, peak: 180, delta: 20 },
+  ])('measures the same owned-tree population: $label', async ({ before, peak, delta }) => {
+    const core = await startIsolatedCore('/nonexistent-test-only-rss-fixture');
+    const scopes: string[] = [];
+    try {
+      const metrics = await measureConcurrentHttp(
+        {
+          ...core,
+          readResidentBytes: async (scope = 'core') => {
+            scopes.push(scope);
+            return scope === 'core' ? 100 : scopes.length === 1 ? before : peak;
+          },
+          startLagMeasurement: async () => undefined,
+          readLagP99Ms: async () => 0,
+        },
+        0,
+        1,
+        1,
+        async () => 7,
+      );
+      expect(metrics.rssDeltaBytes).toBe(delta);
+      expect(scopes.length).toBeGreaterThan(1);
+      expect(scopes.every((scope) => scope === 'tree')).toBe(true);
+      expect(metrics.samples).toHaveLength(1);
+    } finally {
+      await core.close();
+    }
   });
 
   it.each([undefined, null])('preserves a falsy bind failure (%s) and still retires the real child', async (failure) => {

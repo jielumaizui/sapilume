@@ -1,22 +1,23 @@
-import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
 import { afterEach, describe, expect, it } from 'vitest';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
-import { drainLifecycleServiceAttestations, CompletingLifecycleService, TestLifecycleEffectOwner } from '../test-support/lifecycle-native-fixtures.js';
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
+import { CompletingLifecycleService, drainLifecycleServiceAttestations, TestLifecycleEffectOwner } from '../test-support/lifecycle-native-fixtures.js';
+import { createInstallationFixtureRoot } from '../test-support/temporary-installation-root.js';
 import { DevelopmentFreshInstallMaterializer } from './development-fresh-install-materializer.js';
+import { materializeExternalAssets, removeExternalAssets } from './external-asset-inventory.js';
 import { resolveInstallLayout } from './install-layout.js';
 import { InstallationLifecycleCoordinator } from './installation-lifecycle-coordinator.js';
-import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
-import { LifecycleExternalEffectRegistry } from './lifecycle-external-effects.js';
-import type { LifecycleExternalEffect } from './lifecycle-external-effects.js';
-import type { CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
-import { corePackageDir, defaultMigrationsDir, repoRootDir } from './paths.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
-import { nativeLockDurability } from './native-lock-durability.js';
 import { InstallationLifecycleRepairEngine } from './installation-lifecycle-repair.js';
-import { materializeExternalAssets, removeExternalAssets } from './external-asset-inventory.js';
+import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
+import type { LifecycleExternalEffect } from './lifecycle-external-effects.js';
+import { LifecycleExternalEffectRegistry } from './lifecycle-external-effects.js';
+import { nativeLockDurability } from './native-lock-durability.js';
+import { corePackageDir, defaultMigrationsDir, repoRootDir } from './paths.js';
 import { ProductionInstallationLifecycle } from './production-installation-lifecycle.js';
 
 const roots: string[] = [];
@@ -124,8 +125,7 @@ describe('installation lifecycle repair', () => {
   it('freezes one repair artifact, restores missing effects/credentials, narrows drifted access, and preserves the exact pair', {
     timeout: FILESYSTEM_INTEGRATION_TIMEOUT_MS,
   }, async () => {
-    const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-repair-'));
-    roots.push(root);
+    const root = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-lifecycle-repair-'), roots);
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
     const service = new CompletingLifecycleService(root, layout.lifecycleStorePath);
     const credentials = new DriftableCredentialStore();
@@ -246,8 +246,7 @@ describe('installation lifecycle repair', () => {
       // The darwin sibling tolerates a lone st_dev drift (APFS reassigns it
       // across reboots); Windows keeps the full device+inode comparison, so the
       // same drift must refuse the repair instead of healing it.
-      const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-repair-drift-'));
-      roots.push(root);
+      const root = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-lifecycle-repair-drift-'), roots);
       const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
       const service = new CompletingLifecycleService(root, layout.lifecycleStorePath);
       const credentials = new InMemorySecureCredentialStore();
@@ -305,8 +304,7 @@ describe('installation lifecycle repair', () => {
   );
 
   it('resumes the same repair artifact after effect and service crash boundaries', { timeout: FILESYSTEM_INTEGRATION_TIMEOUT_MS }, async () => {
-    const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-repair-crash-'));
-    roots.push(root);
+    const root = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-lifecycle-repair-crash-'), roots);
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
     const service = new ArmedRepairService(root, layout.lifecycleStorePath);
     const credentials = new InMemorySecureCredentialStore();
@@ -374,8 +372,7 @@ describe('installation lifecycle repair', () => {
   it('refreshes authenticated old assets, commits their receipt before service restart, and resumes the same repair', {
     timeout: FILESYSTEM_INTEGRATION_TIMEOUT_MS,
   }, async () => {
-    const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-refresh-'));
-    roots.push(root);
+    const root = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-lifecycle-refresh-'), roots);
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
     const service = new ArmedRepairService(root, layout.lifecycleStorePath);
     const credentials = new InMemorySecureCredentialStore();
@@ -403,7 +400,7 @@ describe('installation lifecycle repair', () => {
     mkdirSync(oldSource, { mode: 0o700 });
     writeFileSync(join(oldSource, 'bridge.js'), 'earlier authenticated bridge', { mode: 0o600 });
     removeExternalAssets(installed.coordinatorPayload.externalAssets!, layout);
-    const oldAssets = materializeExternalAssets({ layout, sourceRoot: oldSource, platform: pair.platform });
+    const oldAssets = await materializeExternalAssets({ layout, sourceRoot: oldSource, platform: pair.platform });
     const baton = acquireInstallationLifecycleLock(layout.controlRoot, 'INSTALLER', nativeLockDurability);
     try {
       store.compareAndSwap(installed.launcherControl.storeRevision, baton, (value) => ({

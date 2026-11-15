@@ -618,7 +618,9 @@ export class SqliteCognitionPortableExportRepository implements CognitionPortabl
       author_evidence_span_id: string | null;
       applicability_evidence_span_refs_json: string;
       created_at_ms: number;
-    }>(`
+    }>(
+      `
+      WITH standard_rows AS (
       SELECT cognition.cognition_id AS portable_standard_id, 0 AS proposal_kind, 0 AS span_id_refs,
              revision.statement, payload.payload_json, payload.canonical_digest,
              revision.temporal_validity, revision.effective_from_ms, revision.expires_at_ms,
@@ -628,15 +630,15 @@ export class SqliteCognitionPortableExportRepository implements CognitionPortabl
              )) AS basis_refs_json,
              payload.norm_evidence_span_id AS author_evidence_span_id,
              json_array(payload.norm_evidence_span_id) AS applicability_evidence_span_refs_json,
-             revision.created_at_ms,
-             json_array(cognition.cognition_id) AS sort_key
+             revision.created_at_ms
       FROM cg_cognitions cognition
       JOIN cg_revisions revision ON revision.cognitive_revision_id = cognition.current_revision_id
       JOIN cg_judgment_standard_payloads payload
         ON payload.cognitive_revision_id = revision.cognitive_revision_id
       WHERE cognition.lifecycle_state = 'ACTIVE' AND revision.lifecycle_state = 'ACTIVE'
       UNION ALL
-      SELECT proposal.proposal_identity AS portable_standard_id, 1 AS proposal_kind,
+      SELECT CASE WHEN instr(proposal.proposal_identity, ?) = 1 THEN substr(proposal.proposal_identity, ?)
+               ELSE proposal.proposal_identity END AS portable_standard_id, 1 AS proposal_kind,
              CASE WHEN interpretation.interpretation_id IS NULL THEN 0 ELSE 1 END AS span_id_refs,
              proposal.canonical_statement AS statement,
              payload.payload_json, payload.canonical_digest,
@@ -644,23 +646,19 @@ export class SqliteCognitionPortableExportRepository implements CognitionPortabl
              COALESCE(interpretation.target_span_refs_json, trigger.target_span_refs_json) AS basis_refs_json,
              payload.author_evidence_span_id,
              payload.applicability_evidence_span_refs_json,
-             proposal.created_at_ms, json_array(proposal.proposal_identity) AS sort_key
+             proposal.created_at_ms
       FROM cg_proposals proposal
       JOIN cg_judgment_standard_proposal_payloads payload ON payload.proposal_id = proposal.proposal_id
       JOIN cg_operations operation ON operation.operation_id = proposal.operation_id
       JOIN cg_triggers trigger ON trigger.trigger_id = operation.trigger_id
       LEFT JOIN cg_interpretations interpretation ON interpretation.interpretation_id = proposal.interpretation_id
       WHERE proposal.disposition = 'DEFERRED'
-      ORDER BY sort_key COLLATE BINARY
-    `)) {
-      const portableStandardId =
-        row.proposal_kind === 0
-          ? row.portable_standard_id
-          : row.proposal_kind === 1
-            ? row.portable_standard_id.startsWith(JUDGMENT_STANDARD_PORTABLE_PROPOSAL_PREFIX)
-              ? row.portable_standard_id.slice(JUDGMENT_STANDARD_PORTABLE_PROPOSAL_PREFIX.length)
-              : row.portable_standard_id
-            : null;
+      ) SELECT * FROM standard_rows ORDER BY json_array(portable_standard_id) COLLATE BINARY
+    `,
+      JUDGMENT_STANDARD_PORTABLE_PROPOSAL_PREFIX,
+      JUDGMENT_STANDARD_PORTABLE_PROPOSAL_PREFIX.length + 1,
+    )) {
+      const portableStandardId = row.portable_standard_id;
       let rawPayload: unknown;
       try {
         rawPayload = JSON.parse(row.payload_json);
@@ -695,7 +693,6 @@ export class SqliteCognitionPortableExportRepository implements CognitionPortabl
       const applicabilityEvidenceSpanIds = portableJudgmentStandardSpanIds(row.applicability_evidence_span_refs_json);
       const basisSpanIds = new Set(basisRefs.map((ref) => ref.evidenceSpanId));
       if (
-        portableStandardId === null ||
         !boundedText(portableStandardId, 512) ||
         !boundedText(row.statement) ||
         !payload.success ||

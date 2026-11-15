@@ -183,6 +183,7 @@ const snapshot = {
     productCommitsSinceTested,
   },
   productTree: (commit) => gitText(repoRoot, ['rev-parse', `${commit}^{tree}`]),
+  productParents: (commit) => gitText(repoRoot, ['rev-list', '--parents', '-n', '1', commit]).split(/\s+/u).slice(1),
   productFirstParent: (commit) => {
     try {
       return gitText(repoRoot, ['rev-parse', `${commit}^1`]);

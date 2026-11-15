@@ -22,6 +22,7 @@ function testFilesUnder(workspace, root) {
 }
 
 const firstPartyAgentAdapters = [
+  { adapterRoot: 'workbuddy', connectorWorkspace: '@sapilume/workbuddy-connector', connectorRoot: 'apps/workbuddy-connector' },
   { adapterRoot: 'codex', connectorWorkspace: '@sapilume/codex-connector', connectorRoot: 'apps/codex-connector' },
   {
     adapterRoot: 'claude-code',
@@ -101,6 +102,7 @@ const suites = [
       'src/composition/backup-restore.test.ts',
       'src/adapters/sqlite/retained-uninstall-repository.test.ts',
       'src/composition/installation-lifecycle-coordinator.test.ts',
+      'src/composition/installation-lifecycle-baseline.test.ts',
       'src/modules/cognition/cognition-model-permission.test.ts',
       'src/modules/user-control/agent-catalog.test.ts',
       'src/architecture/p2-agent-adapter-boundaries.test.ts',

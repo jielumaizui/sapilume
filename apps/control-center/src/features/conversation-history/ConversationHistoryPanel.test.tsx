@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   createHistoryImportPreview: vi.fn(),
   confirmHistoryImportPreview: vi.fn(),
   requestHistoryImport: vi.fn(),
-  observeDurableOperation: vi.fn(),
+  historyImportOperation: vi.fn(),
 }));
 
 vi.mock('../../api/conversation-history-client', () => ({
@@ -23,10 +23,9 @@ vi.mock('../../api/conversation-history-client', () => ({
     requestHistoryImport: mocks.requestHistoryImport,
     createHistoryImportPreview: mocks.createHistoryImportPreview,
     confirmHistoryImportPreview: mocks.confirmHistoryImportPreview,
-    historyImportOperation: vi.fn(),
+    historyImportOperation: mocks.historyImportOperation,
   },
 }));
-vi.mock('../durable-operation-observation', () => ({ observeDurableOperation: mocks.observeDurableOperation }));
 
 const releasePending: Array<() => Promise<unknown>> = [];
 
@@ -57,6 +56,30 @@ const stream = {
   createdAtMs: 2,
   updatedAtMs: 2,
 };
+
+const historyRange = (id: string, importOperationId: string | null) => ({
+  historyRangeId: `range-${id}`,
+  nativeRangeKey: `turn:${id}`,
+  rangeSeq: 1,
+  fidelity: 'ORIGINAL_COMPLETE',
+  missingReason: null,
+  compressionSource: null,
+  estimatedLossNote: null,
+  plannedEventCount: 3,
+  importedEventCount: 0,
+  importState: 'PENDING',
+  importOperationId,
+});
+const historyOperation = (id: string, state: string) => ({
+  operationId: id,
+  historyStreamId: stream.historyStreamId,
+  state,
+  plannedEventCount: 3,
+  importedEventCount: state === 'COMPLETED' ? 3 : 0,
+  lastErrorCode: null,
+  startedAtMs: 1,
+  finishedAtMs: state === 'PENDING' || state === 'RUNNING' ? null : 2,
+});
 
 describe('ConversationHistoryPanel refresh ownership', () => {
   let container: HTMLDivElement;
@@ -101,6 +124,8 @@ describe('ConversationHistoryPanel refresh ownership', () => {
       failures.push(error);
     }
     container.remove();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
     for (const [key, descriptor] of [
       ['showModal', showModalDescriptor],
       ['close', closeDescriptor],
@@ -147,11 +172,18 @@ describe('ConversationHistoryPanel refresh ownership', () => {
     'does not refresh or observe a retired panel after import %s',
     async (outcome) => {
       const { promise: pending, resolve: complete, reject } = deferred<unknown>();
-      const operation = { operationId: 'operation-1', state: 'PENDING', plannedEventCount: 1, importedEventCount: 0 };
-      mocks.requestHistoryImport.mockReturnValue(outcome === 'observer' ? Promise.resolve({ operation }) : pending);
-      mocks.observeDurableOperation.mockReturnValue(pending);
+      const operation = { operationId: 'operation-1', historyStreamId: stream.historyStreamId, state: 'PENDING', plannedEventCount: 1, importedEventCount: 0 };
+      let imported = false;
+      mocks.requestHistoryImport.mockImplementation(() => {
+        if (outcome === 'observer') {
+          imported = true;
+          return Promise.resolve({ operation });
+        }
+        return pending;
+      });
+      mocks.historyImportOperation.mockReturnValue(pending);
       mocks.conversationHistoryStreams.mockResolvedValue({ streams: [stream], nextCursor: null });
-      mocks.conversationHistoryStream.mockResolvedValue({
+      mocks.conversationHistoryStream.mockImplementation(async () => ({
         stream,
         nextCursor: null,
         totalRanges: 1,
@@ -167,20 +199,22 @@ describe('ConversationHistoryPanel refresh ownership', () => {
             plannedEventCount: 1,
             importedEventCount: 0,
             importState: 'PENDING',
-            importOperationId: null,
+            importOperationId: imported ? operation.operationId : null,
           },
         ],
-      });
+      }));
       await act(async () => root.render(<ConversationHistoryPanel locale="en" agents={[{ agentRegistrationId: 'agent-codex', displayName: 'Codex' }]} />));
       const submit = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Import this range');
       if (submit === undefined) throw new Error('history import button missing');
       await act(async () => submit.click());
       expect(mocks.requestHistoryImport).toHaveBeenCalledTimes(1);
       if (outcome === 'terminal') {
+        imported = true;
+        mocks.historyImportOperation.mockResolvedValue({ operation: { ...operation, state: 'COMPLETED' } });
         await act(async () => complete({ operation: { ...operation, state: 'COMPLETED' } }));
         expect(mocks.conversationHistoryStreams).toHaveBeenCalledTimes(2);
         expect(mocks.conversationHistoryStream).toHaveBeenCalledTimes(2);
-        expect(mocks.observeDurableOperation).not.toHaveBeenCalled();
+        expect(mocks.historyImportOperation).toHaveBeenCalledTimes(1);
         return;
       }
       if (outcome === 'agent-change') {
@@ -192,10 +226,10 @@ describe('ConversationHistoryPanel refresh ownership', () => {
       }
       const lists = mocks.conversationHistoryStreams.mock.calls.length;
       const details = mocks.conversationHistoryStream.mock.calls.length;
-      if (outcome === 'observer') expect(mocks.observeDurableOperation.mock.calls[0]?.[0].signal.aborted).toBe(true);
+      if (outcome === 'observer') expect(mocks.historyImportOperation.mock.calls[0]?.[1].aborted).toBe(true);
       await act(async () => {
         if (outcome === 'success' || outcome === 'agent-change') complete({ operation });
-        else if (outcome === 'observer') complete({ kind: 'FINAL', receipt: { operation: { ...operation, state: 'COMPLETED' } } });
+        else if (outcome === 'observer') complete({ operation: { ...operation, state: 'COMPLETED' } });
         else
           reject(
             outcome === 'unknown'
@@ -203,7 +237,7 @@ describe('ConversationHistoryPanel refresh ownership', () => {
               : new ApiCommandError('HISTORY_IMPORT_PREVIEW_INVALID', 409, undefined),
           );
       });
-      expect(mocks.observeDurableOperation).toHaveBeenCalledTimes(outcome === 'observer' ? 1 : 0);
+      expect(mocks.historyImportOperation).toHaveBeenCalledTimes(outcome === 'observer' ? 1 : 0);
       expect(mocks.conversationHistoryStreams).toHaveBeenCalledTimes(lists);
       expect(mocks.conversationHistoryStream).toHaveBeenCalledTimes(details);
       if (outcome === 'agent-change') expect(container.querySelector('[data-testid="history-import-operation"]')).toBeNull();
@@ -597,7 +631,7 @@ describe('ConversationHistoryPanel refresh ownership', () => {
               : new ApiCommandOutcomeUnknown('/api/v1/conversation-history/import-previews/request-1/confirm', new Error('response lost')),
           );
       });
-      expect(mocks.observeDurableOperation).not.toHaveBeenCalled();
+      expect(mocks.historyImportOperation).not.toHaveBeenCalled();
       expect(mocks.conversationHistoryStreams).toHaveBeenCalledTimes(reads);
       return;
     }
@@ -607,5 +641,131 @@ describe('ConversationHistoryPanel refresh ownership', () => {
     await act(async () => cancel.click());
     expect(container.querySelector('dialog[open]')).toBeNull();
     await act(async () => refresh.resolve({ streams: [stream], nextCursor: null }));
+  });
+  it.each(['PENDING', 'RUNNING', 'COMPLETED', 'REVOKED', 'FAILED', null])(
+    'recovers the first loaded range %s receipt without replaying import',
+    async (state) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
+      mocks.conversationHistoryStreams.mockResolvedValue({ streams: [stream], nextCursor: null });
+      mocks.conversationHistoryStream.mockResolvedValue({
+        stream,
+        ranges: [historyRange('a', state === null ? null : 'operation-a')],
+        nextCursor: null,
+        totalRanges: 1,
+      });
+      mocks.historyImportOperation.mockResolvedValue({ operation: historyOperation('operation-a', state ?? 'PENDING') });
+      await act(async () => root.render(<ConversationHistoryPanel locale="en" agents={[{ agentRegistrationId: 'agent-codex', displayName: 'Codex' }]} />));
+      expect(mocks.historyImportOperation).toHaveBeenCalledTimes(state === null ? 0 : 1);
+      await act(async () => vi.advanceTimersByTimeAsync(250));
+      expect(mocks.historyImportOperation).toHaveBeenCalledTimes(state === null ? 0 : state === 'PENDING' || state === 'RUNNING' ? 2 : 1);
+      if (state !== null) expect(container.querySelector('[data-testid="history-import-operation"]')?.textContent).toContain('turn:a');
+      expect(mocks.requestHistoryImport).not.toHaveBeenCalled();
+      expect(mocks.createHistoryImportPreview).not.toHaveBeenCalled();
+      expect(mocks.confirmHistoryImportPreview).not.toHaveBeenCalled();
+      expect(mocks.discoverRanges).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['success', 'failure'])('ignores a late %s after switching the selected range', async (outcome) => {
+    const previous = deferred<unknown>();
+    mocks.conversationHistoryStreams.mockResolvedValue({ streams: [stream], nextCursor: null });
+    mocks.conversationHistoryStream.mockResolvedValue({
+      stream,
+      ranges: [historyRange('a', 'operation-a'), historyRange('b', 'operation-b')],
+      nextCursor: null,
+      totalRanges: 2,
+    });
+    mocks.historyImportOperation.mockImplementation((id: string) =>
+      id === 'operation-a' ? previous.promise : Promise.resolve({ operation: historyOperation(id, 'COMPLETED') }),
+    );
+    await act(async () => root.render(<ConversationHistoryPanel locale="en" agents={[{ agentRegistrationId: 'agent-codex', displayName: 'Codex' }]} />));
+    const firstSignal = mocks.historyImportOperation.mock.calls[0]?.[1] as AbortSignal;
+    const choices = [...container.querySelectorAll('button')].filter((button) => button.textContent === 'View this range progress');
+    expect(choices).toHaveLength(2);
+    await act(async () => choices[1]!.click());
+    expect(firstSignal.aborted).toBe(true);
+    await act(async () => {
+      if (outcome === 'success') previous.resolve({ operation: historyOperation('operation-a', 'FAILED') });
+      else previous.reject(new ApiCommandError('HISTORY_IMPORT_OPERATION_NOT_FOUND', 404, undefined));
+    });
+    expect(mocks.historyImportOperation.mock.calls.map(([id]) => id)).toEqual(['operation-a', 'operation-b']);
+    expect(container.querySelector('[data-testid="history-import-operation"]')?.textContent).toContain('turn:b');
+    expect(container.querySelector('[data-testid="history-import-operation"]')?.textContent).toContain('3/3');
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(mocks.requestHistoryImport).not.toHaveBeenCalled();
+  });
+
+  it('pauses hidden reads, restores visibility, and requires explicit continuation after exhaustion', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    mocks.conversationHistoryStreams.mockResolvedValue({ streams: [stream], nextCursor: null });
+    mocks.conversationHistoryStream.mockResolvedValue({ stream, ranges: [historyRange('a', 'operation-a')], nextCursor: null, totalRanges: 1 });
+    mocks.historyImportOperation.mockResolvedValue({ operation: historyOperation('operation-a', 'RUNNING') });
+    await act(async () => root.render(<ConversationHistoryPanel locale="en" agents={[{ agentRegistrationId: 'agent-codex', displayName: 'Codex' }]} />));
+    expect(mocks.historyImportOperation).not.toHaveBeenCalled();
+    visibility.mockReturnValue('visible');
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    expect(mocks.historyImportOperation).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    const count = mocks.historyImportOperation.mock.calls.length;
+    expect(count).toBeLessThan(40);
+    expect(container.querySelector('[data-testid="history-observation-paused"]')).not.toBeNull();
+    visibility.mockReturnValue('hidden');
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    visibility.mockReturnValue('visible');
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    expect(mocks.historyImportOperation).toHaveBeenCalledTimes(count);
+    mocks.historyImportOperation.mockResolvedValue({ operation: historyOperation('operation-a', 'COMPLETED') });
+    const resume = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Check current status');
+    if (resume === undefined) throw new Error('history continuation missing');
+    await act(async () => resume.click());
+    expect(mocks.historyImportOperation).toHaveBeenCalledTimes(count + 1);
+    expect(container.querySelector('[data-testid="history-observation-paused"]')).toBeNull();
+    expect(container.querySelector('[data-testid="history-import-operation"]')?.textContent).toContain('3/3');
+    expect(mocks.requestHistoryImport).not.toHaveBeenCalled();
+  });
+  it.each(['selection', 'hidden'] as const)('discards a terminal history metadata refresh after %s', async (boundary) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
+    const obsolete = deferred<unknown>();
+    mocks.conversationHistoryStreams.mockResolvedValueOnce({ streams: [stream], nextCursor: null }).mockReturnValue(obsolete.promise);
+    mocks.conversationHistoryStream.mockResolvedValue({
+      stream,
+      ranges: [historyRange('a', 'operation-a'), historyRange('b', 'operation-b')],
+      nextCursor: null,
+      totalRanges: 2,
+    });
+    mocks.historyImportOperation.mockImplementation(async (id: string) => ({
+      operation: historyOperation(id, id === 'operation-a' ? 'COMPLETED' : 'RUNNING'),
+    }));
+    await act(async () => root.render(<ConversationHistoryPanel locale="en" agents={[{ agentRegistrationId: 'agent-codex', displayName: 'Codex' }]} />));
+    expect(mocks.conversationHistoryStreams).toHaveBeenCalledTimes(2);
+    const metadataSignal = mocks.conversationHistoryStreams.mock.calls[1]?.[1] as AbortSignal;
+    if (boundary === 'selection') {
+      const choices = [...container.querySelectorAll('button')].filter((button) => button.textContent === 'View this range progress');
+      await act(async () => choices[1]!.click());
+    } else {
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+      await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    }
+    await act(async () => obsolete.resolve({ streams: [stream], nextCursor: null }));
+    expect.soft(metadataSignal.aborted).toBe(true);
+    expect(mocks.conversationHistoryStream).toHaveBeenCalledTimes(1);
+    expect(mocks.requestHistoryImport).not.toHaveBeenCalled();
+  });
+  it.each([null, 'past-operation'])('only offers unavailable-range progress when its receipt identity exists: %s', async (operationId) => {
+    mocks.conversationHistoryStreams.mockResolvedValue({ streams: [stream], nextCursor: null });
+    mocks.conversationHistoryStream.mockResolvedValue({
+      stream,
+      ranges: [{ ...historyRange('unavailable', operationId), fidelity: 'UNAVAILABLE', importState: 'SKIPPED_UNAVAILABLE' }],
+      nextCursor: null,
+      totalRanges: 1,
+    });
+    mocks.historyImportOperation.mockResolvedValue({ operation: historyOperation('past-operation', 'FAILED') });
+    await act(async () => root.render(<ConversationHistoryPanel locale="en" agents={[{ agentRegistrationId: 'agent-codex', displayName: 'Codex' }]} />));
+    const range = container.querySelector('[data-testid="history-range-turn:unavailable"]');
+    expect(range?.querySelectorAll('button')).toHaveLength(operationId === null ? 0 : 1);
+    expect(mocks.historyImportOperation).toHaveBeenCalledTimes(operationId === null ? 0 : 1);
+    expect(mocks.requestHistoryImport).not.toHaveBeenCalled();
+    expect(mocks.createHistoryImportPreview).not.toHaveBeenCalled();
   });
 });

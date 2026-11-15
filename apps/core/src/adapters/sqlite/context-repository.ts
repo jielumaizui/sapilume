@@ -1,28 +1,29 @@
-import type { ContextQueryBinding } from '../../modules/context/context-query-binding-contract.js';
-import { persistContextPackDetails } from './context-repository-pack-persistence.js';
 import { randomUUID } from 'node:crypto';
-import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
-import { ContextStateCorrupt } from '../../modules/context/context-errors.js';
 import type {
   ContextExplanationSummary,
   ContextPackExplanation,
   ContextPackSnapshot,
+  ContextRecheck,
   ContextRepository,
   ContextSuggestionEvidenceIssue,
   LiveRetrievalTrace,
   PreparedContextPack,
   WorkshopContextPack,
 } from '../../modules/context/context-contract.js';
-import { hasCapabilityExecution } from '../../modules/context/worker/context-capability-eligibility.js';
 import { retrievalExecutionReceiptsAreConsistent } from '../../modules/context/context-contract.js';
+import { ContextStateCorrupt } from '../../modules/context/context-errors.js';
+import type { ContextQueryBinding } from '../../modules/context/context-query-binding-contract.js';
 import { retrievalEligibilityPredicate } from '../../modules/context/retrieval-eligibility-sql.js';
+import { hasCapabilityExecution } from '../../modules/context/worker/context-capability-eligibility.js';
+import { dataUseGrantCovers, exactDataUseScope, parseDataUseScopeJson } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
+import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
+import { SqliteContextModelCallFacts } from './context-model-call-facts.js';
+import { bindLiveQuery, readControlledEvaluationQuery, readEvaluationQuery } from './context-query-binding-repository.js';
 import { persistDecisionSupportFrame } from './context-repository-decision-support.js';
 import { countPacksForRun, deletePacksForRunBatch } from './context-repository-deletion.js';
-import { dataUseGrantCovers, exactDataUseScope, parseDataUseScopeJson } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
+import { evidenceReceiptShapeIsValid, SqliteContextExplanationReader, validateEvidenceAnswer } from './context-repository-explanation.js';
+import { persistContextPackDetails } from './context-repository-pack-persistence.js';
 import type { SqliteDatabase } from './database.js';
-import { bindLiveQuery, readControlledEvaluationQuery, readEvaluationQuery } from './context-query-binding-repository.js';
-import { SqliteContextModelCallFacts } from './context-model-call-facts.js';
-import { SqliteContextExplanationReader, evidenceReceiptShapeIsValid, validateEvidenceAnswer } from './context-repository-explanation.js';
 
 /** Context persistence plus its atomic final reads from canonical owner facts. */
 export class SqliteContextRepository implements ContextRepository {
@@ -242,7 +243,7 @@ export class SqliteContextRepository implements ContextRepository {
     );
   }
 
-  finalRecheck(prepared: PreparedContextPack, committedAtMs: number): 'OK' | 'INDEX_STALE' | 'REJECTED' {
+  finalRecheck(prepared: ContextRecheck, committedAtMs: number): 'OK' | 'INDEX_STALE' | 'REJECTED' {
     const cognitionWatermark = Number(prepared.cognitionWatermark);
     const deletionGeneration = this.db.get<{ deletion_generation: number }>(
       `SELECT deletion_generation FROM dl_owner_generation_watermarks WHERE metadata_id = 1`,
@@ -735,6 +736,7 @@ export class SqliteContextRepository implements ContextRepository {
     return packsRemoved;
   }
 }
-import { contextCacheBinding } from './context-cache-binding.js';
+
 import { readContextRequestIdentity } from '../../modules/context/context-request-identity.js';
+import { contextCacheBinding } from './context-cache-binding.js';
 import { readFrozenContextPack } from './context-frozen-pack.js';

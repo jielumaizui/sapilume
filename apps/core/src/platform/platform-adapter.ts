@@ -1,5 +1,5 @@
-import type { InstallLayout } from '../composition/install-layout.js';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
+import type { InstallLayout } from '../composition/install-layout.js';
 
 export interface SecureCredentialStore {
   read(service: string, account: string): Promise<string | null>;
@@ -16,6 +16,7 @@ export interface CredentialAccessObservation {
 
 /** Metadata-only lifecycle seam; it never materializes a secret to test presence or ACL health. */
 export interface InstallationCredentialStore extends SecureCredentialStore {
+  isPresent(service: string, account: string): boolean;
   inspect(service: string, account: string): Promise<CredentialAccessObservation>;
   repairAccess(service: string, account: string): Promise<void>;
 }

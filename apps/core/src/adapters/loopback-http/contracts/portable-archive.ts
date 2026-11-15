@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { isPortableArchivePassphrase } from '../../../modules/data-lifecycle/portable-archive-passphrase.js';
 import { PORTABLE_ARCHIVE_MAX_BYTES, PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS } from '../../../modules/data-lifecycle/portable-archive-limits.js';
+import { isPortableArchivePassphrase } from '../../../modules/data-lifecycle/portable-archive-passphrase.js';
 
 const PortableArchiveOwnerSchema = z.enum(['user-control', 'data-lifecycle', 'source-evidence', 'cognition']);
 
@@ -91,6 +91,10 @@ export type PortableArchiveOperationParams = z.infer<typeof PortableArchiveOpera
 export const PortableArchiveStatusSchema = z
   .object({
     operationId: z.string().uuid(),
+    cutDigest: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .nullable(),
     state: PortableArchiveStateSchema,
     completedItems: z.number().int().nonnegative(),
     totalItems: z.number().int().nonnegative(),
@@ -119,3 +123,6 @@ export const PortableArchiveStatusResponseSchema = z
   })
   .strict();
 export type PortableArchiveStatusResponse = z.infer<typeof PortableArchiveStatusResponseSchema>;
+
+export const PortableArchiveCurrentResponseSchema = z.object({ status: PortableArchiveStatusSchema.nullable() }).strict();
+export type PortableArchiveCurrentResponse = z.infer<typeof PortableArchiveCurrentResponseSchema>;

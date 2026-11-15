@@ -25,6 +25,7 @@ const KEY_SLOT = 1;
 const DATABASE_CHUNK = 0x01;
 const FINAL_MANIFEST = 0x7f;
 const ARCHIVE_IO_SEGMENT_BYTES = 16 * 1024;
+const NONCE_GENERATION_ATTEMPTS = 32;
 
 interface ClosableOutputHandle {
   close(): Promise<void>;
@@ -331,18 +332,19 @@ export async function writeBackupArchive(
     const hash = createHash('sha256');
     const usedNonces = new Set<string>();
     const nextNonce = (): Buffer => {
-      for (;;) {
+      for (let attempt = 0; attempt < NONCE_GENERATION_ATTEMPTS; attempt += 1) {
         const nonce = randomBytes(12);
         const key = nonce.toString('hex');
         if (usedNonces.has(key)) continue;
         usedNonces.add(key);
         return nonce;
       }
+      throw new BackupArchiveInvalid('unique archive nonce generation exhausted');
     };
     input.onProgress?.(0, databaseStat.size);
     await writeExactlyAt(destination, header, archivePosition);
     archivePosition += header.length;
-    const ioSegment = Buffer.allocUnsafe(ARCHIVE_IO_SEGMENT_BYTES);
+    const ioSegments = [Buffer.allocUnsafe(ARCHIVE_IO_SEGMENT_BYTES), Buffer.allocUnsafe(ARCHIVE_IO_SEGMENT_BYTES)] as const;
     while (databaseByteLength < databaseStat.size) {
       const recordBytes = Math.min(BACKUP_CHUNK_SIZE_BYTES, databaseStat.size - databaseByteLength);
       const metadata = recordMetadata(DATABASE_CHUNK, BigInt(chunkCount), recordBytes);
@@ -353,15 +355,30 @@ export async function writeBackupArchive(
       const recordHeader = Buffer.alloc(RECORD_HEADER_BYTES);
       await writeExactlyAt(destination, recordHeader, recordPosition);
       let recordOffset = 0;
+      let currentSegment: 0 | 1 = 0;
+      await readExactly(source, ioSegments[0].subarray(0, Math.min(ARCHIVE_IO_SEGMENT_BYTES, recordBytes)), databaseByteLength);
       while (recordOffset < recordBytes) {
-        const segmentBytes = Math.min(ioSegment.length, recordBytes - recordOffset);
-        const plaintext = ioSegment.subarray(0, segmentBytes);
-        await readExactly(source, plaintext, databaseByteLength + recordOffset);
+        const segmentBytes = Math.min(ARCHIVE_IO_SEGMENT_BYTES, recordBytes - recordOffset);
+        const plaintext = ioSegments[currentSegment].subarray(0, segmentBytes);
         hash.update(plaintext);
         const ciphertext = cipher.update(plaintext);
         if (ciphertext.length !== plaintext.length) throw new BackupArchiveInvalid('ciphertext length is not canonical');
-        await writeExactlyAt(destination, ciphertext, recordPosition + RECORD_HEADER_BYTES + recordOffset);
-        recordOffset += segmentBytes;
+        const nextOffset = recordOffset + segmentBytes;
+        const nextSegment: 0 | 1 = currentSegment === 0 ? 1 : 0;
+        const writing = writeExactlyAt(destination, ciphertext, recordPosition + RECORD_HEADER_BYTES + recordOffset);
+        if (nextOffset < recordBytes) {
+          const next = ioSegments[nextSegment].subarray(0, Math.min(ARCHIVE_IO_SEGMENT_BYTES, recordBytes - nextOffset));
+          const reading = readExactly(source, next, databaseByteLength + nextOffset);
+          // Cleanup must not close either file while the other I/O is still pending.
+          const results = await Promise.allSettled([writing, reading]);
+          const failures = results.filter((result) => result.status === 'rejected').map((result) => result.reason);
+          if (failures.length === 1) throw failures[0];
+          if (failures.length > 1) throw new AggregateError(failures, 'archive overlapping I/O failed');
+        } else {
+          await writing;
+        }
+        recordOffset = nextOffset;
+        currentSegment = nextSegment;
       }
       const final = cipher.final();
       if (final.length !== 0) throw new BackupArchiveInvalid('ciphertext length is not canonical');

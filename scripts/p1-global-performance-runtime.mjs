@@ -1,6 +1,84 @@
 import { parseSource } from './typescript-syntax.mjs';
 import * as ts from 'typescript/unstable/ast';
 
+function named(node, name) {
+  return node !== undefined && ts.isIdentifier(node) && node.text === name;
+}
+
+function awaitedCleanup(statement, name, argument) {
+  const single = statement && ts.isBlock(statement) ? (statement.statements.length === 1 ? statement.statements[0] : undefined) : statement;
+  if (!single || !ts.isExpressionStatement(single) || !ts.isAwaitExpression(single.expression)) return false;
+  const call = single.expression.expression;
+  return (
+    ts.isCallExpression(call) &&
+    named(call.expression, name) &&
+    call.arguments.length === 1 &&
+    (argument === true ? call.arguments[0].kind === ts.SyntaxKind.TrueKeyword : named(call.arguments[0], argument))
+  );
+}
+
+function memberCall(node, owner, method, argumentCount) {
+  return (
+    node !== undefined &&
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    named(node.expression.expression, owner) &&
+    named(node.expression.name, method) &&
+    node.arguments.length === argumentCount
+  );
+}
+
+function settlesAbortedBind(statements) {
+  if (statements.length !== 4 || !ts.isExpressionStatement(statements[0]) || !ts.isExpressionStatement(statements[1])) return false;
+  if (!memberCall(statements[0].expression, 'startupAbort', 'abort', 0)) return false;
+  const awaited = statements[1].expression;
+  if (!ts.isAwaitExpression(awaited) || !memberCall(awaited.expression, 'bindMs', 'catch', 1)) return false;
+  const rejection = awaited.expression.arguments[0];
+  return ts.isArrowFunction(rejection) && rejection.parameters.length === 0 && named(rejection.body, 'undefined');
+}
+
+// Inspect executable branches in the startup owner's catch, independent of
+// source spacing. A nearby comment, dead branch or another catch is not cleanup.
+export function performanceStartupCleanup(text) {
+  const { source, diagnostics } = parseSource('read-model-performance-runtime.ts', text);
+  if (diagnostics.length > 0) return false;
+  const owners = source.statements.filter((statement) => ts.isFunctionDeclaration(statement) && named(statement.name, 'startIsolatedCore'));
+  if (owners.length !== 1 || !owners[0].body) return false;
+  if (!owners[0].body.statements.slice(0, -1).every((statement) => ts.isVariableStatement(statement) || ts.isExpressionStatement(statement))) return false;
+  const startup = owners[0].body.statements.at(-1);
+  if (!startup || !ts.isTryStatement(startup) || startup.finallyBlock || startup.tryBlock.statements.length !== 1) return false;
+  const returned = startup.tryBlock.statements[0];
+  if (!ts.isReturnStatement(returned) || !returned.expression || !ts.isAwaitExpression(returned.expression)) return false;
+  const finish = returned.expression.expression;
+  if (!ts.isCallExpression(finish) || !named(finish.expression, 'finishIsolatedCoreStartup') || !named(finish.arguments[0], 'child')) return false;
+  const pending = [owners[0].body];
+  while (pending.length > 0) {
+    const node = pending.pop();
+    if (ts.isCallExpression(node) && named(node.expression, 'finishIsolatedCoreStartup') && node !== finish) return false;
+    node.forEachChild((child) => {
+      pending.push(child);
+    });
+  }
+  const handler = startup.catchClause;
+  if (!handler || !named(handler.variableDeclaration?.name, 'error')) return false;
+  const statements = handler.block.statements;
+  if (!settlesAbortedBind(statements)) return false;
+  const rethrow = statements.at(-1);
+  const cleanup = statements.at(-2);
+  if (!rethrow || !ts.isThrowStatement(rethrow) || !named(rethrow.expression, 'error')) return false;
+  if (!cleanup || !ts.isTryStatement(cleanup) || cleanup.tryBlock.statements.length !== 1) return false;
+  const branch = cleanup.tryBlock.statements[0];
+  if (!ts.isIfStatement(branch) || !ts.isBinaryExpression(branch.expression)) return false;
+  const guard = branch.expression;
+  return (
+    guard.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
+    named(guard.left, 'closeWindowsChild') &&
+    named(guard.right, 'undefined') &&
+    awaitedCleanup(branch.thenStatement, 'terminateFailedStartup', 'child') &&
+    awaitedCleanup(branch.elseStatement, 'closeWindowsChild', true)
+  );
+}
+
 function sameKeys(actual, expected) {
   const keys = [...actual];
   return keys.length === expected.length && expected.every((key) => keys.includes(key));

@@ -56,6 +56,10 @@ const sourceEvidence: SourceEvidencePortableExportReadPort = {
       originAgentRegistrationId: null,
       connectorInstallationId: null,
       nativeSessionId: null,
+      revisionCount: 1,
+      acceptedLiveTurnCount: 0,
+      acceptedHistoryTurnCount: 0,
+      acceptedIdentityMismatchCount: 0,
       liveRevisionCount: 1,
       historyBackfillRevisionCount: 0,
       evidenceCount: 1,
@@ -268,6 +272,13 @@ describe('portable owner records', () => {
       let contentRefCount = 0;
       const ownerRecords = [...codec.records(sources, origins)];
       for (const record of ownerRecords) {
+        const idParts: Buffer[] = [Buffer.from('sapilume-owner-record-id/v1\0', 'ascii')];
+        for (const part of [Buffer.from(record.ownerId), Buffer.from(record.recordType), record.primaryKeyScj1]) {
+          const size = Buffer.alloc(4);
+          size.writeUInt32BE(part.length);
+          idParts.push(size, part);
+        }
+        expect(record.recordId).toBe(createHash('sha256').update(Buffer.concat(idParts)).digest('base64url'));
         expect(record.bytes.toString('utf8')).toBe(
           canonicalJsonScj1({
             body: record.body,
@@ -292,6 +303,14 @@ describe('portable owner records', () => {
         logicalBytes,
         recordsDigest: hash.digest('hex'),
       });
+      const first = codec.records(sources, origins)[Symbol.iterator]();
+      const second = codec.records(sources, origins)[Symbol.iterator]();
+      for (const expected of ownerRecords) {
+        expect(first.next().value).toEqual(expected);
+        expect(second.next().value).toEqual(expected);
+      }
+      expect(first.next().done).toBe(true);
+      expect(second.next().done).toBe(true);
     }
     const cognitionRecords = [...codecs[3]!.records(sources, origins)];
     expect(cognitionRecords.map((record) => record.recordType)).toEqual(['COGNITION', 'COLLECTION', 'RELATION', 'REVISION']);

@@ -1,9 +1,10 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openDatabase } from '../adapters/sqlite/database.js';
+import { SqliteWebSessionRepository } from '../adapters/sqlite/web-session-repository.js';
 import { CODEX_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter } from '../platform/platform-adapter.js';
 import { ApplicationAdmissionGate } from '../support/request-quiescence.js';
@@ -101,6 +102,41 @@ async function startTestCore(dataDir: string, platform: FakePlatformAdapter, run
   return core;
 }
 
+it.skipIf(process.platform === 'win32').each(['precommit', 'precommit-no-current', 'committed', 'committed-sidecars'] as const)(
+  'runs real startup recovery before opening SQLite for %s',
+  async (shape) => {
+    const dataDir = makeDataDir();
+    const platform = new FakePlatformAdapter(dataDir);
+    const first = await startTestCore(dataDir, platform);
+    first.stack.db.run("UPDATE uc_users SET locale='zh'");
+    await first.close();
+    const current = join(dataDir, 'sapilume.db');
+    const old = `${current}${shape.startsWith('precommit') ? '.pre-restore' : '.pre-restore-committed'}`;
+    renameSync(current, old);
+    if (shape !== 'precommit-no-current') {
+      cpSync(old, current);
+      const candidate = openDatabase(current, 1_000);
+      try {
+        candidate.run("UPDATE uc_users SET locale='en'");
+        candidate.checkpointWriteAheadLog();
+      } finally {
+        candidate.close();
+      }
+    }
+    if (shape === 'committed-sidecars') {
+      rmSync(old);
+      writeFileSync(`${old}-wal`, 'retired residue');
+    }
+    const second = await startTestCore(dataDir, platform);
+    expect(second.stack.db.pragmaValue('quick_check')).toBe('ok');
+    expect(second.stack.db.all('PRAGMA foreign_key_check')).toEqual([]);
+    expect(second.stack.db.get('SELECT locale FROM uc_users')).toEqual({ locale: shape.startsWith('precommit') ? 'zh' : 'en' });
+    expect(existsSync(old)).toBe(false);
+    expect(existsSync(`${old}-wal`)).toBe(false);
+    await second.close();
+  },
+);
+
 function startCore(options: StartCoreOptions = {}): Promise<RunningCore> {
   return startProductionCore({
     ...ISOLATED_AGENT_PROBES,
@@ -163,6 +199,35 @@ async function sourceStatus(session: BrowserSession, sourceId: string): Promise<
 }
 
 describe('online backup/restore through the loopback API', () => {
+  it.each(['session issuance', 'response validation'] as const)('reports the committed fact when %s fails after publication', async (fault) => {
+    const dataDir = makeDataDir();
+    const platform = new FakePlatformAdapter(dataDir);
+    await startTestCore(dataDir, platform);
+    const session = await bootstrapBrowserSession(dataDir, platform);
+    const archivedSource = await importFileViaApi(session, 'archived-source', 'archived.txt', 'This archived source survives publication.');
+    const created = await http('POST', `${session.base}/api/v1/backup/create`, session.headers, '{}');
+    expect(created.status, created.body).toBe(200);
+    const backup = JSON.parse(created.body) as { path: string };
+    const laterSource = await importFileViaApi(session, 'later-source', 'later.txt', 'This later source is removed by the restore.');
+    const originalIssue = SqliteWebSessionRepository.prototype.issue;
+    const issue = vi.spyOn(SqliteWebSessionRepository.prototype, 'issue').mockImplementationOnce(function (this: SqliteWebSessionRepository) {
+      if (fault === 'session issuance') throw new Error('injected post-commit session failure');
+      return { ...originalIssue.call(this), csrfToken: '' };
+    });
+    const response = await http('POST', `${session.base}/api/v1/backup/restore`, session.headers, JSON.stringify({ path: backup.path }));
+    expect(response.status, response.body).toBe(500);
+    expect(JSON.parse(response.body)).toMatchObject({ error: { code: 'RESTORE_COMMITTED_COMPLETION_FAILED' } });
+    expect(issue).toHaveBeenCalledOnce();
+    issue.mockRestore();
+    const nextSession = await bootstrapBrowserSession(dataDir, platform);
+    expect(await sourceStatus(nextSession, archivedSource)).toBe(200);
+    expect(await sourceStatus(nextSession, laterSource)).toBe(404);
+    expect(await sourceStatus(session, archivedSource)).toBe(401);
+    expect(existsSync(join(dataDir, 'sapilume.db.pre-restore'))).toBe(false);
+    expect(existsSync(join(dataDir, 'sapilume.db.pre-restore-committed'))).toBe(false);
+    expect(existsSync(backup.path)).toBe(true);
+  });
+
   it('restores global Source state under a running core and rotates the browser session', async () => {
     const dataDir = makeDataDir();
     const platform = new FakePlatformAdapter(dataDir);
@@ -212,10 +277,12 @@ describe('online backup/restore through the loopback API', () => {
     expect(restored.status, restored.body).toBe(200);
     const restoreBody = JSON.parse(restored.body) as {
       restored: true;
+      cleanupPending: boolean;
       backup: { inventory: { sources: number } };
       session: { sessionToken: string; csrfToken: string };
     };
     expect(restoreBody.backup.inventory.sources).toBe(2);
+    expect(restoreBody.cleanupPending).toBe(false);
     expect(existsSync(portableScratch)).toBe(false);
 
     // Archive session credentials never become current authority. Publication

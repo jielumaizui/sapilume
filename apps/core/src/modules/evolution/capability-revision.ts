@@ -1,8 +1,12 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { canonicalJson } from '../../support/canonical-json.js';
+import { CAPABILITY_APPLICABILITY_GUARD_CONTRACT, CAPABILITY_GUARD_BYTES } from '../action/applicability-guard-contract.js';
 import { type ResultViewSpec, ResultViewSpecSchema } from '../action/result-view.js';
 import { ProblemSourceRefSchema } from '../cognition/problem-thread.js';
+
+/** Original 256KiB specification plus 8KiB revision metadata, with a separate bounded guard increment. */
+export const CAPABILITY_MANIFEST_MAX_BYTES = 264 * 1024 + CAPABILITY_GUARD_BYTES;
 
 export type JsonSchemaSubset =
   | { type: 'object'; properties: Record<string, JsonSchemaSubset>; required: string[]; additionalProperties: false }
@@ -244,15 +248,56 @@ export const WorkflowNodeSchema = z.discriminatedUnion('kind', [
     .strict(),
   z.object({ nodeId: NodeId, kind: z.literal('emit_result'), input: ComputeInput, next: z.null() }).strict(),
 ]);
-export const GeneratedCapabilitySpecSchema = z
+export const CapabilityGuardSourceSchema = z
+  .object({
+    contract: z.literal(CAPABILITY_APPLICABILITY_GUARD_CONTRACT),
+    programId: ProgramId,
+    sourceUtf8: z
+      .string()
+      .min(1)
+      .refine((source) => Buffer.byteLength(source) <= CAPABILITY_GUARD_BYTES),
+    abi: z.literal('JSON_PURE_V1'),
+  })
+  .strict();
+export const CapabilityGuardArtifactSchema = CapabilityGuardSourceSchema.extend({
+  digest: z.string().regex(/^[a-f0-9]{64}$/u),
+}).superRefine((guard, context) => {
+  if (guard.digest !== createHash('sha256').update(guard.sourceUtf8).digest('hex'))
+    context.addIssue({ code: 'custom', message: 'guard source digest mismatch' });
+});
+/** The builder freezes source bytes; a model never supplies its own hash assertion. */
+export function sealCapabilityGuard(source: z.infer<typeof CapabilityGuardSourceSchema>) {
+  const parsed = CapabilityGuardSourceSchema.parse(source);
+  return CapabilityGuardArtifactSchema.parse({ ...parsed, digest: createHash('sha256').update(parsed.sourceUtf8).digest('hex') });
+}
+const ApplicabilityFields = {
+  requiredInputs: z.array(Label).max(12),
+  conditions: z.array(z.string().max(400)).max(12),
+  exclusions: z.array(z.string().max(400)).max(12),
+};
+const ExecutableApplicabilitySchema = z.object({ ...ApplicabilityFields, guard: CapabilityGuardArtifactSchema }).strict();
+const HistoricalApplicabilitySchema = z.object({ ...ApplicabilityFields, guard: CapabilityGuardArtifactSchema.optional() }).strict();
+/** Presentation metadata excludes executable source and remains the original three fields. */
+export function capabilityApplicabilityDescription(value: z.infer<typeof HistoricalApplicabilitySchema>) {
+  return { requiredInputs: value.requiredInputs, conditions: value.conditions, exclusions: value.exclusions };
+}
+function capabilityGuardIncrementBytes(spec: { applicability: z.infer<typeof HistoricalApplicabilitySchema> }): number {
+  const guard = spec.applicability.guard;
+  // The three required description fields make this an additional property in a nonempty object.
+  return guard === undefined ? 0 : Buffer.byteLength(canonicalJson(guard)) + Buffer.byteLength(',"guard":');
+}
+function capabilitySpecificationWithinLimits(spec: { applicability: z.infer<typeof HistoricalApplicabilitySchema> }) {
+  const fullBytes = Buffer.byteLength(canonicalJson(spec));
+  const guardBytes = capabilityGuardIncrementBytes(spec);
+  return fullBytes - guardBytes <= 256 * 1024 && guardBytes <= CAPABILITY_GUARD_BYTES && fullBytes <= 288 * 1024;
+}
+const CapabilitySpecificationBaseSchema = z
   .object({
     title: z.string().min(1).max(160),
     problemClass: z.string().min(1).max(240),
     inputSchema: JsonSchemaSubsetSchema,
     outputSchema: JsonSchemaSubsetSchema,
-    applicability: z
-      .object({ requiredInputs: z.array(Label).max(12), conditions: z.array(z.string().max(400)).max(12), exclusions: z.array(z.string().max(400)).max(12) })
-      .strict(),
+    applicability: HistoricalApplicabilitySchema,
     workflow: z.array(WorkflowNodeSchema).min(3).max(12),
     dependencies: z.array(CapabilityDependencyRefSchema).min(1).max(12).optional(),
     programs: z
@@ -272,44 +317,48 @@ export const GeneratedCapabilitySpecSchema = z
     view: ResultViewSpecSchema,
     changeExplanation: z.string().min(1).max(1600),
   })
-  .strict()
-  .superRefine((spec, context) => {
-    const ids = new Set(spec.programs.map(({ programId }) => programId));
-    const used = new Set<string>();
-    const dependencies = new Map((spec.dependencies ?? []).map((ref) => [ref.revisionId, ref]));
-    const invoked = new Set<string>();
-    let valid = ids.size === spec.programs.length && dependencies.size === (spec.dependencies?.length ?? 0) && validView(spec.view, spec.outputSchema);
-    for (let index = 0; index < spec.workflow.length; index += 1) {
-      const node = spec.workflow[index]!;
-      const last = index === spec.workflow.length - 1;
-      if (
-        node.nodeId !== index + 1 ||
-        (node.kind === 'read_evidence' && index !== 0) ||
-        (node.kind === 'emit_result' && !last) ||
-        (node.kind !== 'emit_result' && last) ||
-        (node.next !== null && (node.next <= node.nodeId || node.next > spec.workflow.length))
-      )
-        valid = false;
-      if (node.kind !== 'read_evidence' && (node.input.nodeId >= node.nodeId || node.input.nodeId < 1)) valid = false;
-      if (node.kind === 'compute') {
-        if (!ids.has(node.programId)) valid = false;
-        used.add(node.programId);
-      }
-      if (node.kind === 'invoke_capability') {
-        if (!dependencies.has(node.dependencyRevisionId)) valid = false;
-        invoked.add(node.dependencyRevisionId);
-      }
-      if (node.kind === 'emit_result' && !['compute', 'invoke_capability', 'infer'].includes(spec.workflow[node.input.nodeId - 1]?.kind ?? '')) valid = false;
-      if ((node.kind === 'compute' || node.kind === 'infer') && node.branch !== undefined) {
-        const condition = schemaAtPointer(node.outputSchema, node.branch.path);
-        if (condition === null || !matchesJsonSchema(node.branch.equals, condition)) valid = false;
-      }
-    }
-    if (spec.workflow[0]?.kind !== 'read_evidence' || used.size !== ids.size || invoked.size !== dependencies.size || !validForwardWorkflow(spec.workflow))
+  .strict();
+function validateTaskSpecification(spec: z.infer<typeof CapabilitySpecificationBaseSchema>, context: z.RefinementCtx) {
+  const ids = new Set(spec.programs.map(({ programId }) => programId));
+  const used = new Set<string>();
+  const dependencies = new Map((spec.dependencies ?? []).map((ref) => [ref.revisionId, ref]));
+  const invoked = new Set<string>();
+  let valid = ids.size === spec.programs.length && dependencies.size === (spec.dependencies?.length ?? 0) && validView(spec.view, spec.outputSchema);
+  for (let index = 0; index < spec.workflow.length; index += 1) {
+    const node = spec.workflow[index]!;
+    const last = index === spec.workflow.length - 1;
+    if (
+      node.nodeId !== index + 1 ||
+      (node.kind === 'read_evidence' && index !== 0) ||
+      (node.kind === 'emit_result' && !last) ||
+      (node.kind !== 'emit_result' && last) ||
+      (node.next !== null && (node.next <= node.nodeId || node.next > spec.workflow.length))
+    )
       valid = false;
-    if (!valid || Buffer.byteLength(canonicalJson(spec)) > 256 * 1024)
-      context.addIssue({ code: 'custom', message: 'capability graph, schema, programme or view binding invalid' });
-  });
+    if (node.kind !== 'read_evidence' && (node.input.nodeId >= node.nodeId || node.input.nodeId < 1)) valid = false;
+    if (node.kind === 'compute') {
+      if (!ids.has(node.programId)) valid = false;
+      used.add(node.programId);
+    }
+    if (node.kind === 'invoke_capability') {
+      if (!dependencies.has(node.dependencyRevisionId)) valid = false;
+      invoked.add(node.dependencyRevisionId);
+    }
+    if (node.kind === 'emit_result' && !['compute', 'invoke_capability', 'infer'].includes(spec.workflow[node.input.nodeId - 1]?.kind ?? '')) valid = false;
+    if ((node.kind === 'compute' || node.kind === 'infer') && node.branch !== undefined) {
+      const condition = schemaAtPointer(node.outputSchema, node.branch.path);
+      if (condition === null || !matchesJsonSchema(node.branch.equals, condition)) valid = false;
+    }
+  }
+  if (spec.workflow[0]?.kind !== 'read_evidence' || used.size !== ids.size || invoked.size !== dependencies.size || !validForwardWorkflow(spec.workflow))
+    valid = false;
+  if (!valid || (spec.applicability.guard !== undefined && ids.has(spec.applicability.guard.programId)) || !capabilitySpecificationWithinLimits(spec))
+    context.addIssue({ code: 'custom', message: 'capability graph, schema, programme or view binding invalid' });
+}
+const HistoricalTaskSpecificationSchema = CapabilitySpecificationBaseSchema.superRefine(validateTaskSpecification);
+export const GeneratedCapabilitySpecSchema = CapabilitySpecificationBaseSchema.extend({ applicability: ExecutableApplicabilitySchema }).superRefine(
+  validateTaskSpecification,
+);
 /** Every input must dominate its consumer on every admitted forward path. */
 export function validForwardWorkflow(
   nodes: readonly { nodeId: number; kind: string; input?: { nodeId: number }; next: number | null; branch?: { next: number } | undefined }[],
@@ -355,60 +404,68 @@ const LearningNodeSchema = z.discriminatedUnion('kind', [
 ]);
 
 /** A learner can change a finite producer graph, but has no evaluator or activation node. */
-export const GeneratedLearningMethodSpecSchema = z
+const LearningSpecificationBaseSchema = z
   .object({
-    ...GeneratedCapabilitySpecSchema.shape,
+    ...CapabilitySpecificationBaseSchema.shape,
     workflow: z.array(LearningNodeSchema).min(4).max(12),
     dependencies: z.array(CapabilityDependencyRefSchema).max(0).optional(),
   })
-  .strict()
-  .superRefine((spec, context) => {
-    const programs = new Set(spec.programs.map(({ programId }) => programId));
-    const used = new Set<string>(),
-      reachable = new Set([1]);
-    const parents = new Map<number, number[]>(),
-      dominators = new Map<number, Set<number>>();
-    let submits = 0,
-      trials = 0;
-    let valid = programs.size === spec.programs.length && validView(spec.view, spec.outputSchema);
-    for (const [index, node] of spec.workflow.entries()) {
-      const last = index === spec.workflow.length - 1;
-      if (
-        node.nodeId !== index + 1 ||
-        !reachable.has(node.nodeId) ||
-        (node.kind === 'read_evidence') !== (index === 0) ||
-        (last && node.kind !== 'emit_result')
-      )
-        valid = false;
-      const incoming = parents.get(node.nodeId) ?? [];
-      const shared = index === 0 ? new Set<number>() : new Set(dominators.get(incoming[0] ?? 0) ?? []);
-      for (const parent of incoming.slice(1)) for (const id of shared) if (!dominators.get(parent)?.has(id)) shared.delete(id);
-      if (node.kind !== 'read_evidence' && !shared.has(node.input.nodeId)) valid = false;
-      shared.add(node.nodeId);
-      dominators.set(node.nodeId, shared);
-      if (node.kind !== 'read_evidence' && node.input.nodeId >= node.nodeId) valid = false;
-      if (node.next !== null) {
-        if (node.next <= node.nodeId || node.next > spec.workflow.length) valid = false;
-        reachable.add(node.next);
-        parents.set(node.next, [...(parents.get(node.next) ?? []), node.nodeId]);
-      }
-      if ('branch' in node && node.branch !== undefined) {
-        if (node.branch.next <= node.nodeId || node.branch.next > spec.workflow.length) valid = false;
-        reachable.add(node.branch.next);
-        parents.set(node.branch.next, [...(parents.get(node.branch.next) ?? []), node.nodeId]);
-      }
-      if (node.kind === 'compute') {
-        used.add(node.programId);
-        if (!programs.has(node.programId)) valid = false;
-      }
-      if (node.kind === 'submit_candidate') submits += 1;
-      if (node.kind === 'run_training_trial') trials += 1;
-      if (node.kind === 'emit_result' && !['compute', 'submit_candidate', 'run_training_trial'].includes(spec.workflow[node.input.nodeId - 1]?.kind ?? ''))
-        valid = false;
+  .strict();
+function validateLearningSpecification(spec: z.infer<typeof LearningSpecificationBaseSchema>, context: z.RefinementCtx) {
+  const programs = new Set(spec.programs.map(({ programId }) => programId));
+  const used = new Set<string>(),
+    reachable = new Set([1]);
+  const parents = new Map<number, number[]>(),
+    dominators = new Map<number, Set<number>>();
+  let submits = 0,
+    trials = 0;
+  let valid = programs.size === spec.programs.length && validView(spec.view, spec.outputSchema);
+  for (const [index, node] of spec.workflow.entries()) {
+    const last = index === spec.workflow.length - 1;
+    if (node.nodeId !== index + 1 || !reachable.has(node.nodeId) || (node.kind === 'read_evidence') !== (index === 0) || (last && node.kind !== 'emit_result'))
+      valid = false;
+    const incoming = parents.get(node.nodeId) ?? [];
+    const shared = index === 0 ? new Set<number>() : new Set(dominators.get(incoming[0] ?? 0) ?? []);
+    for (const parent of incoming.slice(1)) for (const id of shared) if (!dominators.get(parent)?.has(id)) shared.delete(id);
+    if (node.kind !== 'read_evidence' && !shared.has(node.input.nodeId)) valid = false;
+    shared.add(node.nodeId);
+    dominators.set(node.nodeId, shared);
+    if (node.kind !== 'read_evidence' && node.input.nodeId >= node.nodeId) valid = false;
+    if (node.next !== null) {
+      if (node.next <= node.nodeId || node.next > spec.workflow.length) valid = false;
+      reachable.add(node.next);
+      parents.set(node.next, [...(parents.get(node.next) ?? []), node.nodeId]);
     }
-    if (submits < 1 || submits > 3 || trials < 1 || trials > 3 || used.size !== programs.size || !valid || Buffer.byteLength(canonicalJson(spec)) > 256 * 1024)
-      context.addIssue({ code: 'custom', message: 'learning graph must be finite, reachable and producer-only' });
-  });
+    if ('branch' in node && node.branch !== undefined) {
+      if (node.branch.next <= node.nodeId || node.branch.next > spec.workflow.length) valid = false;
+      reachable.add(node.branch.next);
+      parents.set(node.branch.next, [...(parents.get(node.branch.next) ?? []), node.nodeId]);
+    }
+    if (node.kind === 'compute') {
+      used.add(node.programId);
+      if (!programs.has(node.programId)) valid = false;
+    }
+    if (node.kind === 'submit_candidate') submits += 1;
+    if (node.kind === 'run_training_trial') trials += 1;
+    if (node.kind === 'emit_result' && !['compute', 'submit_candidate', 'run_training_trial'].includes(spec.workflow[node.input.nodeId - 1]?.kind ?? ''))
+      valid = false;
+  }
+  if (
+    submits < 1 ||
+    submits > 3 ||
+    trials < 1 ||
+    trials > 3 ||
+    used.size !== programs.size ||
+    !valid ||
+    (spec.applicability.guard !== undefined && programs.has(spec.applicability.guard.programId)) ||
+    !capabilitySpecificationWithinLimits(spec)
+  )
+    context.addIssue({ code: 'custom', message: 'learning graph must be finite, reachable and producer-only' });
+}
+const HistoricalLearningSpecificationSchema = LearningSpecificationBaseSchema.superRefine(validateLearningSpecification);
+export const GeneratedLearningMethodSpecSchema = LearningSpecificationBaseSchema.extend({ applicability: ExecutableApplicabilitySchema }).superRefine(
+  validateLearningSpecification,
+);
 export type GeneratedLearningMethodSpec = z.infer<typeof GeneratedLearningMethodSpecSchema>;
 
 interface CapabilityRevisionIdentity {
@@ -440,19 +497,43 @@ const RevisionIdentityShape = {
   digestContract: z.literal('CANONICAL_JSON_V1'),
   createdAtMs: z.number().int().nonnegative(),
 };
+const HistoricalRevisionBaseSchema = z.discriminatedUnion('role', [
+  z.object({ ...RevisionIdentityShape, role: z.literal('TASK_METHOD'), specification: HistoricalTaskSpecificationSchema }).strict(),
+  z.object({ ...RevisionIdentityShape, role: z.literal('LEARNING_METHOD'), specification: HistoricalLearningSpecificationSchema }).strict(),
+]);
+function validateRevisionIdentity(revision: z.infer<typeof HistoricalRevisionBaseSchema>, context: z.RefinementCtx) {
+  if (
+    new Set(revision.lineageRefs).size !== revision.lineageRefs.length ||
+    Object.keys(revision.programDigests).length !== revision.specification.programs.length ||
+    revision.specification.programs.some(
+      ({ programId, sourceUtf8 }) => revision.programDigests[programId] !== createHash('sha256').update(sourceUtf8).digest('hex'),
+    )
+  )
+    context.addIssue({ code: 'custom', message: 'capability programme or lineage identity invalid' });
+}
+/** Stored immutable bodies remain readable; this decoder is never an execution admission. */
+export const HistoricalCapabilityRevisionSchema = HistoricalRevisionBaseSchema.superRefine(validateRevisionIdentity);
+export type HistoricalCapabilityRevision = CapabilityRevisionIdentity &
+  (
+    | { readonly role: 'TASK_METHOD'; readonly specification: z.infer<typeof HistoricalTaskSpecificationSchema> }
+    | { readonly role: 'LEARNING_METHOD'; readonly specification: z.infer<typeof HistoricalLearningSpecificationSchema> }
+  );
 export const CapabilityRevisionSchema = z
   .discriminatedUnion('role', [
     z.object({ ...RevisionIdentityShape, role: z.literal('TASK_METHOD'), specification: GeneratedCapabilitySpecSchema }).strict(),
     z.object({ ...RevisionIdentityShape, role: z.literal('LEARNING_METHOD'), specification: GeneratedLearningMethodSpecSchema }).strict(),
   ])
-  .superRefine((revision, context) => {
-    if (
-      new Set(revision.lineageRefs).size !== revision.lineageRefs.length ||
-      Object.keys(revision.programDigests).length !== revision.specification.programs.length ||
-      revision.specification.programs.some(
-        ({ programId, sourceUtf8 }) => revision.programDigests[programId] !== createHash('sha256').update(sourceUtf8).digest('hex'),
-      )
-    )
-      context.addIssue({ code: 'custom', message: 'capability programme or lineage identity invalid' });
-  });
-export const capabilityDigest = (revision: CapabilityRevision): string => createHash('sha256').update(canonicalJson(revision)).digest('hex');
+  .superRefine(validateRevisionIdentity);
+/** Decode current bodies once; historical-only bodies remain unavailable and corrupt bodies still throw. */
+export function decodeExecutableCapabilityRevision(value: unknown): CapabilityRevision | null {
+  const current = CapabilityRevisionSchema.safeParse(value);
+  if (current.success) return current.data;
+  HistoricalCapabilityRevisionSchema.parse(value);
+  return null;
+}
+export const capabilityDigest = (revision: HistoricalCapabilityRevision): string => createHash('sha256').update(canonicalJson(revision)).digest('hex');
+export function capabilityRevisionWithinLimits(revision: HistoricalCapabilityRevision): boolean {
+  const fullBytes = Buffer.byteLength(canonicalJson(revision));
+  const guardBytes = capabilityGuardIncrementBytes(revision.specification);
+  return fullBytes - guardBytes <= 262144 && guardBytes <= CAPABILITY_GUARD_BYTES && fullBytes <= 294912;
+}

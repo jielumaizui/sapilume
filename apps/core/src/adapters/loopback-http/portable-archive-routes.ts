@@ -1,13 +1,14 @@
+import { PORTABLE_ARCHIVE_PREVIEW_TTL_MS, type PortableArchiveCutPreview, PortableArchiveExportError } from '../../composition/portable-archive-export.js';
+import { PORTABLE_ARCHIVE_MAX_BYTES, PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS } from '../../modules/data-lifecycle/portable-archive-limits.js';
 import {
+  PortableArchiveCurrentResponseSchema,
   PortableArchiveOperationParamsSchema,
+  type PortableArchivePreview,
   PortableArchivePreviewCommandSchema,
   PortableArchivePreviewResponseSchema,
   PortableArchiveStartCommandSchema,
   PortableArchiveStatusResponseSchema,
-  type PortableArchivePreview,
 } from './contracts/portable-archive.js';
-import { PORTABLE_ARCHIVE_PREVIEW_TTL_MS, PortableArchiveExportError, type PortableArchiveCutPreview } from '../../composition/portable-archive-export.js';
-import { PORTABLE_ARCHIVE_MAX_BYTES, PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS } from '../../modules/data-lifecycle/portable-archive-limits.js';
 import type { VerticalRouteContext } from './route-context.js';
 
 type PortableArchiveRouteContext = VerticalRouteContext<'portableArchive' | 'userControl', 'requireWebSession' | 'runMutationExclusive'>;
@@ -76,6 +77,11 @@ export function registerPortableArchiveRoutes(context: PortableArchiveRouteConte
       if (error instanceof PortableArchiveExportError) return sendError(reply, 409, error.code);
       throw error;
     }
+  });
+
+  app.get('/api/v1/portable-archives/current', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return reply;
+    return PortableArchiveCurrentResponseSchema.parse({ status: options.portableArchive.current(currentUserId()) });
   });
 
   app.get('/api/v1/portable-archives/:operationId', async (request, reply) => {

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import type { PublicWebSendFact } from '../../adapters/external-search/public-web-transport.js';
 import type { TavilySearchAdapter, TavilySearchOutcome, TavilySearchResultMetadata } from '../../adapters/external-search/tavily-search-adapter.js';
 import type { GuardedPublicWebFetchAdapter, GuardedFetchOutcome } from '../../adapters/external-search/guarded-public-web-fetch-adapter.js';
 import type { ExternalSearchExecutionSnapshot, SqliteSourceExternalSearchRepository } from '../../adapters/sqlite/source-external-search-repository.js';
@@ -10,7 +11,12 @@ import type { EvidenceGapRecord } from '../cognition/evidence-gap-contract.js';
 import type { ExternalSearchAuthorization } from '../data-lifecycle/external-search-authorization.js';
 import type { ExternalSearchProfile } from '../user-control/external-search-profile-contract.js';
 import { TAVILY_CREDENTIAL_SERVICE } from '../../application/external-search-profile-command.js';
-import type { ExternalEvidenceSearchClaim, ExternalEvidenceSearchOperation, ExternalEvidenceSearchResult } from './external-evidence-search.js';
+import type {
+  ExternalEvidenceSearchClaim,
+  ExternalEvidenceSearchLiveCut,
+  ExternalEvidenceSearchOperation,
+  ExternalEvidenceSearchResult,
+} from './external-evidence-search.js';
 import type { SourceEvidence } from './source-evidence.js';
 
 const SEARCH_LEASE_MS = 120_000;
@@ -110,7 +116,7 @@ export class ExternalEvidenceSearchWork implements OwnerWorkParticipant {
         .some((attempt) => attempt.attemptKind === 'SEARCH' && attempt.roundOrdinal === round && attempt.state === 'SUCCEEDED');
       if (!completedSearch) {
         const searchFailure = await this.searchRound(claim, queryRound.publicQuestion, queryRound.queryDigest, round, signal);
-        if (searchFailure === 'DEFERRED') return;
+        if (searchFailure === 'STOPPED') return;
         if (searchFailure !== null) {
           this.dependencies.repository.finishOperation({
             claim,
@@ -123,7 +129,7 @@ export class ExternalEvidenceSearchWork implements OwnerWorkParticipant {
         }
       }
 
-      await this.fetchRound(claim, round, signal);
+      if (!(await this.fetchRound(claim, round, signal))) return;
       const current = this.requireSnapshot(claim.operationId).operation;
       const results = this.dependencies.repository.listResults(claim.operationId);
       const retentionDenied =
@@ -237,14 +243,11 @@ export class ExternalEvidenceSearchWork implements OwnerWorkParticipant {
           credential,
           signal,
         });
-      } catch {
-        throw new Error('EXTERNAL_SEARCH_OUTCOME_UNKNOWN');
+      } catch (error) {
+        this.failTransport(claim, attempt.attemptId, { planId: current.plan.planId, roundOrdinal: round, queryDigest }, 'UNKNOWN', error);
       }
-      this.dependencies.repository.markSent({
-        attemptId: attempt.attemptId,
-        acceptedInputCut: { planId: current.plan.planId, roundOrdinal: round, queryDigest },
-        sentAtMs: Date.now(),
-      });
+      const acceptedInputCut = { planId: current.plan.planId, roundOrdinal: round, queryDigest };
+      if (outcome.outcome === 'TRANSPORT_FAILED') this.failTransport(claim, attempt.attemptId, acceptedInputCut, outcome.sendFact, outcome.error);
       if (outcome.outcome === 'SUCCEEDED') {
         const results: ExternalEvidenceSearchResult[] = outcome.results.map((raw, index) => {
           const metadata = canonicalMetadata(raw);
@@ -264,8 +267,9 @@ export class ExternalEvidenceSearchWork implements OwnerWorkParticipant {
             createdAtMs: Date.now(),
           };
         });
-        this.dependencies.repository.transact(() => {
-          this.dependencies.repository.settleAttempt({
+        const acceptsContent = this.dependencies.repository.transact(() => {
+          this.dependencies.repository.markSent({ attemptId: attempt.attemptId, acceptedInputCut, sentAtMs: Date.now() });
+          const { firstSettlement } = this.dependencies.repository.settleAttempt({
             attemptId: attempt.attemptId,
             state: 'SUCCEEDED',
             actualCredits: outcome.actualCredits,
@@ -276,6 +280,7 @@ export class ExternalEvidenceSearchWork implements OwnerWorkParticipant {
             errorCode: null,
             settledAtMs: Date.now(),
           });
+          if (!firstSettlement || !this.dependencies.repository.isCurrentClaim(claim)) return false;
           this.dependencies.repository.recordSearchOutcome({
             operationId: claim.operationId,
             attemptId: attempt.attemptId,
@@ -283,7 +288,13 @@ export class ExternalEvidenceSearchWork implements OwnerWorkParticipant {
             retryAfterMs: null,
             nowMs: Date.now(),
           });
-          this.dependencies.repository.saveResults(claim.operationId, round, results);
+          return true;
+        });
+        if (!acceptsContent) return 'STOPPED';
+        this.dependencies.repository.transact(() => {
+          const operation = this.dependencies.repository.assertAcceptedClaim(claim, attempt.attemptId);
+          this.dependencies.access.assertAcceptedCutCurrent(operation);
+          this.dependencies.repository.saveResults(claim, attempt.attemptId, round, results);
         });
         return null;
       }
@@ -291,8 +302,9 @@ export class ExternalEvidenceSearchWork implements OwnerWorkParticipant {
       const settledAtMs = Date.now();
       const quotaResetAtMs =
         current.profile.confirmedCreditAllowance?.pools.find((pool) => pool.quotaPoolRef === snapshot.operation.quotaPoolRef)?.resetAtMs ?? null;
-      this.dependencies.repository.transact(() => {
-        this.dependencies.repository.settleAttempt({
+      const acceptsOutcome = this.dependencies.repository.transact(() => {
+        this.dependencies.repository.markSent({ attemptId: attempt.attemptId, acceptedInputCut, sentAtMs: Date.now() });
+        const { firstSettlement } = this.dependencies.repository.settleAttempt({
           attemptId: attempt.attemptId,
           state: retryable ? 'FAILED_RETRYABLE' : 'FAILED_TERMINAL',
           actualCredits: null,
@@ -312,6 +324,7 @@ export class ExternalEvidenceSearchWork implements OwnerWorkParticipant {
           errorCode: outcome.code,
           settledAtMs,
         });
+        if (!firstSettlement || !this.dependencies.repository.isCurrentClaim(claim)) return false;
         this.dependencies.repository.recordSearchOutcome({
           operationId: claim.operationId,
           attemptId: attempt.attemptId,
@@ -320,7 +333,9 @@ export class ExternalEvidenceSearchWork implements OwnerWorkParticipant {
             outcome.code === 'QUOTA_POOL_EXHAUSTED' ? (quotaResetAtMs == null ? null : Math.max(0, quotaResetAtMs - settledAtMs)) : outcome.retryAfterMs,
           nowMs: settledAtMs,
         });
+        return true;
       });
+      if (!acceptsOutcome) return 'STOPPED';
       if (outcome.code === 'QUOTA_POOL_EXHAUSTED') {
         if (this.requireSnapshot(claim.operationId).operation.sendIntentCount >= 2) return outcome.code;
         const nowMs = Date.now();
@@ -331,7 +346,7 @@ export class ExternalEvidenceSearchWork implements OwnerWorkParticipant {
           waitReason: 'ALL_QUOTA_POOLS_EXHAUSTED',
           nowMs,
         });
-        return 'DEFERRED';
+        return 'STOPPED';
       }
       if (outcome.code === 'RATE_LIMITED' && outcome.retryAfterMs !== null && this.requireSnapshot(claim.operationId).operation.sendIntentCount < 2) {
         const nowMs = Date.now();
@@ -341,7 +356,7 @@ export class ExternalEvidenceSearchWork implements OwnerWorkParticipant {
           waitReason: 'PROVIDER_RATE_LIMITED',
           nowMs,
         });
-        return 'DEFERRED';
+        return 'STOPPED';
       }
       if (!retryable || this.requireSnapshot(claim.operationId).operation.sendIntentCount >= 2) {
         return outcome.code;
@@ -349,7 +364,7 @@ export class ExternalEvidenceSearchWork implements OwnerWorkParticipant {
     }
   }
 
-  private async fetchRound(claim: ExternalEvidenceSearchClaim, round: 1 | 2, signal: AbortSignal): Promise<void> {
+  private async fetchRound(claim: ExternalEvidenceSearchClaim, round: 1 | 2, signal: AbortSignal): Promise<boolean> {
     const priorUrls = new Set<string>();
     for (const result of this.dependencies.repository.listResults(claim.operationId)) {
       if (result.roundOrdinal < round && result.fetchState === 'FETCHED') priorUrls.add(result.canonicalUrl);
@@ -406,37 +421,44 @@ export class ExternalEvidenceSearchWork implements OwnerWorkParticipant {
           this.dependencies.access.assertCurrent(operation.operation, 'FETCH', Date.now());
         },
       });
-      const outcome = await this.dependencies.fetch.fetch({
-        url: result.canonicalUrl,
-        policy: { allowedPorts: [443], hostAllowlist: current.authorization.scope.hostAllowlist },
-        allowedMediaTypes: current.authorization.scope.allowedMediaTypes,
-        maximumBytes,
-        maximumRedirects: 3,
-        signal,
-      });
-      this.dependencies.repository.markSent({
-        attemptId: attempt.attemptId,
-        acceptedInputCut: { resultId: result.resultId, url: result.canonicalUrl },
-        sentAtMs: Date.now(),
-      });
-      this.settleFetch(claim.operationId, result, attempt.attemptId, current, outcome);
+      const acceptedInputCut = { resultId: result.resultId, url: result.canonicalUrl };
+      const outcome = await this.dependencies.fetch
+        .fetch({
+          url: result.canonicalUrl,
+          policy: { allowedPorts: [443], hostAllowlist: current.authorization.scope.hostAllowlist },
+          allowedMediaTypes: current.authorization.scope.allowedMediaTypes,
+          maximumBytes,
+          maximumRedirects: 3,
+          signal,
+        })
+        .catch((error: unknown) => this.failTransport(claim, attempt.attemptId, acceptedInputCut, 'UNKNOWN', error));
+      if (outcome.outcome !== 'READABLE' && outcome.transportFailure !== null)
+        this.failTransport(claim, attempt.attemptId, acceptedInputCut, outcome.sendFact, outcome.transportFailure.error);
+      if (outcome.sendFact !== 'RESPONSE_RECEIVED')
+        this.failTransport(claim, attempt.attemptId, acceptedInputCut, outcome.sendFact, Object.assign(new Error(outcome.code), { code: outcome.code }));
+      if (!this.settleFetch(claim, result, attempt.attemptId, current, outcome)) return false;
       if (outcome.outcome === 'READABLE') priorUrls.add(result.canonicalUrl);
     }
+    return true;
   }
 
   private settleFetch(
-    operationId: string,
+    claim: ExternalEvidenceSearchClaim,
     result: ExternalEvidenceSearchResult,
     attemptId: string,
     cut: ExternalEvidenceExecutionCut,
     outcome: GuardedFetchOutcome,
-  ): void {
-    const operation = this.requireSnapshot(operationId).operation;
-    this.dependencies.access.assertAcceptedCutCurrent(operation);
+  ): boolean {
+    const operationId = claim.operationId;
     const retentionPolicy = cut.authorization.scope.retentionPolicy;
     if (retentionPolicy.kind !== 'EXCERPT') throw new Error('EXTERNAL_SEARCH_RETENTION_INVALID');
-    this.dependencies.repository.transact(() => {
-      this.dependencies.repository.settleAttempt({
+    const acceptsContent = this.dependencies.repository.transact(() => {
+      this.dependencies.repository.markSent({
+        attemptId,
+        acceptedInputCut: { resultId: result.resultId, url: result.canonicalUrl },
+        sentAtMs: Date.now(),
+      });
+      const { firstSettlement } = this.dependencies.repository.settleAttempt({
         attemptId,
         state: outcome.outcome === 'READABLE' ? 'SUCCEEDED' : 'FAILED_TERMINAL',
         actualCredits: 0,
@@ -457,10 +479,16 @@ export class ExternalEvidenceSearchWork implements OwnerWorkParticipant {
                 warnings: outcome.warnings,
                 redirectCount: outcome.redirectCount,
               })
-            : digest(outcome),
+            : digest({ outcome: outcome.outcome, code: outcome.code }),
         errorCode: outcome.outcome === 'READABLE' ? null : outcome.code,
         settledAtMs: Date.now(),
       });
+      return firstSettlement && this.dependencies.repository.isCurrentClaim(claim);
+    });
+    if (!acceptsContent) return false;
+    this.dependencies.repository.transact(() => {
+      const operation = this.dependencies.repository.assertAcceptedClaim(claim, attemptId);
+      this.dependencies.access.assertAcceptedCutCurrent(operation);
       if (outcome.outcome !== 'READABLE') {
         this.dependencies.repository.settleResult(result.resultId, outcome.outcome === 'REJECTED' ? 'REJECTED' : 'FAILED', outcome.code);
         return;
@@ -491,6 +519,24 @@ export class ExternalEvidenceSearchWork implements OwnerWorkParticipant {
       this.dependencies.repository.settleResult(result.resultId, 'FETCHED', null);
       this.dependencies.repository.markQualifyingSource(operationId, Date.now());
     });
+    return true;
+  }
+
+  private failTransport(
+    claim: ExternalEvidenceSearchClaim,
+    attemptId: string,
+    acceptedInputCut: ExternalEvidenceSearchLiveCut,
+    sendFact: PublicWebSendFact,
+    error: unknown,
+  ): never {
+    this.dependencies.repository.transact(() => {
+      if (sendFact === 'NOT_SENT') this.dependencies.repository.cancelBeforeSend(attemptId, Date.now());
+      if (sendFact === 'RESPONSE_RECEIVED') this.dependencies.repository.markSent({ attemptId, acceptedInputCut, sentAtMs: Date.now() });
+      // The runner still owns current-claim failure settlement. Deleted claims need their existing retirement owner.
+      if (!this.dependencies.repository.isCurrentClaim(claim)) this.dependencies.repository.settleInvalidated(Date.now(), claim.operationId);
+    });
+    if (typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string') throw error;
+    throw Object.assign(new Error('EXTERNAL_SEARCH_OUTCOME_UNKNOWN', { cause: error }), { code: 'EXTERNAL_SEARCH_OUTCOME_UNKNOWN' });
   }
 
   private resultSetDigest(operationId: string, throughRound: 1 | 2): string {

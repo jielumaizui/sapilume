@@ -1,14 +1,8 @@
 import { type ChildProcess, fork } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import {
-  ContextDeadlineExceeded,
-  ContextIndexStale,
-  ContextSelectionRejected,
-  ContextSelectionUnavailable,
-  type LiveRetrievalVectorState,
-  type PreRerankCandidateSelection,
-} from './context-contract.js';
+import { type LiveRetrievalVectorState, type PreRerankCandidateSelection } from './context-contract.js';
+import { ContextDeadlineExceeded, ContextIndexStale, ContextSelectionRejected, ContextSelectionUnavailable } from './context-errors.js';
 import type { PreparedEmbeddingQuery } from './embedding-query-stage.js';
 import {
   CONTEXT_WORKER_IPC_MAX_BYTES,

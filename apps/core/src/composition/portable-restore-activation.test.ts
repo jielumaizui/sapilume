@@ -1,24 +1,24 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
-import { runAllCleanups } from '../support/resource-cleanup.js';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { PortableRestoreOperationStore, PortableRestoreOperationView } from '../modules/data-lifecycle/portable-restore-operation-contract.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import { runAllCleanups } from '../support/resource-cleanup.js';
 import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
+import { createInstallationFixtureRoot } from '../test-support/temporary-installation-root.js';
 import { rootIdentityV1 } from './fs-target-discipline.js';
-import { InstallationLifecyclePayloadSchema, type ActivePair } from './installation-lifecycle-contract.js';
+import { type ActivePair, InstallationLifecyclePayloadSchema } from './installation-lifecycle-contract.js';
 import { acquireInstallationLifecycleLock, type InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import { attestStableCoreActivation, finalizePortableRestoreActivation, finalizePortableRestoreRollback } from './lifecycle-activation.js';
 import { removeLifecycleDataGeneration } from './lifecycle-owned-artifact-cleanup.js';
 import { nativeLockDurability } from './native-lock-durability.js';
-import { ensurePortableScratchRoot } from './portable-scratch-discipline.js';
 import { PortableRestoreActivationCoordinator, portableRestoreHandoffDigest } from './portable-restore-activation.js';
+import { ensurePortableScratchRoot } from './portable-scratch-discipline.js';
 import { applyStableLauncherTransition, type StableLauncherTransition } from './stable-launcher-store.js';
 
 const roots: string[] = [];
@@ -131,8 +131,7 @@ function operationOwner(initial: PortableRestoreOperationView): {
 }
 
 function fixture() {
-  const installationRoot = mkdtempSync(join(tmpdir(), 'sapilume-restore-activation-'));
-  roots.push(installationRoot);
+  const installationRoot = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-restore-activation-'), roots);
   const controlRoot = join(installationRoot, 'control');
   const generationsRoot = join(installationRoot, 'generations');
   const operationsRoot = join(controlRoot, 'operations');

@@ -1,0 +1,252 @@
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { expect, it } from 'vitest';
+import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
+import { resolveInstallLayout, stableCoreServiceDescriptor } from './install-layout.js';
+import { installationLifecycleStoreCodec } from './installation-lifecycle-store.js';
+import type { InstallationResetPlan } from './installation-reset.js';
+
+const child = fileURLToPath(new URL('../test-support/installation-reset-crash-child.mjs', import.meta.url));
+
+function withInstallation(
+  test: (dataDir: string, run: (...args: string[]) => ReturnType<typeof runChild>, bytes: string) => void,
+  nativeFixture: boolean | 'SERVICE_ONLY' = false,
+): void {
+  const temporary = realpathSync.native(mkdtempSync(join(tmpdir(), 'sapilume-reset-crash-')));
+  try {
+    const dataDir = join(temporary, 'installation');
+    const control = join(dataDir, 'control');
+    mkdirSync(control, { recursive: true, mode: 0o700 });
+    let payload = lifecyclePayloadFixture(dataDir, nativeFixture ? 'ACTIVE' : 'RETAINED', {
+      platform: 'darwin',
+      arch: process.arch === 'x64' ? 'x64' : 'arm64',
+    });
+    const runtime = payload.launcherControl.stableRuntime;
+    if (nativeFixture) {
+      if (nativeFixture !== 'SERVICE_ONLY') {
+        const objectRef = join(temporary, 'synthetic-registration');
+        payload.coordinatorPayload.externalEffects.push({
+          kind: 'codex-plugin',
+          objectRef,
+          definitionDigest: `sha256:${createHash('sha256').update('synthetic registration').digest('hex')}`,
+        });
+        payload.coordinatorPayload.credentialRefs.push({ service: 'synthetic-reset', account: 'synthetic-account' });
+        writeFileSync(objectRef, 'synthetic registration', { mode: 0o600 });
+        writeFileSync(join(temporary, 'synthetic-credential'), 'synthetic only', { mode: 0o600 });
+      }
+      const layout = resolveInstallLayout({ HOME: join(temporary, 'home') }, dataDir);
+      const definition = JSON.stringify(stableCoreServiceDescriptor(layout));
+      payload = {
+        ...payload,
+        coordinatorPayload: {
+          ...payload.coordinatorPayload,
+          serviceRef: {
+            serviceKind: 'macos-launch-agent',
+            serviceId: layout.coreServiceId,
+            definitionPath: layout.coreServiceDefinitionPath,
+            definitionDigest: createHash('sha256').update(definition).digest('hex'),
+          },
+        },
+      };
+      writeFileSync(join(temporary, 'synthetic-service.json'), JSON.stringify({ definition, loaded: true }), { mode: 0o600 });
+    }
+    const bytes = installationLifecycleStoreCodec.encode({
+      ...payload,
+      launcherControl: {
+        ...payload.launcherControl,
+        stableRuntime: { ...runtime, root: join(control, 'runtime', `node-${runtime.nodeVersion}-${runtime.platform}-${runtime.arch}`) },
+      },
+    });
+    writeFileSync(join(control, 'installation-lifecycle.json'), bytes, { mode: 0o600 });
+    test(dataDir, (...args) => runChild(temporary, dataDir, args), bytes);
+  } finally {
+    rmSync(temporary, { recursive: true, force: true });
+  }
+}
+
+function runChild(temporary: string, dataDir: string, args: string[]) {
+  return spawnSync(process.execPath, [child, dataDir, ...args], {
+    encoding: 'utf8',
+    timeout: 8_000,
+    killSignal: 'SIGKILL',
+    maxBuffer: 64 * 1024,
+    env: { HOME: join(temporary, 'home'), TMPDIR: temporary },
+  });
+}
+
+it.runIf(process.platform === 'darwin').each(['SAME_BYTES', 'FIFO'])('refuses a %s replacement of the newly persisted reset plan', (kind) => {
+  withInstallation((dataDir, run, bytes) => {
+    const result = run(`PLAN_REPLACED_${kind}`);
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe('PLAN_REPLACEMENT_PRESERVED');
+    expect(readFileSync(join(dataDir, 'control', 'installation-lifecycle.json'), 'utf8')).toBe(bytes);
+  });
+});
+
+it.runIf(process.platform === 'darwin')('rejects a FIFO replacing an enumerated regular file without waiting for a writer', () => {
+  withInstallation((dataDir, run) => {
+    const result = run('FIFO_REPLACEMENT');
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe('FIFO_REJECTED');
+    expect(readdirSync(dataDir).sort()).toEqual(['control', 'swap-target']);
+  });
+});
+
+it.runIf(process.platform === 'darwin').each(['PLAN_WRITTEN', 'OLD_ROOT_MOVED', 'FRESH_ROOT_PUBLISHED'])(
+  'finishes the filesystem-only reset in fresh processes after SIGKILL at %s',
+  { timeout: 30_000 },
+  (cut) => {
+    withInstallation((dataDir, run, bytes) => {
+      const source = statSync(dataDir, { bigint: true });
+      const interrupted = run(cut);
+      expect(interrupted.error).toBeUndefined();
+      expect(interrupted.signal, interrupted.stderr).toBe('SIGKILL');
+      const plan: InstallationResetPlan = JSON.parse(interrupted.stdout);
+      expect(plan.rootIdentity).toEqual({ dev: String(source.dev), ino: String(source.ino) });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const result = run('resume', plan.planDigest);
+        expect(result.status, result.stderr).toBe(0);
+        expect(JSON.parse(result.stdout)).toEqual({ dataDir, recoveryDirectory: plan.recoveryDirectory, state: 'READY_FOR_FRESH_INSTALL' });
+        expect(readdirSync(dataDir)).toEqual([]);
+        const archived = join(plan.recoveryDirectory, 'installation-root');
+        expect(statSync(archived, { bigint: true })).toMatchObject({ dev: source.dev, ino: source.ino });
+        expect(readFileSync(join(archived, 'control', 'installation-lifecycle.json'))).toEqual(Buffer.from(bytes));
+      }
+    });
+  },
+);
+
+it
+  .runIf(process.platform === 'darwin')
+  .each([
+    'SERVICE_UNLOADED',
+    'PLAN_WRITTEN',
+    'OLD_ROOT_MOVED',
+    'FRESH_ROOT_PUBLISHED',
+    'EFFECT_INTENT',
+    'EFFECT_REMOVED',
+    'EFFECT_DONE',
+    'SERVICE_REMOVED',
+    'CREDENTIAL_INTENT',
+    'CREDENTIAL_REMOVED',
+    'COMPLETE',
+  ])('resumes or refuses unconfirmed native cleanup in a fresh process after SIGKILL at %s', { timeout: 30_000 }, (cut) => {
+  withInstallation((dataDir, run, bytes) => {
+    const interrupted = run(cut);
+    expect(interrupted.error).toBeUndefined();
+    expect(interrupted.signal, interrupted.stderr).toBe('SIGKILL');
+    const plan: InstallationResetPlan = JSON.parse(interrupted.stdout);
+    const unconfirmed = ['EFFECT_INTENT', 'EFFECT_REMOVED', 'SERVICE_REMOVED', 'CREDENTIAL_INTENT', 'CREDENTIAL_REMOVED'].includes(cut);
+    const progressPath = join(plan.recoveryDirectory, 'reset-progress.json');
+    const progressBefore = unconfirmed ? readFileSync(progressPath, 'utf8') : null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const resumed = run('resume', plan.planDigest);
+      if (unconfirmed) {
+        expect(resumed.status).not.toBe(0);
+        expect(resumed.stderr).toContain('native mutation retirement is unconfirmed');
+        expect(readFileSync(progressPath, 'utf8')).toBe(progressBefore);
+        expect(readdirSync(dataDir)).toEqual([]);
+        continue;
+      }
+      expect(resumed.status, resumed.stderr).toBe(0);
+      expect(JSON.parse(resumed.stdout).state).toBe('READY_FOR_FRESH_INSTALL');
+      expect(readdirSync(dataDir)).toEqual([]);
+      expect(readFileSync(join(plan.recoveryDirectory, 'installation-root', 'control', 'installation-lifecycle.json'), 'utf8')).toBe(bytes);
+      expect(JSON.parse(readFileSync(join(plan.recoveryDirectory, 'reset-progress.json'), 'utf8'))).toMatchObject({
+        complete: true,
+        pending: null,
+        effectsRemoved: 1,
+        credentialsRemoved: 1,
+      });
+    }
+  }, true);
+});
+
+it.runIf(process.platform === 'darwin')('completes an absent-service reset without publishing a native mutation intent', () => {
+  withInstallation((dataDir, run, bytes) => {
+    // Kill at every service intent: a filesystem-only reset must never reach
+    // this native-operation cut, because it has no service operation to retire.
+    const result = run('NO_SERVICE_MUTATION');
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    const plan: InstallationResetPlan = JSON.parse(result.stdout);
+    expect(JSON.parse(readFileSync(join(plan.recoveryDirectory, 'reset-progress.json'), 'utf8'))).toMatchObject({
+      complete: true,
+      pending: null,
+      serviceRemoved: true,
+    });
+    expect(readFileSync(join(plan.recoveryDirectory, 'installation-root', 'control', 'installation-lifecycle.json'), 'utf8')).toBe(bytes);
+    const resumed = run('resume', plan.planDigest);
+    expect(resumed.status, resumed.stderr).toBe(0);
+    expect(JSON.parse(resumed.stdout)).toMatchObject({ dataDir, state: 'READY_FOR_FRESH_INSTALL' });
+  });
+});
+
+it.runIf(process.platform === 'darwin')('refuses new native writes when a dead parent left an unconfirmed mutation intent', { timeout: 30_000 }, () => {
+  withInstallation((dataDir, run) => {
+    const interrupted = run('EFFECT_INTENT');
+    expect(interrupted.signal).toBe('SIGKILL');
+    const plan: InstallationResetPlan = JSON.parse(interrupted.stdout);
+    const progressPath = join(plan.recoveryDirectory, 'reset-progress.json');
+    const progressBefore = readFileSync(progressPath, 'utf8');
+    const resumed = run('resume', plan.planDigest);
+    expect(resumed.status).not.toBe(0);
+    expect(resumed.stderr).toContain('native mutation retirement is unconfirmed');
+    expect(readFileSync(progressPath, 'utf8')).toBe(progressBefore);
+    expect(readdirSync(dataDir)).toEqual([]);
+  }, true);
+});
+
+it.runIf(process.platform === 'darwin')('does not roll back an unconfirmed service-only mutation from a dead parent', { timeout: 30_000 }, () => {
+  withInstallation((dataDir, run) => {
+    const interrupted = run('SERVICE_REMOVED');
+    expect(interrupted.signal).toBe('SIGKILL');
+    const plan: InstallationResetPlan = JSON.parse(interrupted.stdout);
+    const progressPath = join(plan.recoveryDirectory, 'reset-progress.json');
+    const before = readFileSync(progressPath, 'utf8');
+    expect(JSON.parse(before)).toMatchObject({ forwardOnly: false, pending: { kind: 'SERVICE' } });
+    const resumed = run('resume', plan.planDigest);
+    expect(resumed.status).not.toBe(0);
+    expect(resumed.stderr).toContain('native mutation retirement is unconfirmed');
+    expect(readFileSync(progressPath, 'utf8')).toBe(before);
+    expect(readdirSync(dataDir)).toEqual([]);
+  }, 'SERVICE_ONLY');
+});
+
+it.runIf(process.platform === 'darwin')('finishes an absent-credential reset without exposing a native intent crash window', () => {
+  withInstallation((dataDir, run) => {
+    const completed = run('NO_CREDENTIAL_MUTATION');
+    expect(completed.error).toBeUndefined();
+    expect(completed.status, completed.stderr).toBe(0);
+    const plan: InstallationResetPlan = JSON.parse(completed.stdout);
+    expect(JSON.parse(readFileSync(join(plan.recoveryDirectory, 'reset-progress.json'), 'utf8'))).toMatchObject({
+      complete: true,
+      pending: null,
+      credentialsRemoved: 1,
+    });
+    expect(readdirSync(dataDir)).toEqual([]);
+  }, true);
+});
+
+it.runIf(process.platform === 'darwin')('resumes after the execution process dies during the read-only credential absence check', () => {
+  withInstallation((dataDir, run) => {
+    const interrupted = run('CREDENTIAL_ABSENCE_OBSERVED');
+    expect(interrupted.signal, interrupted.stderr).toBe('SIGKILL');
+    const plan: InstallationResetPlan = JSON.parse(interrupted.stdout);
+    expect(JSON.parse(readFileSync(join(plan.recoveryDirectory, 'reset-progress.json'), 'utf8'))).toMatchObject({ pending: null, credentialsRemoved: 0 });
+    const resumed = run('resume', plan.planDigest);
+    expect(resumed.status, resumed.stderr).toBe(0);
+    expect(JSON.parse(resumed.stdout)).toMatchObject({ dataDir, state: 'READY_FOR_FRESH_INSTALL' });
+    expect(JSON.parse(readFileSync(join(plan.recoveryDirectory, 'reset-progress.json'), 'utf8'))).toMatchObject({
+      complete: true,
+      pending: null,
+      credentialsRemoved: 1,
+    });
+  }, true);
+});

@@ -44,9 +44,10 @@ import type {
   SourceEvidenceRepository,
   SourceRepresentationRecord,
   SourceSpanCursor,
+  WebSourceReadMetadata,
 } from './source-evidence-persistence-contract.js';
 import { deriveEvidenceProvenance } from './source-evidence-provenance.js';
-import { evidenceSpanView, evidenceSpanViewFromQuote } from './source-evidence-span-view.js';
+import { evidenceSpanView, evidenceSpanViews, readableWebSource, webSpanView } from './source-evidence-span-view.js';
 import {
   assertSourceFolderAncestry,
   ConfigurationStoreMissing,
@@ -59,10 +60,12 @@ import {
   SourceFileImportConflict,
   SourceFolderConflict,
   SourceOrganizationConflict,
+  sourceFolderName,
   unicodeScalarLength,
 } from './source-evidence-values.js';
 import { SourceFileCommitService } from './source-file-commit-service.js';
 import { bindFileImportTerminalResult } from './source-file-import-receipt.js';
+import type { HookConversationTargetResolution, SourceHookConversationCut } from './source-hook-conversation-cut-contract.js';
 import type { OfficeParsePort } from './source-parsers.js';
 import { SourceRunFeedback } from './source-run-feedback.js';
 import { type SourceSpanNativeLocator, SourceSpanNativeLocatorSchema } from './source-span-locators.js';
@@ -95,6 +98,7 @@ export class SourceEvidence {
     this.deletion = new SourceEvidenceDeletion(repository);
     this.connectorCapture = new SourceConnectorCapture(
       repository,
+      deletionBarriers,
       (evidenceSpanIds) => this.read({ mode: 'EXACT_SPANS', purpose: 'EXPLICIT_COMMAND', evidenceSpanIds: [...evidenceSpanIds] }).spans,
     );
     this.runFeedback = new SourceRunFeedback(repository);
@@ -204,7 +208,7 @@ export class SourceEvidence {
   }
 
   createSourceFolder(input: { parentFolderId: string | null; displayName: string }): SourceFolderRecord {
-    const displayName = this.folderName(input.displayName);
+    const displayName = sourceFolderName(input.displayName);
     return this.repository.transact(() => {
       if (input.parentFolderId !== null && this.repository.findSourceFolder(input.parentFolderId) === null) {
         throw new SourceFolderConflict('The parent SourceFolder does not exist');
@@ -218,7 +222,7 @@ export class SourceEvidence {
   }
 
   updateSourceFolder(input: { folderId: string; parentFolderId: string | null; displayName: string; expectedFolderRevision: number }): SourceFolderRecord {
-    const displayName = this.folderName(input.displayName);
+    const displayName = sourceFolderName(input.displayName);
     return this.repository.transact(() => {
       const current = this.repository.findSourceFolder(input.folderId);
       if (current?.folderRevision !== input.expectedFolderRevision) throw new SourceFolderConflict();
@@ -262,7 +266,7 @@ export class SourceEvidence {
       const current = this.repository.findSourceOrganization(input.sourceId);
       const updated = this.repository.saveSourceOrganization({
         sourceId: input.sourceId,
-        displayName: input.displayName === null ? null : this.folderName(input.displayName),
+        displayName: input.displayName === null ? null : sourceFolderName(input.displayName),
         folderId: input.folderId,
         observedPathHint: current?.observedPathHint ?? null,
         expectedOrganizationRevision: input.expectedOrganizationRevision,
@@ -298,7 +302,7 @@ export class SourceEvidence {
     const source = this.repository.findSourceById(sourceId);
     if (source === null) return null;
     if (source.sourceKind === 'CAPABILITY_OUTPUT' && !this.repository.capabilityOutputAvailable(sourceId)) return null;
-    if (source.sourceKind === 'WEB' && this.repository.findWebSourceReceiptBySourceId(sourceId, Date.now()) === null) return null;
+    if (source.sourceKind === 'WEB' && readableWebSource(this.repository, this.deletionBarriers, sourceId)?.metadata.provenance !== 'LIVE_RECEIPT') return null;
     return source;
   }
 
@@ -311,14 +315,18 @@ export class SourceEvidence {
     } = {},
   ): {
     source: SourceRecord;
+    web: WebSourceReadMetadata | null;
     latestRevision: SourceRevisionRecord | null;
     spans: readonly EvidenceSpanView[];
     evidenceSpanCount: number;
     nextSpanCursor: SourceSpanCursor | null;
     focusEvidenceSpanId: string | null;
   } | null {
-    const source = this.readSourceRecord(sourceId);
+    const source = this.repository.findSourceById(sourceId);
     if (source === null) return null;
+    if (source.sourceKind === 'CAPABILITY_OUTPUT' && !this.repository.capabilityOutputAvailable(sourceId)) return null;
+    const web = source.sourceKind === 'WEB' ? readableWebSource(this.repository, this.deletionBarriers, sourceId) : null;
+    if (source.sourceKind === 'WEB' && web === null) return null;
     const latestRevision = this.repository.findLatestRevision(sourceId);
     const limit = input.limit ?? 100;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
@@ -349,8 +357,9 @@ export class SourceEvidence {
         : selected;
     return {
       source,
+      web: web?.metadata ?? null,
       latestRevision,
-      spans: this.views(joins),
+      spans: evidenceSpanViews(this.repository, this.deletionBarriers, joins, 'USER_INSPECTION', web),
       evidenceSpanCount: this.repository.countSpansForSource(sourceId),
       nextSpanCursor,
       focusEvidenceSpanId,
@@ -377,7 +386,14 @@ export class SourceEvidence {
             joinedById.set(join.evidenceSpanId, join);
           }
         }
-        return { spans: this.views(requestedIds.flatMap((evidenceSpanId) => joinedById.get(evidenceSpanId) ?? [])) };
+        return {
+          spans: evidenceSpanViews(
+            this.repository,
+            this.deletionBarriers,
+            requestedIds.flatMap((evidenceSpanId) => joinedById.get(evidenceSpanId) ?? []),
+            request.purpose,
+          ),
+        };
       });
     } else if (request.mode === 'AROUND_REVISION') {
       const anchor = this.repository.findRevisionById(request.sourceRevisionId);
@@ -392,7 +408,7 @@ export class SourceEvidence {
         this.repository.findRevisionsAfter(request.sourceId, request.afterRevisionSeq, request.limit).map((revision) => revision.sourceRevisionId),
       );
     }
-    return { spans: this.views(joins) };
+    return { spans: evidenceSpanViews(this.repository, this.deletionBarriers, joins, request.purpose) };
   }
 
   /**
@@ -440,7 +456,7 @@ export class SourceEvidence {
       sourceRevisionId,
       sourceId: revision.sourceId,
       canonicalByteLength: content.payload.byteLength,
-      spans: this.views(this.repository.findSpanJoinsByRevisionIds([sourceRevisionId])),
+      spans: evidenceSpanViews(this.repository, this.deletionBarriers, this.repository.findSpanJoinsByRevisionIds([sourceRevisionId])),
     };
   }
 
@@ -573,7 +589,7 @@ export class SourceEvidence {
       const spanIds = [...existing.values()]
         .sort((left, right) => left.startUtf8Byte - right.startUtf8Byte || left.endUtf8Byte - right.endUtf8Byte)
         .map((span) => span.evidenceSpanId);
-      return this.views(this.repository.findSpanJoinsByIds(spanIds));
+      return evidenceSpanViews(this.repository, this.deletionBarriers, this.repository.findSpanJoinsByIds(spanIds));
     });
   }
 
@@ -669,9 +685,8 @@ export class SourceEvidence {
     });
   }
 
-  findLatestRoleSpan(role: 'AGENT_GENERATED'): EvidenceSpanView | null {
-    const join = this.repository.findLatestSpanJoinByRole(role);
-    return join === null ? null : this.views([join])[0]!;
+  resolveHookConversationCut(cut: SourceHookConversationCut): HookConversationTargetResolution {
+    return this.connectorCapture.resolveHookConversationCut(cut);
   }
 
   findSourceDeletionTarget(sourceId: string): SourceDeletionIdentity | null {
@@ -737,43 +752,8 @@ export class SourceEvidence {
     return this.repository.sourceMutationWatermark();
   }
 
-  private views(joins: readonly EvidenceSpanJoin[]): EvidenceSpanView[] {
-    const ranges = new Map<string, number[]>();
-    for (const join of joins) {
-      let offsets = ranges.get(join.contentId);
-      if (offsets === undefined) {
-        offsets = [];
-        ranges.set(join.contentId, offsets);
-      }
-      offsets.push(join.startUtf8Byte, join.endUtf8Byte);
-    }
-    const contents = new Map<string, { content: ReturnType<SourceEvidenceRepository['readContentQuotes']>; next: number }>();
-    const barriers = new Map<string, ReturnType<DeletionBarrierPort['deletionBarrierFor']>>();
-    return joins.map((join) => {
-      let entry = contents.get(join.contentId);
-      if (entry === undefined) {
-        entry = { content: this.repository.readContentQuotes(join.contentId, ranges.get(join.contentId)!), next: 0 };
-        contents.set(join.contentId, entry);
-      }
-      const index = entry.next++;
-      if (!barriers.has(join.sourceId)) {
-        barriers.set(join.sourceId, this.deletionBarriers.deletionBarrierFor('source', join.sourceId));
-      }
-      const barrier = barriers.get(join.sourceId) ?? null;
-      const available = this.contentAvailable(join);
-      let quote: Buffer | null = null;
-      if (available && join.lifecycleState === 'ACTIVE' && entry.content !== null && barrier === null) {
-        // Corrupt scalar payloads retain the original readable-content error.
-        if (!Array.isArray(entry.content.payload.quotes)) throw new TypeError('content.payload.subarray is not a function');
-        quote = entry.content.payload.quotes[index]!;
-      }
-      return evidenceSpanViewFromQuote(join, quote, barrier);
-    });
-  }
-
   private contentAvailable(join: EvidenceSpanJoin): boolean {
-    const available = join.sourceKind !== 'CAPABILITY_OUTPUT' || this.repository.capabilityOutputAvailable(join.sourceId);
-    return available && !(join.sourceKind === 'WEB' && this.repository.webSourceExpired(join.sourceId, Date.now()));
+    return join.sourceKind !== 'CAPABILITY_OUTPUT' || this.repository.capabilityOutputAvailable(join.sourceId);
   }
 
   private view(
@@ -781,15 +761,9 @@ export class SourceEvidence {
     content = this.repository.readContentObject(join.contentId),
     barrier = this.deletionBarriers.deletionBarrierFor('source', join.sourceId),
   ): EvidenceSpanView {
+    if (join.sourceKind === 'WEB')
+      return webSpanView(join, readableWebSource(this.repository, this.deletionBarriers, join.sourceId, join.sourceRevisionId), 'AUTOMATIC_COVERAGE', barrier);
     return evidenceSpanView(join, this.contentAvailable(join) ? content : null, barrier);
-  }
-
-  private folderName(value: string): string {
-    const name = value.trim();
-    if (name.length === 0 || Buffer.byteLength(name, 'utf8') > 512) {
-      throw new SourceFolderConflict('Source folder and display names must be 1—512 UTF-8 bytes');
-    }
-    return name;
   }
 
   private requireConfigurationStore(): ConfigurationStore {

@@ -223,18 +223,20 @@ export class SqliteJudgmentStandardStore {
       .all<{ signal_id: string; user_evidence_span_id: string; total_count: number }>(
         `SELECT signal.signal_id, signal.user_evidence_span_id, count(*) OVER () AS total_count
          FROM cg_judgment_signals AS signal
+         JOIN cg_user_reference_facts AS reference ON reference.reference_id = signal.reference_id
          JOIN se_evidence_spans AS span ON span.evidence_span_id = signal.user_evidence_span_id
          JOIN se_evidence AS evidence ON evidence.evidence_id = span.evidence_id
          JOIN se_source_revisions AS revision ON revision.source_revision_id = evidence.source_revision_id
          JOIN se_sources AS source ON source.source_id = revision.source_id
          JOIN se_content_objects AS content ON content.content_id = revision.content_id
          WHERE signal.target_revision_id = ? AND signal.kind = 'PROVIDES_COUNTEREXAMPLE'
+           AND ${currentJudgmentReference('reference')}
            AND evidence.role = 'USER' AND source.lifecycle_state = 'ACTIVE' AND content.payload IS NOT NULL
            AND NOT EXISTS (
              SELECT 1 FROM dl_deletion_tombstones AS tombstone
              WHERE tombstone.target_type = 'source' AND tombstone.target_key = source.source_id
            )
-         ORDER BY signal.created_at_ms DESC, signal.signal_id DESC LIMIT 5`,
+         ORDER BY ${judgmentFeedbackOrder('reference')} DESC, signal.signal_id DESC LIMIT 5`,
         revisionId,
       )
       .map((row) => ({ signalId: row.signal_id, evidenceSpanId: row.user_evidence_span_id, totalCount: row.total_count }));
@@ -315,3 +317,5 @@ export class SqliteJudgmentStandardStore {
     };
   }
 }
+
+import { currentJudgmentReference, judgmentFeedbackOrder } from './judgment-feedback-sql.js';

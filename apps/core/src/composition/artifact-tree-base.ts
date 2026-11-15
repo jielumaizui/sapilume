@@ -28,6 +28,7 @@ export function walkArtifactFilesV1WithOpen(input: ArtifactTreeInput, openRegula
   const pending: Array<{ absolute: string; components: string[] }> = [{ absolute: input.root, components: [] }];
   const files: ArtifactFileV1[] = [];
   let totalBytes = 0;
+  let chunk: Buffer | undefined;
   while (pending.length > 0) {
     const directory = pending.pop()!;
     const names = readdirSync(directory.absolute).sort().reverse();
@@ -59,7 +60,12 @@ export function walkArtifactFilesV1WithOpen(input: ArtifactTreeInput, openRegula
         if (opened.dev !== metadata.dev || opened.ino !== metadata.ino || opened.size !== metadata.size || opened.mtimeNs !== metadata.mtimeNs) {
           throw input.invalid('artifact identity changed before hashing');
         }
-        const chunk = Buffer.allocUnsafe(1024 * 1024);
+        const requiredBytes = Math.min(1024 * 1024, bytes);
+        if (chunk === undefined || chunk.length < requiredBytes) {
+          // Geometric growth bounds scratch requests across this synchronous walk.
+          const capacity = requiredBytes === 0 ? 0 : 2 ** Math.ceil(Math.log2(requiredBytes));
+          chunk = Buffer.allocUnsafe(capacity);
+        }
         for (let position = 0; position < bytes; ) {
           const read = readSync(fd, chunk, 0, Math.min(chunk.length, bytes - position), position);
           if (read <= 0) throw input.invalid('artifact hashing made no progress');

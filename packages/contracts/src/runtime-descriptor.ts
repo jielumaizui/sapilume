@@ -32,7 +32,7 @@ export const RuntimeDescriptorSchema = z
   );
 export type RuntimeDescriptor = z.infer<typeof RuntimeDescriptorSchema>;
 
-/** Content-free proof that a listener is the exact runtime named by the descriptor. */
+/** Content-free public runtime epoch projection; this is not server authentication. */
 export const CoreLivenessPayloadSchema = z
   .object({
     status: z.literal('ok'),

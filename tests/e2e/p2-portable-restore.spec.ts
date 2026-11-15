@@ -7,12 +7,13 @@ import { SqliteCognitionRepository } from '../../apps/core/dist/adapters/sqlite/
 import { openControlCenter } from '../../apps/core/dist/composition/control-center-launcher.js';
 import { coreRuntimePlatformPolicyFor } from '../../apps/core/dist/composition/core-runtime-platform-policy.js';
 import type { ActivePair } from '../../apps/core/dist/composition/installation-lifecycle-contract.js';
-import { startCore, type RunningCore } from '../../apps/core/dist/composition/root.js';
+import { type RunningCore, startCore } from '../../apps/core/dist/composition/root.js';
 import { applyStableLauncherTransition } from '../../apps/core/dist/composition/stable-launcher-store.js';
 import { FakePlatformAdapter, InMemorySecureCredentialStore } from '../../apps/core/dist/platform/platform-adapter.js';
 import { ReadModelStore } from '../../apps/core/dist/support/read-models/read-model-store.js';
 import { urlHttp } from '../../apps/core/src/test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../../apps/core/src/test-support/isolated-agent-probes.mjs';
+import { commitReadableWebFixture } from '../../apps/core/src/test-support/readable-web-source-fixture.js';
 import { acquireE2EInstalledCore } from './installed-core-lifecycle.mjs';
 import { freePort } from './process-message';
 
@@ -21,7 +22,9 @@ const UI_BUILD = resolve('apps/control-center/dist');
 const E2E_RUNTIME_PLATFORM_POLICY = coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform);
 const delay = (milliseconds: number): Promise<void> => new Promise((resolveDelay) => setTimeout(resolveDelay, milliseconds));
 
-async function createSourceArchive(root: string): Promise<{ archivePath: string; userId: string; sourceId: string }> {
+async function createSourceArchive(
+  root: string,
+): Promise<{ archivePath: string; userId: string; sourceId: string; webSourceId: string; webSpanIds: readonly string[]; webExpiresAtMs: number }> {
   const dataDir = join(root, 'source');
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const source = await startCore({
@@ -92,6 +95,7 @@ async function createSourceArchive(root: string): Promise<{ archivePath: string;
       createdAtMs: 7,
     });
     const nowMs = Date.now();
+    const web = commitReadableWebFixture(source.stack.db, source.stack.sourceEvidence.web, archivedUser.userId, nowMs);
     const preview = await source.stack.portableArchive.createPreview({
       userId: archivedUser.userId,
       nowMs,
@@ -118,7 +122,14 @@ async function createSourceArchive(root: string): Promise<{ archivePath: string;
       if (Date.now() >= deadline) throw new Error('portable source archive did not complete within 60 seconds');
       await delay(25);
     }
-    return { archivePath, userId: archivedUser.userId, sourceId: committed.sourceId };
+    return {
+      archivePath,
+      userId: archivedUser.userId,
+      sourceId: committed.sourceId,
+      webSourceId: web.sourceId,
+      webSpanIds: web.evidenceSpanIds,
+      webExpiresAtMs: nowMs + 30 * 86_400_000,
+    };
   } finally {
     await source.close();
   }
@@ -268,6 +279,30 @@ test('restores a real fresh installation through session UI and lifecycle activa
     const reopened = await openControlCenter({ runtimeRoot: join(target.layout.controlRoot, 'runtime') }, target.platformAdapter);
     await page.goto(reopened.openUrl);
     await expect(page.locator('[data-garden-hero]')).toBeVisible();
+    await page.locator('nav a[href="/sources"]').click();
+    await page.getByRole('button', { name: /Public report/u }).click();
+    const webInspector = page.getByRole('dialog', { name: 'Sources', exact: true });
+    await expect(webInspector).toContainText('Public report paragraph.');
+    await expect(webInspector).toContainText('Imported from archive for inspection');
+    await expect(webInspector).toContainText('License declaration not carried by the archive');
+    await expect(webInspector.getByRole('link', { name: 'https://example.org/report', exact: true })).toHaveAttribute('href', 'https://example.org/report');
+    expect(newCore.stack.sourceEvidence.inspectSource(source.webSourceId)?.web).toMatchObject({
+      provenance: 'PORTABLE_UNTRUSTED',
+      expiresAtMs: source.webExpiresAtMs,
+    });
+    expect(
+      newCore.stack.sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'AUTOMATIC_COVERAGE', evidenceSpanIds: [...source.webSpanIds] }).spans[0],
+    ).toMatchObject({ quote: '', eligibleForCognition: false, eligibleForContext: false });
+    expect(newCore.stack.db.get('SELECT COUNT(*) AS count FROM se_web_source_receipts')).toEqual({ count: 0 });
+    expect(newCore.stack.db.get('SELECT COUNT(*) AS count FROM dl_data_use_grants')).toEqual({ count: 0 });
+    await newCore.close();
+    running.delete(newCore);
+    const restarted = await start(targetPair);
+    running.add(restarted);
+    expect(restarted.stack.sourceEvidence.inspectSource(source.webSourceId)).toMatchObject({
+      web: { provenance: 'PORTABLE_UNTRUSTED', expiresAtMs: source.webExpiresAtMs },
+      spans: [{ quote: 'Public report paragraph.', eligibleForCognition: false, eligibleForContext: false }],
+    });
   } catch (error) {
     primaryFailure = error;
     failed = true;

@@ -15,17 +15,16 @@ test('native formatter includes measurement sources while excluding generated na
   try {
     const bridge = join(root, 'packages/agent-connector-bridge/native');
     const performance = join(root, 'apps/core/performance/native');
-    for (const directory of [bridge, performance]) {
+    const capability = join(root, 'apps/core/src/adapters/capability-runtime/native');
+    const directories = [bridge, performance, capability];
+    for (const directory of directories) {
       mkdirSync(join(directory, 'build/Release'), { recursive: true });
       writeFileSync(join(directory, 'reader.cc'), 'int reader() { return 1; }\n');
       writeFileSync(join(directory, 'reader.h'), 'int reader();\n');
       writeFileSync(join(directory, 'build/Release/generated.cc'), 'generated source\n');
       writeFileSync(join(directory, 'binding.gyp'), '{}\n');
     }
-    assert.deepEqual(
-      nativeSourcePaths(root),
-      [join(bridge, 'reader.cc'), join(bridge, 'reader.h'), join(performance, 'reader.cc'), join(performance, 'reader.h')].sort(),
-    );
+    assert.deepEqual(nativeSourcePaths(root), directories.flatMap((directory) => [join(directory, 'reader.cc'), join(directory, 'reader.h')]).sort());
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

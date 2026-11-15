@@ -47,9 +47,9 @@ function descriptorsFor(sources: DisplayCacheKey): DisplayCacheDescriptors {
 class ReadMatchingWithoutEnumerationBackend extends InMemoryDisplayCacheBackend {
   denyEnumeration = false;
 
-  override records() {
+  override metadata() {
     if (this.denyEnumeration) throw new Error('DISPLAY_CACHE_UNBOUNDED_LOOKUP');
-    return super.records();
+    return super.metadata();
   }
 }
 
@@ -411,7 +411,7 @@ describe('bounded physical display cache', () => {
       await cache.purge({ installation: baseKey.installation, userId: baseKey.userId, sessionId: baseKey.sessionId, space: 'sources' });
       backend.release.resolve();
       await expect(read).resolves.toBeNull();
-      expect(await backend.records()).toEqual([]);
+      expect(await backend.metadata()).toEqual([]);
       await expect(backend.latest(stored!.lookupKey)).resolves.toBeNull();
     } finally {
       backend.release.resolve();
@@ -449,7 +449,7 @@ describe('bounded physical display cache', () => {
       await expect(delayedOldWrite).resolves.toBe(false);
       await expect(cache.read(baseKey)).resolves.toBeNull();
       await expect(cache.read(currentKey)).resolves.toMatchObject({ value: { rows: ['current'] } });
-      expect(await backend.records()).toHaveLength(1);
+      expect(await backend.metadata()).toHaveLength(1);
     } finally {
       backend.release.resolve();
       await settled;

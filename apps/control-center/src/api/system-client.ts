@@ -5,7 +5,7 @@ import {
   NeedsAttentionPageSchema,
   type ControlCenterSession,
 } from '@sapilume/core/control-center/system-contract';
-import { type BrowserSessionTransport, browserSessionTransport } from './transport';
+import { type BrowserSessionTransport, browserSessionTransport, type RestoreCompletedNotice } from './transport';
 
 export class SystemClient {
   constructor(private readonly transport: BrowserSessionTransport = browserSessionTransport) {}
@@ -43,7 +43,7 @@ export class SystemClient {
           path,
         }),
       );
-      this.transport.adoptRestoredSession(result.session);
+      this.transport.adoptRestoredSession(result.session, result.cleanupPending);
       return result;
     });
   }
@@ -52,8 +52,8 @@ export class SystemClient {
     return this.transport.read(BackupOperationProgressSchema, '/api/v1/backup/status', undefined, signal);
   }
 
-  consumeRestoreCompleted(): 'none' | 'verified' {
-    return this.transport.consumeRestoreCompleted() ? 'verified' : 'none';
+  consumeRestoreCompleted(): RestoreCompletedNotice {
+    return this.transport.consumeRestoreCompleted();
   }
 
   needsAttention(cursor?: string, signal?: AbortSignal) {

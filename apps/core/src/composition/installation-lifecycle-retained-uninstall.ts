@@ -1,3 +1,4 @@
+import { cleanupAndRethrow } from '../support/resource-cleanup.js';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { CoreServiceController } from '@sapilume/agent-connector-bridge/core-service';
@@ -232,8 +233,10 @@ export class InstallationLifecycleRetainedUninstall {
         operationsRoot: current.coordinatorPayload.roots.operationsRoot,
       });
       this.finalize(current, baton, operation);
+    } catch (error) {
+      cleanupAndRethrow(error, 'lifecycle operation and lock release failed', [() => baton.release()]);
     } finally {
-      if (baton.isHeld()) baton.release();
+      baton.release();
     }
   }
 

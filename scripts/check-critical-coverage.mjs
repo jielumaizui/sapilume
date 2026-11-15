@@ -2,22 +2,10 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { coverageProductionInventory } from './coverage-production-inventory.mjs';
+import { coverageProductionInventory, coverageWorkspaceAreas } from './coverage-production-inventory.mjs';
 import { coverageSummaryDigest, executionCandidate, executionFileDigest } from './test-execution-result.mjs';
 
 const repositoryRoot = resolve(import.meta.dirname, '..');
-const coverageAreas = [
-  'agent-connector-bridge',
-  'claude-code-connector',
-  'cline-connector',
-  'codex-connector',
-  'contracts',
-  'control-center',
-  'core',
-  'hermes-connector',
-  'openclaw-connector',
-  'opencode-connector',
-];
 
 function sha256(text) {
   return createHash('sha256').update(text).digest('hex');
@@ -27,12 +15,13 @@ function normalizeSourcePath(root, path) {
   return relative(root, resolve(root, path)).replaceAll('\\', '/');
 }
 
-export function checkCriticalCoverage({ root = repositoryRoot, areas = coverageAreas, ownership, candidate } = {}) {
+export function checkCriticalCoverage({ root = repositoryRoot, areas, ownership, candidate } = {}) {
   const failures = [];
   const ownerPath = join(root, 'scripts', 'critical-coverage-owners.v1.json');
   const owners = ownership ?? (existsSync(ownerPath) ? JSON.parse(readFileSync(ownerPath, 'utf8')) : {});
   const uncovered = new Set();
   const inactivePlatformSources = [];
+  areas ??= coverageWorkspaceAreas(root);
   const inventory = coverageProductionInventory(root, areas);
   failures.push(...inventory.failures);
   const production = new Set(inventory.runtime);

@@ -46,8 +46,13 @@ it('preserves the child operation primary before its attempted close failure', (
 
 it('keeps one progress send in flight, coalesces to the latest update, then sends one terminal receipt', async () => {
   const channel = new FakeIpcProcess();
-  const lifecycle = createDatabaseChildProcessIpcLifecycle(channel as unknown as NodeJS.Process);
+  const lifecycle = createDatabaseChildProcessIpcLifecycle('BACKUP', channel as unknown as NodeJS.Process);
   try {
+    const started = lifecycle.waitForStart();
+    expect(channel.messages.shift()).toEqual({ schema: 'SQLITE_CHILD_CONTROL_V1', owner: 'BACKUP', type: 'READY' });
+    channel.callbacks.shift()!(null);
+    channel.emit('message', { schema: 'SQLITE_CHILD_CONTROL_V1', owner: 'BACKUP', type: 'START' });
+    await started;
     lifecycle.sendProgress({ type: 'progress', remainingPages: 9 });
     lifecycle.sendProgress({ type: 'progress', remainingPages: 8 });
     lifecycle.sendProgress({ type: 'progress', remainingPages: 7 });
@@ -77,8 +82,13 @@ it('keeps one progress send in flight, coalesces to the latest update, then send
 
 it('rejects a concurrent terminal before either send can duplicate the protocol receipt', async () => {
   const channel = new FakeIpcProcess();
-  const lifecycle = createDatabaseChildProcessIpcLifecycle(channel as unknown as NodeJS.Process);
+  const lifecycle = createDatabaseChildProcessIpcLifecycle('BACKUP', channel as unknown as NodeJS.Process);
   try {
+    const started = lifecycle.waitForStart();
+    expect(channel.messages.shift()).toEqual({ schema: 'SQLITE_CHILD_CONTROL_V1', owner: 'BACKUP', type: 'READY' });
+    channel.callbacks.shift()!(null);
+    channel.emit('message', { schema: 'SQLITE_CHILD_CONTROL_V1', owner: 'BACKUP', type: 'START' });
+    await started;
     const first = lifecycle.complete({ type: 'complete', peakResidentBytes: 1024 });
     await expect(lifecycle.complete({ type: 'complete', peakResidentBytes: 2048 })).rejects.toThrow('SQLITE_CHILD_TERMINAL_DUPLICATE');
     await Promise.resolve();
@@ -93,7 +103,7 @@ it('rejects a concurrent terminal before either send can duplicate the protocol 
 it('sets the disconnect failure immediately and forces a bounded exit only at the deadline', async () => {
   vi.useFakeTimers();
   const channel = new FakeIpcProcess();
-  const lifecycle = createDatabaseChildProcessIpcLifecycle(channel as unknown as NodeJS.Process);
+  const lifecycle = createDatabaseChildProcessIpcLifecycle('BACKUP', channel as unknown as NodeJS.Process);
   try {
     channel.connected = false;
     channel.emit('disconnect');
@@ -113,7 +123,7 @@ it('arms the same bounded exit when the parent disconnected before lifecycle con
   vi.useFakeTimers();
   const channel = new FakeIpcProcess();
   channel.connected = false;
-  const lifecycle = createDatabaseChildProcessIpcLifecycle(channel as unknown as NodeJS.Process);
+  const lifecycle = createDatabaseChildProcessIpcLifecycle('BACKUP', channel as unknown as NodeJS.Process);
   try {
     expect(channel.exitCode).toBe(70);
     expect(() => lifecycle.sendProgress({ type: 'progress' })).toThrow('SQLITE_CHILD_PARENT_DISCONNECTED');

@@ -1,9 +1,23 @@
+import { readonlyDatabaseOpenerFor } from './readonly-database-platform-policy.js';
 import { describe, expect, it, vi } from 'vitest';
-import { baselineDatabasePlatformPolicy, databasePlatformPolicyFor, windowsDatabasePlatformPolicy } from './database-platform-policy.js';
+import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import { DatabaseIntegrityChildUnreapedError } from '../adapters/sqlite/database-integrity.js';
+import { BackupFileRetirementFailed } from './database-switch-contract.js';
+import {
+  baselineDatabasePlatformPolicy,
+  macOSDatabasePlatformPolicy,
+  databasePlatformPolicyFor,
+  windowsDatabasePlatformPolicy,
+} from './database-platform-policy.js';
 
 describe('database platform policy', () => {
-  it('keeps every non-Windows opener on the exact baseline owner', () => {
-    expect(databasePlatformPolicyFor('darwin')).toBe(baselineDatabasePlatformPolicy);
+  it.each(['darwin', 'macos', 'linux', 'fake', 'windows', 'win32'])('shares the exact readonly opener for %s', (platform) => {
+    expect(readonlyDatabaseOpenerFor(platform)).toBe(databasePlatformPolicyFor(platform).openReadonlyDatabase);
+  });
+
+  it('selects the macOS checkpoint owner and retains the baseline for other hosts', () => {
+    expect(databasePlatformPolicyFor('darwin')).toBe(macOSDatabasePlatformPolicy);
+    expect(databasePlatformPolicyFor('macos')).toBe(macOSDatabasePlatformPolicy);
     expect(databasePlatformPolicyFor('linux')).toBe(baselineDatabasePlatformPolicy);
     expect(databasePlatformPolicyFor('fake')).toBe(baselineDatabasePlatformPolicy);
   });
@@ -32,134 +46,106 @@ describe('database platform policy', () => {
     expect(backup).toHaveBeenLastCalledWith('snapshot.db');
   });
 
-  it('preserves the baseline validation close and cleanup replacement order', () => {
-    const primary = new Error('validation failed');
-    const closeFailure = new Error('close failed');
-    const cleanupFailure = new Error('physical cleanup failed');
-    const calls: string[] = [];
+  describe.each([
+    ['baseline', baselineDatabasePlatformPolicy],
+    ['macOS', macOSDatabasePlatformPolicy],
+    ['Windows', windowsDatabasePlatformPolicy],
+  ] as const)('%s validation retirement', (_name, policy) => {
+    it('retains the exact live handle, path and primary error when close fails', () => {
+      const primary = new Error('validation failed');
+      const closeFailure = new Error('close failed');
+      const close = vi.fn(() => {
+        throw closeFailure;
+      });
+      const database = { isOpen: true, close } as unknown as SqliteDatabase;
+      const cleanup = vi.fn();
+      let caught: unknown;
+      try {
+        policy.rethrowValidationFailure({ database, databasePath: 'snapshot.db', primary, closeAttempted: false, failureCleanups: [cleanup] });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(BackupFileRetirementFailed);
+      expect(caught).toMatchObject({ database, databasePath: 'snapshot.db', errors: [primary, closeFailure], databaseFileRollbackSafe: false });
+      expect(close).toHaveBeenCalledOnce();
+      expect(cleanup).not.toHaveBeenCalled();
+      expect(policy.backupCleanupRetained(caught)).toBe(true);
+    });
 
-    let caught: unknown;
-    try {
-      baselineDatabasePlatformPolicy.rethrowValidationFailure({
-        database: {
-          close() {
-            calls.push('close');
-            throw closeFailure;
-          },
+    it('keeps primary and close failures before every physical cleanup failure once the handle is closed', () => {
+      const primary = new Error('validation failed');
+      const closeFailure = new Error('close failed after closing');
+      const physicalFailure = new Error('physical cleanup failed');
+      const siblingFailure = new Error('sibling cleanup failed');
+      const calls: string[] = [];
+      const database = {
+        isOpen: true,
+        close(this: { isOpen: boolean }) {
+          calls.push('close');
+          this.isOpen = false;
+          throw closeFailure;
         },
-        primary,
-        closeAttempted: false,
-        failureCleanups: [
-          () => {
-            calls.push('physical');
-            throw cleanupFailure;
-          },
-        ],
-      });
-    } catch (error) {
-      caught = error;
-    }
-    expect(caught).toBe(cleanupFailure);
-    expect(calls).toEqual(['close', 'physical']);
-  });
+      } as unknown as SqliteDatabase;
+      let caught: unknown;
+      try {
+        policy.rethrowValidationFailure({
+          database,
+          databasePath: 'snapshot.db',
+          primary,
+          closeAttempted: false,
+          failureCleanups: [
+            () => {
+              calls.push('physical');
+              throw physicalFailure;
+            },
+            () => {
+              calls.push('sibling');
+              throw siblingFailure;
+            },
+          ],
+        });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(AggregateError);
+      expect((caught as AggregateError).errors).toEqual([primary, closeFailure, physicalFailure, siblingFailure]);
+      expect(calls).toEqual(['close', 'physical', 'sibling']);
+    });
 
-  it('preserves the baseline close failure when physical cleanup succeeds', () => {
-    const primary = new Error('validation failed');
-    const closeFailure = new Error('close failed');
-    const calls: string[] = [];
+    it.each([false, true])('does not retry an already-attempted close (still open: %s)', (isOpen) => {
+      const close = vi.fn();
+      const cleanup = vi.fn();
+      const primary = new Error('close failed');
+      const database = { isOpen, close } as unknown as SqliteDatabase;
+      let caught: unknown;
+      try {
+        policy.rethrowValidationFailure({ database, databasePath: 'snapshot.db', primary, closeAttempted: true, failureCleanups: [cleanup] });
+      } catch (error) {
+        caught = error;
+      }
+      expect(close).not.toHaveBeenCalled();
+      expect(cleanup).toHaveBeenCalledTimes(isOpen ? 0 : 1);
+      if (isOpen) expect(caught).toMatchObject({ database, errors: [primary], databaseFileRollbackSafe: false });
+      else expect(caught).toBe(primary);
+    });
 
-    let caught: unknown;
-    try {
-      baselineDatabasePlatformPolicy.rethrowValidationFailure({
-        database: {
-          close() {
-            calls.push('close');
-            throw closeFailure;
-          },
-        },
-        primary,
-        closeAttempted: false,
-        failureCleanups: [() => calls.push('physical')],
-      });
-    } catch (error) {
-      caught = error;
-    }
-    expect(caught).toBe(closeFailure);
-    expect(calls).toEqual(['close', 'physical']);
-  });
-
-  it('preserves an already-attempted baseline close without retrying it', () => {
-    const close = vi.fn();
-    const cleanup = vi.fn();
-    const primary = new Error('close failed');
-    let caught: unknown;
-
-    try {
-      baselineDatabasePlatformPolicy.rethrowValidationFailure({
-        database: { close },
-        primary,
-        closeAttempted: true,
-        failureCleanups: [cleanup],
-      });
-    } catch (error) {
-      caught = error;
-    }
-
-    expect(caught).toBe(primary);
-    expect(close).not.toHaveBeenCalled();
-    expect(cleanup).toHaveBeenCalledOnce();
-  });
-
-  it('keeps the Windows validation primary first while attempting every cleanup', () => {
-    const primary = new Error('validation failed');
-    const closeFailure = new Error('close failed');
-    const physicalFailure = new Error('physical cleanup failed');
-    const siblingFailure = new Error('sibling cleanup failed');
-    const calls: string[] = [];
-    let caught: unknown;
-
-    try {
-      windowsDatabasePlatformPolicy.rethrowValidationFailure({
-        database: {
-          close() {
-            calls.push('close');
-            throw closeFailure;
-          },
-        },
-        primary,
-        closeAttempted: false,
-        failureCleanups: [
-          () => {
-            calls.push('physical');
-            throw physicalFailure;
-          },
-          () => {
-            calls.push('sibling');
-            throw siblingFailure;
-          },
-        ],
-      });
-    } catch (error) {
-      caught = error;
-    }
-
-    expect(caught).toBeInstanceOf(AggregateError);
-    expect((caught as AggregateError).errors).toEqual([primary, closeFailure, physicalFailure, siblingFailure]);
-    expect(calls).toEqual(['close', 'physical', 'sibling']);
-  });
-
-  it('does not close a Windows validation database twice when close itself was the primary failure', () => {
-    const close = vi.fn();
-    const primary = new Error('close failed');
-
-    expect(() =>
-      windowsDatabasePlatformPolicy.rethrowValidationFailure({
-        database: { close },
-        primary,
-        closeAttempted: true,
-        failureCleanups: [],
-      }),
-    ).toThrow(primary);
-    expect(close).not.toHaveBeenCalled();
+    it('keeps a closed snapshot file while its integrity reader is still unconfirmed', async () => {
+      let settle!: () => void;
+      const reader = new DatabaseIntegrityChildUnreapedError(
+        'snapshot.db',
+        7335,
+        new Promise<void>((resolve) => {
+          settle = resolve;
+        }),
+      );
+      const database = { isOpen: false, close: vi.fn() } as unknown as SqliteDatabase;
+      const cleanup = vi.fn();
+      expect(() =>
+        policy.rethrowValidationFailure({ database, databasePath: 'snapshot.db', primary: reader, closeAttempted: true, failureCleanups: [cleanup] }),
+      ).toThrow(reader);
+      expect(cleanup).not.toHaveBeenCalled();
+      settle();
+      await reader.settlement;
+    });
   });
 });

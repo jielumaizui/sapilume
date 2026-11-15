@@ -39,8 +39,8 @@ describe.runIf(process.platform === 'win32')('Windows artifact copy security', (
     secureNativeFiles.sealWindowsOwnerOnlyPath(root, true);
     const session = windowsArtifactCopySecurity.begin({ stagingRoot: directoryIdentity(root, invalid), invalid });
 
-    expect(session.copyChunk()).toBe(session.copyChunk());
-    expect(session.copyChunk()).toHaveLength(1024 * 1024);
+    expect(session.copyChunk(1024 * 1024)).toBe(session.copyChunk(1024 * 1024));
+    expect(session.copyChunk(1024 * 1024)).toHaveLength(1024 * 1024);
     const first = session.parentIdentity(['Nested', 'Leaf']);
     expect(session.parentIdentity(['nested', 'leaf'])).toEqual(first);
     expect(readdirSync(root)).toEqual(['Nested']);
@@ -62,7 +62,7 @@ describe.runIf(process.platform === 'win32')('Windows artifact copy security', (
     mkdirSync(root);
     secureNativeFiles.sealWindowsOwnerOnlyPath(root, true);
 
-    expect(() => session.parentIdentity(['must-not-exist'])).toThrow('CONNECTOR_PATH_CHANGED');
+    expect(() => session.parentIdentity(['must-not-exist'])).toThrow('artifact parent identity changed during materialization');
     expect(existsSync(join(root, 'must-not-exist'))).toBe(false);
   });
 
@@ -78,7 +78,7 @@ describe.runIf(process.platform === 'win32')('Windows artifact copy security', (
     mkdirSync(nested.path);
     secureNativeFiles.sealWindowsOwnerOnlyPath(nested.path, true);
 
-    expect(() => session.parentIdentity(['nested', 'must-not-exist'])).toThrow('CONNECTOR_PATH_CHANGED');
+    expect(() => session.parentIdentity(['nested', 'must-not-exist'])).toThrow('artifact parent identity changed during materialization');
     expect(existsSync(join(nested.path, 'must-not-exist'))).toBe(false);
   });
 

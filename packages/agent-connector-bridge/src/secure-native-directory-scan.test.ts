@@ -156,12 +156,14 @@ describe('native directory scan identity', () => {
     try {
       const forged = {} as NativeDirectoryScanHandle;
       for (const invalid of [forged, Object.create(handle) as NativeDirectoryScanHandle]) {
+        expect(() => secureNativeFiles.directoryScanGeneration(invalid)).toThrow(expect.objectContaining({ code: 'CONNECTOR_DIRECTORY_SCAN_INVALID' }));
         expect(() => secureNativeFiles.readDirectoryScanPage(invalid)).toThrow(expect.objectContaining({ code: 'CONNECTOR_DIRECTORY_SCAN_INVALID' }));
         expect(() => secureNativeFiles.closeDirectoryScan(invalid)).toThrow(expect.objectContaining({ code: 'CONNECTOR_DIRECTORY_SCAN_INVALID' }));
       }
       secureNativeFiles.closeDirectoryScan(handle);
       expect(() => secureNativeFiles.closeDirectoryScan(handle)).not.toThrow();
       expect(() => secureNativeFiles.readDirectoryScanPage(handle)).toThrow(expect.objectContaining({ code: 'CONNECTOR_DIRECTORY_SCAN_CLOSED' }));
+      expect(() => secureNativeFiles.directoryScanGeneration(handle)).toThrow(expect.objectContaining({ code: 'CONNECTOR_DIRECTORY_SCAN_CLOSED' }));
       expect(() => secureNativeFiles.statDirectoryScanEntry(handle, 'file.txt')).toThrow(expect.objectContaining({ code: 'CONNECTOR_DIRECTORY_SCAN_CLOSED' }));
       expect(() => secureNativeFiles.openDirectoryScan('nested', 0n, 0n, handle)).toThrow(expect.objectContaining({ code: 'CONNECTOR_DIRECTORY_SCAN_CLOSED' }));
     } finally {

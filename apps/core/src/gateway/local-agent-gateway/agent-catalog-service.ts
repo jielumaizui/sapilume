@@ -38,7 +38,10 @@ export class AgentCatalogService {
     );
     this.dependencies.transaction(() => {
       for (const { descriptor, observation } of observations) {
-        this.dependencies.userControl.registerAgent(descriptor.agentType, options.initialDeploymentSync && observation.usable ? 'enabled' : 'disabled');
+        this.dependencies.userControl.registerAgent(
+          descriptor.agentType,
+          options.initialDeploymentSync && descriptor.autoEnableOnFirstDeployment !== false && observation.usable ? 'enabled' : 'disabled',
+        );
       }
       options.onCommit?.(observations.map(({ descriptor }) => descriptor.agentType));
     });

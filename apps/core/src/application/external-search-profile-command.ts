@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import type { TavilySearchAdapter } from '../adapters/external-search/tavily-search-adapter.js';
 import type { SqliteSourceExternalSearchRepository } from '../adapters/sqlite/source-external-search-repository.js';
-import type { SecureCredentialStore } from '../platform/platform-adapter.js';
+import { SecureCredentialAlreadyExists, type SecureCredentialStore } from '../platform/platform-adapter.js';
 import type { UserControl } from '../modules/user-control/user-control.js';
 import { ExternalSearchProfileOwner } from '../modules/user-control/external-search-profile.js';
 import {
@@ -15,7 +15,20 @@ import {
 
 export const TAVILY_CREDENTIAL_SERVICE = 'sapilume.tavily-search-v1';
 
-/** UserControl profile command; Keychain effects are outside the SQLite transaction. */
+export class ExternalSearchProfileSaveCleanupFailed extends AggregateError {
+  readonly code = 'EXTERNAL_SEARCH_PROFILE_SAVE_CLEANUP_FAILED';
+
+  constructor(
+    primaryError: unknown,
+    cleanupErrors: readonly unknown[],
+    readonly cleanup: readonly { readonly credentialRef: string; readonly cleanupRecord: 'RECORDED' | 'NOT_RECORDED' }[],
+  ) {
+    super([primaryError, ...cleanupErrors], 'EXTERNAL_SEARCH_PROFILE_SAVE_CLEANUP_FAILED', { cause: primaryError });
+    this.name = 'ExternalSearchProfileSaveCleanupFailed';
+  }
+}
+
+/** UserControl profile command; native credential effects are outside the SQLite transaction. */
 export class ExternalSearchProfileCommand {
   constructor(
     private readonly dependencies: {
@@ -54,58 +67,72 @@ export class ExternalSearchProfileCommand {
     if ((previous?.generation ?? 0) !== command.expectedGeneration) throw new Error('EXTERNAL_SEARCH_PROFILE_STALE');
     if (command.credentialSlots.some((slot, index) => slot.ordinal !== index + 1)) throw new Error('EXTERNAL_SEARCH_SLOTS_INVALID');
     const profileId = previous?.profileId ?? randomUUID();
-    const createdRefs: string[] = [];
     const oldRefs = new Set(previous?.credentialSlots.map((slot) => slot.credentialRef) ?? []);
+    const slots: ExternalSearchProfile['credentialSlots'] = [];
+    const plannedCredentials: { credentialRef: string; secret: string }[] = [];
+    const plannedRefs = new Set(oldRefs);
+    for (const slot of command.credentialSlots) {
+      if (slot.credential.action === 'keep') {
+        if (previous?.restoreEpoch !== restoreEpoch) throw new Error('EXTERNAL_SEARCH_CREDENTIAL_REBIND_REQUIRED');
+        const old = previous?.credentialSlots[slot.ordinal - 1];
+        if (old === undefined) throw new Error('EXTERNAL_SEARCH_CREDENTIAL_UNKNOWN');
+        slots.push({
+          ordinal: slot.ordinal,
+          credentialRef: old.credentialRef,
+          quotaPoolRef: slot.quotaPoolRef,
+          status: this.dependencies.credentials.isPresent?.(TAVILY_CREDENTIAL_SERVICE, old.credentialRef) === true ? 'READY' : 'NEEDS_REBIND',
+        });
+      } else {
+        const credentialRef = `tavily-${profileId}-${randomUUID()}`;
+        if (plannedRefs.has(credentialRef)) throw new SecureCredentialAlreadyExists();
+        plannedRefs.add(credentialRef);
+        plannedCredentials.push({ credentialRef, secret: slot.credential.secret });
+        slots.push({ ordinal: slot.ordinal, credentialRef, quotaPoolRef: slot.quotaPoolRef, status: 'READY' });
+      }
+    }
+    const validatedProfile = ExternalSearchProfileSchema.parse({
+      profileId,
+      generation: command.expectedGeneration + 1,
+      restoreEpoch,
+      enabled: command.enabled,
+      providerAdapterId: 'TAVILY_SEARCH_V1',
+      destinationFingerprint: TAVILY_SEARCH_DESTINATION_FINGERPRINT,
+      searchDepth: 'BASIC',
+      topic: 'GENERAL',
+      fetchEgressClass: command.fetchEgressClass,
+      resultHostAllowlist: command.resultHostAllowlist,
+      redirectPolicy: 'SAME_ORIGIN_ONLY',
+      credentialSlots: slots,
+      confirmedCreditAllowance: null,
+      automaticSearchDailyLimit: 20,
+      automaticSearchMonthlyCreditLimit: 600,
+      totalSearchDailyLimit: 25,
+      totalSearchMonthlyCreditLimit: 800,
+      monthlyReserveCreditFloor: 200,
+      maxProviderSendIntents: 2,
+      maxSemanticRounds: 2,
+      maxResultsPerRound: 5,
+      maxFetches: 5,
+      fetchRequestDailyLimit: 25,
+      byteDailyLimit: 50 * 1024 * 1024,
+      knownCostDailyLimitUsd: 0,
+      allowUnknownCost: false,
+      updatedAtMs: Date.now(),
+    });
+    const attemptedRefs: string[] = [];
     try {
-      const slots: ExternalSearchProfile['credentialSlots'] = [];
-      for (const slot of command.credentialSlots) {
-        if (slot.credential.action === 'keep') {
-          if (previous?.restoreEpoch !== restoreEpoch) throw new Error('EXTERNAL_SEARCH_CREDENTIAL_REBIND_REQUIRED');
-          const old = previous?.credentialSlots[slot.ordinal - 1];
-          if (old === undefined) throw new Error('EXTERNAL_SEARCH_CREDENTIAL_UNKNOWN');
-          slots.push({
-            ordinal: slot.ordinal,
-            credentialRef: old.credentialRef,
-            quotaPoolRef: slot.quotaPoolRef,
-            status: this.dependencies.credentials.isPresent?.(TAVILY_CREDENTIAL_SERVICE, old.credentialRef) === true ? 'READY' : 'NEEDS_REBIND',
-          });
-        } else {
-          const credentialRef = `tavily-${profileId}-${randomUUID()}`;
-          await this.dependencies.credentials.create(TAVILY_CREDENTIAL_SERVICE, credentialRef, slot.credential.secret);
-          createdRefs.push(credentialRef);
-          slots.push({ ordinal: slot.ordinal, credentialRef, quotaPoolRef: slot.quotaPoolRef, status: 'READY' });
+      for (const credential of plannedCredentials) {
+        // Native create may write before verification rejects; only explicit duplicates are not ours.
+        attemptedRefs.push(credential.credentialRef);
+        try {
+          await this.dependencies.credentials.create(TAVILY_CREDENTIAL_SERVICE, credential.credentialRef, credential.secret);
+        } catch (error) {
+          if (error instanceof SecureCredentialAlreadyExists) attemptedRefs.pop();
+          throw error;
         }
       }
       const nowMs = Date.now();
-      const profile = ExternalSearchProfileSchema.parse({
-        profileId,
-        generation: command.expectedGeneration + 1,
-        restoreEpoch,
-        enabled: command.enabled,
-        providerAdapterId: 'TAVILY_SEARCH_V1',
-        destinationFingerprint: TAVILY_SEARCH_DESTINATION_FINGERPRINT,
-        searchDepth: 'BASIC',
-        topic: 'GENERAL',
-        fetchEgressClass: command.fetchEgressClass,
-        resultHostAllowlist: command.resultHostAllowlist,
-        redirectPolicy: 'SAME_ORIGIN_ONLY',
-        credentialSlots: slots,
-        confirmedCreditAllowance: null,
-        automaticSearchDailyLimit: 20,
-        automaticSearchMonthlyCreditLimit: 600,
-        totalSearchDailyLimit: 25,
-        totalSearchMonthlyCreditLimit: 800,
-        monthlyReserveCreditFloor: 200,
-        maxProviderSendIntents: 2,
-        maxSemanticRounds: 2,
-        maxResultsPerRound: 5,
-        maxFetches: 5,
-        fetchRequestDailyLimit: 25,
-        byteDailyLimit: 50 * 1024 * 1024,
-        knownCostDailyLimitUsd: 0,
-        allowUnknownCost: false,
-        updatedAtMs: nowMs,
-      });
+      const profile = { ...validatedProfile, updatedAtMs: nowMs };
       const retainedRefs = new Set(slots.map((slot) => slot.credentialRef));
       const cleanup = [...oldRefs]
         .filter((ref) => !retainedRefs.has(ref))
@@ -118,7 +145,8 @@ export class ExternalSearchProfileCommand {
         }));
       const saved = this.dependencies.transact(() => {
         const current = this.dependencies.owner.read();
-        if ((current?.generation ?? 0) !== command.expectedGeneration) throw new Error('EXTERNAL_SEARCH_PROFILE_STALE');
+        if ((current?.generation ?? 0) !== command.expectedGeneration || this.dependencies.restoreEpoch() !== restoreEpoch)
+          throw new Error('EXTERNAL_SEARCH_PROFILE_STALE');
         this.dependencies.owner.save(profile, command.expectedGeneration);
         this.dependencies.operations.cancelQueuedAndReserved('PROFILE_CHANGED', nowMs);
         for (const item of cleanup) this.dependencies.userControl.enqueueCredentialCleanup(item);
@@ -134,20 +162,31 @@ export class ExternalSearchProfileCommand {
       }
       return saved;
     } catch (error) {
-      for (const account of createdRefs) {
+      const cleanupErrors: unknown[] = [];
+      const cleanup: { credentialRef: string; cleanupRecord: 'RECORDED' | 'NOT_RECORDED' }[] = [];
+      for (const account of attemptedRefs) {
         try {
           await this.dependencies.credentials.delete(TAVILY_CREDENTIAL_SERVICE, account);
         } catch (cleanupError) {
-          this.dependencies.userControl.enqueueCredentialCleanup({
-            cleanupId: randomUUID(),
-            service: TAVILY_CREDENTIAL_SERVICE,
-            account,
-            ownerId: profileId,
-            createdAtMs: Date.now(),
-          });
-          throw new AggregateError([error, cleanupError], 'EXTERNAL_SEARCH_PROFILE_SAVE_AND_CLEANUP_FAILED');
+          cleanupErrors.push(cleanupError);
+          let cleanupRecord: 'RECORDED' | 'NOT_RECORDED' = 'NOT_RECORDED';
+          try {
+            this.dependencies.userControl.enqueueCredentialCleanup({
+              cleanupId: randomUUID(),
+              service: TAVILY_CREDENTIAL_SERVICE,
+              account,
+              ownerId: profileId,
+              createdAtMs: Date.now(),
+            });
+            // The existing queue deduplicates by service/account; this does not promise a new retry.
+            cleanupRecord = 'RECORDED';
+          } catch (enqueueError) {
+            cleanupErrors.push(enqueueError);
+          }
+          cleanup.push({ credentialRef: account, cleanupRecord });
         }
       }
+      if (cleanupErrors.length > 0) throw new ExternalSearchProfileSaveCleanupFailed(error, cleanupErrors, cleanup);
       throw error;
     }
   }

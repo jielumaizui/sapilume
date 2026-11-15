@@ -4,7 +4,15 @@ import type { AutonomyEnvelope } from '../user-control/autonomy-envelope.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { ContextSelectionPolicy } from '../context/context-contract.js';
-import { BASELINE_BEHAVIOR_BUNDLE, behaviorPolicyDigest, contextQaDigest, nextBehaviorPolicyBundle, type BehaviorPolicyBundle } from './behavior-policy.js';
+import {
+  BASELINE_BEHAVIOR_BUNDLE,
+  BASELINE_BEHAVIOR_DIGEST,
+  behaviorPolicyDigest,
+  changesOnlyTarget,
+  contextQaDigest,
+  nextBehaviorPolicyBundle,
+  type BehaviorPolicyBundle,
+} from './behavior-policy.js';
 import type { EvolutionProgramme, FrozenContextEvaluationUnit, EvolutionDependency, EvolutionRepository } from './evolution-persistence-contract.js';
 import { SIGNAL_RETENTION_MS, EvolutionCommandConflict, EvolutionInputUnavailable } from './evolution-comparison.js';
 import { EvolutionNudgeDiscovery } from './evolution-nudge-discovery.js';
@@ -437,7 +445,7 @@ export class EvolutionDiscovery extends EvolutionNudgeDiscovery {
         return this.maybeFreezeContextRenewal(programme, policy, active, nowMs);
       }
       if (
-        contextQaDigest(active.bundle) === behaviorPolicyDigest(BASELINE_BEHAVIOR_BUNDLE) &&
+        contextQaDigest(active.bundle) === BASELINE_BEHAVIOR_DIGEST &&
         (active.bundle.cognition.guidanceText !== '' || active.bundle.cognition.maxRetryRounds !== null) &&
         !this.repository.hasNudgeLineage(active.candidateId)
       )
@@ -684,7 +692,8 @@ export class EvolutionDiscovery extends EvolutionNudgeDiscovery {
     const training = this.repository.trainingContextUnits(evaluationId);
     const localBudget = this.context.listOnlyByUserChoice() ? this.budgetCandidate(training, programmeId, baseline.contextPolicy) : null;
     const proposal = localBudget ?? this.remoteCandidate(training, programmeId, baseline.contextPolicy);
-    const bundle: BehaviorPolicyBundle | null = proposal === null ? null : { ...nextBehaviorPolicyBundle(baseline.bundle), context: proposal.context };
+    const proposedBundle: BehaviorPolicyBundle | null = proposal === null ? null : { ...nextBehaviorPolicyBundle(baseline.bundle), context: proposal.context };
+    const bundle = proposedBundle !== null && changesOnlyTarget(baseline.bundle, proposedBundle, 'CONTEXT_SELECTION_V1') ? proposedBundle : null;
     this.repository.settleContextProposal({
       evaluationId,
       programmeId,
@@ -693,7 +702,7 @@ export class EvolutionDiscovery extends EvolutionNudgeDiscovery {
       payloadDigest: bundle === null ? null : behaviorPolicyDigest(bundle),
       validUntilMs,
       parentCandidateId: baseline.candidateId,
-      reasonCode: proposal?.reasonCode ?? 'INSUFFICIENT_TRAINING_SIGNAL',
+      reasonCode: proposal === null ? 'INSUFFICIENT_TRAINING_SIGNAL' : bundle === null ? 'CONTEXT_PROPOSAL_NOT_SINGLE_LEAF' : proposal.reasonCode,
       nextStep: localBudget !== null && !fullPreview ? 'LOCAL' : 'SELECT',
       nowMs,
     });
@@ -751,14 +760,14 @@ export class EvolutionDiscovery extends EvolutionNudgeDiscovery {
       return matching.length >= 3 && new Set(matching.map((fact) => fact.groupId)).size >= 2;
     };
     if (baseline.route !== 'LEXICAL_ONLY' && supported((fact) => fact.route.vectorState === 'DISABLED_FAILURE')) {
-      return { context: { ...baseline, route: 'LEXICAL_ONLY', weightMode: 'EQUAL' }, reasonCode: 'CONTEXT_VECTOR_FAILURE' };
+      return { context: { ...baseline, route: 'LEXICAL_ONLY' }, reasonCode: 'CONTEXT_VECTOR_FAILURE' };
     }
     if (baseline.route === 'CURRENT' && supported((fact) => fact.route.rerankState === 'DISABLED_FAILURE')) {
       return { context: { ...baseline, route: 'HYBRID_NO_RERANK' }, reasonCode: 'CONTEXT_RERANK_FAILURE' };
     }
     if (supported((fact) => fact.input.neededRevisionIds.length > 0 && fact.route.vectorState === 'USED')) {
-      const context = { ...baseline, route: 'CURRENT' as const, weightMode: 'VECTOR_HEAVY' as const };
-      if (JSON.stringify(context) !== JSON.stringify(baseline)) return { context, reasonCode: 'CONTEXT_NEEDED_MISSING' };
+      if (baseline.route !== 'CURRENT') return { context: { ...baseline, route: 'CURRENT' }, reasonCode: 'CONTEXT_NEEDED_MISSING' };
+      if (baseline.weightMode !== 'VECTOR_HEAVY') return { context: { ...baseline, weightMode: 'VECTOR_HEAVY' }, reasonCode: 'CONTEXT_NEEDED_MISSING' };
     }
     if (supported((fact) => fact.input.irrelevantRevisionIds.length > 0 && fact.route.vectorState === 'USED')) {
       const context = { ...baseline, weightMode: 'LEXICAL_HEAVY' as const };

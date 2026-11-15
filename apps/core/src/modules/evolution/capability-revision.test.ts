@@ -1,8 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
 import { syntheticCapabilityBuild } from '../../test-support/capability-learning-http-fixture.js';
+import { syntheticLearningMethod } from '../../test-support/learning-method-fixture.js';
 import { parseCapabilityBuildResult } from './capability-build-model.js';
-import { CapabilityRevisionSchema, GeneratedCapabilitySpecSchema, isJsonSchemaSubset } from './capability-revision.js';
+import {
+  CapabilityRevisionSchema,
+  capabilityApplicabilityDescription,
+  decodeExecutableCapabilityRevision,
+  GeneratedCapabilitySpecSchema,
+  HistoricalCapabilityRevisionSchema,
+  isJsonSchemaSubset,
+} from './capability-revision.js';
 
 const hostileSchemas: readonly unknown[] = [
   { type: 'object', properties: {}, required: [], additionalProperties: true },
@@ -75,6 +83,34 @@ it('binds programme source hashes and lineage identities in the immutable manife
   expect(CapabilityRevisionSchema.safeParse({ ...revision, programDigests: { count_evidence: 'b'.repeat(64) } }).success).toBe(false);
   expect(CapabilityRevisionSchema.safeParse({ ...revision, lineageRefs: ['same', 'same'] }).success).toBe(false);
   expect(CapabilityRevisionSchema.safeParse({ ...revision, hostGrant: 'self-authorized' }).success).toBe(false);
+  for (const [role, spec] of [
+    ['TASK_METHOD', specification],
+    ['LEARNING_METHOD', syntheticLearningMethod()],
+  ] as const) {
+    const current = {
+      ...revision,
+      role,
+      specification: spec,
+      programDigests: Object.fromEntries(spec.programs.map(({ programId, sourceUtf8 }) => [programId, createHash('sha256').update(sourceUtf8).digest('hex')])),
+    };
+    const currentBytes = JSON.stringify(current);
+    expect(decodeExecutableCapabilityRevision(current)).toEqual(CapabilityRevisionSchema.parse(current));
+    expect(JSON.stringify(current)).toBe(currentBytes);
+    const historical = { ...current, specification: { ...spec, applicability: capabilityApplicabilityDescription(spec.applicability) } };
+    const historicalBytes = JSON.stringify(historical);
+    expect(HistoricalCapabilityRevisionSchema.safeParse(historical).success).toBe(true);
+    expect(decodeExecutableCapabilityRevision(historical)).toBeNull();
+    expect(JSON.stringify(historical)).toBe(historicalBytes);
+    expect(() => decodeExecutableCapabilityRevision({ ...current, programDigests: {} })).toThrow();
+    expect(() => decodeExecutableCapabilityRevision({ ...historical, programDigests: {} })).toThrow();
+    expect(() => decodeExecutableCapabilityRevision({ ...current, hostGrant: 'self-authorized' })).toThrow();
+    expect(() =>
+      decodeExecutableCapabilityRevision({
+        ...current,
+        specification: { ...spec, applicability: { ...spec.applicability, guard: { ...spec.applicability.guard, digest: '0'.repeat(64) } } },
+      }),
+    ).toThrow();
+  }
 });
 
 it('accepts forward conditional paths only when all required inputs dominate their consumers', () => {

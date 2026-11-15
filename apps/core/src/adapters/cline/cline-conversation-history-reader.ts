@@ -78,12 +78,15 @@ function visibleText(parts: readonly z.infer<typeof contentPart>[]): {
   readonly text: string | null;
   readonly missingReason: string | null;
 } {
-  const text = parts.flatMap((part) => (part.type === 'text' && typeof part.text === 'string' ? [part.text] : []));
-  const omittedNonText = text.length !== parts.length;
-  if (text.length === 0) return { text: null, missingReason: 'CLINE_MESSAGES_VISIBLE_TEXT_UNAVAILABLE' };
-  const joined = text.join('\n');
-  return Buffer.byteLength(joined, 'utf8') <= MAX_VISIBLE_TEXT_BYTES
-    ? { text: joined, missingReason: omittedNonText ? 'CLINE_MESSAGES_NON_TEXT_PART_OMITTED' : null }
+  let text: string | null = null;
+  let omittedNonText = false;
+  for (const part of parts) {
+    if (part.type === 'text' && typeof part.text === 'string') text = text === null ? part.text : `${text}\n${part.text}`;
+    else omittedNonText = true;
+  }
+  if (text === null) return { text: null, missingReason: 'CLINE_MESSAGES_VISIBLE_TEXT_UNAVAILABLE' };
+  return Buffer.byteLength(text, 'utf8') <= MAX_VISIBLE_TEXT_BYTES
+    ? { text, missingReason: omittedNonText ? 'CLINE_MESSAGES_NON_TEXT_PART_OMITTED' : null }
     : { text: null, missingReason: 'CLINE_MESSAGES_VISIBLE_TEXT_TOO_LARGE' };
 }
 /** Excludes tool payloads while reporting any omitted user-visible assistant text. */
@@ -92,6 +95,8 @@ export function clineTurnsFromMessages(nativeSessionId: string, raw: unknown): r
   if (!parsed.success || parsed.data.sessionId !== nativeSessionId) throw new Error('CLINE_MESSAGES_INVALID');
   const ids = new Set<string>();
   const turns: ClineHistoryTurn[] = [];
+  const terminalCounts = new Map<string, number>();
+  let ambiguousTerminal = false;
   let userTurnId: string | null = null;
   for (const item of parsed.data.messages) {
     if (ids.has(item.id)) throw new Error('CLINE_MESSAGES_DUPLICATE_MESSAGE_ID');
@@ -114,6 +119,12 @@ export function clineTurnsFromMessages(nativeSessionId: string, raw: unknown): r
     }
     if (role === 'user') userTurnId = item.id;
     const visible = visibleText(item.content);
+    if (role === 'assistant') {
+      const nativeTurnId = userTurnId ?? item.id;
+      const count = (terminalCounts.get(nativeTurnId) ?? 0) + 1;
+      terminalCounts.set(nativeTurnId, count);
+      if (count > 1) ambiguousTerminal = true;
+    }
     turns.push({
       turnId: item.id,
       role: role === 'user' ? 'USER' : 'ASSISTANT',
@@ -123,11 +134,7 @@ export function clineTurnsFromMessages(nativeSessionId: string, raw: unknown): r
       missingReason: userTurnId === null ? 'CLINE_MESSAGES_USER_TURN_UNAVAILABLE' : visible.missingReason,
     });
   }
-  const terminalCounts = new Map<string, number>();
-  for (const turn of turns) {
-    if (turn.role === 'ASSISTANT' && turn.missingReason !== INTERMEDIATE_TEXT_REASON)
-      terminalCounts.set(turn.nativeTurnId, (terminalCounts.get(turn.nativeTurnId) ?? 0) + 1);
-  }
+  if (!ambiguousTerminal) return turns;
   return turns.map((turn) =>
     turn.role === 'ASSISTANT' && (terminalCounts.get(turn.nativeTurnId) ?? 0) > 1
       ? { ...turn, text: null, missingReason: 'CLINE_MESSAGES_TERMINAL_AMBIGUOUS' }

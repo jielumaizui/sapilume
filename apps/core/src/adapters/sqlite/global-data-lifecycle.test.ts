@@ -168,6 +168,61 @@ describe('global DataLifecycle owner', () => {
     expect(observed.at(-1)).toBe('revoked-000');
   });
 
+  it.each(['USER_COMMAND_CAPTURE', 'CAPABILITY_EXECUTION'] as const)(
+    'rechecks the selected %s grant without substituting another permission across revocation and reopen',
+    (useKind) => {
+      const { database, dataLifecycle } = harness();
+      const scope = exactDataUseScope({ source: 'selected-source', operation: 'selected-operation' });
+      const request = { useKind, userId: 'user-1', scope };
+      const selected = dataLifecycle.grantUse(request);
+      const other = dataLifecycle.grantUse({
+        ...request,
+        scope: exactDataUseScope({ source: 'other-source', operation: 'other-operation' }),
+      });
+      const expected = { eligible: true, generation: other.generation, matchedGrants: [selected] };
+      expect(dataLifecycle.checkEligibility(request)).toEqual(expected);
+      expect(dataLifecycle.checkGrantEligibility(selected.permissionId, request)).toEqual(expected);
+      const denied = { eligible: false, generation: other.generation, matchedGrants: [] };
+      expect(dataLifecycle.checkGrantEligibility('missing-permission', request)).toEqual(denied);
+      expect(dataLifecycle.checkGrantEligibility(other.permissionId, request)).toEqual(denied);
+      expect(dataLifecycle.checkGrantEligibility(selected.permissionId, { ...request, userId: 'other-user' })).toEqual(denied);
+      expect(
+        dataLifecycle.checkGrantEligibility(selected.permissionId, {
+          ...request,
+          useKind: useKind === 'USER_COMMAND_CAPTURE' ? 'CAPABILITY_EXECUTION' : 'USER_COMMAND_CAPTURE',
+        }),
+      ).toEqual({ ...denied, generation: 0 });
+      for (const wrongScope of [
+        exactDataUseScope({ source: 'other-source', operation: 'selected-operation' }),
+        exactDataUseScope({ source: 'selected-source', operation: 'other-operation' }),
+        exactDataUseScope({ operation: 'selected-operation' }),
+        exactDataUseScope({ source: 'selected-source' }),
+      ]) {
+        expect(dataLifecycle.checkGrantEligibility(selected.permissionId, { ...request, scope: wrongScope })).toEqual(denied);
+      }
+      const revoked = dataLifecycle.revokeGrant(selected.permissionId);
+      expect(dataLifecycle.checkGrantEligibility(selected.permissionId, request)).toEqual({ ...denied, generation: revoked.generation });
+      const replacement = dataLifecycle.grantUse(request);
+      expect(replacement.permissionId).not.toBe(selected.permissionId);
+      expect(dataLifecycle.checkEligibility(request)).toEqual({ eligible: true, generation: replacement.generation, matchedGrants: [replacement] });
+      for (const id of [selected.permissionId, 'missing-permission']) {
+        expect(dataLifecycle.checkGrantEligibility(id, request)).toEqual({ ...denied, generation: replacement.generation });
+      }
+      const path = database.get<{ file: string }>('PRAGMA database_list')!.file;
+      database.close();
+      const reopened = openDatabase(path, 1_000);
+      databases.push(reopened);
+      const restored = new DataLifecycle(new SqliteDataLifecycleRepository(reopened, new ReadModelStore(reopened)));
+      expect(restored.checkGrantEligibility(selected.permissionId, request)).toEqual({ ...denied, generation: replacement.generation });
+      expect(restored.checkGrantEligibility(replacement.permissionId, request)).toEqual({
+        eligible: true,
+        generation: replacement.generation,
+        matchedGrants: [replacement],
+      });
+      expect(reopened.all('PRAGMA foreign_key_check')).toEqual([]);
+    },
+  );
+
   it('matches Project-free grants and revokes them through one permission epoch', () => {
     const { database, dataLifecycle } = harness();
     expect(
@@ -491,7 +546,7 @@ describe('global DataLifecycle owner', () => {
 
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
       8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46,
-      47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63,
+      47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72,
     ]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(database.all<{ name: string }>(`SELECT name FROM pragma_table_info('dl_data_use_grants')`).map((column) => column.name)).toEqual([

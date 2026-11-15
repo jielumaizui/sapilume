@@ -17,6 +17,16 @@ const BOOTSTRAP_CREDENTIAL = 'bootstrap-credential-long-enough';
 const BINDING_SECRET = 'binding-secret-long-enough';
 const INSTALLATION_ID = '5bc8475a-22bf-4b1f-95b4-5729a0b66a1c';
 type OpenCodePluginClient = Parameters<ReturnType<typeof createSapilumeOpenCodePlugin>>[0]['client'];
+const ASSISTANT_INFO = {
+  id: 'assistant-turn-1',
+  sessionID: 'session-1',
+  parentID: 'user-turn-1',
+  role: 'assistant' as const,
+  time: { created: 1_000, completed: 2_000 },
+};
+function completedEvent(info: unknown = ASSISTANT_INFO) {
+  return { event: { type: 'message.updated', properties: { info } } };
+}
 
 interface Call {
   readonly path: string;
@@ -50,6 +60,7 @@ describe('Sapilume OpenCode plugin bridge', () => {
   let rejectBootstrapIdentity: boolean;
   let contextFails: boolean;
   let eventFails: boolean;
+  let terminalFails: boolean;
 
   beforeEach(async () => {
     root = mkdtempSync(join(tmpdir(), 'sapilume-opencode-plugin-'));
@@ -68,6 +79,7 @@ describe('Sapilume OpenCode plugin bridge', () => {
     rejectBootstrapIdentity = false;
     contextFails = false;
     eventFails = false;
+    terminalFails = false;
     server = createServer((request, response) => {
       if (request.url === '/health/live') {
         response.writeHead(200, { 'content-type': 'application/json' });
@@ -143,6 +155,10 @@ describe('Sapilume OpenCode plugin bridge', () => {
           return;
         }
         if (request.url === '/internal/v2/connector/run-boundary') {
+          if (terminalFails) {
+            response.end('{}');
+            return;
+          }
           const boundary = body as { boundary?: unknown };
           response.end(
             JSON.stringify({
@@ -490,6 +506,7 @@ describe('Sapilume OpenCode plugin bridge', () => {
       },
     });
     await messageStarted;
+    expect(calls.filter((call) => call.path.endsWith('/run-boundary'))).toHaveLength(1);
     const disposal = plugin.dispose();
     await vi.runOnlyPendingTimersAsync();
     await Promise.all([assistantCapture, disposal]);
@@ -816,33 +833,102 @@ describe('Sapilume OpenCode plugin bridge', () => {
     }
   });
 
-  it('uses the official public session message API only after assistant capture preflight', async () => {
-    captureEligible = true;
-    const plugin = await hooks();
-
-    await plugin.event({
-      event: {
-        type: 'message.updated',
-        properties: {
-          info: {
-            id: 'assistant-turn-1',
-            sessionID: 'session-1',
-            parentID: 'user-turn-1',
-            role: 'assistant',
-            time: { created: 1_000, completed: 2_000 },
-          },
-        },
+  it.each([
+    [false, false],
+    [false, true],
+    [true, false],
+    [true, true],
+  ])('reports terminal metadata before any public body read (capture %s, Context %s)', async (capture, context) => {
+    captureEligible = capture;
+    contextEligible = context;
+    let reads = 0;
+    const plugin = await hooks({
+      sessionMessage: async () => {
+        reads += 1;
+        expect(calls.map((call) => call.path)).toEqual([
+          '/internal/v2/connector/bootstrap',
+          '/internal/v2/connector/preflight',
+          '/internal/v2/connector/run-boundary',
+        ]);
+        return { data: { info: ASSISTANT_INFO, parts: [{ type: 'text', text: 'visible assistant answer' }] } };
       },
     });
-
+    await plugin.event(completedEvent());
+    expect(reads).toBe(capture ? 1 : 0);
     expect(calls.map((call) => call.path)).toEqual([
       '/internal/v2/connector/bootstrap',
       '/internal/v2/connector/preflight',
       '/internal/v2/connector/run-boundary',
-      '/internal/v2/connector/events',
+      ...(capture ? ['/internal/v2/connector/events'] : []),
     ]);
     expect(calls[1]?.body).toMatchObject({ eventKind: 'ASSISTANT_STOP_OBSERVED', nativeTurnId: 'user-turn-1' });
-    expect(calls[3]?.body).toMatchObject({ payload: 'visible assistant answer', finality: 'TERMINAL' });
+    expect(calls[2]?.body).toMatchObject({ boundary: 'TERMINAL', nativeSessionId: 'session-1', nativeTurnId: 'user-turn-1' });
+    expect(calls[2]?.body).not.toHaveProperty('payload');
+    if (capture) expect(calls[3]?.body).toMatchObject({ payload: 'visible assistant answer', finality: 'TERMINAL' });
+  });
+
+  it.each(['empty', 'throw', 'wrong-session', 'missing'] as const)('retains terminal before a body failure: %s', async (mode) => {
+    captureEligible = true;
+    const plugin = await hooks({
+      sessionMessage: async () => {
+        expect(calls.at(-1)?.path).toBe('/internal/v2/connector/run-boundary');
+        if (mode === 'throw') throw new Error('synthetic private body failure');
+        if (mode === 'missing') return {};
+        return {
+          data: {
+            info: mode === 'wrong-session' ? { ...ASSISTANT_INFO, sessionID: 'wrong-session' } : ASSISTANT_INFO,
+            parts: mode === 'empty' ? [] : [{ type: 'text', text: 'private assistant body' }],
+          },
+        };
+      },
+    });
+    await plugin.event(completedEvent());
+    expect(calls.filter((call) => call.path.endsWith('/run-boundary'))).toHaveLength(1);
+    expect(calls.filter((call) => call.path.endsWith('/events'))).toHaveLength(0);
+    expect(diagnostics()).toHaveLength(1);
+    expect(JSON.stringify(diagnostics())).not.toMatch(/private|wrong-session|user-turn-1/u);
+  });
+
+  it('diagnoses terminal transport failure before any body access and retries only on a new native callback', async () => {
+    captureEligible = true;
+    terminalFails = true;
+    let reads = 0;
+    const plugin = await hooks({
+      sessionMessage: async () => {
+        reads += 1;
+        return {};
+      },
+    });
+    await plugin.event(completedEvent());
+    expect(reads).toBe(0);
+    expect(calls.filter((call) => call.path.endsWith('/run-boundary'))).toHaveLength(1);
+    expect(diagnostics()).toEqual([expect.objectContaining({ eventKind: 'RUN_BOUNDARY', errorCode: 'CORE_RESPONSE_INVALID' })]);
+    terminalFails = false;
+    await plugin.event(completedEvent());
+    const terminals = calls.filter((call) => call.path.endsWith('/run-boundary'));
+    expect(terminals).toHaveLength(2);
+    expect((terminals[0]!.body as { eventId: string }).eventId).toBe((terminals[1]!.body as { eventId: string }).eventId);
+    expect(reads).toBe(1);
+  });
+
+  it.each([
+    { ...ASSISTANT_INFO, sessionID: '' },
+    { ...ASSISTANT_INFO, time: { created: 1_000 } },
+    { ...ASSISTANT_INFO, time: { created: 2_000, completed: 1_000 } },
+    { ...ASSISTANT_INFO, time: { created: 1.5, completed: 2_000 } },
+    { ...ASSISTANT_INFO, role: 'user' },
+  ])('does not infer a terminal from invalid or incomplete native metadata %#', async (info) => {
+    captureEligible = true;
+    let reads = 0;
+    const plugin = await hooks({
+      sessionMessage: async () => {
+        reads += 1;
+        return {};
+      },
+    });
+    await plugin.event(completedEvent(info));
+    expect(calls).toEqual([]);
+    expect(reads).toBe(0);
   });
 
   it('does not read an assistant message whose public user-turn parent is absent', async () => {

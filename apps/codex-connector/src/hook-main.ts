@@ -422,6 +422,7 @@ export async function evaluateUserPrompt(
           const acceptance = await client.event(
             {
               schemaVersion: 2,
+              nativeEvent: null,
               ...CODEX_CONNECTOR_IDENTITY,
               connectorInstallationId: codexInstallationId,
               nativeSessionId: event.sessionId,

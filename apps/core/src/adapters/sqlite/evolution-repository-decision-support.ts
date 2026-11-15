@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { behaviorPolicyDigest } from '../../modules/evolution/behavior-policy.js';
 import type { BehaviorPolicyBundle } from '../../modules/evolution/behavior-policy.js';
+import { behaviorPolicyDigest } from '../../modules/evolution/behavior-policy.js';
 import type { DeliveryFeedbackFact } from '../../modules/evolution/decision-support-delivery.js';
 import type { EvolutionDependency } from '../../modules/evolution/evolution-persistence-contract.js';
 import { SqliteEvolutionRepositoryRoute } from './evolution-repository-route.js';
+import { currentJudgmentReference, judgmentFeedbackTime } from './judgment-feedback-sql.js';
 
 export class SqliteEvolutionRepositoryDecisionSupport extends SqliteEvolutionRepositoryRoute {
   pendingDecisionSupportEvaluation(programmeId: string, nowMs: number) {
@@ -57,27 +58,39 @@ export class SqliteEvolutionRepositoryDecisionSupport extends SqliteEvolutionRep
        JOIN ar_run_coordination_records AS run ON run.run_id = attribution.run_id
        JOIN cg_cognitions AS cognition ON cognition.current_revision_id = attribution.standard_revision_id AND cognition.lifecycle_state = 'ACTIVE'
        WHERE source.user_id = ? AND attribution.consumed_for_upward_authorization_id IS NULL AND pack.expires_at_ms > ?
+         AND ${currentJudgmentReference('reference')}
+         AND NOT EXISTS (
+           SELECT 1 FROM cg_user_reference_facts AS prior_reference
+           JOIN ev_decision_support_attributions AS consumed ON consumed.reference_id = prior_reference.reference_id
+           WHERE prior_reference.user_evidence_span_id = reference.user_evidence_span_id
+             AND prior_reference.target_revision_id = reference.target_revision_id
+             AND consumed.consumed_for_upward_authorization_id IS NOT NULL
+         )
        ORDER BY attribution.feedback_at_ms, attribution.attribution_id LIMIT 100`,
       userId,
       nowMs,
     );
   }
 
-  decisionSupportTraining(evaluationId: string): readonly DeliveryFeedbackFact[] {
-    return this.db.all<DeliveryFeedbackFact>(
+  decisionSupportTraining(evaluationId: string): readonly DeliveryFeedbackFact[] | null {
+    const facts = this.db.all<DeliveryFeedbackFact & { currentInterpretation: number }>(
       `SELECT attribution.attribution_id AS attributionId, attribution.session_key AS sessionKey,
               attribution.standard_revision_id AS standardRevisionId, cognition.cognition_id AS standardCognitionId,
               attribution.signal_id AS signalId, signal.kind,
-              attribution.policy_evaluation_id AS policyEvaluationId, attribution.feedback_at_ms AS feedbackAtMs
+              attribution.policy_evaluation_id AS policyEvaluationId, attribution.feedback_at_ms AS feedbackAtMs,
+              (${currentJudgmentReference('reference')}) AS currentInterpretation
        FROM ev_evaluation_units AS unit
        JOIN ev_decision_support_attributions AS attribution ON attribution.attribution_id = unit.unit_id
        JOIN cg_judgment_signals AS signal ON signal.signal_id = attribution.signal_id
+       JOIN cg_user_reference_facts AS reference ON reference.reference_id = signal.reference_id
        JOIN cg_revisions AS revision ON revision.cognitive_revision_id = attribution.standard_revision_id
        JOIN cg_cognitions AS cognition ON cognition.cognition_id = revision.cognition_id
        WHERE unit.evaluation_id = ? AND unit.split = 'TRAINING'
        ORDER BY unit.ordinal`,
       evaluationId,
     );
+    // Never turn the frozen training set into a smaller passing denominator after correction.
+    return facts.some((fact) => fact.currentInterpretation !== 1) ? null : facts;
   }
 
   freezeDecisionSupportCandidate(input: {
@@ -260,7 +273,7 @@ export class SqliteEvolutionRepositoryDecisionSupport extends SqliteEvolutionRep
               delivery.handoff_success_report_id, render.pack_id, ?, reference.target_revision_id,
               reference.reference_id, signal.signal_id, ?, ?, ?, ?, ?, ?,
               MIN(COALESCE(render.rendered_at_ms, delivery.handoff_success_at_ms), COALESCE(delivery.handoff_success_at_ms, render.rendered_at_ms)),
-              signal.created_at_ms
+              ${judgmentFeedbackTime('reference')}
        FROM ct_context_packs AS pack
        JOIN ct_p5_decision_frames AS frame ON frame.pack_id = pack.pack_id
        JOIN ar_run_coordination_records AS run ON run.run_id = pack.run_id
@@ -272,6 +285,7 @@ export class SqliteEvolutionRepositoryDecisionSupport extends SqliteEvolutionRep
        WHERE pack.pack_id = ? AND frame.block_id = ? AND run.run_id = ? AND delivery.exposure_id = ?
          AND reference.target_revision_id = ? AND reference.reference_id = ? AND signal.signal_id = ?
          AND signal.target_revision_id = reference.target_revision_id
+         AND ${currentJudgmentReference('reference')}
          AND (render.pack_id IS NOT NULL OR (delivery.handoff_success_report_id IS NOT NULL AND reference.explicitness = 'DIRECT'))
          AND json_extract(frame.receipt_json, '$.deliveryPolicy.policyRevision') = ?
          AND json_extract(frame.receipt_json, '$.deliveryPolicy.targetDigest') = ?

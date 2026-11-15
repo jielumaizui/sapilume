@@ -5,12 +5,9 @@ import {
   createDatabaseChildProcessIpcLifecycle,
   DatabaseChildParentDisconnected,
 } from './database-child-process-entry-lifecycle.js';
-import { assertWindowsDatabaseSourceIdentity, assertWindowsDatabaseSourceIdentityUnchanged } from './database-child-process-supervisor.js';
-import {
-  assertWindowsSqliteBackupTargetIdentityUnchanged,
-  assertWindowsSqliteReservedBackupTarget,
-  type WindowsSqliteReservedBackupTarget,
-} from './windows-sqlite-backup-target.js';
+import { assertDatabaseSourceIdentity, assertDatabaseSourceIdentityUnchanged } from './database-source-identity.js';
+import { assertWindowsSqliteBackupTargetIdentityUnchanged, assertWindowsSqliteReservedBackupTarget } from './windows-sqlite-backup-target.js';
+import type { WindowsSqliteReservedBackupTarget } from './windows-sqlite-database-contract.js';
 
 const argumentsReceived = process.argv.slice(2);
 const [
@@ -64,14 +61,15 @@ const target: WindowsSqliteReservedBackupTarget = Object.freeze({
   mtimeNs: BigInt(targetMtimeNs),
   changeNs: BigInt(targetChangeNs),
 });
-const ipc = createDatabaseChildProcessIpcLifecycle();
+const ipc = createDatabaseChildProcessIpcLifecycle('BACKUP');
 try {
-  const source = assertWindowsDatabaseSourceIdentity({ sourcePath, expectedDev, expectedIno });
+  await ipc.waitForStart();
+  const source = assertDatabaseSourceIdentity({ sourcePath, expectedDev, expectedIno });
   assertWindowsSqliteReservedBackupTarget(target);
   const database = new Database(toNamespacedPath(source.path), { readonly: true, fileMustExist: true, timeout: busyTimeoutMs });
   let peakResidentBytes = process.memoryUsage().rss;
   try {
-    assertWindowsDatabaseSourceIdentityUnchanged(source);
+    assertDatabaseSourceIdentityUnchanged(source);
     assertWindowsSqliteBackupTargetIdentityUnchanged(target);
     await database.backup(toNamespacedPath(destinationPath), {
       progress: ({ totalPages, remainingPages }) => {
@@ -80,7 +78,7 @@ try {
         return pagesPerStep;
       },
     });
-    assertWindowsDatabaseSourceIdentityUnchanged(source);
+    assertDatabaseSourceIdentityUnchanged(source);
     assertWindowsSqliteBackupTargetIdentityUnchanged(target);
   } catch (error) {
     closeDatabaseChildResourceAfterFailure(database, error);

@@ -9,21 +9,23 @@ import {
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import type { ResourceCleanupPolicy } from '../support/resource-cleanup.js';
+import { removeOwnedArtifactTree } from './artifact-materializer.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
 import type { DatabasePhysicalFiles } from './backup-restore.js';
-import { databaseSwitchPlatformPolicyFor } from './database-switch-platform-policy.js';
 import { databasePlatformPolicyFor } from './database-platform-policy.js';
+import { databaseSwitchPlatformPolicyFor } from './database-switch-platform-policy.js';
 import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
-import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
+import { directoryIdentity, fsyncDirectory, ownerOnlyDirectoryIdentity, verifyRootIdentityV1 } from './fs-target-discipline.js';
 import {
+  type ActivationReceipt,
+  ActivationReceiptSchema,
+  type ActivePair,
+  type InstallationLifecyclePayloadV3,
   InstallationLifecyclePayloadV3Schema,
   PackageUpgradeFactsSchema,
   PackageUpgradeFactsV4Schema,
-  ActivationReceiptSchema,
-  type ActivePair,
-  type ActivationReceipt,
-  type InstallationLifecyclePayloadV3,
 } from './installation-lifecycle-contract.js';
+import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import {
   discoverLifecycleOperationArtifact,
@@ -34,10 +36,9 @@ import {
 } from './lifecycle-operation-artifact.js';
 import { removeLifecycleDataGeneration, removeLifecycleExecutable } from './lifecycle-owned-artifact-cleanup.js';
 import { appendLifecycleTerminalReceipt } from './lifecycle-terminal-receipts.js';
-import { inspectPortableArchiveFile } from './portable-archive-file-identity.js';
-import { directoryIdentity, fsyncDirectory, ownerOnlyDirectoryIdentity, verifyRootIdentityV1 } from './fs-target-discipline.js';
-import { removeOwnedArtifactTree } from './artifact-materializer.js';
 import { packageUpgradeDerivedUuid } from './package-upgrade-identity.js';
+import { inspectPortableArchiveFile } from './portable-archive-file-identity.js';
+import { coreAllocationPolicy } from './stable-core-allocation-policy.js';
 
 const invalid = (detail: string): Error => new Error(`PACKAGE_UPGRADE_ACTIVATION_INVALID: ${detail}`);
 const digest = (value: unknown): string =>
@@ -45,11 +46,11 @@ const digest = (value: unknown): string =>
     .update(Buffer.from(canonicalJsonScj1(value, invalid), 'utf8'))
     .digest('hex');
 
-const WINDOWS_STABLE_LAUNCHER_ARTIFACT = 'core/stable-launcher.cjs';
+const STABLE_LAUNCHER_ARTIFACT = 'core/stable-launcher.cjs';
 const utf8Digest = (content: string): string => createHash('sha256').update(Buffer.from(content, 'utf8')).digest('hex');
 
 /**
- * Windows-only owner for the one atomic stable-launcher replacement after a
+ * The existing owner for the one atomic stable-launcher replacement after a
  * target attested. The artifact bytes are pinned by the activated generation
  * inventory; a launcher that drifted from the lifecycle owner fails closed
  * instead of being overwritten. Idempotent: an already-exact launcher is left
@@ -64,7 +65,10 @@ function replaceStableLauncherForActivatedTarget(
   if (contract.executableInventoryDigest !== active.executableInventoryDigest) {
     throw invalid('activated executable inventory diverged before stable launcher replacement');
   }
-  const artifact = inventory.find(({ path }) => path === WINDOWS_STABLE_LAUNCHER_ARTIFACT);
+  // Historical macOS generations keep their frozen launcher. New generations
+  // advertise the policy in the same authenticated inventory as its launcher.
+  if (active.platform === 'darwin' && coreAllocationPolicy(inventory, active.platform) === 'INHERITED') return stored;
+  const artifact = inventory.find(({ path }) => path === STABLE_LAUNCHER_ARTIFACT);
   if (artifact === undefined) throw invalid('activated generation does not carry the stable launcher artifact');
   return replaceOwnedStableLauncherBytes(stored, {
     path: join(active.executableRoot, 'core', 'stable-launcher.cjs'),
@@ -430,10 +434,7 @@ export async function finalizePackageUpgradeActivation(input: {
   }
   if (value.phasePayload.phase !== 'FINALIZING' || value.phasePayload.activationReceipt === null || current.launcherControl.launcherView !== null)
     throw invalid('target finalization context is invalid');
-  const replacedStableLauncher =
-    process.platform === 'win32'
-      ? replaceStableLauncherForActivatedTarget(active, current.launcherControl.stableLauncher)
-      : current.launcherControl.stableLauncher;
+  const replacedStableLauncher = replaceStableLauncherForActivatedTarget(active, current.launcherControl.stableLauncher);
   const descriptor = value.phasePayload.operationArtifact!;
   const artifactState = lifecycleOperationArtifactState({
     descriptor,

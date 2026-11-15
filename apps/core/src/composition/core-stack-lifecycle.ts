@@ -1,3 +1,4 @@
+import type { SqliteCheckpointPort } from '../adapters/sqlite/database-checkpoint-contract.js';
 import type { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
 import type { PortableArchiveExportCoordinator } from './portable-archive-export.js';
 
@@ -22,6 +23,7 @@ export interface CoreStackLifecycle {
 
 /** Coordinates shutdown order; durable state remains with the participating owners. */
 export function createCoreStackLifecycle(input: {
+  readonly databasePublication?: SqliteCheckpointPort;
   readonly durableWorkRunner: DurableWorkRunner;
   readonly portableArchive: PortableArchiveExportCoordinator;
   readonly humanReadableExport: { stop(): Promise<void> };
@@ -38,6 +40,7 @@ export function createCoreStackLifecycle(input: {
 
   return {
     startBackgroundWork: (intervalMs) => {
+      input.databasePublication?.enableAutomaticWriteAheadLogCheckpoints();
       input.durableWorkRunner.start(intervalMs, { initialPass: false });
       input.portableArchive.startMaintenance(intervalMs);
     },
@@ -49,6 +52,7 @@ export function createCoreStackLifecycle(input: {
         () => input.officeParsePool.close(),
         async () => input.capabilityRuntime?.quiesce(),
       ]);
+      await input.databasePublication?.drainWriteAheadLogCheckpoint();
     },
   };
 }

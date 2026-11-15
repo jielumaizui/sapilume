@@ -181,9 +181,19 @@ export class ExternalEvidenceSearchCommand implements ExternalEvidenceExecutionA
   }
 
   assertAcceptedCutCurrent(operation: ExternalEvidenceSearchOperation): void {
+    const latest = this.dependencies.repository.read(operation.operationId);
+    const initialPlan = this.dependencies.plans.read(operation.initialPlanId);
+    const currentPlan = this.dependencies.plans.read(operation.currentPlanId);
     const gap = this.dependencies.gaps.read(operation.gapId);
     const generations = this.dependencies.dataLifecycle.ownerGenerations();
     if (
+      latest === null ||
+      latest.status === 'INVALIDATED' ||
+      latest.generation !== operation.generation ||
+      initialPlan === null ||
+      initialPlan.canonicalDigest !== operation.initialPlanDigest ||
+      currentPlan === null ||
+      currentPlan.canonicalDigest !== operation.currentPlanDigest ||
       gap === null ||
       gap.state !== 'OPEN' ||
       gap.generation !== operation.gapGeneration ||

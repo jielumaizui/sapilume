@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { LearningMethodProtocolSchema, type LearningMethodProtocol } from '../../modules/evolution/learning-method-protocol.js';
+import { capabilityDigest, decodeExecutableCapabilityRevision } from '../../modules/evolution/capability-revision.js';
+import type { EvolutionCapabilityRepository } from '../../modules/evolution/evolution-capability-contract.js';
+import { type LearningMethodProtocol, LearningMethodProtocolSchema } from '../../modules/evolution/learning-method-protocol.js';
 import { canonicalJson } from '../../support/canonical-json.js';
-import { CapabilityRevisionSchema, capabilityDigest } from '../../modules/evolution/capability-revision.js';
+import { actionStepComputeChargeSql } from './action-computation-sql.js';
 import { SqliteEvolutionRepositoryCapabilityWork } from './evolution-repository-capability-work.js';
 
 /** L3 is an ORCHESTRATOR subject of the existing EV evaluation and work owners. */
@@ -80,19 +82,22 @@ export class SqliteEvolutionRepositoryLearningMethod extends SqliteEvolutionRepo
   learningMethodWaiting(evaluationId: string): boolean {
     return (
       this.db.get(
-        `SELECT 1 FROM ev_learning_attempts AS learning WHERE learning.orchestrator_evaluation_id = ?
+        `SELECT 1 WHERE EXISTS (SELECT 1 FROM ev_work AS work WHERE work.evaluation_id = ?
+        AND work.state = 'PENDING' AND work.wait_reason IS NOT NULL)
+        OR EXISTS (SELECT 1 FROM ev_learning_attempts AS learning WHERE learning.orchestrator_evaluation_id = ?
       AND (EXISTS (SELECT 1 FROM ev_work AS work WHERE work.learning_attempt_id = learning.learning_attempt_id
         AND work.state = 'PENDING' AND work.next_due_at_ms > ?)
       OR EXISTS (SELECT 1 FROM ac_executions AS action LEFT JOIN ev_training_permits AS permit
         ON permit.execution_id = action.execution_id LEFT JOIN ev_capability_trial_results AS trial
         ON trial.execution_id = action.execution_id WHERE action.failure_code = 'WAIT_NEXT_DAY'
-        AND (permit.learning_attempt_id = learning.learning_attempt_id OR trial.evaluation_id = learning.evaluation_id))) LIMIT 1`,
+        AND (permit.learning_attempt_id = learning.learning_attempt_id OR trial.evaluation_id = learning.evaluation_id))))`,
+        evaluationId,
         evaluationId,
         Date.now(),
       ) !== undefined
     );
   }
-  learningMethodActivationSubject(userId: string, evaluationId: string) {
+  learningMethodActivationSubject(userId: string, evaluationId: string): ReturnType<EvolutionCapabilityRepository['learningMethodActivationSubject']> {
     const row = this.db.get<{ programmeId: string; manifestJson: string; digest: string; evaluationRevision: number }>(
       `SELECT evaluation.programme_id AS programmeId,body.manifest_json AS manifestJson,body.manifest_digest AS digest,
         evaluation.revision AS evaluationRevision FROM ev_evaluations AS evaluation
@@ -105,7 +110,6 @@ export class SqliteEvolutionRepositoryLearningMethod extends SqliteEvolutionRepo
          AND evaluation.execution_role = 'ORCHESTRATOR' AND evaluation.state = 'PASS'
          AND json_extract(evaluation.result_json,'$.state') = 'QUALIFIED'
          AND json_extract(evaluation.result_json,'$.metrics.completedAttempts') = 24
-         AND json_extract(evaluation.execution_binding_json,'$.learningMethodProtocol.budget.evidenceAvailability') = 'AVAILABLE'
          AND evaluation.restore_epoch = ? AND evaluation.valid_until_ms > ? AND evaluation.retention_class = 'MATERIALIZED'
          AND candidate.target = 'LEARNING_METHOD_V1' AND body.role = 'LEARNING_METHOD' AND body.content_state = 'AVAILABLE'`,
       userId,
@@ -115,7 +119,16 @@ export class SqliteEvolutionRepositoryLearningMethod extends SqliteEvolutionRepo
     );
     const protocol = this.learningMethodProtocol(evaluationId);
     if (row === undefined || protocol === null) return null;
-    const revision = CapabilityRevisionSchema.parse(JSON.parse(row.manifestJson));
+    const usage = this.learningMethodUsage(evaluationId);
+    if (
+      usage.tokens === null ||
+      usage.modelCalls > protocol.budget.maxModelCalls ||
+      usage.reservedTokens > protocol.budget.maxTokens ||
+      usage.elapsedMs > protocol.budget.maxElapsedMs
+    )
+      return null;
+    const revision = decodeExecutableCapabilityRevision(JSON.parse(row.manifestJson));
+    if (revision === null) return null;
     return revision.role !== 'LEARNING_METHOD' || capabilityDigest(revision) !== row.digest ? null : { ...row, revision, protocol };
   }
   learningMethodLeaves(evaluationId: string, phase: 'TRAINING' | 'VERIFICATION') {
@@ -175,7 +188,7 @@ export class SqliteEvolutionRepositoryLearningMethod extends SqliteEvolutionRepo
       evaluationId,
     );
     const elapsed = this.db.get<{ elapsedMs: number }>(
-      `SELECT COALESCE(SUM(COALESCE(step.compute_elapsed_ms,step.reserved_compute_ms,0)),0) AS elapsedMs
+      `SELECT COALESCE(SUM(${actionStepComputeChargeSql('step')}),0) AS elapsedMs
       FROM ac_execution_steps AS step WHERE step.execution_id IN (
         SELECT permit.execution_id FROM ev_training_permits AS permit JOIN ev_learning_attempts AS learning
           ON learning.learning_attempt_id = permit.learning_attempt_id WHERE learning.orchestrator_evaluation_id = ?
@@ -206,6 +219,47 @@ export class SqliteEvolutionRepositoryLearningMethod extends SqliteEvolutionRepo
       usage.reservedTokens + protocol.budget.maxTokensPerCall <= protocol.budget.maxTokens &&
       usage.elapsedMs + timeoutMs <= protocol.budget.maxElapsedMs
     );
+  }
+
+  learningMethodResourceWait(protocol: LearningMethodProtocol, requiredSlots: number, estimatedCalls: number) {
+    const now = Date.now(),
+      today = new Date(now).toISOString().slice(0, 10),
+      daily = this.settings.read().remoteAttemptBudget,
+      envelope = this.settings.autonomy.readEffective().envelope;
+    const programme = this.db.get<{
+      budget_day: string | null;
+      budget_attempts: number;
+      budget_tokens: number | null;
+    }>(
+      `SELECT programme.budget_day,programme.budget_attempts,programme.budget_tokens FROM ev_programme AS programme
+        JOIN ev_evaluations AS evaluation ON evaluation.programme_id = programme.programme_id WHERE evaluation.evaluation_id = ?`,
+      protocol.evaluationId,
+    )!;
+    const wait = (reason: 'WAIT_NEXT_DAY' | 'BUDGET_CONFIGURATION_REQUIRED', due: number) => ({ reason, nextDueAtMs: Math.min(due, protocol.validUntilMs) });
+    if (daily === 0 || envelope?.dailyTokens === 0 || this.availableEvaluationSlots() < requiredSlots)
+      return wait('BUDGET_CONFIGURATION_REQUIRED', now + 60_000);
+    const modelDay = programme.budget_day !== null && programme.budget_day >= today ? programme.budget_day : today,
+      calls = programme.budget_day === modelDay ? programme.budget_attempts : 0,
+      tokens = programme.budget_day === modelDay ? programme.budget_tokens : 0,
+      nextModelDay = Date.parse(`${modelDay}T00:00:00.000Z`) + 86_400_000;
+    const modelExhausted = calls >= daily || (envelope?.dailyTokens !== undefined && (tokens === null || tokens >= envelope.dailyTokens));
+    if (modelExhausted) return wait('WAIT_NEXT_DAY', nextModelDay);
+    // Forecast only the remaining experiment; physical sends and compute still reserve in their original owners.
+    const futureBuckets = Math.max(0, Math.ceil((protocol.validUntilMs - nextModelDay) / 86_400_000));
+    return estimatedCalls > Math.max(0, daily - calls) + futureBuckets * daily ? wait('BUDGET_CONFIGURATION_REQUIRED', now + 60_000) : null;
+  }
+
+  deferLearningMethodRetry(evaluationId: string): boolean {
+    const scope = this.learningMethodLeafScope(evaluationId);
+    const outer = scope === null ? null : this.learningMethodOutcome(scope.outerEvaluationId);
+    if (scope === null || outer === null || !['QUEUED', 'RUNNING'].includes(outer.state) || outer.validUntilMs <= Date.now()) return false;
+    this.db.run(
+      `UPDATE ev_work SET next_due_at_ms = ?, wait_reason = 'BUDGET_CONFIGURATION_REQUIRED'
+      WHERE evaluation_id = ? AND kind = 'EVALUATION' AND state = 'PENDING'`,
+      Math.min(Date.now() + 60_000, outer.validUntilMs),
+      scope.outerEvaluationId,
+    );
+    return true;
   }
   learningComputationRemaining(executionId: string): number | null {
     const row = this.db.get<{ outerId: string | null }>(

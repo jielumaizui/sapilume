@@ -44,6 +44,13 @@ export class DeterministicContextPort implements ContextPort {
         rerankReceipt: null,
       },
       evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' },
+      evidenceOnlyFallback: {
+        evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OWNER_STALE' },
+        items: [],
+        decisions: [],
+        renderedContent: this.content,
+        truncated: false,
+      },
       rendererVersion: 'test',
       items: [],
       decisions: [],

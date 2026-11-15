@@ -1,3 +1,4 @@
+import { cleanupAndRethrow } from '../support/resource-cleanup.js';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -98,8 +99,10 @@ export class InstallationLifecycleDeleteData {
       ) {
         throw invalid(`delete-data authorization cannot resume from ${operation.phasePayload.phase}`);
       }
+    } catch (error) {
+      cleanupAndRethrow(error, 'lifecycle operation and lock release failed', [() => baton.release()]);
     } finally {
-      if (baton.isHeld()) baton.release();
+      baton.release();
     }
   }
 
@@ -119,8 +122,10 @@ export class InstallationLifecycleDeleteData {
       if (operation.phasePayload.deletionAuthorizationDigest !== authorizationDigest) {
         throw invalid('authorization digest differs from the durable operation');
       }
+    } catch (error) {
+      cleanupAndRethrow(error, 'lifecycle operation and lock release failed', [() => baton.release()]);
     } finally {
-      if (baton.isHeld()) baton.release();
+      baton.release();
     }
   }
 
@@ -167,8 +172,10 @@ export class InstallationLifecycleDeleteData {
         operationsRoot: current.coordinatorPayload.roots.operationsRoot,
       });
       this.finalize(current, baton, operation);
+    } catch (error) {
+      cleanupAndRethrow(error, 'lifecycle operation and lock release failed', [() => baton.release()]);
     } finally {
-      if (baton.isHeld()) baton.release();
+      baton.release();
     }
   }
 

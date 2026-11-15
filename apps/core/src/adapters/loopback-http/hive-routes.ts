@@ -18,7 +18,7 @@ import {
 import type { VerticalRouteContext } from './route-context.js';
 
 type HiveRouteContext = VerticalRouteContext<
-  'cognition' | 'judgmentStandards' | 'cognitionQuality' | 'cognitionHiveReadModel' | 'cognitionMocReadModel' | 'context' | 'readModelStatus',
+  'cognition' | 'judgmentStandards' | 'cognitionQuality' | 'cognitionHiveReadModel' | 'queryHiveTile' | 'cognitionMocReadModel' | 'context' | 'readModelStatus',
   'requireWebSession'
 >;
 
@@ -144,7 +144,8 @@ export function registerHiveRoutes(context: HiveRouteContext): void {
       })
       .safeParse(request.query);
     if (!parsed.success) return sendError(reply, 400, 'HIVE_TILE_INVALID');
-    const encoded = encodeHiveTileResponse(options.cognitionHiveReadModel.tile(parsed.data), options.readModelStatus.status('hive'));
+    const result = options.queryHiveTile(parsed.data);
+    const encoded = encodeHiveTileResponse(result.tile, result.readModel);
     if (encoded === null) return sendError(reply, 503, 'HIVE_TILE_RESPONSE_BUDGET_EXHAUSTED');
     return reply.type('application/json; charset=utf-8').send(encoded);
   });

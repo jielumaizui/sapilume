@@ -8,6 +8,8 @@ import type { ProblemSourceRef } from '../modules/cognition/problem-thread.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { CapabilityBuildRequest } from '../modules/evolution/capability-build-model.js';
 import type { LearningMethodBuildRequest } from '../modules/evolution/learning-method-model.js';
+import type { ConversationHistoryReader } from '../modules/source-evidence/source-conversation-history-contract.js';
+import { syntheticCapabilityGuardSource } from './capability-applicability-fixture.js';
 import { readyProblemResult } from './capability-http-fixture.js';
 import { loopbackHttp } from './core-start-fixture.js';
 import { startJudgmentHttpFixture } from './judgment-http-fixture.js';
@@ -28,7 +30,12 @@ export function syntheticCapabilityBuild(
       problemClass: 'CHANGE_EXPLANATION_V1',
       inputSchemaJson: JSON.stringify(object({ evidence })),
       outputSchemaJson: JSON.stringify(output),
-      applicability: { requiredInputs: ['Evidence records'], conditions: ['Synthetic mechanism validation'], exclusions: ['Production qualification'] },
+      applicability: {
+        requiredInputs: ['Evidence records'],
+        conditions: ['Synthetic mechanism validation'],
+        exclusions: ['Production qualification'],
+        guard: syntheticCapabilityGuardSource(),
+      },
       workflow: [
         { nodeId: 1, kind: 'read_evidence', next: 2 },
         { nodeId: 2, kind: 'compute', programId: 'count_evidence', input: { nodeId: 1 }, outputSchemaJson: JSON.stringify(output), next: 3 },
@@ -53,6 +60,7 @@ export async function startCapabilityLearningHttpFixture(
   builtUiDir?: string,
   buildLearner?: (request: LearningMethodBuildRequest) => Promise<unknown>,
   inferTask?: (request: import('../modules/action/task-inference.js').TaskInferenceRequest) => Promise<unknown>,
+  conversationHistoryReaders?: readonly ConversationHistoryReader[],
 ) {
   const requests: CapabilityBuildRequest[] = [];
   const learnerRequests: LearningMethodBuildRequest[] = [];
@@ -80,7 +88,7 @@ export async function startCapabilityLearningHttpFixture(
       choices: [{ message: { content: JSON.stringify(result) } }],
     });
   };
-  const fixture = await startJudgmentHttpFixture(roots, cores, undefined, transport, builtUiDir);
+  const fixture = await startJudgmentHttpFixture(roots, cores, undefined, transport, builtUiDir, conversationHistoryReaders);
   const { core, commandHeaders, readHeaders } = fixture;
   await core.stack.stopBackgroundWork();
   const saved = await core.stack.modelProfiles.saveModelProfile({

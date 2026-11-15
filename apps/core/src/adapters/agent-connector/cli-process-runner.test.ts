@@ -5,7 +5,7 @@ import * as windowsProcessTree from './windows-process-tree.js';
 const describeWindows = process.platform === 'win32' ? describe : describe.skip;
 
 describe('POSIX CLI process runner baseline', () => {
-  it('keeps native execFile output and exit settlement', async () => {
+  it('keeps native output and exit settlement', async () => {
     const result = await new CliProcessRunner().run({
       invocation: {
         executable: process.execPath,

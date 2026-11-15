@@ -6,9 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { type Browser, expect, type Page, test } from '@playwright/test';
 import { credentialSocketPathFor } from './credential-socket-path';
 import {
-  runE2EWithCleanup,
   freePort,
   runE2ECleanup,
+  runE2EWithCleanup,
   shutdownCoreProcess,
   shutdownCredentialBroker,
   spawnOwnedE2EProcess,
@@ -166,8 +166,8 @@ test('directory authorization, scans, outcomes and retire run through the browse
         timeout: 30_000,
       });
 
-      // Entry-level outcomes are visible with honest bilingual reasons.
-      await page.getByRole('button', { name: 'Show entries', exact: true }).click();
+      // An explicit scan selects this binding; its entry outcomes stay visible.
+      await expect(page.getByRole('button', { name: 'Hide entries', exact: true })).toBeVisible();
       await expect(page.getByText('Unsupported (not imported)', { exact: true })).toBeVisible();
       await expect(page.getByText('Missing, deleted', { exact: true })).toBeVisible();
       await expect(page.getByText('Change imported', { exact: true })).toBeVisible();

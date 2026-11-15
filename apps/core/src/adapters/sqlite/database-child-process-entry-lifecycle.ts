@@ -1,4 +1,5 @@
 import { cleanupAndRethrow } from '../../support/resource-cleanup.js';
+import { type DatabaseChildProcessOwner, databaseChildControlFrame, isDatabaseChildControlFrame } from './database-child-process-contract.js';
 
 export const DATABASE_CHILD_PARENT_DISCONNECT_DEADLINE_MS = 5_000;
 
@@ -24,7 +25,11 @@ export function closeDatabaseChildResourceAfterFailure(resource: { readonly clos
  * closes its database in its finalizer; only the deadline may force a stuck
  * native operation to exit before that cleanup can return.
  */
-export function createDatabaseChildProcessIpcLifecycle(channel: NodeJS.Process = process): {
+export function createDatabaseChildProcessIpcLifecycle(
+  owner: DatabaseChildProcessOwner,
+  channel: NodeJS.Process = process,
+): {
+  readonly waitForStart: () => Promise<void>;
   readonly assertParentConnected: () => void;
   readonly sendProgress: (message: unknown) => void;
   readonly complete: (message: unknown) => Promise<void>;
@@ -38,6 +43,9 @@ export function createDatabaseChildProcessIpcLifecycle(channel: NodeJS.Process =
   let sendFailure: Error | undefined;
   const send = channel.send?.bind(channel);
   const progressWaiters = new Set<ProgressWaiter>();
+  let startRequested = false;
+  let started = false;
+  let startWaiter: ProgressWaiter | undefined;
 
   const normalizeSendFailure = (error: unknown): Error => {
     const code = (error as NodeJS.ErrnoException | undefined)?.code;
@@ -57,6 +65,8 @@ export function createDatabaseChildProcessIpcLifecycle(channel: NodeJS.Process =
     sendFailure ??= error;
     pendingProgress = undefined;
     channel.exitCode = 70;
+    startWaiter?.reject(sendFailure);
+    startWaiter = undefined;
     settleProgressWaiters();
   };
   const parentDisconnected = (): void => {
@@ -72,6 +82,36 @@ export function createDatabaseChildProcessIpcLifecycle(channel: NodeJS.Process =
     if (closed || sendFailure !== undefined || send === undefined || !channel.connected) {
       throw sendFailure ?? new DatabaseChildParentDisconnected();
     }
+  };
+  const assertStarted = (): void => {
+    assertParentConnected();
+    if (!started) throw new Error('SQLITE_CHILD_START_REQUIRED');
+  };
+  const onStart = (message: unknown): void => {
+    if (closed || sendFailure !== undefined) return;
+    if (started || !isDatabaseChildControlFrame(message, owner, 'START')) {
+      fail(new Error('SQLITE_CHILD_CONTROL_PROTOCOL_INVALID'));
+      return;
+    }
+    started = true;
+    startWaiter?.resolve();
+    startWaiter = undefined;
+  };
+  const waitForStart = (): Promise<void> => {
+    if (startRequested) return Promise.reject(new Error('SQLITE_CHILD_READY_DUPLICATE'));
+    startRequested = true;
+    return new Promise<void>((resolve, reject) => {
+      startWaiter = { resolve, reject };
+      try {
+        assertParentConnected();
+        channel.on('message', onStart);
+        send!(databaseChildControlFrame(owner, 'READY'), (error) => {
+          if (error !== null) fail(normalizeSendFailure(error));
+        });
+      } catch (error) {
+        fail(normalizeSendFailure(error));
+      }
+    });
   };
   const dispatchProgress = (): void => {
     if (progressInFlight || pendingProgress === undefined) return;
@@ -102,6 +142,7 @@ export function createDatabaseChildProcessIpcLifecycle(channel: NodeJS.Process =
     });
   };
   const complete = async (message: unknown): Promise<void> => {
+    assertStarted();
     if (terminal !== 'OPEN') throw new Error('SQLITE_CHILD_TERMINAL_DUPLICATE');
     terminal = 'PENDING';
     await waitForProgressDrain();
@@ -116,6 +157,7 @@ export function createDatabaseChildProcessIpcLifecycle(channel: NodeJS.Process =
             return;
           }
           terminal = 'COMPLETED';
+          channel.removeListener('message', onStart);
           channel.removeListener('disconnect', parentDisconnected);
           if (channel.connected) channel.disconnect?.();
           resolve();
@@ -129,9 +171,10 @@ export function createDatabaseChildProcessIpcLifecycle(channel: NodeJS.Process =
   };
 
   return {
+    waitForStart,
     assertParentConnected,
     sendProgress: (message) => {
-      assertParentConnected();
+      assertStarted();
       pendingProgress = message;
       dispatchProgress();
     },
@@ -141,6 +184,9 @@ export function createDatabaseChildProcessIpcLifecycle(channel: NodeJS.Process =
       closed = true;
       pendingProgress = undefined;
       sendFailure ??= new Error('SQLITE_CHILD_IPC_CLOSED');
+      startWaiter?.reject(sendFailure);
+      startWaiter = undefined;
+      channel.removeListener('message', onStart);
       channel.removeListener('disconnect', parentDisconnected);
       if (disconnectDeadline !== undefined) clearTimeout(disconnectDeadline);
       settleProgressWaiters();

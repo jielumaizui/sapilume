@@ -1,13 +1,13 @@
-import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { afterAll, expect, it, vi } from 'vitest';
-import { startCore, type RunningCore } from '../src/composition/root.js';
 import { decisionSupportEnvelopeApprovalText } from '../src/application/decision-support-envelope-command.js';
+import type { RunningCore } from '../src/composition/root.js';
 import { interpretDecisionSituation } from '../src/modules/context/decision-situation.js';
 import { selectDecisionSupport } from '../src/modules/context/decision-support-selection.js';
 import { selectContextCandidates } from '../src/modules/context/worker/context-worker-selection.js';
@@ -60,16 +60,23 @@ it('keeps the canonical top-40 selector inside the P5 standard corpus budget', a
   const uiDir = join(root, 'ui');
   mkdirSync(uiDir, { recursive: true });
   writeFileSync(join(uiDir, 'index.html'), '<title>Sapilume</title>');
-  const compiledStart = (await import('../dist/composition/root.js')).startCore as unknown as typeof startCore;
-  const core = await compiledStart({
+  const { startCore } = await import('../dist/composition/root.js');
+  const { coreRuntimePlatformPolicyFor } = await import('../dist/composition/core-runtime-platform-policy.js');
+  const core = (await startCore({
+    runtimePlatformPolicy: coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform),
     dataDir,
     uiDir,
     platform: new FakePlatformAdapter(dataDir),
     port: await freePort(),
     autoOpen: false,
     ...ISOLATED_AGENT_PROBES,
-  });
+  })) as unknown as RunningCore;
   cores.push(core);
+  if (process.platform === 'darwin' || process.platform === 'win32') {
+    expect(core.stack.db.pragmaValue('journal_mode')).toBe('wal');
+    expect(core.stack.db.pragmaValue('synchronous')).toBe(2);
+    expect(core.stack.db.pragmaValue('wal_autocheckpoint')).toBe(0);
+  }
   core.stack.p5Settings.configure({
     p5Enabled: true,
     judgmentStandardFormationEnabled: true,
@@ -353,6 +360,7 @@ it('keeps the canonical top-40 selector inside the P5 standard corpus budget', a
         userId: core.stack.userControl.getState().userId,
         contextPermissionGeneration: grant.generation,
         deletionGenerationObserved: core.stack.dataLifecycle.ownerGenerations().deletionGeneration,
+        conversationCaptureGeneration: 0,
         taskText,
         currentCwd: null,
         signal: new AbortController().signal,
@@ -405,6 +413,7 @@ it('keeps the canonical top-40 selector inside the P5 standard corpus budget', a
         userId: core.stack.userControl.getState().userId,
         contextPermissionGeneration: grant.generation,
         deletionGenerationObserved: core.stack.dataLifecycle.ownerGenerations().deletionGeneration,
+        conversationCaptureGeneration: 0,
         taskText: `${taskText} Day ${day} independent decision.`,
         currentCwd: null,
         signal: new AbortController().signal,

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
-import { AnalysisResultSchema, readAnalysisResult, renderAgentAnalysis, serializeAnalysisResult } from './analysis-result.js';
+import { AnalysisResultSchema, interpretMethodAnalysis, readAnalysisResult, renderAgentAnalysis, serializeAnalysisResult } from './analysis-result.js';
+import type { MethodOutputProvenance } from './method-output-provenance.js';
 
 export const result = AnalysisResultSchema.parse({
   version: 'analysis-result-v1',
@@ -51,4 +52,69 @@ it('rejects fabricated computation, foreign counterevidence and out-of-range cla
   expect(AnalysisResultSchema.safeParse({ ...result, counterEvidence: [{ evidenceRef: 'foreign', affectsClaimIndexes: [0] }] }).success).toBe(false);
   expect(AnalysisResultSchema.safeParse({ ...result, counterEvidence: [{ evidenceRef: 'span-2', affectsClaimIndexes: [1] }] }).success).toBe(false);
   expect(readAnalysisResult('Generated analysis — outcome unknown')).toBeNull();
+  for (const invalid of [
+    { ...result, claims: [{ ...result.claims[0], kind: 'COMPUTED' }] },
+    { ...result, counterEvidence: [{ evidenceRef: 'foreign', affectsClaimIndexes: [0] }] },
+    { ...result, counterEvidence: [{ evidenceRef: 'span-2', affectsClaimIndexes: [1] }] },
+  ]) {
+    expect(readAnalysisResult(JSON.stringify(invalid))).toBeNull();
+  }
+});
+
+it.each([0, 31, 32])('keeps interpreted results valid with %i conditions and limits without changing the parsed Source', (length) => {
+  const provenances: (MethodOutputProvenance | null)[] = [
+    null,
+    { kind: 'UNKNOWN', computationStepRef: null, unverifiedInferenceInput: false },
+    { kind: 'HYPOTHESIS', computationStepRef: null, unverifiedInferenceInput: false },
+    { kind: 'COMPUTED', computationStepRef: `${result.executionId}:2:1`, unverifiedInferenceInput: false },
+    { kind: 'COMPUTED', computationStepRef: `${result.executionId}:2:1`, unverifiedInferenceInput: true },
+  ];
+  for (const count of [0, 1, 20]) {
+    const historical = AnalysisResultSchema.parse({
+      ...result,
+      methodRef: { kind: 'LEARNED', capabilityRevisionId: randomUUID() },
+      claims: Array.from({ length: count }, () => ({ ...result.claims[0], conditions: Array.from({ length }, (_, i) => `Condition ${i}`) })),
+      counterEvidence: count === 0 ? [] : result.counterEvidence,
+      limits: Array.from({ length }, (_, i) => `Limit ${i}`),
+      methodResult: { output: { count: 1 }, view: { components: [{ kind: 'card', title: 'Count', fields: [{ label: 'Count', path: '/count' }] }] } },
+    });
+    const before = JSON.stringify(historical);
+    for (const provenance of provenances) {
+      const interpreted = interpretMethodAnalysis(historical, provenance);
+      expect(AnalysisResultSchema.parse(interpreted)).toEqual(interpreted);
+      expect(interpreted.counterEvidence).toEqual(historical.counterEvidence);
+      expect(interpreted.evidenceRefs).toEqual(historical.evidenceRefs);
+      expect(JSON.stringify(historical)).toBe(before);
+    }
+  }
+});
+
+it('preserves full historical conditions and limits instead of claiming computation when an inference qualification cannot fit', () => {
+  const historical = AnalysisResultSchema.parse({
+    ...result,
+    methodRef: { kind: 'LEARNED', capabilityRevisionId: randomUUID() },
+    claims: [
+      {
+        ...result.claims[0],
+        kind: 'COMPUTED',
+        computationStepRef: `${result.executionId}:3`,
+        conditions: Array.from({ length: 32 }, (_, i) => `Original condition ${i}`),
+      },
+    ],
+    limits: Array.from({ length: 32 }, (_, i) => `Original limit ${i}`),
+    methodResult: { output: { count: 1 }, view: { components: [{ kind: 'card', title: 'Count', fields: [{ label: 'Count', path: '/count' }] }] } },
+  });
+  const bytes = serializeAnalysisResult(historical, 16384);
+  const interpreted = interpretMethodAnalysis(historical, {
+    kind: 'COMPUTED',
+    computationStepRef: `${result.executionId}:3:1`,
+    unverifiedInferenceInput: true,
+  });
+  expect(interpreted.claims[0]).toMatchObject({ kind: 'UNKNOWN', computationStepRef: null, conditions: historical.claims[0]!.conditions });
+  expect(interpreted.limits).toEqual(historical.limits);
+  expect(interpreted.counterEvidence).toEqual(historical.counterEvidence);
+  expect(serializeAnalysisResult(historical, 16384)).toBe(bytes);
+  expect(renderAgentAnalysis(interpreted).text).toContain('UNKNOWN:');
+  expect(renderAgentAnalysis(interpreted, 256).text).toContain('No conclusions delivered');
+  expect(interpretMethodAnalysis(result, null)).toBe(result);
 });

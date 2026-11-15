@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { analyzeRepository, failures, p1r07Fixture, p1r08Fixture, p1r09Fixture } from './p1-global-invariants-test-support.mjs';
 
@@ -148,6 +149,20 @@ test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner pr
   );
   assert.match(failures(slowerSources).join('\n'), /budgets/);
 
+  for (const [before, after] of [
+    [
+      'runtimePlatformPolicy.startDatabasePublication(claimDatabase);',
+      "if (process.platform === 'win32') runtimePlatformPolicy.startDatabasePublication(claimDatabase);",
+    ],
+    ['await requireSqliteCheckpointPort(database).drainWriteAheadLogCheckpoint();', 'database.close();'],
+    ['failures.push(...retirement.failures);', 'database.close();'],
+  ]) {
+    const incomplete = p1r07Fixture();
+    const path = 'apps/core/performance/p1-global-projection.test.ts';
+    incomplete[path] = incomplete[path].replace(before, after);
+    assert.match(failures(incomplete).join('\n'), /runner denominator/);
+  }
+
   const duplicateSourceCorpus = p1r07Fixture();
   duplicateSourceCorpus['apps/core/performance/p1-global-projection.test.ts'] += '\nawait buildCanonicalSourceCorpus(dataDir, 300_000);\n';
   assert.match(failures(duplicateSourceCorpus).join('\n'), /runner denominator/);
@@ -161,10 +176,15 @@ test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner pr
   const oraclePollutesIncrementalRss = p1r07Fixture();
   oraclePollutesIncrementalRss['apps/core/performance/p1-global-hive-incremental.test.ts'] = oraclePollutesIncrementalRss[
     'apps/core/performance/p1-global-hive-incremental.test.ts'
-  ].replace(
-    'const metrics = { p95: 15, rssBytes: process.memoryUsage.rss() };\nexpect.soft(metrics.p95).toBeLessThanOrEqual(100);\nexpect.soft(metrics.rssBytes).toBeLessThanOrEqual(512 * 1024 * 1024);\nconst reference = openDatabase(referencePath, 5_000);',
-    'const reference = openDatabase(referencePath, 5_000);\nconst metrics = { p95: 15, rssBytes: process.memoryUsage.rss() };\nexpect.soft(metrics.p95).toBeLessThanOrEqual(100);\nexpect.soft(metrics.rssBytes).toBeLessThanOrEqual(512 * 1024 * 1024);',
+  ].replace('const reference = openDatabase(referencePath, 5_000);', '');
+  oraclePollutesIncrementalRss['apps/core/performance/p1-global-hive-incremental.test.ts'] =
+    'const reference = openDatabase(referencePath, 5_000);\n' + oraclePollutesIncrementalRss['apps/core/performance/p1-global-hive-incremental.test.ts'];
+  const parentOnly = p1r07Fixture();
+  parentOnly['apps/core/performance/p1-global-hive-incremental.test.ts'] = parentOnly['apps/core/performance/p1-global-hive-incremental.test.ts'].replace(
+    'rssBytes = Math.max(rssBytes, sample.totalResidentBytes);',
+    'rssBytes = Math.max(rssBytes, process.memoryUsage.rss());',
   );
+  assert.match(failures(parentOnly).join('\n'), /runner denominator/);
   assert.match(failures(oraclePollutesIncrementalRss).join('\n'), /runner denominator/);
 
   const crossOwner = p1r07Fixture();
@@ -237,6 +257,12 @@ test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner pr
     'apps/core/performance/p1-global-source.test.ts'
   ].replace("throw new AggregateError([...failures, error], 'source convergence and RSS sampler both failed');", 'throw error;');
   assert.match(failures(sourceSamplerDropsPrimaryFailure).join('\n'), /denominator/);
+
+  const sourceSamplerDropsNonWindowsFailure = p1r07Fixture();
+  sourceSamplerDropsNonWindowsFailure['apps/core/performance/p1-global-source.test.ts'] = sourceSamplerDropsNonWindowsFailure[
+    'apps/core/performance/p1-global-source.test.ts'
+  ].replace('if (failures.length > 0) {', "if (process.platform === 'win32' && failures.length > 0) {");
+  assert.match(failures(sourceSamplerDropsNonWindowsFailure).join('\n'), /denominator/);
 
   const unboundedBindProbe = p1r07Fixture();
   unboundedBindProbe['apps/core/performance/read-model-performance-runtime.ts'] = unboundedBindProbe[
@@ -336,8 +362,8 @@ test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner pr
   abandonsStaleConditionRecovery['apps/control-center/src/display-cache/read-model-cache.ts'] = abandonsStaleConditionRecovery[
     'apps/control-center/src/display-cache/read-model-cache.ts'
   ].replace(
-    'if (await displayCache.write(key, response, await displayCache.version())) return;',
-    'if (!(await displayCache.write(key, response, await displayCache.version()))) return;',
+    'if (await displayCache.write(key, response, initialVersion, signal)) return;',
+    'if (!(await displayCache.write(key, response, initialVersion, signal))) return;',
   );
   assert.match(failures(abandonsStaleConditionRecovery).join('\n'), /bounded owner\/cache production path/);
 
@@ -363,21 +389,51 @@ test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner pr
   capturesVersionAfterResponse['apps/control-center/src/display-cache/read-model-cache.ts'] = capturesVersionAfterResponse[
     'apps/control-center/src/display-cache/read-model-cache.ts'
   ].replace(
-    'const version = await displayCache.version();\nconst confirmed = await systemClient.loadSession();',
-    'const confirmed = await systemClient.loadSession();\nconst version = await displayCache.version();',
+    'const version = await displayCache.version(signal);\nsignal?.throwIfAborted();\nconst confirmed = await systemClient.loadSession();',
+    'const confirmed = await systemClient.loadSession();\nsignal?.throwIfAborted();\nconst version = await displayCache.version(signal);',
   );
   assert.match(failures(capturesVersionAfterResponse).join('\n'), /bounded owner\/cache production path/);
 
   for (const [search, replacement] of [
-    ['reconcileSessionCache(confirmed, version)', 'reconcileSessionCache(confirmed, await displayCache.version())'],
+    ['reconcileSessionCache(confirmed, version, signal)', 'reconcileSessionCache(confirmed, await displayCache.version(signal), signal)'],
     ['if (adoptedVersion === null) return;', ''],
-    ['await displayCache.write(key, response, adoptedVersion);', 'await displayCache.write(key, response, version);'],
+    ['await displayCache.write(key, response, adoptedVersion, signal);', 'await displayCache.write(key, response, version, signal);'],
   ]) {
     const unboundAdoption = p1r07Fixture();
     unboundAdoption['apps/control-center/src/display-cache/read-model-cache.ts'] = unboundAdoption[
       'apps/control-center/src/display-cache/read-model-cache.ts'
     ].replace(search, replacement);
     assert.match(failures(unboundAdoption).join('\n'), /bounded owner\/cache production path/);
+  }
+
+  const obsoleteMaintenanceBinding = p1r07Fixture();
+  obsoleteMaintenanceBinding['apps/core/src/composition/read-model-stack.ts'] = obsoleteMaintenanceBinding[
+    'apps/core/src/composition/read-model-stack.ts'
+  ].replace('readModelMaintenance: new ReadModelMaintenance({', 'maintenance: new ReadModelMaintenance({');
+  assert.match(failures(obsoleteMaintenanceBinding).join('\n'), /bounded owner\/cache production path/);
+
+  const nonCancellableCacheFacade = p1r07Fixture();
+  nonCancellableCacheFacade['apps/control-center/src/display-cache/indexed-display-cache.ts'] = nonCancellableCacheFacade[
+    'apps/control-center/src/display-cache/indexed-display-cache.ts'
+  ].replace('expectedVersion: number, signal?: AbortSignal', 'expectedVersion: number');
+  assert.match(failures(nonCancellableCacheFacade).join('\n'), /bounded owner\/cache production path/);
+
+  for (const [search, replacement] of [
+    ['await displayCache.version(signal);\nsignal?.throwIfAborted();', 'await displayCache.version(signal);'],
+    ['const confirmed = await systemClient.loadSession();\nsignal?.throwIfAborted();', 'const confirmed = await systemClient.loadSession();'],
+    ['reconcileSessionCache(confirmed, version, signal)', 'reconcileSessionCache(confirmed, version)'],
+    [
+      'const adoptedVersion = await reconcileSessionCache(confirmed, version, signal);\nsignal?.throwIfAborted();',
+      'const adoptedVersion = await reconcileSessionCache(confirmed, version, signal);',
+    ],
+    ['displayCache.write(key, response, initialVersion, signal)', 'displayCache.write(key, response, initialVersion)'],
+    ['displayCache.write(key, response, adoptedVersion, signal)', 'displayCache.write(key, response, adoptedVersion)'],
+  ]) {
+    const lostCancellation = p1r07Fixture();
+    lostCancellation['apps/control-center/src/display-cache/read-model-cache.ts'] = lostCancellation[
+      'apps/control-center/src/display-cache/read-model-cache.ts'
+    ].replace(search, replacement);
+    assert.match(failures(lostCancellation).join('\n'), /bounded owner\/cache production path/);
   }
 
   const duplicateWireOwner = p1r07Fixture();
@@ -440,6 +496,41 @@ test('P1R-08 mutations fail for false browser denominators, wider budgets and du
     'throw error;',
   );
   assert.match(failures(leakingStartup).join('\n'), /canonical browser proof/);
+
+  const runtimePath = 'apps/core/performance/read-model-performance-runtime.ts';
+  const realRuntime = readFileSync(new URL(`../${runtimePath}`, import.meta.url), 'utf8');
+  const realCleanup = { ...p1r08Fixture(), [runtimePath]: realRuntime };
+  assert.deepEqual(failures(realCleanup), []);
+  assert.deepEqual(
+    failures({ ...realCleanup, [runtimePath]: realRuntime.replace('startupAbort.abort();', `/* ${'padding '.repeat(40)} */\nstartupAbort.abort();`) }),
+    [],
+  );
+  for (const [before, after] of [
+    ['await terminateFailedStartup(child);', 'void child;'],
+    ['await closeWindowsChild(true);', 'void child;'],
+    ['await closeWindowsChild(true);', 'closeWindowsChild(true);'],
+    ['await closeWindowsChild(true);', 'await closeWindowsChild(false);'],
+    ['if (closeWindowsChild === undefined) await terminateFailedStartup(child);', 'if (closeWindowsChild !== undefined) await terminateFailedStartup(child);'],
+    ['await terminateFailedStartup(child);', '/* await terminateFailedStartup(child); */ void child;'],
+    ['await terminateFailedStartup(child);', 'if (false) await terminateFailedStartup(child);'],
+    ['export async function startIsolatedCore(', 'export async function unrelatedOwner('],
+    ['return await finishIsolatedCoreStartup(', 'return finishIsolatedCoreStartup('],
+    ['startupAbort.abort();', 'return undefined;'],
+    ['startupAbort.abort();', 'await Promise.reject(error);'],
+    ['await bindMs.catch(() => undefined);', 'await bindMs;'],
+    [
+      '  try {\n    return await finishIsolatedCoreStartup(',
+      '  return finishIsolatedCoreStartup(child, stderr, dataDir, port, startedAtMs, bindMs, closeWindowsChild);\n  try {\n    return await finishIsolatedCoreStartup(',
+    ],
+    [
+      '  try {\n    return await finishIsolatedCoreStartup(',
+      '  await finishIsolatedCoreStartup(child, stderr, dataDir, port, startedAtMs, bindMs, closeWindowsChild);\n  try {\n    return await finishIsolatedCoreStartup(',
+    ],
+  ]) {
+    assert.ok(realRuntime.includes(before), before);
+    assert.equal(realRuntime.indexOf(before), realRuntime.lastIndexOf(before), before);
+    assert.match(failures({ ...realCleanup, [runtimePath]: realRuntime.replace(before, after) }).join('\n'), /canonical browser proof/, after);
+  }
 
   const unadjustedEventLoopMeasurement = p1r08Fixture();
   unadjustedEventLoopMeasurement['apps/core/performance/source-core-process.mjs'] = 'const lag = monitorEventLoopDelay({ resolution: 10 });\n';
@@ -663,4 +754,22 @@ test('P1R-09 mutations fail for incomplete aggregate performance or a missing Ga
   const seededProjection = p1r09Fixture();
   seededProjection['apps/core/performance/p1-global-source.test.ts'] += "\ndatabase.run('INSERT INTO app_garden_summary VALUES (?)');\n";
   assert.match(failures(seededProjection).join('\n'), /final read-model tables must be populated through their production owners/u);
+});
+
+test('Source budget policy locks the authorized 120 percent scope without changing bytes or denominators', () => {
+  const path = 'apps/core/performance/p1-global-source.test.ts';
+  assert.deepEqual(failures(p1r07Fixture()), []);
+  for (const [before, after] of [
+    ['45_000 * 1.2', '45_000 * 1.21'],
+    ['512 * 1024 * 1024 * 1.2', '512 * 1024 * 1024 * 1.3'],
+    ['response: 16 * 1024', 'response: 16 * 1024 * 1.2'],
+    ['import: { p95: 1_500', 'import: { p95: 1_500 * 1.2'],
+    ['sourceCount = 300_000', 'sourceCount = 250_000'],
+    ['measureConcurrentHttp(core, 3, 30, 32,', 'measureConcurrentHttp(core, 3, 30, 16,'],
+  ]) {
+    const changed = p1r07Fixture();
+    assert.ok(changed[path].includes(before), before);
+    changed[path] = changed[path].replace(before, after);
+    assert.match(failures(changed).join('\n'), /Source|source|corpus|budget/);
+  }
 });

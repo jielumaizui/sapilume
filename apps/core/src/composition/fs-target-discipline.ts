@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, fstatSync, fsyncSync, readSync, writeSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
+import { type RootIdentityV1, verifyRootIdentityV1 } from './root-identity-v1.js';
 import {
   isPortableArchiveLeafName,
   parsePortableDirectoryIdentity,
@@ -89,9 +90,15 @@ export function publicationDirectoryIdentity(path: string, invalid: (detail: str
 }
 
 /** The one owner-only directory profile consumed by portable C and lifecycle E. */
-export function ownerOnlyDirectoryIdentity(path: string, invalid: (detail: string) => Error): DirectoryIdentity {
+export function ownerOnlyDirectoryIdentity(path: string, invalid: (detail: string) => Error, expected?: RootIdentityV1): DirectoryIdentity {
   try {
     const identity = secureNativeFiles.describeDirectory(path, true);
+    if (expected !== undefined) {
+      const persistent = verifyRootIdentityV1(path, expected, invalid, expected.platform);
+      if (identity.dev !== BigInt(persistent.deviceIdDecimal) || identity.ino !== BigInt(persistent.inodeDecimal)) {
+        throw invalid('prepared parent changed while reopening');
+      }
+    }
     return { path: identity.path, dev: identity.dev, ino: identity.ino };
   } catch (error) {
     return rejectFilesystemError(error, invalid, 'owner-only directory cannot be verified');

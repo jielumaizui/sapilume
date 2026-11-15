@@ -7,6 +7,7 @@ import {
   INSTALLATION_LIFECYCLE_MAX_LAUNCHER_BYTES,
 } from './installation-lifecycle-limits.js';
 import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
+import { INSTALLATION_PROVENANCES } from './installation-provenance.js';
 
 type LauncherControl = InstallationLifecyclePayload['launcherControl'];
 type ActivePair = Extract<LauncherControl['installationState'], { mode: 'ACTIVE' }>['activePair'];
@@ -108,7 +109,7 @@ function activePair(value: unknown, name: string): ActivePair {
   text(pair['uiRootRelative'], `${name}.uiRootRelative`);
   digest(pair['executableInventoryDigest'], `${name}.executableInventoryDigest`);
   text(pair['buildIdentity'], `${name}.buildIdentity`);
-  literal(pair['provenance'], ['DEVELOPMENT_LOCAL', 'TEST_SIGNED_ISOLATED'], `${name}.provenance`);
+  literal(pair['provenance'], INSTALLATION_PROVENANCES, `${name}.provenance`);
   literal(pair['platform'], ['darwin', 'win32'], `${name}.platform`);
   literal(pair['arch'], ['x64', 'arm64'], `${name}.arch`);
   text(pair['schemaFamily'], `${name}.schemaFamily`);
@@ -190,7 +191,7 @@ function validateLauncherControl(value: unknown): LauncherControl {
     text(retained['dataDir'], 'retainedDataGeneration.dataDir', 8192);
     rootIdentity(retained['dataDirIdentity'], 'retainedDataGeneration.dataDirIdentity');
     text(retained['lastBuildIdentity'], 'retainedDataGeneration.lastBuildIdentity');
-    literal(retained['provenance'], ['DEVELOPMENT_LOCAL'], 'retainedDataGeneration.provenance');
+    literal(retained['provenance'], INSTALLATION_PROVENANCES, 'retainedDataGeneration.provenance');
     literal(retained['platform'], ['darwin', 'win32'], 'retainedDataGeneration.platform');
     literal(retained['arch'], ['x64', 'arm64'], 'retainedDataGeneration.arch');
     text(retained['schemaFamily'], 'retainedDataGeneration.schemaFamily');

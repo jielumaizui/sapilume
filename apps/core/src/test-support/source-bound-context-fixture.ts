@@ -68,7 +68,15 @@ export async function requestSourceBoundContext(
     capturedAtMs: Date.now(),
   };
   const accepted = core.stack.sourceEvidence.connectorCapture.accept(
-    { ...event, agentSessionGeneration: input.agentSessionGeneration, origin: 'LIVE', bridgeRequestId: randomUUID(), stopCycle: null, stopHookActive: null },
+    {
+      ...event,
+      userId: input.userId,
+      agentSessionGeneration: input.agentSessionGeneration,
+      origin: 'LIVE',
+      bridgeRequestId: randomUUID(),
+      stopCycle: null,
+      stopHookActive: null,
+    },
     { maxPendingEvents: 20, maxPendingPayloadBytes: 10_000 },
   );
   const source = core.stack.sourceEvidence.connectorCapture.capture({

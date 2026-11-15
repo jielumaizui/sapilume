@@ -27,6 +27,7 @@ export async function requestContextAfterExternalEvidence(core: RunningCore) {
   const nativeTurnId = randomUUID();
   const result = await core.stack.agentRuntime.requestContextForRun(
     {
+      conversationCaptureGeneration: 0,
       turnId: nativeTurnId,
       nativeTurnId,
       agentRegistrationId: connection.agentRegistrationId,
@@ -35,7 +36,7 @@ export async function requestContextAfterExternalEvidence(core: RunningCore) {
       nativeSessionId: randomUUID(),
       userId: core.stack.userControl.getState().userId,
       contextPermissionGeneration: grant.generation,
-      deletionGenerationObserved: core.stack.dataLifecycle.ownerGenerations().deletionGeneration,
+      deletionGenerationObserved: 0,
       taskText: 'Should I choose production dependency Alpha or production dependency Beta? Check maintenance history and exit cost.',
       currentCwd: null,
       signal: new AbortController().signal,

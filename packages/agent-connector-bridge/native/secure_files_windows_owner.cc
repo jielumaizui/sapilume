@@ -204,18 +204,25 @@ bool rollback_created_windows_object(napi_env env, WindowsHandle* created, HANDL
 }
 
 napi_value windows_create_owner_only_directory(napi_env env, napi_callback_info info) {
-  napi_value args[4];
-  size_t count = 4;
+  napi_value args[5];
+  size_t count = 0;
+  napi_get_cb_info(env, info, &count, nullptr, nullptr, nullptr);
+  if (count != 4 && count != 5) {
+    throw_error(env, "CONNECTOR_PATH_INVALID", "expected a directory leaf and optional parent policy");
+    return nullptr;
+  }
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   std::string parent_path;
   std::string leaf_text;
   std::wstring leaf;
-  if (count != 4 || !string_argument(env, args[0], &parent_path) || !string_argument(env, args[3], &leaf_text) ||
-      !windows_leaf_name(env, leaf_text, &leaf))
+  bool require_owner_only_parent = true;
+  if (!string_argument(env, args[0], &parent_path) || !string_argument(env, args[3], &leaf_text) ||
+      !windows_leaf_name(env, leaf_text, &leaf) ||
+      (count == 5 && !bool_argument(env, args[4], &require_owner_only_parent)))
     return nullptr;
   WindowsHandle parent;
   if (!open_windows_directory(env, parent_path, false, &parent, READ_CONTROL | FILE_WRITE_DATA) ||
-      !verify_windows_owner_only_dacl(env, parent.get(), parent_path))
+      (require_owner_only_parent && !verify_windows_owner_only_dacl(env, parent.get(), parent_path)))
     return nullptr;
   WindowsFileSnapshot parent_snapshot{};
   if (!windows_expected_directory(env, parent.get(), parent_path, args[1], args[2], &parent_snapshot))

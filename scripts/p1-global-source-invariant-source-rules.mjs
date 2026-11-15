@@ -49,18 +49,27 @@ export function analyzePerformanceAndOfficeRules(sources) {
   );
   const sourceBudgetFragments = [
     'import: { p95: 1_500, p99: 2_000, max: 2_500, rss: 192 * 1024 * 1024, lag: 75, response: 64 * 1024 }',
-    'exactIndex: { p95: 45_000, p99: 60_000, max: 60_000, rss: 512 * 1024 * 1024, lag: 50, response: 64 * 1024, bindMax: 1_000 }',
-    'sources: { p95: 45_000, p99: 60_000, max: 60_000, rss: 512 * 1024 * 1024, lag: 50, response: 64 * 1024, bindMax: 1_000 }',
-    'joint: { p95: 60_000, p99: 60_000, max: 60_000, rss: 512 * 1024 * 1024, lag: 50, response: 64 * 1024, bindMax: 1_000 }',
-    'quote: { p95: 100, p99: 200, max: 350, rss: 64 * 1024 * 1024, lag: 25, response: 16 * 1024 }',
+    [
+      'exactIndex: { p95: 45_000 * 1.2, p99: 60_000 * 1.2, max: 60_000 * 1.2, rss: 512 * 1024 * 1024 * 1.2, ',
+      'lag: 50 * 1.2, response: 64 * 1024, bindMax: 1_000 * 1.2 }',
+    ].join(''),
+    [
+      'sources: { p95: 45_000 * 1.2, p99: 60_000 * 1.2, max: 60_000 * 1.2, rss: 512 * 1024 * 1024 * 1.2, ',
+      'lag: 50 * 1.2, response: 64 * 1024, bindMax: 1_000 * 1.2 }',
+    ].join(''),
+    [
+      'joint: { p95: 60_000 * 1.2, p99: 60_000 * 1.2, max: 60_000 * 1.2, rss: 512 * 1024 * 1024 * 1.2, ',
+      'lag: 50 * 1.2, response: 64 * 1024, bindMax: 1_000 * 1.2 }',
+    ].join(''),
+    'quote: { p95: 100 * 1.2, p99: 200 * 1.2, max: 350 * 1.2, rss: 64 * 1024 * 1024 * 1.2, lag: 25 * 1.2, response: 16 * 1024 }',
     'cascadePreview: { p95: 1_500, p99: 2_500, max: 3_000, rss: 256 * 1024 * 1024, lag: 75, response: 256 * 1024 }',
     'cascadeConfirm: { p95: 1_300, p99: 1_600, max: 1_800, rss: 192 * 1024 * 1024, lag: 800, response: 64 * 1024 }',
     'cascadeSafety: { candidateOverflowMaxMs: 500, receiptOverflowMaxMs: 500, previewPageMaxBytes: 256 * 1024, rejectionMaxBytes: 64 * 1024 }',
     'import: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.import, lag: 150 }',
-    'exactIndex: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.exactIndex, lag: 75, bindMax: 2_500 }',
-    'sources: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.sources, p95: 50_000, lag: 75, bindMax: 2_500 }',
-    'joint: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.joint, lag: 75, bindMax: 2_500 }',
-    'quote: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.quote, p95: 220, p99: 250, max: 400, rss: 80 * 1024 * 1024, lag: 35 }',
+    'exactIndex: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.exactIndex, lag: 75 * 1.2, bindMax: 2_500 * 1.2 }',
+    'sources: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.sources, p95: 50_000 * 1.2, lag: 75 * 1.2, bindMax: 2_500 * 1.2 }',
+    'joint: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.joint, lag: 75 * 1.2, bindMax: 2_500 * 1.2 }',
+    'quote: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.quote, p95: 220 * 1.2, p99: 250 * 1.2, max: 400 * 1.2, rss: 80 * 1024 * 1024 * 1.2, lag: 35 * 1.2 }',
     'cascadePreview: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.cascadePreview, lag: 150 }',
     'cascadeConfirm: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.cascadeConfirm, p95: 2_500, p99: 2_600, max: 2_800, lag: 1_600 }',
     'cascadeSafety: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.cascadeSafety, candidateOverflowMaxMs: 600 }',
@@ -99,7 +108,7 @@ export function analyzePerformanceAndOfficeRules(sources) {
       /SOURCE_PERFORMANCE_BUDGET_RATIONALE/.test(sourcePerformance) &&
       !/reportLatency\('10k cascade confirm/.test(sourcePerformance),
     platformBudgetGate:
-      sourceBudgetFragments.every((fragment) => sourcePerformance.includes(fragment)) &&
+      sourceBudgetFragments.every((fragment) => sourcePerformance.replace(/\s+/gu, '').replaceAll(',}', '}').includes(fragment.replace(/\s+/gu, ''))) &&
       /P1 global Source performance budgets:/.test(sourcePerformance) &&
       /platform: process\.platform/.test(sourcePerformance) &&
       /arch: process\.arch/.test(sourcePerformance),

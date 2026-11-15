@@ -547,6 +547,26 @@ export class SqliteExternalSearchBudgetStore {
     );
   }
 
+  protected addSettledKnownCost(attemptId: string, costMicrousd: number, nowMs: number): void {
+    if (costMicrousd === 0) return;
+    this.db.run(
+      `UPDATE se_external_search_budget_buckets
+       SET known_cost_microusd_consumed = known_cost_microusd_consumed + ?,
+           last_observed_at_ms = max(last_observed_at_ms, ?), generation = generation + 1, updated_at_ms = ?
+       WHERE EXISTS (
+         SELECT 1 FROM se_external_search_attempts AS attempt
+         JOIN se_external_search_operations AS operation USING (operation_id)
+         WHERE attempt.attempt_id = ? AND attempt.attempt_seq <= operation.budget_settled_attempt_seq
+           AND operation.user_id = se_external_search_budget_buckets.user_id
+           AND strftime('%Y-%m-%d', attempt.intent_at_ms / 1000, 'unixepoch') = se_external_search_budget_buckets.day_key
+       )`,
+      costMicrousd,
+      nowMs,
+      nowMs,
+      attemptId,
+    );
+  }
+
   protected reconcileBudget(operationId: string, nowMs: number): void {
     const operation = this.db.get<OperationRow>('SELECT * FROM se_external_search_operations WHERE operation_id = ?', operationId);
     if (
@@ -568,7 +588,7 @@ export class SqliteExternalSearchBudgetStore {
          coalesce(sum(CASE WHEN attempt_kind = 'FETCH' AND intent_at_ms IS NOT NULL THEN 1 ELSE 0 END), 0) AS fetch_requests,
          coalesce(sum(CASE WHEN attempt_kind = 'FETCH' AND intent_at_ms IS NOT NULL THEN coalesce(actual_bytes, reserved_bytes) ELSE 0 END), 0) AS fetch_bytes,
          coalesce(sum(coalesce(known_cost_microusd, 0)), 0) AS known_cost
-       FROM se_external_search_attempts WHERE operation_id = ? AND attempt_seq > ?`,
+       FROM se_external_search_attempts WHERE operation_id = ? AND attempt_seq > ? AND state <> 'CANCELLED_BEFORE_SEND'`,
       operationId,
       operation.budget_settled_attempt_seq,
     )!;
@@ -604,8 +624,8 @@ export class SqliteExternalSearchBudgetStore {
       operation.user_id,
     );
     const poolUsage = new Map<string, { reserved: number; consumed: number }>();
-    const searchAttempts = this.db.all<{ quota_pool_ref: string; actual_credits: number | null; reserved_credits: number }>(
-      `SELECT quota_pool_ref, actual_credits, reserved_credits FROM se_external_search_attempts
+    const searchAttempts = this.db.all<{ quota_pool_ref: string; actual_credits: number | null; reserved_credits: number; state: string }>(
+      `SELECT quota_pool_ref, actual_credits, reserved_credits, state FROM se_external_search_attempts
        WHERE operation_id = ? AND attempt_seq > ? AND attempt_kind = 'SEARCH' AND intent_at_ms IS NOT NULL`,
       operationId,
       operation.budget_settled_attempt_seq,
@@ -613,7 +633,7 @@ export class SqliteExternalSearchBudgetStore {
     for (const attempt of searchAttempts) {
       const entry = poolUsage.get(attempt.quota_pool_ref) ?? { reserved: 0, consumed: 0 };
       entry.reserved += 1;
-      entry.consumed += attempt.actual_credits ?? attempt.reserved_credits;
+      entry.consumed += attempt.state === 'CANCELLED_BEFORE_SEND' ? 0 : (attempt.actual_credits ?? attempt.reserved_credits);
       poolUsage.set(attempt.quota_pool_ref, entry);
     }
     const unsent = operation.reserved_search_credits - searchAttempts.length;

@@ -20,6 +20,13 @@ export function sessionCacheRevision(session: ControlCenterSession | null, space
   ].join(':');
 }
 
+/** Forms survive content refreshes, but never a different session or read-access boundary. */
+export function sessionInteractionRevision(session: ControlCenterSession | null, space: keyof ControlCenterSession['readModels']): string {
+  if (session === null) return 'no-session';
+  const descriptor = session.readModels[space];
+  return [sessionIdentity(session), descriptor.permissionGeneration, descriptor.deletionGeneration, descriptor.schemaVersion].join(':');
+}
+
 export function replaceUserControl(current: ControlCenterSession, userControl: UserControlState): ControlCenterSession {
   return { ...current, userControl };
 }

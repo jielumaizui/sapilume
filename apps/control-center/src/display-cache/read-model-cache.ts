@@ -13,6 +13,44 @@ interface CacheSchema<T> {
   safeParse(value: unknown): { success: true; data: T } | { success: false };
 }
 
+export type DisplayCacheProtection = Pick<
+  DisplayCacheKey,
+  'installation' | 'userId' | 'sessionId' | 'permissionGeneration' | 'deletionGeneration' | 'schemaVersion'
+>;
+
+export function cacheProtection(session: ControlCenterSession, space: DisplayCacheSpace): DisplayCacheProtection {
+  const descriptor = session.readModels[space];
+  return {
+    installation: session.installationId,
+    userId: session.userControl.userId,
+    sessionId: session.sessionId,
+    permissionGeneration: descriptor.permissionGeneration,
+    deletionGeneration: descriptor.deletionGeneration,
+    schemaVersion: descriptor.schemaVersion,
+  };
+}
+
+export function responseMatchesProtection(response: CacheableResponse, protection: DisplayCacheProtection): boolean {
+  return (
+    response.readModel.permissionGeneration === protection.permissionGeneration &&
+    response.readModel.deletionGeneration === protection.deletionGeneration &&
+    response.readModel.schemaVersion === protection.schemaVersion
+  );
+}
+
+export function sameCacheProtection(left: DisplayCacheProtection, right: DisplayCacheProtection): boolean {
+  return (
+    sameCacheIdentity(left, right) &&
+    left.permissionGeneration === right.permissionGeneration &&
+    left.deletionGeneration === right.deletionGeneration &&
+    left.schemaVersion === right.schemaVersion
+  );
+}
+
+export function sameCacheIdentity(left: DisplayCacheProtection, right: DisplayCacheProtection): boolean {
+  return left.installation === right.installation && left.userId === right.userId && left.sessionId === right.sessionId;
+}
+
 function cacheKey<T extends CacheableResponse>(session: ControlCenterSession, space: DisplayCacheSpace, queryKey: string, response: T): DisplayCacheKey {
   return {
     installation: session.installationId,
@@ -35,7 +73,11 @@ function sameReadModelDescriptor(left: CacheableResponse['readModel'], right: Ca
     left.permissionGeneration === right.permissionGeneration &&
     left.deletionGeneration === right.deletionGeneration &&
     left.schemaVersion === right.schemaVersion &&
-    left.ownerWatermark === right.ownerWatermark
+    left.ownerWatermark === right.ownerWatermark &&
+    left.latestWrittenOwnerWatermark === right.latestWrittenOwnerWatermark &&
+    left.readiness === right.readiness &&
+    left.backlogCount === right.backlogCount &&
+    left.lastErrorCode === right.lastErrorCode
   );
 }
 
@@ -43,54 +85,58 @@ export function readCachedResponse<T extends CacheableResponse>(
   schema: CacheSchema<T>,
   space: DisplayCacheSpace,
   queryKey: string,
-): Promise<{ readonly value: T } | null>;
+  signal?: AbortSignal,
+): Promise<{ readonly protection: DisplayCacheProtection; readonly value: T | null }>;
 export function readCachedResponse<T extends CacheableResponse>(
   schema: CacheSchema<T>,
   space: DisplayCacheSpace,
   queryKey: readonly string[],
-): Promise<readonly { readonly value: T }[] | null>;
+  signal?: AbortSignal,
+): Promise<{ readonly protection: DisplayCacheProtection; readonly value: readonly T[] | null }>;
 export async function readCachedResponse<T extends CacheableResponse>(
   schema: CacheSchema<T>,
   space: DisplayCacheSpace,
   queryKey: string | readonly string[],
-): Promise<{ readonly value: T } | readonly { readonly value: T }[] | null> {
-  // A long-lived browser session is not proof that a cached generation is
-  // still current. Confirm against the server immediately before every read.
-  const version = await displayCache.version();
+  signal?: AbortSignal,
+): Promise<{ readonly protection: DisplayCacheProtection; readonly value: T | readonly T[] | null }> {
+  signal?.throwIfAborted();
+  // Capture the CAS token before the authoritative network confirmation. An
+  // unavailable optional cache still permits that confirmation and a network read.
+  const version = await displayCache.version(signal).catch(() => null);
+  signal?.throwIfAborted();
   const confirmed = await systemClient.loadSession();
-  const adoptedVersion = await reconcileSessionCache(confirmed, version);
-  if (adoptedVersion === null) return null;
+  signal?.throwIfAborted();
+  const protection = cacheProtection(confirmed, space);
+  if (version === null) return { protection, value: null };
+  const adoptedVersion = await reconcileSessionCache(confirmed, version, signal).catch(() => null);
+  signal?.throwIfAborted();
+  if (adoptedVersion === null) return { protection, value: null };
   const descriptor = confirmed.readModels[space];
   const records = await Promise.all(
     (typeof queryKey === 'string' ? [queryKey] : queryKey).map(async (key) => {
+      signal?.throwIfAborted();
       const record = await displayCache.readMatching<unknown>(
-        {
-          installation: confirmed.installationId,
-          userId: confirmed.userControl.userId,
-          sessionId: confirmed.sessionId,
-          space,
-          queryKey: key,
-          generation: descriptor.displayCacheGeneration,
-          permissionGeneration: descriptor.permissionGeneration,
-          deletionGeneration: descriptor.deletionGeneration,
-          schemaVersion: descriptor.schemaVersion,
-          watermark: descriptor.ownerWatermark,
-        },
+        { ...protection, space, queryKey: key, generation: descriptor.displayCacheGeneration, watermark: descriptor.ownerWatermark },
         adoptedVersion,
+        signal,
       );
+      signal?.throwIfAborted();
       if (record === null) return null;
       const parsed = schema.safeParse(record.value);
-      if (!parsed.success) {
-        await displayCache.delete(record.key);
+      if (!parsed.success || !sameReadModelDescriptor(parsed.data.readModel, descriptor)) {
+        await displayCache.delete(record.key, signal);
+        signal?.throwIfAborted();
         return null;
       }
-      return { value: parsed.data };
+      return parsed.data;
     }),
-  );
-  if (typeof queryKey === 'string') return records[0] ?? null;
-  const values = records.filter((record) => record !== null);
-  if (values.length !== records.length || (await displayCache.version()) !== adoptedVersion) return null;
-  return values;
+  ).catch(() => null);
+  signal?.throwIfAborted();
+  if (records === null) return { protection, value: null };
+  const currentVersion = await displayCache.version(signal).catch(() => null);
+  signal?.throwIfAborted();
+  if (currentVersion !== adoptedVersion || records.some((record) => record === null)) return { protection, value: null };
+  return { protection, value: typeof queryKey === 'string' ? (records[0] ?? null) : records.filter((record) => record !== null) };
 }
 
 export async function cacheResponse<T extends CacheableResponse>(
@@ -98,22 +144,31 @@ export async function cacheResponse<T extends CacheableResponse>(
   space: DisplayCacheSpace,
   queryKey: string,
   response: T,
+  signal?: AbortSignal,
 ): Promise<void> {
+  signal?.throwIfAborted();
   if (response.readModel.readiness !== 'CURRENT') return;
   const key = cacheKey(session, space, queryKey, response);
-  if (await displayCache.write(key, response, await displayCache.version())) return;
+  const initialVersion = await displayCache.version(signal);
+  signal?.throwIfAborted();
+  if (await displayCache.write(key, response, initialVersion, signal)) return;
+  signal?.throwIfAborted();
 
-  const version = await displayCache.version();
+  const version = await displayCache.version(signal);
+  signal?.throwIfAborted();
   const confirmed = await systemClient.loadSession();
-  const adoptedVersion = await reconcileSessionCache(confirmed, version);
+  signal?.throwIfAborted();
+  const adoptedVersion = await reconcileSessionCache(confirmed, version, signal);
+  signal?.throwIfAborted();
   if (adoptedVersion === null) return;
   if (sessionIdentity(confirmed) !== sessionIdentity(session) || !sameReadModelDescriptor(confirmed.readModels[space], response.readModel)) {
     return;
   }
-  await displayCache.write(key, response, adoptedVersion);
+  await displayCache.write(key, response, adoptedVersion, signal);
 }
 
-export async function reconcileSessionCache(session: ControlCenterSession, expectedVersion: number): Promise<number | null> {
+export async function reconcileSessionCache(session: ControlCenterSession, expectedVersion: number, signal?: AbortSignal): Promise<number | null> {
+  signal?.throwIfAborted();
   return displayCache.reconcile(
     session.installationId,
     session.userControl.userId,
@@ -142,6 +197,7 @@ export async function reconcileSessionCache(session: ControlCenterSession, expec
       },
     },
     expectedVersion,
+    signal,
   );
 }
 

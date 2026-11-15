@@ -43,6 +43,19 @@ import type { VerticalRouteContext } from './route-context.js';
 
 type EvolutionRouteContext = VerticalRouteContext<'evolution' | 'dataLifecycle' | 'userControl' | 'sourceEvidence', 'requireWebSession' | 'requestSignal'>;
 
+const EvolutionEvaluationParamsSchema = z.object({ evaluationId: z.string().uuid() });
+const EvolutionEvaluationDetailQuerySchema = z.object({ afterOrdinal: z.coerce.number().int().min(-1).max(99).default(-1) }).strict();
+
+const EvolutionEvaluationListQuerySchema = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(50).default(25),
+    afterCreatedAtMs: z.coerce.number().int().nonnegative().optional(),
+    afterEvaluationId: z.string().uuid().optional(),
+    history: z.literal('true').optional(),
+  })
+  .strict()
+  .refine((query) => (query.afterCreatedAtMs === undefined) === (query.afterEvaluationId === undefined));
+
 export function registerEvolutionRoutes({ app, options, requireWebSession, requestSignal, sendError }: EvolutionRouteContext): void {
   app.get('/api/v1/evolution', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
@@ -94,16 +107,7 @@ export function registerEvolutionRoutes({ app, options, requireWebSession, reque
 
   app.get('/api/v1/evolution/evaluations', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const parsed = z
-      .object({
-        limit: z.coerce.number().int().min(1).max(50).default(25),
-        afterCreatedAtMs: z.coerce.number().int().nonnegative().optional(),
-        afterEvaluationId: z.string().uuid().optional(),
-        history: z.literal('true').optional(),
-      })
-      .strict()
-      .refine((query) => (query.afterCreatedAtMs === undefined) === (query.afterEvaluationId === undefined))
-      .safeParse(request.query);
+    const parsed = EvolutionEvaluationListQuerySchema.safeParse(request.query);
     if (!parsed.success) return sendError(reply, 400, 'EVOLUTION_PAGE_INVALID');
     const after =
       parsed.data.afterCreatedAtMs === undefined
@@ -149,7 +153,7 @@ export function registerEvolutionRoutes({ app, options, requireWebSession, reque
   });
 
   app.post('/api/v1/evolution/evaluations/:evaluationId/decision-holdout', async (request, reply) => {
-    const params = z.object({ evaluationId: z.string().uuid() }).safeParse(request.params);
+    const params = EvolutionEvaluationParamsSchema.safeParse(request.params);
     const parsed = EvolutionDecisionHoldoutCommandSchema.safeParse(request.body);
     if (!params.success || !parsed.success) return sendError(reply, 400, 'EVOLUTION_DECISION_HOLDOUT_INVALID');
     try {
@@ -183,11 +187,8 @@ export function registerEvolutionRoutes({ app, options, requireWebSession, reque
 
   app.get('/api/v1/evolution/evaluations/:evaluationId', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const params = z.object({ evaluationId: z.string().uuid() }).safeParse(request.params);
-    const query = z
-      .object({ afterOrdinal: z.coerce.number().int().min(-1).max(99).default(-1) })
-      .strict()
-      .safeParse(request.query);
+    const params = EvolutionEvaluationParamsSchema.safeParse(request.params);
+    const query = EvolutionEvaluationDetailQuerySchema.safeParse(request.query);
     if (!params.success || !query.success) return sendError(reply, 400, 'EVOLUTION_DETAIL_INVALID');
     const detail = options.evolution.evaluationDetail(params.data.evaluationId, query.data.afterOrdinal);
     if (detail === null) return sendError(reply, 404, 'EVOLUTION_EVALUATION_UNKNOWN');
@@ -195,7 +196,7 @@ export function registerEvolutionRoutes({ app, options, requireWebSession, reque
   });
 
   app.post('/api/v1/evolution/evaluations/:evaluationId/cancel', async (request, reply) => {
-    const params = z.object({ evaluationId: z.string().uuid() }).safeParse(request.params);
+    const params = EvolutionEvaluationParamsSchema.safeParse(request.params);
     const parsed = EvolutionEvaluationCancelCommandSchema.safeParse(request.body);
     if (!params.success || !parsed.success) return sendError(reply, 400, 'EVOLUTION_EVALUATION_CANCEL_INVALID');
     try {

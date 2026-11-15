@@ -1,5 +1,6 @@
 import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { CAPABILITY_RUNTIME_FENCE_FILENAME } from '../adapters/capability-runtime/quickjs-fence.js';
 import { hashBoundedRegularFileNoFollow } from './bounded-file-digest.js';
 import { type RootIdentityV1, rootIdentityV1 } from './fs-target-discipline.js';
 import { LEGACY_ADOPTION_FENCE_FILENAME } from './legacy-adoption-fence.js';
@@ -7,6 +8,8 @@ import { LEGACY_ADOPTION_FENCE_FILENAME } from './legacy-adoption-fence.js';
 const MAX_CONTROL_FILE_BYTES = 1024 * 1024;
 const MAX_TOP_LEVEL_ENTRIES = 32;
 const REQUIRED_DATABASE = 'sapilume.db';
+const maximumFileBytes = (name: string): number =>
+  name === REQUIRED_DATABASE ? 2 * 1024 ** 3 : name === CAPABILITY_RUNTIME_FENCE_FILENAME ? 0 : MAX_CONTROL_FILE_BYTES;
 const DIRECTORY_ENTRIES = new Set(['backups', 'exports', 'codex-marketplace', 'logs']);
 const CONTROL_FILES = new Set(['installation.identity.json', 'external-change-inventory.json', 'control-center.runtime.json', 'platform-diagnostics.jsonl']);
 const LOCK_DIRECTORIES = new Set(['.sapilume-core.lock', '.sapilume-installer.lock']);
@@ -14,6 +17,10 @@ const DATABASE_TRANSIENTS = new Set(['sapilume.db-wal', 'sapilume.db-shm']);
 const FORBIDDEN_TRANSIENTS = new Set([
   'sapilume.db-journal',
   'sapilume.db.pre-restore',
+  'sapilume.db.pre-restore-committed',
+  'sapilume.db.pre-restore-committed-wal',
+  'sapilume.db.pre-restore-committed-shm',
+  'sapilume.db.pre-restore-committed-journal',
   'uninstall.in-progress',
   '.sapilume-portable-scratch',
   'office-parse-staging',
@@ -167,7 +174,7 @@ export function verifyLegacySnapshotEntry(entry: LegacySnapshotEntry): void {
     throw invalid(`${entry.name} identity changed after classification`);
   }
   if (entry.type === 'REGULAR_FILE') {
-    const reopened = hashBoundedRegularFileNoFollow(entry.path, entry.name === REQUIRED_DATABASE ? 2 * 1024 ** 3 : MAX_CONTROL_FILE_BYTES, invalid);
+    const reopened = hashBoundedRegularFileNoFollow(entry.path, maximumFileBytes(entry.name), invalid);
     if (reopened.bytes !== entry.bytes || reopened.sha256 !== entry.sha256) throw invalid(`${entry.name} content changed after classification`);
   }
 }
@@ -200,10 +207,7 @@ function describe(
       }),
     );
   }
-  const bounded =
-    type === 'REGULAR_FILE'
-      ? hashBoundedRegularFileNoFollow(path, name === REQUIRED_DATABASE ? 2 * 1024 ** 3 : MAX_CONTROL_FILE_BYTES, invalid)
-      : { bytes: null, sha256: null };
+  const bounded = type === 'REGULAR_FILE' ? hashBoundedRegularFileNoFollow(path, maximumFileBytes(name), invalid) : { bytes: null, sha256: null };
   return Object.freeze({
     name,
     path,
@@ -299,6 +303,7 @@ export function classifyLegacyInstallationRoot(
     }
     const path = join(root, name);
     if (name === REQUIRED_DATABASE) entries.push(describe(path, name, 'REGULAR_FILE', permissionRepairs, 0o644));
+    else if (name === CAPABILITY_RUNTIME_FENCE_FILENAME) entries.push(describe(path, name, 'REGULAR_FILE'));
     else if (CONTROL_FILES.has(name)) entries.push(describe(path, name, 'REGULAR_FILE'));
     else if (DIRECTORY_ENTRIES.has(name)) entries.push(describe(path, name, 'DIRECTORY', permissionRepairs, 0o755));
     else if (LOCK_DIRECTORIES.has(name)) entries.push(describe(path, name, 'DIRECTORY'));

@@ -67,6 +67,27 @@ it('runs the exact activated method on a new TASK and persists only one final SE
   const frozen = f.store.frozen(task.executionId)!;
   expect(frozen).toMatchObject({ purpose: 'TASK', methodKind: 'LEARNED', capabilityRevisionId: f.row.candidate_id, modelSnapshot: null });
   expect(frozen.initialCut.capabilityUse).toMatchObject({ evaluationId: f.row.evaluation_id });
+  const publicExecution = f.store.find(task.executionId, frozen.userId)!;
+  expect(f.store.findForStatus(task.executionId, frozen.userId)).toEqual({ execution: publicExecution, frozen });
+  expect(f.store.findForStatus(task.executionId, frozen.userId, frozen.callerKey)).toEqual({ execution: publicExecution, frozen });
+  expect(f.store.findForStatus(task.executionId, 'foreign-user')).toBeNull();
+  expect(f.store.findForStatus(task.executionId, frozen.userId, 'foreign-caller')).toBeNull();
+  expect(f.core.stack.capabilityCommands.readStatus('FOREIGN_AGENT', task.executionId)).toBeNull();
+  const training = db.get<{ execution_id: string }>("SELECT execution_id FROM ac_executions WHERE purpose = 'TRAIN' AND user_id = ? LIMIT 1", frozen.userId)!;
+  expect(training).toBeDefined();
+  expect(f.store.findForStatus(training.execution_id, frozen.userId)).toBeNull();
+  expect(f.core.stack.capabilityCommands.readStatus('WORKSHOP', training.execution_id)).toBeNull();
+  const reads = vi.spyOn(db, 'get');
+  try {
+    const presented = f.core.stack.capabilityCommands.readStatus('WORKSHOP', task.executionId)!;
+    expect(reads.mock.calls.filter(([sql, id]) => /^SELECT\s+\*\s+FROM\s+ac_executions\b/u.test(sql) && id === task.executionId)).toHaveLength(1);
+    for (const key of ['initialCut', 'currentRefs', 'permissionId', 'permissionGeneration', 'modelSnapshot', 'graphJson', 'budgetJson', 'claimToken']) {
+      expect(presented).not.toHaveProperty(key);
+    }
+    expect(presented).toMatchObject(publicExecution);
+  } finally {
+    reads.mockRestore();
+  }
   const modelCalls = db.get('SELECT COUNT(*) AS count FROM ev_model_attempts');
   for (let index = 0; index < 3; index += 1) await step(f.core, task.executionId);
   const status = CapabilityStatusSchema.parse(f.core.stack.capabilityCommands.readStatus('WORKSHOP', task.executionId));
@@ -80,7 +101,13 @@ it('runs the exact activated method on a new TASK and persists only one final SE
     task.executionId,
   )!;
   expect(usage.compute_elapsed_ms).toBeGreaterThan(0);
-  expect(f.core.stack.autonomySetup.read().usage.tasks).toEqual({ calls: 0, actualTokens: 0, computeMs: usage.compute_elapsed_ms });
+  const guardUsage = db.get<{ charged: number; pending: number }>(
+    'SELECT SUM(guard_charged_compute_ms) AS charged, COUNT(guard_reservation_token) AS pending FROM ac_execution_steps WHERE execution_id = ?',
+    task.executionId,
+  )!;
+  expect(guardUsage.charged).toBeGreaterThan(0);
+  expect(guardUsage.pending).toBe(0);
+  expect(f.core.stack.autonomySetup.read().usage.tasks).toEqual({ calls: 0, actualTokens: 0, computeMs: usage.compute_elapsed_ms + guardUsage.charged });
   db.run('UPDATE ac_execution_steps SET compute_elapsed_ms = NULL WHERE execution_id = ? AND node_id = 2', task.executionId);
   expect(f.core.stack.autonomySetup.read().usage.tasks.computeMs).toBeNull();
   expect(db.get('SELECT COUNT(*) AS count FROM ac_execution_steps WHERE execution_id = ? AND result_json IS NOT NULL', task.executionId)).toEqual({ count: 0 });
@@ -233,7 +260,7 @@ it.each(['MODEL', 'SCHEMA'] as const)(
       state: 'RESULT_COMMITTED',
     });
     expect(f.store.frozen(task.executionId)?.stepCursor).toBe(3);
-    expect(f.core.stack.evolution.selectTaskCapability({ evidence: [] }, f.capabilityId)).toBeNull();
+    expect(f.core.stack.evolution.selectTaskCapabilityCandidate({ evidence: [] }, f.capabilityId)).toBeNull();
     const work = f.core.stack.action.work('MAINTENANCE'),
       claim = work.claimDue(Date.now(), 1)[0]!;
     await expect(work.executeClaim(claim, new AbortController().signal)).rejects.toThrow('ACTION_METHOD_BINDING_INVALID');

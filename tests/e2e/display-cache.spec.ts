@@ -1,6 +1,5 @@
-import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { transformSync } from 'esbuild';
+import { displayCacheBrowserSource } from './display-cache-browser-fixture';
 import type { IndexedDisplayCache } from '../../apps/control-center/src/display-cache/indexed-display-cache';
 import type { DisplayCacheKey } from '../../apps/control-center/src/display-cache/display-cache-contract';
 
@@ -11,16 +10,6 @@ declare global {
 }
 
 const origin = 'http://127.0.0.1:45873';
-const moduleSource = transformSync(readFileSync(new URL('../../apps/control-center/src/display-cache/indexed-display-cache.ts', import.meta.url), 'utf8'), {
-  loader: 'ts',
-  format: 'esm',
-  target: 'es2022',
-}).code;
-const policySource = transformSync(readFileSync(new URL('../../apps/control-center/src/display-cache/display-cache-policy.ts', import.meta.url), 'utf8'), {
-  loader: 'ts',
-  format: 'esm',
-  target: 'es2022',
-}).code;
 const key: DisplayCacheKey = {
   installation: 'isolated-installation',
   userId: 'isolated-user',
@@ -43,10 +32,8 @@ test.describe('Windows display cache native IndexedDB transactions', () => {
     await context.route(`${origin}/**`, async (route) => {
       await route.fulfill(
         route.request().url().endsWith('/cache.js')
-          ? { contentType: 'text/javascript', body: moduleSource }
-          : route.request().url().endsWith('/display-cache-policy')
-            ? { contentType: 'text/javascript', body: policySource }
-            : { contentType: 'text/html', body: '<!doctype html><title>Isolated cache transaction test</title>' },
+          ? { contentType: 'text/javascript', body: displayCacheBrowserSource }
+          : { contentType: 'text/html', body: '<!doctype html><title>Isolated cache transaction test</title>' },
       );
     });
   });
@@ -185,7 +172,7 @@ test.describe('Windows display cache native IndexedDB transactions', () => {
     await page.goto(origin);
     const result = await page.evaluate(async (url) => {
       const database = await new Promise<IDBDatabase>((resolve, reject) => {
-        const request = indexedDB.open('sapilume-display-cache', 5);
+        const request = indexedDB.open('sapilume-display-cache', 6);
         request.onupgradeneeded = () => {
           request.result.createObjectStore('future-records').put('retained', 'sentinel');
         };
@@ -211,7 +198,7 @@ test.describe('Windows display cache native IndexedDB transactions', () => {
         database.close();
       }
     }, `${origin}/cache.js`);
-    expect(result).toEqual({ errorName: 'VersionError', retained: 'retained', version: 5 });
+    expect(result).toEqual({ errorName: 'VersionError', retained: 'retained', version: 6 });
   });
 
   test('rolls back condition adoption and record deletion in the same native transaction', async ({ page }) => {

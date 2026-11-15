@@ -1,3 +1,8 @@
+import { opendirSync } from 'node:fs';
+import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
+import { rootIdentityV1 } from './root-identity-v1.js';
+import { type InstallContainerState } from './installation-owned-preparation-contract.js';
+import { cleanupAndRethrow } from '../support/resource-cleanup.js';
 import type { CoreServiceController } from '@sapilume/agent-connector-bridge/core-service';
 import type { InstallationCredentialStore } from '../platform/platform-adapter.js';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
@@ -15,9 +20,12 @@ import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import { runArtifactDeletionWithProgress } from './lifecycle-artifact-deletion-progress.js';
 import { sha256Bytes } from './lifecycle-artifact-entry.js';
 import type { LifecycleExternalEffectRegistry } from './lifecycle-external-effects.js';
-import { decodeInstallExternalEffectApplyPlan } from './lifecycle-install-artifact.js';
+import { decodeInstallExternalEffectApplyPlan, decodeInstallOwnedActions } from './lifecycle-install-artifact.js';
 import { readLifecycleActionPlan, readLifecycleOperationFacts, removeLifecycleOperationArtifact } from './lifecycle-operation-artifact.js';
 import {
+  inspectInstallOwnedContainers,
+  removeInstallOwnedContainer,
+  removeInstallInitialLog,
   removeLifecycleDataGeneration,
   removeLifecycleExecutable,
   removeLifecycleStableLauncher,
@@ -72,6 +80,7 @@ export class InstallationLifecycleInstallRollback {
       }
       const initialFresh = operation.phasePayload.installMode === 'FRESH';
       const createsData = operation.phasePayload.installMode !== 'RETAINED_REINSTALL';
+      const controlIdentity = rootIdentityV1(this.layout.controlRoot, invalid);
       if (current.launcherControl.operationControl?.status === 'ROLLED_BACK') {
         removeLifecycleOperationArtifact({
           descriptor: operation.phasePayload.operationArtifact,
@@ -79,7 +88,9 @@ export class InstallationLifecycleInstallRollback {
           kind: 'INSTALL',
           operationsRoot: current.coordinatorPayload.roots.operationsRoot,
         });
+        this.finishOperationsParent(operation.phasePayload.rollbackOperationsParent);
         if (initialFresh) {
+          this.assertFreshRollbackRemainder(baton);
           this.store.removeExact(current.launcherControl.storeRevision, baton);
         } else {
           this.finalizeReinstall(current, baton);
@@ -104,6 +115,9 @@ export class InstallationLifecycleInstallRollback {
         operationsRoot: current.coordinatorPayload.roots.operationsRoot,
         planRef: facts['cleanupPlanRef'],
       });
+      const ownership = decodeInstallOwnedActions(actions, this.layout, pair.platform);
+      inspectInstallOwnedContainers(this.layout, ownership.containers);
+      const ownedParent = (key: InstallContainerState['key']) => ownership.containers.find((entry) => entry.key === key);
       const sourceActions = actions.filter(
         ({ ownerKind, objectRef }) => ownerKind === 'IDENTITY' && objectRef === `${this.layout.lifecycleStorePath}#installationState`,
       );
@@ -164,7 +178,7 @@ export class InstallationLifecycleInstallRollback {
         kind: 'INSTALL',
         objectRef: assetDescriptor.root,
         inventorySha256: assetDescriptor.inventoryDigest,
-        remove: (progress) => removeExternalAssets(assetDescriptor, this.layout, progress),
+        remove: (progress) => removeExternalAssets(assetDescriptor, this.layout, progress, controlIdentity),
       });
 
       const executable = actions.filter(({ ownerKind, objectRef }) => ownerKind === 'EXECUTABLE' && objectRef === pair.executableRoot);
@@ -176,7 +190,7 @@ export class InstallationLifecycleInstallRollback {
         kind: 'INSTALL',
         objectRef: pair.executableRoot,
         inventoryBytes: executable[0]!.after,
-        remove: (progress) => removeLifecycleExecutable(pair, executable[0]!.after!, this.layout, progress),
+        remove: (progress) => removeLifecycleExecutable(pair, executable[0]!.after!, this.layout, progress, ownedParent('EXECUTABLE_PARENT')),
       });
 
       const runtime = actions.filter(({ ownerKind, objectRef }) => ownerKind === 'EXECUTABLE' && objectRef === current!.launcherControl.stableRuntime.root);
@@ -190,11 +204,11 @@ export class InstallationLifecycleInstallRollback {
           kind: 'INSTALL',
           objectRef: stableRuntime.root,
           inventoryBytes: runtime[0]!.after,
-          remove: (progress) => removeLifecycleStableRuntime(stableRuntime, runtime[0]!.after!, progress),
+          remove: (progress) => removeLifecycleStableRuntime(stableRuntime, runtime[0]!.after!, progress, ownedParent('RUNTIME_PARENT')),
         });
         const launcher = actions.filter(({ ownerKind, objectRef }) => ownerKind === 'EXECUTABLE' && objectRef === current!.launcherControl.stableLauncher.path);
         if (launcher.length !== 1 || launcher[0]!.after === null) throw invalid('stable launcher cleanup action is invalid');
-        removeLifecycleStableLauncher(current.launcherControl.stableLauncher.path, launcher[0]!.after);
+        removeLifecycleStableLauncher(current.launcherControl.stableLauncher.path, launcher[0]!.after, ownedParent('LAUNCHER_PARENT'));
       } else if (runtime.length !== 0) {
         throw invalid('retained reinstall attempted to own the stable runtime');
       }
@@ -207,49 +221,90 @@ export class InstallationLifecycleInstallRollback {
         throw invalid('retained reinstall attempted to own retained data');
       }
 
-      current = this.store.compareAndSwap(current.launcherControl.storeRevision, baton, (value) => ({
-        ...value,
-        launcherControl: {
-          ...value.launcherControl,
-          storeRevision: value.launcherControl.storeRevision + 1,
-          operationalHealth: 'HEALTHY',
-          applicationBarrier: {
-            ...value.launcherControl.applicationBarrier,
-            mode: 'CLOSED',
-            reason: 'INSTALL_ROLLED_BACK',
-            sinceMs: Date.now(),
+      for (const log of ownership.initialLogs) removeInstallInitialLog(this.layout, log, ownedParent('LOGS_PARENT'));
+      for (const container of [...ownership.containers].reverse()) {
+        if (container.key !== 'OPERATIONS_PARENT') removeInstallOwnedContainer(this.layout, container);
+      }
+      const operationsParent = ownedParent('OPERATIONS_PARENT') ?? null;
+      current = this.store.compareAndSwap(current.launcherControl.storeRevision, baton, (value) => {
+        const latestOperation = value.coordinatorPayload.currentOperation;
+        if (latestOperation?.kind !== 'INSTALL' || latestOperation.operationId !== operation.operationId) throw invalid('rollback operation changed');
+        return {
+          ...value,
+          launcherControl: {
+            ...value.launcherControl,
+            storeRevision: value.launcherControl.storeRevision + 1,
+            operationalHealth: 'HEALTHY',
+            applicationBarrier: {
+              ...value.launcherControl.applicationBarrier,
+              mode: 'CLOSED',
+              reason: 'INSTALL_ROLLED_BACK',
+              sinceMs: Date.now(),
+            },
+            activePairRevision: initialFresh
+              ? value.launcherControl.activePairRevision
+              : (value.launcherControl.launcherView?.baseActivePairRevision ?? value.launcherControl.activePairRevision - 1) + 2,
+            installationState: sourceState ?? value.launcherControl.installationState,
+            launcherView: null,
+            operationControl: {
+              operationId: operation.operationId,
+              kindToken: 'INSTALL',
+              status: 'ROLLED_BACK',
+              updatedAtMs: Date.now(),
+            },
           },
-          activePairRevision: initialFresh
-            ? value.launcherControl.activePairRevision
-            : (value.launcherControl.launcherView?.baseActivePairRevision ?? value.launcherControl.activePairRevision - 1) + 2,
-          installationState: sourceState ?? value.launcherControl.installationState,
-          launcherView: null,
-          operationControl: {
-            operationId: operation.operationId,
-            kindToken: 'INSTALL',
-            status: 'ROLLED_BACK',
-            updatedAtMs: Date.now(),
+          coordinatorPayload: {
+            ...value.coordinatorPayload,
+            serviceRef: null,
+            credentialRefs: [],
+            externalAssets: null,
+            externalEffects: [],
+            currentOperation: {
+              ...operation,
+              phasePayload: {
+                ...operation.phasePayload,
+                ...latestOperation.phasePayload,
+                rollbackOperationsParent: operationsParent,
+              },
+            },
           },
-        },
-        coordinatorPayload: {
-          ...value.coordinatorPayload,
-          serviceRef: null,
-          credentialRefs: [],
-          externalAssets: null,
-          externalEffects: [],
-        },
-      }));
+        };
+      });
       removeLifecycleOperationArtifact({
         descriptor: operation.phasePayload.operationArtifact,
         operationId: operation.operationId,
         kind: 'INSTALL',
         operationsRoot: current.coordinatorPayload.roots.operationsRoot,
       });
-      if (initialFresh) this.store.removeExact(current.launcherControl.storeRevision, baton);
-      else this.finalizeReinstall(current, baton);
+      this.finishOperationsParent(operationsParent);
+      if (initialFresh) {
+        this.assertFreshRollbackRemainder(baton);
+        this.store.removeExact(current.launcherControl.storeRevision, baton);
+      } else this.finalizeReinstall(current, baton);
+    } catch (error) {
+      cleanupAndRethrow(error, 'lifecycle operation and lock release failed', [() => baton.release()]);
     } finally {
-      if (baton.isHeld()) baton.release();
+      baton.release();
     }
+  }
+
+  private finishOperationsParent(parent: InstallContainerState | null | undefined): void {
+    if (parent === null || parent === undefined) return;
+    inspectInstallOwnedContainers(this.layout, [parent]);
+    removeInstallOwnedContainer(this.layout, parent);
+  }
+
+  private assertFreshRollbackRemainder(baton: ReturnType<typeof acquireInstallationLifecycleLock>): void {
+    const directory = opendirSync(this.layout.installationRoot, { bufferSize: 2 });
+    try {
+      const entry = directory.readSync();
+      if (entry?.name !== 'control' || !entry.isDirectory() || directory.readSync() !== null) {
+        throw invalid('fresh rollback retains an unowned installation entry');
+      }
+    } finally {
+      directory.closeSync();
+    }
+    baton.assertOnlyAdministrativeEntries(secureNativeFiles.describeOwnerOnlyRegularFile(this.layout.lifecycleStorePath, true));
   }
 
   private finalizeReinstall(current: CurrentInstallationLifecyclePayload, baton: ReturnType<typeof acquireInstallationLifecycleLock>): void {

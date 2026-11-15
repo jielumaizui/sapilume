@@ -48,6 +48,10 @@ export const DirectoryBindingViewSchema = z
   .strict();
 export type DirectoryBindingView = z.infer<typeof DirectoryBindingViewSchema>;
 
+export const DirectoryBindingLookupCommandSchema = z.object({ rootPath: DirectoryBindingViewSchema.shape.rootPath }).strict();
+export const DirectoryBindingLookupResponseSchema = z.object({ bindingId: DirectoryBindingViewSchema.shape.bindingId.nullable() }).strict();
+export type DirectoryBindingLookupResponse = z.infer<typeof DirectoryBindingLookupResponseSchema>;
+
 export const DirectoryBindingPreviewCommandSchema = z
   .object({
     rootPath: z.string().min(1).max(4_096),

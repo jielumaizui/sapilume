@@ -31,6 +31,7 @@ DirectoryScanHandle* directory_scan_handle(napi_env env, napi_value value, bool 
 napi_value open_directory_scan(napi_env env, napi_callback_info info);
 napi_value close_directory_scan(napi_env env, napi_callback_info info);
 napi_value read_directory_scan_page(napi_env env, napi_callback_info info);
+napi_value directory_scan_generation(napi_env env, napi_callback_info info);
 napi_value stat_directory_scan_entry(napi_env env, napi_callback_info info);
 
 } // namespace sapilume::secure_files

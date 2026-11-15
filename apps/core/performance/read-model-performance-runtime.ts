@@ -99,7 +99,7 @@ export interface IsolatedCore {
   readonly bindMs: number;
   startLagMeasurement(): Promise<void>;
   readLagP99Ms(): Promise<number>;
-  readResidentBytes(): Promise<number>;
+  readResidentBytes(scope?: 'core' | 'tree'): Promise<number>;
   close(): Promise<void>;
 }
 
@@ -314,6 +314,7 @@ async function finishIsolatedCoreStartup(
   closeWindowsChild?: (failedStartup: boolean) => Promise<void>,
 ): Promise<IsolatedCore> {
   let phase = 'module-loading';
+  const startupTiming: Partial<Record<'start-core' | 'open-control-center' | 'ready', { childElapsedMs: number; observedElapsedMs: number }>> = {};
   let boundAtMs: number | undefined;
   void bindMs.then(
     (elapsed) => {
@@ -329,6 +330,7 @@ async function finishIsolatedCoreStartup(
       port,
       elapsedMs: Math.round(performance.now() - startedAtMs),
       boundAtMs,
+      startupTiming,
       exitCode: child.exitCode,
       stderrTail: Buffer.concat(stderr).toString('utf8'),
     });
@@ -348,10 +350,21 @@ async function finishIsolatedCoreStartup(
       if (typeof message !== 'object' || message === null || !('kind' in message)) return;
       if (message.kind === 'startup-phase' && 'phase' in message && (message.phase === 'start-core' || message.phase === 'open-control-center')) {
         phase = message.phase;
+        if (
+          'childElapsedMs' in message &&
+          typeof message.childElapsedMs === 'number' &&
+          Number.isFinite(message.childElapsedMs) &&
+          message.childElapsedMs >= 0
+        ) {
+          startupTiming[message.phase] = { childElapsedMs: message.childElapsedMs, observedElapsedMs: performance.now() - startedAtMs };
+        }
         return;
       }
       if ((message as { kind: unknown }).kind !== 'ready') return;
       if (!('canonicalUrl' in message) || typeof message.canonicalUrl !== 'string' || !('openUrl' in message) || typeof message.openUrl !== 'string') return;
+      if ('childElapsedMs' in message && typeof message.childElapsedMs === 'number' && Number.isFinite(message.childElapsedMs) && message.childElapsedMs >= 0) {
+        startupTiming.ready = { childElapsedMs: message.childElapsedMs, observedElapsedMs: performance.now() - startedAtMs };
+      }
       cleanup();
       resolve({ canonicalUrl: message.canonicalUrl, openUrl: message.openUrl });
     };
@@ -361,6 +374,7 @@ async function finishIsolatedCoreStartup(
     child.on('message', receive);
   });
   const measuredBindMs = await bindMs;
+  console.info(JSON.stringify({ kind: 'isolated-core-startup', pid: child.pid, bindMs: measuredBindMs, startupTiming }));
   const origin = new URL(ready.canonicalUrl).origin;
   const canonicalHost = new URL(origin).host;
   const ticket = new URLSearchParams(new URL(ready.openUrl).hash.slice(1)).get('sapilume-bootstrap');
@@ -369,7 +383,8 @@ async function finishIsolatedCoreStartup(
   // macOS. The harness connects to the already-known loopback listener while
   // preserving the production Host and Origin checks byte-for-byte.
   const session = await bootstrapSession(port, canonicalHost, origin, ticket);
-  const residentReader = process.platform === 'darwin' ? bindResidentReader(child) : undefined;
+  const residentReader = process.platform === 'darwin' || process.platform === 'win32' ? bindResidentReader(child) : undefined;
+  const memoryPeak = { coreBytes: 0, childBytes: 0, totalBytes: 0, processCount: 0, samples: 0 };
   let closing: Promise<void> | undefined;
   return {
     child,
@@ -388,18 +403,21 @@ async function finishIsolatedCoreStartup(
         );
         return value;
       }),
-    readResidentBytes: () => {
-      if (residentReader !== undefined) return residentReader.read();
-      if (process.platform !== 'win32') {
-        const pid = child.pid;
-        if (pid === undefined) throw new Error('isolated Core has no process id');
-        return residentBytes(pid);
+    readResidentBytes: async (scope = 'core') => {
+      if (residentReader !== undefined) {
+        if (scope === 'core') return residentReader.read();
+        const sample = await residentReader.readTree();
+        memoryPeak.coreBytes = Math.max(memoryPeak.coreBytes, sample.residentBytes);
+        memoryPeak.childBytes = Math.max(memoryPeak.childBytes, sample.childResidentBytes);
+        memoryPeak.totalBytes = Math.max(memoryPeak.totalBytes, sample.totalResidentBytes);
+        memoryPeak.processCount = Math.max(memoryPeak.processCount, sample.processCount);
+        memoryPeak.samples += 1;
+        return sample.totalResidentBytes;
       }
-      return childRequest(child, { kind: 'read-rss' }, 'rss-result', (message) => {
-        const value = message['rssBytes'];
-        if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('isolated Core returned invalid RSS');
-        return value;
-      });
+      const pid = child.pid;
+      if (pid === undefined) throw new Error('isolated Core has no process id');
+      if (scope === 'tree') throw new Error('owned process RSS requires a supported native platform');
+      return residentBytes(pid);
     },
     close: () => {
       if (closing !== undefined) return closing;
@@ -407,6 +425,7 @@ async function finishIsolatedCoreStartup(
         const failures: unknown[] = [];
         try {
           residentReader?.dispose();
+          if (memoryPeak.samples > 0) console.info(JSON.stringify({ kind: 'isolated-core-memory', pid: child.pid, scope: 'owned-tree', ...memoryPeak }));
         } catch (error) {
           failures.push(error);
         }
@@ -426,7 +445,7 @@ async function finishIsolatedCoreStartup(
 
 /** Uses the reader owned by this isolated Core's startup and close lifecycle. */
 export function isolatedCoreResidentBytes(core: IsolatedCore): Promise<number> {
-  return core.readResidentBytes();
+  return core.readResidentBytes('tree');
 }
 
 export async function startIsolatedCore(dataDir: string): Promise<IsolatedCore> {
@@ -528,23 +547,26 @@ export async function measureConcurrentHttp(
   };
   for (let index = 0; index < warmupGroups; index += 1) await runGroup(false, []);
   await new Promise((resolve) => setTimeout(resolve, 1_000));
+  // Delta endpoints must include the same owned process tree. Newly created
+  // helpers still count in the peak; existing helpers are not new allocation.
   const baselineRss = await isolatedCoreResidentBytes(core);
   let peakRss = baselineRss;
   let sampling = true;
-  const samplingLoop = (async () => {
-    while (sampling) {
-      peakRss = Math.max(peakRss, await isolatedCoreResidentBytes(core));
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-  })();
-  if (process.platform === 'win32') void samplingLoop.catch(() => undefined);
+  let samplingLoop: Promise<void> | undefined;
   const samples: number[] = [];
   let maxResponseBytes = 0;
-  if (process.platform !== 'win32') await core.startLagMeasurement();
   let measurementFailed = false;
   let measurementError: unknown;
   try {
-    if (process.platform === 'win32') await core.startLagMeasurement();
+    samplingLoop = (async () => {
+      while (sampling) {
+        peakRss = Math.max(peakRss, await isolatedCoreResidentBytes(core));
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    })();
+    // Handle an early rejection now; finally still awaits the original promise.
+    void samplingLoop.catch(() => undefined);
+    await core.startLagMeasurement();
     for (let group = 0; group < sampleGroups; group += 1) {
       maxResponseBytes = Math.max(maxResponseBytes, await runGroup(true, samples));
       await new Promise<void>((resolve) => setImmediate(resolve));
@@ -558,7 +580,7 @@ export async function measureConcurrentHttp(
     try {
       await samplingLoop;
     } catch (samplingError) {
-      if (process.platform === 'win32' && measurementFailed) {
+      if (measurementFailed) {
         throw new AggregateError([measurementError, samplingError], 'isolated Core measurement and RSS sampling both failed');
       }
       throw samplingError;

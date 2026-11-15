@@ -247,7 +247,7 @@ export function JudgmentStandardEditor({
           },
           recommendedObservation: draft.recommendedObservation.trim() || null,
         },
-        temporalValidity: { kind: 'STANDING' } as const,
+        temporalValidity: current === undefined ? ({ kind: 'STANDING' } as const) : current.temporalValidity,
         materialApplicabilityCovered: draft.materialApplicabilityCovered,
         expectedP5Revision: settings.p5Revision,
         expectedJudgmentStandardFormationRevision: settings.judgmentStandardFormationRevision,

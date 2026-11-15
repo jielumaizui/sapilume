@@ -12,7 +12,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function fixture() {
+async function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'sapilume-asset-refresh-'));
   roots.push(root);
   const layout = resolveInstallLayout({ HOME: join(root, 'home') }, join(root, 'installation'));
@@ -20,17 +20,17 @@ function fixture() {
   mkdirSync(sourceRoot, { mode: 0o700 });
   writeFileSync(join(sourceRoot, 'bridge.js'), 'old bridge', { mode: 0o600 });
   const platform = process.platform === 'win32' ? 'win32' : 'darwin';
-  const before = materializeExternalAssets({ layout, sourceRoot, platform });
+  const before = await materializeExternalAssets({ layout, sourceRoot, platform });
   const operationId = randomUUID();
   return { layout, sourceRoot, before, operationId, platform } as const;
 }
 
 describe('journaled external asset refresh', () => {
-  it('preserves an exact old tree until the new inventory verifies, and resumes publication idempotently', () => {
-    const input = fixture();
-    expect(prepareExternalAssetRefresh(input)).toBeNull();
+  it('preserves an exact old tree until the new inventory verifies, and resumes publication idempotently', async () => {
+    const input = await fixture();
+    expect(await prepareExternalAssetRefresh(input)).toBeNull();
     writeFileSync(join(input.sourceRoot, 'bridge.js'), 'current bridge', { mode: 0o600 });
-    const plan = prepareExternalAssetRefresh(input)!;
+    const plan = (await prepareExternalAssetRefresh(input))!;
     expect(plan).not.toBeNull();
     expect(readFileSync(join(input.layout.externalAssetsRoot, 'bridge.js'), 'utf8')).toBe('old bridge');
     applyExternalAssetRefresh(input.layout, input.operationId, plan);
@@ -44,21 +44,21 @@ describe('journaled external asset refresh', () => {
     expect(existsSync(retired)).toBe(false);
   });
 
-  it('refuses foreign old bytes before staging, and rechecks the old tree after planning', () => {
-    const input = fixture();
+  it('refuses foreign old bytes before staging, and rechecks the old tree after planning', async () => {
+    const input = await fixture();
     writeFileSync(join(input.sourceRoot, 'bridge.js'), 'current bridge', { mode: 0o600 });
     writeFileSync(join(input.layout.externalAssetsRoot, 'bridge.js'), 'foreign bridge');
-    expect(() => prepareExternalAssetRefresh(input)).toThrow();
+    await expect(prepareExternalAssetRefresh(input)).rejects.toThrow();
     writeFileSync(join(input.layout.externalAssetsRoot, 'bridge.js'), 'old bridge');
-    const plan = prepareExternalAssetRefresh(input)!;
+    const plan = (await prepareExternalAssetRefresh(input))!;
     writeFileSync(join(input.layout.externalAssetsRoot, 'bridge.js'), 'foreign bridge');
     expect(() => applyExternalAssetRefresh(input.layout, input.operationId, plan)).toThrow();
     expect(readFileSync(join(input.layout.externalAssetsRoot, 'bridge.js'), 'utf8')).toBe('foreign bridge');
   });
-  it.each(['old-retired', 'new-published'] as const)('resumes after the %s publication boundary', (phase) => {
-    const input = fixture();
+  it.each(['old-retired', 'new-published'] as const)('resumes after the %s publication boundary', async (phase) => {
+    const input = await fixture();
     writeFileSync(join(input.sourceRoot, 'bridge.js'), 'current bridge');
-    const plan = prepareExternalAssetRefresh(input)!;
+    const plan = (await prepareExternalAssetRefresh(input))!;
     const staged = join(input.layout.controlRoot, `agent-assets-${input.operationId}-next`);
     const retired = join(input.layout.controlRoot, `agent-assets-${input.operationId}-previous`);
     renameSync(input.layout.externalAssetsRoot, retired);
@@ -71,10 +71,10 @@ describe('journaled external asset refresh', () => {
     expect(existsSync(retired)).toBe(false);
   });
 
-  it('rejects changed staged bytes without retiring the old root', () => {
-    const input = fixture();
+  it('rejects changed staged bytes without retiring the old root', async () => {
+    const input = await fixture();
     writeFileSync(join(input.sourceRoot, 'bridge.js'), 'current bridge');
-    const plan = prepareExternalAssetRefresh(input)!;
+    const plan = (await prepareExternalAssetRefresh(input))!;
     const staged = join(input.layout.controlRoot, `agent-assets-${input.operationId}-next`);
     writeFileSync(join(staged, 'bridge.js'), 'foreign staged bytes');
     expect(() => applyExternalAssetRefresh(input.layout, input.operationId, plan)).toThrow(/inventory/u);

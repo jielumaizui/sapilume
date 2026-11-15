@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   BASELINE_BEHAVIOR_BUNDLE,
+  BASELINE_BEHAVIOR_DIGEST,
   BehaviorPolicyBundleSchema,
   behaviorPolicyDigest,
   changesOnlyTarget,
@@ -9,9 +10,21 @@ import {
 } from './behavior-policy.js';
 
 describe('versioned behavior policy', () => {
+  it('keeps the canonical baseline digest stable when shared defaults receive an accidental write', () => {
+    const before = behaviorPolicyDigest(BASELINE_BEHAVIOR_BUNDLE);
+    const budget = BASELINE_BEHAVIOR_BUNDLE.context.optionalBudgetPercent;
+    try {
+      Reflect.set(BASELINE_BEHAVIOR_BUNDLE.context, 'optionalBudgetPercent', 75);
+      expect(behaviorPolicyDigest(BASELINE_BEHAVIOR_BUNDLE)).toBe(before);
+    } finally {
+      Reflect.set(BASELINE_BEHAVIOR_BUNDLE.context, 'optionalBudgetPercent', budget);
+    }
+  });
+
   it('reads historical V1 without changing its bytes or digest and keeps P5 disabled', () => {
     const bytes = JSON.stringify(BASELINE_BEHAVIOR_BUNDLE);
     const digest = behaviorPolicyDigest(BASELINE_BEHAVIOR_BUNDLE);
+    expect(digest).toBe(BASELINE_BEHAVIOR_DIGEST);
     expect(decisionSupportDelivery(BehaviorPolicyBundleSchema.parse(JSON.parse(bytes)))).toEqual({ state: 'DISABLED_NO_USER_ENABLEMENT' });
     expect(JSON.stringify(BehaviorPolicyBundleSchema.parse(JSON.parse(bytes)))).toBe(bytes);
     expect(behaviorPolicyDigest(BehaviorPolicyBundleSchema.parse(JSON.parse(bytes)))).toBe(digest);

@@ -127,6 +127,23 @@ it('displays the real fixed denominator and unknown cost without enabling an una
   }
 });
 
+it.each(['zh', 'en'] as const)('shows the initial estimate and current resource wait without activation in %s', async (locale) => {
+  const result = detail();
+  result.state = 'TRAINING';
+  result.reasonCode = null;
+  result.learningMethod = { ...result.learningMethod!, state: 'NOT_STARTED', budgetWait: true };
+  vi.spyOn(capabilityClient, 'learning').mockResolvedValue(result);
+  const view = await mount(<CapabilityLearningDetail id={result.learningAttemptId} locale={locale} />);
+  try {
+    expect(view.container.textContent).toContain(locale === 'zh' ? '创建时的预算估计：1632 天' : 'Initial budget estimate: 1632 days');
+    expect(view.container.textContent).toContain(locale === 'zh' ? '等待预算或评估容量可用后继续' : 'Waiting for budget or evaluation capacity to continue');
+    expect(view.container.textContent).not.toContain(locale === 'zh' ? '证据不可用' : 'Evidence unavailable');
+    expect([...view.container.querySelectorAll('button')].some((item) => /启用学习流程|Activate learner/u.test(item.textContent ?? ''))).toBe(false);
+  } finally {
+    await view.close();
+  }
+});
+
 it('activates only the qualified learner revision and refreshes its current slot', async () => {
   const result = detail(),
     candidateId = crypto.randomUUID(),

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { bindResidentReader } from './resident-reader.js';
 
 interface NativeReader {
-  snapshot(pid?: unknown, birth?: unknown): { residentBytes: number; startAbstime: bigint; exitAbstime: bigint };
+  snapshot(pid?: unknown, birth?: unknown): { residentBytes: number; birthToken: bigint; exitToken: bigint };
 }
 
 const children: { child: ChildProcessWithoutNullStreams; closed: Promise<void> }[] = [];
@@ -70,13 +70,13 @@ describe.skipIf(process.platform !== 'darwin')('Darwin external RSS native owner
     expect(ps[1]).toMatch(/^T/u);
     const native = createRequire(import.meta.url)('./build/Release/resident_reader.node') as NativeReader;
     const actual = native.snapshot(child.pid);
-    expect(actual.startAbstime).toBeGreaterThan(0n);
-    expect(actual.exitAbstime).toBe(0n);
+    expect(actual.birthToken).toBeGreaterThan(0n);
+    expect(actual.exitToken).toBe(0n);
     expect(actual.residentBytes).toBe(Number(ps[0]) * 1024);
     const reader = bindResidentReader(child);
-    expect(reader.startAbstime).toBe(actual.startAbstime);
+    expect(reader.birthToken).toBe(actual.birthToken);
     await expect(reader.read()).resolves.toBe(actual.residentBytes);
-    expect(() => native.snapshot(child.pid, actual.startAbstime + 1n)).toThrow(expect.objectContaining({ code: 'ERR_RSS_IDENTITY' }));
+    expect(() => native.snapshot(child.pid, actual.birthToken + 1n)).toThrow(expect.objectContaining({ code: 'ERR_RSS_IDENTITY' }));
     reader.dispose();
   });
 
@@ -86,13 +86,16 @@ describe.skipIf(process.platform !== 'darwin')('Darwin external RSS native owner
     await expect(reader.read()).resolves.toBeGreaterThan(0);
     const reason = new Error('test cancellation');
     await expect(reader.read(AbortSignal.abort(reason))).rejects.toMatchObject({ cause: reason });
+    await expect(reader.readTree(AbortSignal.abort(reason))).rejects.toMatchObject({ cause: reason });
     child.kill('SIGTERM');
     await children.find((entry) => entry.child === child)!.closed;
     await expect(reader.read()).rejects.toThrow('identity ended');
+    await expect(reader.readTree()).rejects.toThrow('identity ended');
     const native = createRequire(import.meta.url)('./build/Release/resident_reader.node') as NativeReader;
-    expect(() => native.snapshot(child.pid, reader.startAbstime)).toThrow(expect.objectContaining({ code: 'ERR_RSS_NATIVE', errno: 3 }));
+    expect(() => native.snapshot(child.pid, reader.birthToken)).toThrow(expect.objectContaining({ code: 'ERR_RSS_NATIVE', errno: 3 }));
     reader.dispose();
     await expect(reader.read()).rejects.toThrow('disposed');
+    await expect(reader.readTree()).rejects.toThrow('disposed');
   });
 
   it('rejects invalid native PID and token values rather than narrowing or truncating them', () => {

@@ -1,34 +1,26 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { closeSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { openDatabase } from '../adapters/sqlite/database.js';
-import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { runAllCleanups } from '../support/resource-cleanup.js';
-import { lifecycleTestMaterializer as materializer } from '../test-support/lifecycle-install-materializer-fixture.js';
 import {
   ArmedInstallCredentialStore,
   ArmedInstallEffectOwner,
-  BaselineHardCrashLifecycleService,
-  BootstrapRequiredLifecycleService,
   CrashAfterServiceRemoval,
   DefinitionPresentWithoutRegistrationService,
-  FailingStableUnloadService,
   FailOnceCredentialDeleteStore,
   HardCrashLifecycleService,
-  RetirementDriftLifecycleEffectOwner,
 } from '../test-support/installation-lifecycle-coordinator-fixtures.js';
-import {
-  drainLifecycleServiceAttestations,
-  CompletingLifecycleService,
-  SecondaryLifecycleEffectOwner,
-  TestLifecycleEffectOwner,
-} from '../test-support/lifecycle-native-fixtures.js';
+import { lifecycleTestMaterializer as materializer } from '../test-support/lifecycle-install-materializer-fixture.js';
+import { CompletingLifecycleService, drainLifecycleServiceAttestations, TestLifecycleEffectOwner } from '../test-support/lifecycle-native-fixtures.js';
+import { createInstallationFixtureRoot } from '../test-support/temporary-installation-root.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
-import { CONNECTOR_BOOTSTRAP_SERVICE, CONTROL_CENTER_BOOTSTRAP_SERVICE } from './control-center-credential.js';
+import { acquireCoreInstanceLock } from './core-instance-lock.js';
+
 import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
 import { rootIdentityV1 } from './fs-target-discipline.js';
 import { resolveInstallLayout, stableCoreServiceDescriptor } from './install-layout.js';
@@ -38,12 +30,11 @@ import { InstallationLifecycleDeleteData } from './installation-lifecycle-delete
 import { InstallationLifecycleInstallRollback } from './installation-lifecycle-install-rollback.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
-import { legacyBootstrapCredentialAccount } from './legacy-credential-account.js';
+
 import { runArtifactDeletionWithProgress } from './lifecycle-artifact-deletion-progress.js';
 import { LifecycleExternalEffectRegistry } from './lifecycle-external-effects.js';
-import { nativeLockDurability } from './native-lock-durability.js';
-import { defaultMigrationsDir } from './paths.js';
 import * as lifecycleArtifact from './lifecycle-operation-artifact.js';
+import { nativeLockDurability } from './native-lock-durability.js';
 import { ProductionInstallationLifecycle } from './production-installation-lifecycle.js';
 
 const roots: string[] = [];
@@ -80,17 +71,124 @@ const HOST_PLATFORM: 'darwin' | 'win32' = process.platform === 'win32' ? 'win32'
 const DELETE_DATA_REINSTALL_LIFECYCLE_PHASES = 4;
 const DELETE_DATA_REINSTALL_TEST_OPTIONS = process.platform === 'win32' ? { timeout: DELETE_DATA_REINSTALL_LIFECYCLE_PHASES * 5_000 } : {};
 
-/**
- * POSIX assertions keep their exact mode values. Windows represents only the
- * owner-write bit in stat mode, so every writable chmod profile collapses to
- * the exact host value 0o666 there.
- */
-const expectedMode = (posix: number): number => (process.platform === 'win32' ? 0o666 : posix);
-
 describe('installation lifecycle coordinator', () => {
+  it('refuses a real competing fresh installer before it recreates a reset-moved default root', () => {
+    const container = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-fresh-root-gate-'), roots);
+    const root = join(container, 'data');
+    mkdirSync(root, { mode: 0o700 });
+    writeFileSync(join(root, 'preserved'), 'old installation');
+    const lease = acquireCoreInstanceLock(root);
+    const archive = join(container, 'archive');
+    renameSync(root, archive);
+    lease.relocate(archive);
+    try {
+      const child = spawnSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `
+        const { existsSync } = await import('node:fs');
+        const { join } = await import('node:path');
+        const { resolveInstallLayout } = await import(${JSON.stringify(new URL('../../dist/composition/install-layout.js', import.meta.url).href)});
+        const { InstallationLifecycleCoordinator } = await import(
+          ${JSON.stringify(new URL('../../dist/composition/installation-lifecycle-coordinator.js', import.meta.url).href)}
+        );
+        const root = process.argv[1];
+        const layout = resolveInstallLayout({ HOME: join(process.argv[2], 'home') }, root);
+        const coordinator = new InstallationLifecycleCoordinator(layout, { controlCenterPort: 43123 });
+        try { await coordinator.install(); process.exit(2); }
+        catch (error) { if (error.code !== 'INSTALLATION_LIFECYCLE_IN_PROGRESS') throw error; }
+        if (existsSync(root)) process.exit(3);
+      `,
+          root,
+          container,
+        ],
+        { encoding: 'utf8', timeout: 5_000 },
+      );
+      expect(child.error).toBeUndefined();
+      expect(child.status, child.stderr).toBe(0);
+      expect(existsSync(root)).toBe(false);
+      expect(readFileSync(join(archive, 'preserved'), 'utf8')).toBe('old installation');
+    } finally {
+      lease.release();
+    }
+  });
+
+  it('preserves the operation failure and closes its own arbitration when owner validation fails during cleanup', async () => {
+    const container = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-lifecycle-fresh-release-failure-'), roots);
+    const root = join(container, 'installation');
+    const layout = resolveInstallLayout({ HOME: join(container, 'home') }, root);
+    const artifacts = materializer(layout);
+    const primary = new Error('materialization interrupted');
+    const ownerPath = join(layout.controlRoot, 'installation-lifecycle.lock', 'owner.json');
+    vi.spyOn(artifacts, 'prepare').mockImplementation(() => {
+      writeFileSync(ownerPath, '{}', { mode: 0o600 });
+      throw primary;
+    });
+    const coordinator = new InstallationLifecycleCoordinator(layout, {
+      launcher: new CompletingLifecycleService(root, layout.lifecycleStorePath),
+      credentials: new InMemorySecureCredentialStore(),
+      materializer: artifacts,
+      externalEffects: new LifecycleExternalEffectRegistry([]),
+      controlCenterPort: 43119,
+    });
+    await expect(coordinator.install()).rejects.toMatchObject({ errors: [primary, expect.any(AggregateError)] });
+    expect(readFileSync(ownerPath, 'utf8')).toBe('{}');
+    const descriptor = nativeLockDurability.lockRegularFile(
+      join(layout.controlRoot, 'installation-lifecycle.lock.arbitration'),
+      'SAPILUME_PROCESS_DIRECTORY_LOCK_ARBITRATION_V1\n',
+    );
+    closeSync(descriptor);
+    expect(new InstallationLifecycleStore(layout.lifecycleStorePath).read()?.coordinatorPayload.currentOperation?.kind).toBe('INSTALL');
+  });
+
+  it.each(['control', 'control-and-arbitration'])('completes fresh installation from verified retained administrative %s', async (mode) => {
+    const container = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-lifecycle-fresh-administrative-'), roots);
+    const root = join(container, 'installation');
+    const layout = resolveInstallLayout({ HOME: join(container, 'home') }, root);
+    mkdirSync(layout.controlRoot, { recursive: true, mode: 0o700 });
+    if (mode === 'control-and-arbitration') {
+      const baton = acquireInstallationLifecycleLock(layout.controlRoot, 'INSTALLER', nativeLockDurability);
+      baton.release();
+    }
+    const launcher = new CompletingLifecycleService(root, layout.lifecycleStorePath);
+    const coordinator = new InstallationLifecycleCoordinator(layout, {
+      launcher,
+      credentials: new InMemorySecureCredentialStore(),
+      materializer: materializer(layout),
+      externalEffects: new LifecycleExternalEffectRegistry([]),
+      controlCenterPort: 43119,
+    });
+    await expect(coordinator.install()).resolves.toBeUndefined();
+    expect(new InstallationLifecycleStore(layout.lifecycleStorePath).read()?.launcherControl.installationState.mode).toBe('ACTIVE');
+    expect(await launcher.isLoaded()).toBe(true);
+  });
+
+  it('retains unknown control files and refuses fresh before materialization or Store creation', async () => {
+    const container = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-lifecycle-fresh-foreign-control-'), roots);
+    const root = join(container, 'installation');
+    const layout = resolveInstallLayout({ HOME: join(container, 'home') }, root);
+    mkdirSync(layout.controlRoot, { recursive: true, mode: 0o700 });
+    const foreign = join(layout.controlRoot, 'notes');
+    writeFileSync(foreign, 'keep', { mode: 0o600 });
+    const artifacts = materializer(layout);
+    const prepare = vi.spyOn(artifacts, 'prepare');
+    const coordinator = new InstallationLifecycleCoordinator(layout, {
+      launcher: new CompletingLifecycleService(root, layout.lifecycleStorePath),
+      credentials: new InMemorySecureCredentialStore(),
+      materializer: artifacts,
+      externalEffects: new LifecycleExternalEffectRegistry([]),
+      controlCenterPort: 43119,
+    });
+    await expect(coordinator.install()).rejects.toThrow('non-administrative');
+    expect(readFileSync(foreign, 'utf8')).toBe('keep');
+    expect(existsSync(layout.lifecycleStorePath)).toBe(false);
+    expect(prepare).not.toHaveBeenCalled();
+  });
+
   it('rejects a nonempty fresh root before creating lifecycle control or native effects', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-foreign-root-'));
-    roots.push(root);
+    const root = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-lifecycle-foreign-root-'), roots);
     writeFileSync(join(root, 'foreign.txt'), 'keep\n', { mode: 0o600 });
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
     const effect = new TestLifecycleEffectOwner();
@@ -108,168 +206,10 @@ describe('installation lifecycle coordinator', () => {
     expect(await effect.query('/isolated/codex/plugin')).toBeNull();
   });
 
-  it('restarts the exact legacy service when a pre-switch baseline check fails after unload', async () => {
-    const container = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-baseline-preflight-'));
-    roots.push(container);
-    const root = join(container, 'data');
-    mkdirSync(root, { recursive: true, mode: 0o700 });
-    chmodSync(root, 0o755);
-    mkdirSync(join(root, 'logs'), { mode: 0o755 });
-    const layout = resolveInstallLayout({ HOME: join(container, 'home') }, root);
-    const installationId = randomUUID();
-    const databasePath = join(root, 'sapilume.db');
-    const database = openDatabase(databasePath, 5_000);
-    let legacyWal = Buffer.alloc(0);
-    let legacyShm = Buffer.alloc(0);
-    try {
-      runMigrations(database, defaultMigrationsDir);
-      database.run('INSERT INTO app_installations (installation_id, control_center_port, created_at_ms) VALUES (?, 43119, 1)', installationId);
-      legacyWal = readFileSync(`${databasePath}-wal`);
-      legacyShm = readFileSync(`${databasePath}-shm`);
-    } finally {
-      database.close();
-    }
-    writeFileSync(`${databasePath}-wal`, legacyWal, { mode: 0o644 });
-    writeFileSync(`${databasePath}-shm`, legacyShm, { mode: 0o644 });
-    chmodSync(databasePath, 0o644);
-    const account = legacyBootstrapCredentialAccount(realpathSync.native(root));
-    const refs = [
-      { service: CONNECTOR_BOOTSTRAP_SERVICE, account },
-      { service: CONTROL_CENTER_BOOTSTRAP_SERVICE, account },
-    ].sort((left, right) => Buffer.compare(Buffer.from(left.service), Buffer.from(right.service)));
-    writeFileSync(join(root, 'installation.identity.json'), JSON.stringify({ schemaVersion: 1, installationId, credentialAccounts: refs }), {
-      mode: 0o600,
-    });
-    const service = new BootstrapRequiredLifecycleService(root, layout.lifecycleStorePath);
-    const legacyDescriptor = {
-      programArguments: [layout.nodePath, layout.coreMainPath, 'serve', '--data-dir', layout.dataDir],
-      environment: {},
-      stdoutPath: join(layout.dataDir, 'logs', 'core.stdout.log'),
-      stderrPath: join(layout.dataDir, 'logs', 'core.stderr.log'),
-    };
-    service.seedInstalled(legacyDescriptor);
-    const legacyEffect = new TestLifecycleEffectOwner('/legacy/codex/plugin');
-    await legacyEffect.seed();
-    writeFileSync(
-      join(root, 'external-change-inventory.json'),
-      JSON.stringify({
-        version: 1,
-        updatedAtMs: 1,
-        entries: [
-          { kind: 'codex-plugin', objectRef: '/foreign/codex/plugin', action: 'installed', revertAction: 'remove' },
-          { kind: 'core-launch-agent', objectRef: service.definitionPath, action: 'installed', revertAction: 'remove' },
-        ],
-      }),
-      { mode: 0o600 },
-    );
-    const credentials = new InMemorySecureCredentialStore();
-    await Promise.all(refs.map((ref) => credentials.create(ref.service, ref.account, 'b'.repeat(32))));
-    const coordinator = new InstallationLifecycleCoordinator(layout, {
-      launcher: service,
-      credentials,
-      materializer: materializer(layout),
-      legacyExternalEffects: new LifecycleExternalEffectRegistry([legacyEffect]),
-      externalEffects: new LifecycleExternalEffectRegistry([new TestLifecycleEffectOwner('/managed/codex/plugin')]),
-      migrationsDir: defaultMigrationsDir,
-      controlCenterPort: 43119,
-      terminalTimeoutMs: 1_000,
-      terminalPollIntervalMs: 1,
-    });
-
-    await expect(coordinator.adoptLegacy()).rejects.toThrow('legacy journal denominator differs from canonical native owners');
-    expect(service.readInstalledDefinition()).toBe(service.renderDefinition(legacyDescriptor));
-    expect(await service.isLoaded()).toBe(true);
-    expect(statSync(root).mode & 0o7777).toBe(expectedMode(0o755));
-    expect(statSync(join(root, 'logs')).mode & 0o7777).toBe(expectedMode(0o755));
-    expect(statSync(databasePath).mode & 0o7777).toBe(expectedMode(0o644));
-    const recoveredDatabase = openDatabase(databasePath, 5_000);
-    try {
-      expect(recoveredDatabase.pragmaValue<string>('journal_mode')).toBe('wal');
-      expect(recoveredDatabase.pragmaValue<string>('quick_check')).toBe('ok');
-    } finally {
-      recoveredDatabase.close();
-    }
-  });
-
-  it('restores the exact legacy owners after an unacknowledged baseline target hard crash', async () => {
-    const container = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-baseline-rollback-'));
-    roots.push(container);
-    const root = join(container, 'data');
-    mkdirSync(root, { recursive: true, mode: 0o700 });
-    const layout = resolveInstallLayout({ HOME: join(container, 'home') }, root);
-    const installationId = randomUUID();
-    const database = openDatabase(join(root, 'sapilume.db'), 5_000);
-    try {
-      runMigrations(database, defaultMigrationsDir);
-      database.run('INSERT INTO app_installations (installation_id, control_center_port, created_at_ms) VALUES (?, 43119, 1)', installationId);
-    } finally {
-      database.close();
-    }
-    chmodSync(join(root, 'sapilume.db'), 0o600);
-    const account = legacyBootstrapCredentialAccount(realpathSync.native(root));
-    const refs = [
-      { service: CONNECTOR_BOOTSTRAP_SERVICE, account },
-      { service: CONTROL_CENTER_BOOTSTRAP_SERVICE, account },
-    ].sort((left, right) => Buffer.compare(Buffer.from(left.service), Buffer.from(right.service)));
-    const identity = JSON.stringify({ schemaVersion: 1, installationId, credentialAccounts: refs });
-    writeFileSync(join(root, 'installation.identity.json'), identity, { mode: 0o600 });
-    const service = new BaselineHardCrashLifecycleService(root, layout.lifecycleStorePath);
-    const legacyDescriptor = {
-      programArguments: [layout.nodePath, layout.coreMainPath, 'serve', '--data-dir', layout.dataDir],
-      environment: {},
-      stdoutPath: join(layout.dataDir, 'logs', 'core.stdout.log'),
-      stderrPath: join(layout.dataDir, 'logs', 'core.stderr.log'),
-    };
-    service.seedInstalled(legacyDescriptor);
-    const legacyEffect = new TestLifecycleEffectOwner('/legacy/codex/plugin');
-    await legacyEffect.seed();
-    const inventory = JSON.stringify({
-      version: 1,
-      updatedAtMs: 1,
-      entries: [
-        { kind: 'codex-plugin', objectRef: '/legacy/codex/plugin', action: 'installed', revertAction: 'remove' },
-        { kind: 'core-launch-agent', objectRef: service.definitionPath, action: 'installed', revertAction: 'remove' },
-      ],
-    });
-    writeFileSync(join(root, 'external-change-inventory.json'), inventory, { mode: 0o600 });
-    const credentials = new InMemorySecureCredentialStore();
-    await Promise.all(refs.map((ref) => credentials.create(ref.service, ref.account, 'b'.repeat(32))));
-    const managedEffect = new TestLifecycleEffectOwner('/managed/codex/plugin');
-    const secondaryManagedEffect = new SecondaryLifecycleEffectOwner();
-    const coordinator = new InstallationLifecycleCoordinator(layout, {
-      launcher: service,
-      credentials,
-      materializer: materializer(layout),
-      legacyExternalEffects: new LifecycleExternalEffectRegistry([legacyEffect]),
-      externalEffects: new LifecycleExternalEffectRegistry([managedEffect, secondaryManagedEffect]),
-      migrationsDir: defaultMigrationsDir,
-      controlCenterPort: 43119,
-      terminalTimeoutMs: 50,
-      terminalPollIntervalMs: 1,
-    });
-
-    await expect(coordinator.adoptLegacy()).rejects.toThrow('bounded native transition timed out');
-    const interrupted = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
-    expect(interrupted.launcherControl.operationalHealth).toBe('REPAIR_REQUIRED');
-    await coordinator.adoptLegacy();
-
-    expect(new InstallationLifecycleStore(layout.lifecycleStorePath).read()).toBeNull();
-    expect(service.readInstalledDefinition()).toBe(service.renderDefinition(legacyDescriptor));
-    expect(await legacyEffect.query('/legacy/codex/plugin')).not.toBeNull();
-    expect(await managedEffect.query('/managed/codex/plugin')).toBeNull();
-    expect(await secondaryManagedEffect.query('/managed/claude/settings.json')).toBeNull();
-    expect(readFileSync(join(root, 'installation.identity.json'), 'utf8')).toBe(identity);
-    expect(readFileSync(join(root, 'external-change-inventory.json'), 'utf8')).toBe(inventory);
-    expect(existsSync(layout.managedOutputRoot)).toBe(false);
-    expect(existsSync(layout.stableRuntimeRoot)).toBe(false);
-    expect(existsSync(layout.stableLauncherPath)).toBe(false);
-    expect(existsSync(layout.externalAssetsRoot)).toBe(false);
-  });
-
   it('rolls a fresh target hard crash back through its exact cleanup artifact', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-fresh-rollback-'));
-    roots.push(root);
-    const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
+    const container = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-lifecycle-fresh-rollback-'), roots);
+    const root = join(container, 'installation');
+    const layout = resolveInstallLayout({ HOME: join(container, 'home') }, root);
     const service = new HardCrashLifecycleService(root, layout.lifecycleStorePath);
     const credentials = new InMemorySecureCredentialStore();
     const effect = new TestLifecycleEffectOwner();
@@ -346,11 +286,23 @@ describe('installation lifecycle coordinator', () => {
     expect(existsSync(layout.stableRuntimeRoot)).toBe(false);
     expect(existsSync(layout.stableLauncherPath)).toBe(false);
     expect(existsSync(layout.externalAssetsRoot)).toBe(false);
+
+    await new InstallationLifecycleCoordinator(layout, {
+      launcher: new CompletingLifecycleService(root, layout.lifecycleStorePath),
+      credentials,
+      materializer: materializer(layout),
+      externalEffects,
+      controlCenterPort: 43119,
+      terminalTimeoutMs: 1_000,
+      terminalPollIntervalMs: 1,
+    }).install();
+    const reinstalled = store.read()!;
+    expect(reinstalled.launcherControl.applicationBarrier.mode).toBe('OPEN');
+    expect(reinstalled.coordinatorPayload.currentOperation).toBeNull();
   });
 
   it('rolls a retained reinstall hard crash back without deleting retained data or stable control assets', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-retained-rollback-'));
-    roots.push(root);
+    const root = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-lifecycle-retained-rollback-'), roots);
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
     const credentials = new InMemorySecureCredentialStore();
     const effect = new TestLifecycleEffectOwner();
@@ -404,110 +356,6 @@ describe('installation lifecycle coordinator', () => {
     expect(existsSync(layout.externalAssetsRoot)).toBe(false);
   });
 
-  it('adopts one exact legacy installation and retires its second owners before opening', async () => {
-    const container = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-baseline-'));
-    roots.push(container);
-    const root = join(container, 'data');
-    mkdirSync(root, { recursive: true, mode: 0o700 });
-    chmodSync(root, 0o755);
-    mkdirSync(join(root, 'logs'), { mode: 0o755 });
-    mkdirSync(join(root, 'control', 'runtime'), { recursive: true, mode: 0o700 });
-    writeFileSync(join(root, 'control', 'runtime', 'platform-diagnostics.jsonl'), '{}\n', { mode: 0o600 });
-    const layout = resolveInstallLayout({ HOME: join(container, 'home') }, root);
-    const installationId = randomUUID();
-    const database = openDatabase(join(root, 'sapilume.db'), 5_000);
-    try {
-      runMigrations(database, defaultMigrationsDir);
-      database.run('INSERT INTO app_installations (installation_id, control_center_port, created_at_ms) VALUES (?, 43119, 1)', installationId);
-    } finally {
-      database.close();
-    }
-    chmodSync(join(root, 'sapilume.db'), 0o644);
-    const account = legacyBootstrapCredentialAccount(realpathSync.native(root));
-    const refs = [
-      { service: CONNECTOR_BOOTSTRAP_SERVICE, account },
-      { service: CONTROL_CENTER_BOOTSTRAP_SERVICE, account },
-    ].sort((left, right) => Buffer.compare(Buffer.from(left.service), Buffer.from(right.service)));
-    writeFileSync(
-      join(root, 'installation.identity.json'),
-      JSON.stringify({
-        schemaVersion: 1,
-        installationId,
-        credentialAccounts: refs,
-      }),
-      { mode: 0o600 },
-    );
-    const service = new FailingStableUnloadService(root, layout.lifecycleStorePath);
-    const legacyDescriptor = {
-      programArguments: [layout.nodePath, layout.coreMainPath, 'serve', '--data-dir', layout.dataDir],
-      environment: {},
-      stdoutPath: join(layout.dataDir, 'logs', 'core.stdout.log'),
-      stderrPath: join(layout.dataDir, 'logs', 'core.stderr.log'),
-    };
-    service.seedInstalled(legacyDescriptor);
-    const legacyEffect = new TestLifecycleEffectOwner('/legacy/codex/plugin');
-    await legacyEffect.seed();
-    writeFileSync(
-      join(root, 'external-change-inventory.json'),
-      JSON.stringify({
-        version: 1,
-        updatedAtMs: 1,
-        entries: [
-          { kind: 'codex-plugin', objectRef: '/legacy/codex/plugin', action: 'installed', revertAction: 'remove' },
-          { kind: 'core-launch-agent', objectRef: service.definitionPath, action: 'installed', revertAction: 'remove' },
-        ],
-      }),
-      { mode: 0o600 },
-    );
-    const credentials = new InMemorySecureCredentialStore();
-    await Promise.all(refs.map((ref) => credentials.create(ref.service, ref.account, 'b'.repeat(32))));
-    const managedEffect = new RetirementDriftLifecycleEffectOwner('/managed/codex/plugin', layout.lifecycleStorePath);
-    const secondaryManagedEffect = new SecondaryLifecycleEffectOwner();
-    const coordinator = new InstallationLifecycleCoordinator(layout, {
-      launcher: service,
-      credentials,
-      materializer: materializer(layout),
-      legacyExternalEffects: new LifecycleExternalEffectRegistry([legacyEffect]),
-      externalEffects: new LifecycleExternalEffectRegistry([managedEffect, secondaryManagedEffect]),
-      migrationsDir: defaultMigrationsDir,
-      controlCenterPort: 43119,
-      terminalTimeoutMs: 2_000,
-      terminalPollIntervalMs: 1,
-    });
-
-    await expect(coordinator.adoptLegacy()).rejects.toThrow('simulated native effect crash');
-    const interrupted = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
-    expect(interrupted.coordinatorPayload.currentOperation?.kind).toBe('BASELINE_ADOPT');
-    if (interrupted.coordinatorPayload.currentOperation?.kind !== 'BASELINE_ADOPT') throw new Error('baseline operation absent');
-    expect(interrupted.coordinatorPayload.currentOperation.phasePayload.phase).toBe('SERVICE_SWITCH_INTENT');
-    await expect(coordinator.adoptLegacy()).rejects.toThrow('simulated supervisor crash after target attestation');
-    const attested = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
-    expect(attested.coordinatorPayload.currentOperation?.kind).toBe('BASELINE_ADOPT');
-    if (attested.coordinatorPayload.currentOperation?.kind !== 'BASELINE_ADOPT') throw new Error('baseline operation absent');
-    expect(attested.coordinatorPayload.currentOperation.phasePayload.phase).toBe('TARGET_ATTESTED');
-    await expect(coordinator.adoptLegacy()).rejects.toThrow('managed effects drifted before retirement');
-    const retiring = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
-    expect(retiring.coordinatorPayload.currentOperation?.kind).toBe('BASELINE_ADOPT');
-    if (retiring.coordinatorPayload.currentOperation?.kind !== 'BASELINE_ADOPT') throw new Error('baseline operation absent');
-    expect(retiring.coordinatorPayload.currentOperation.phasePayload.phase).toBe('LEGACY_RETIRING');
-    await coordinator.adoptLegacy();
-
-    const stored = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
-    expect(stored.launcherControl.installationState.mode).toBe('ACTIVE');
-    expect(stored.launcherControl.applicationBarrier.mode).toBe('OPEN');
-    expect(stored.coordinatorPayload.currentOperation).toBeNull();
-    expect(stored.coordinatorPayload.terminalReceipts.at(-1)?.summaryCode).toBe('BASELINE_ADOPTED');
-    expect(existsSync(join(root, 'installation.identity.json'))).toBe(false);
-    expect(existsSync(join(root, 'external-change-inventory.json'))).toBe(false);
-    expect(await legacyEffect.query('/legacy/codex/plugin')).toBeNull();
-    expect(await managedEffect.query('/managed/codex/plugin')).not.toBeNull();
-    expect(await secondaryManagedEffect.query('/managed/claude/settings.json')).not.toBeNull();
-    expect(statSync(root).mode & 0o7777).toBe(expectedMode(0o700));
-    expect(statSync(join(root, 'logs')).mode & 0o7777).toBe(expectedMode(0o700));
-    expect(statSync(join(root, 'sapilume.db')).mode & 0o7777).toBe(expectedMode(0o600));
-    expect(readFileSync(join(root, 'control', 'runtime', 'platform-diagnostics.jsonl'), 'utf8')).toBe('{}\n');
-  });
-
   it.skipIf(process.platform !== 'win32').each([
     ['retained', 'before-artifact-cleanup'],
     ['retained', 'after-artifact-cleanup'],
@@ -516,8 +364,7 @@ describe('installation lifecycle coordinator', () => {
   ] as const)(
     'finishes a rolled-back %s reinstall through production install after %s',
     async (mode, crashEdge) => {
-      const root = mkdtempSync(join(tmpdir(), 'sapilume-reinstall-rollback-terminal-'));
-      roots.push(root);
+      const root = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-reinstall-rollback-terminal-'), roots);
       const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
       const service = new CompletingLifecycleService(root, layout.lifecycleStorePath);
       const effect = new ArmedInstallEffectOwner();
@@ -582,8 +429,7 @@ describe('installation lifecycle coordinator', () => {
     ['fresh', 'credential-0', 0],
     ['fresh', 'credential-1', 1],
   ] as const)('resumes a %s reinstall from QUARANTINE_READY after the %s prefix', async (mode, failureStage, credentialIndex) => {
-    const root = mkdtempSync(join(tmpdir(), `sapilume-${mode}-reinstall-quarantine-`));
-    roots.push(root);
+    const root = createInstallationFixtureRoot(join(tmpdir(), `sapilume-${mode}-reinstall-quarantine-`), roots);
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
     const service = new CompletingLifecycleService(root, layout.lifecycleStorePath);
     const credentials = new ArmedInstallCredentialStore();
@@ -653,8 +499,7 @@ describe('installation lifecycle coordinator', () => {
   });
 
   it('reinstalls an exact service definition when registration vanished after bootstrap failed', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-bootstrap-resume-'));
-    roots.push(root);
+    const root = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-lifecycle-bootstrap-resume-'), roots);
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
     const service = new DefinitionPresentWithoutRegistrationService(root, layout.lifecycleStorePath);
     const coordinator = new InstallationLifecycleCoordinator(layout, {
@@ -685,15 +530,14 @@ describe('installation lifecycle coordinator', () => {
   });
 
   it('resumes fresh materialization from the durable PREPARING identities after a process crash', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-fresh-preparing-crash-'));
-    roots.push(root);
+    const root = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-lifecycle-fresh-preparing-crash-'), roots);
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
     const service = new CompletingLifecycleService(root, layout.lifecycleStorePath);
     const delegate = materializer(layout);
     const crashing: InstallationArtifactMaterializer = {
       planStable: () => delegate.planStable(),
-      prepare: (input) => {
-        delegate.prepare(input);
+      prepare: async (input) => {
+        await delegate.prepare(input);
         throw new Error('simulated crash after fresh materialization');
       },
       prepareRetained: (input) => delegate.prepareRetained(input),
@@ -726,8 +570,7 @@ describe('installation lifecycle coordinator', () => {
   });
 
   it('resumes retained materialization without replacing its data generation', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-retained-preparing-crash-'));
-    roots.push(root);
+    const root = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-lifecycle-retained-preparing-crash-'), roots);
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
     const service = new CompletingLifecycleService(root, layout.lifecycleStorePath);
     const credentials = new InMemorySecureCredentialStore();
@@ -750,8 +593,8 @@ describe('installation lifecycle coordinator', () => {
     const crashing: InstallationArtifactMaterializer = {
       planStable: () => delegate.planStable(),
       prepare: (input) => delegate.prepare(input),
-      prepareRetained: (input) => {
-        delegate.prepareRetained(input);
+      prepareRetained: async (input) => {
+        await delegate.prepareRetained(input);
         throw new Error('simulated crash after retained materialization');
       },
     };
@@ -772,8 +615,7 @@ describe('installation lifecycle coordinator', () => {
   });
 
   it('resumes retained uninstall after the DB revocation transaction commits', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-uninstall-db-crash-'));
-    roots.push(root);
+    const root = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-lifecycle-uninstall-db-crash-'), roots);
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
     const service = new CompletingLifecycleService(root, layout.lifecycleStorePath);
     const coordinator = new InstallationLifecycleCoordinator(layout, {
@@ -799,8 +641,7 @@ describe('installation lifecycle coordinator', () => {
   });
 
   it('resumes retained uninstall when the service vanished before its phase CAS', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-uninstall-service-crash-'));
-    roots.push(root);
+    const root = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-lifecycle-uninstall-service-crash-'), roots);
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
     const service = new CrashAfterServiceRemoval(root, layout.lifecycleStorePath);
     const coordinator = new InstallationLifecycleCoordinator(layout, {
@@ -827,8 +668,7 @@ describe('installation lifecycle coordinator', () => {
   });
 
   it('finalizes retained uninstall without rereading a partially cleaned operation artifact', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-uninstall-finalizing-'));
-    roots.push(root);
+    const root = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-lifecycle-uninstall-finalizing-'), roots);
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
     const service = new CrashAfterServiceRemoval(root, layout.lifecycleStorePath);
     const coordinator = new InstallationLifecycleCoordinator(layout, {
@@ -900,8 +740,7 @@ describe('installation lifecycle coordinator', () => {
   });
 
   it('runs fresh install through one artifact, target attestation and terminal CAS', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-coordinator-'));
-    roots.push(root);
+    const root = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-lifecycle-coordinator-'), roots);
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
     const service = new CompletingLifecycleService(root, layout.lifecycleStorePath);
     const credentials = new InMemorySecureCredentialStore();
@@ -926,8 +765,7 @@ describe('installation lifecycle coordinator', () => {
   });
 
   it('retains only the bound data generation after transactional revocation and exact cleanup', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-retain-'));
-    roots.push(root);
+    const root = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-lifecycle-retain-'), roots);
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
     const service = new CompletingLifecycleService(root, layout.lifecycleStorePath);
     const credentials = new InMemorySecureCredentialStore();
@@ -967,8 +805,7 @@ describe('installation lifecycle coordinator', () => {
   });
 
   it('deletes only the digest-authorized retained data generation and can reinstall fresh', DELETE_DATA_REINSTALL_TEST_OPTIONS, async () => {
-    const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-delete-data-'));
-    roots.push(root);
+    const root = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-lifecycle-delete-data-'), roots);
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
     const service = new CompletingLifecycleService(root, layout.lifecycleStorePath);
     const coordinator = new InstallationLifecycleCoordinator(layout, {
@@ -1005,8 +842,7 @@ describe('installation lifecycle coordinator', () => {
   });
 
   it('rejects delete-data authorization when retained bytes change after planning', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-delete-data-stale-'));
-    roots.push(root);
+    const root = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-lifecycle-delete-data-stale-'), roots);
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
     const coordinator = new InstallationLifecycleCoordinator(layout, {
       launcher: new CompletingLifecycleService(root, layout.lifecycleStorePath),
@@ -1027,8 +863,7 @@ describe('installation lifecycle coordinator', () => {
   });
 
   it('resumes an authorized deletion when the data root vanished before its phase CAS', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-delete-data-crash-'));
-    roots.push(root);
+    const root = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-lifecycle-delete-data-crash-'), roots);
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
     const service = new CompletingLifecycleService(root, layout.lifecycleStorePath);
     const coordinator = new InstallationLifecycleCoordinator(layout, {
@@ -1064,8 +899,7 @@ describe('installation lifecycle coordinator', () => {
   });
 
   it('persists the authorized remaining suffix and resumes delete-data after one unlink', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-delete-progress-'));
-    roots.push(root);
+    const root = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-lifecycle-delete-progress-'), roots);
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
     const service = new CompletingLifecycleService(root, layout.lifecycleStorePath);
     const coordinator = new InstallationLifecycleCoordinator(layout, {
@@ -1129,8 +963,7 @@ describe('installation lifecycle coordinator', () => {
   });
 
   it('rolls a fresh reinstall hard crash back to the exact deleted-data state', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-fresh-reinstall-rollback-'));
-    roots.push(root);
+    const root = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-lifecycle-fresh-reinstall-rollback-'), roots);
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
     const credentials = new InMemorySecureCredentialStore();
     const externalEffects = new LifecycleExternalEffectRegistry([new TestLifecycleEffectOwner()]);

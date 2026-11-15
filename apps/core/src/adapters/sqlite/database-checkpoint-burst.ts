@@ -1,7 +1,7 @@
-export const WINDOWS_CHECKPOINT_BURST_ATTEMPT_LIMIT = 2;
+export const SQLITE_CHECKPOINT_BURST_ATTEMPT_LIMIT = 2;
 
 /** One immutable target-generation budget; mixed outcomes cannot reset it. */
-export class WindowsCheckpointBurst {
+export class CheckpointBurst {
   private readonly failures: unknown[] = [];
   private attempts = 0;
 
@@ -10,7 +10,7 @@ export class WindowsCheckpointBurst {
   }
 
   get canAttempt(): boolean {
-    return this.attempts < WINDOWS_CHECKPOINT_BURST_ATTEMPT_LIMIT;
+    return this.attempts < SQLITE_CHECKPOINT_BURST_ATTEMPT_LIMIT;
   }
 
   beginAttempt(): void {

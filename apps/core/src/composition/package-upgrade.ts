@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import { pendingDatabaseChildren } from '../adapters/sqlite/database-integrity.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { canonicalArtifactSecurityPlatformPolicy } from './artifact-security-platform-policy.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
@@ -257,7 +258,7 @@ async function prepareTrustedPackageUpgradeOnce(input: {
   cas((value) => updateOperation(value, operationId, (operation) => withPhase(operation, 'CANDIDATE_MATERIALIZING'), startedAtMs));
 
   const executableGenerationId = packageUpgradeDerivedUuid(operationId, 'executable');
-  const executable = materializeVerifiedSapkg01({
+  const executable = await materializeVerifiedSapkg01({
     packagePath: input.packagePath,
     verifiedPackage,
     executableGenerationsRoot: input.executableGenerationsRoot,
@@ -715,7 +716,7 @@ export async function prepareTrustedPackageUpgrade(input: UpgradeInput): Promise
     }
     return await prepareTrustedPackageUpgradeOnce(input);
   } catch (error) {
-    if (error instanceof Error && error.message.includes('TERMINATION_UNCONFIRMED')) {
+    if (pendingDatabaseChildren(error).length > 0 || (error instanceof Error && error.message.includes('TERMINATION_UNCONFIRMED'))) {
       try {
         markPackageUpgradeRepairRequired({
           storePath: input.store.path,

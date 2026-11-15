@@ -9,6 +9,7 @@ export function workspaceSourceAliases(repositoryRoot: URL) {
   const source = (path: string): string => fileURLToPath(new URL(path, repositoryRoot));
   const aliases: ReadonlyArray<readonly [string, string]> = [
     ['@sapilume/contracts/agent-connector-version', 'packages/contracts/src/agent-connector-version.ts'],
+    ['@sapilume/contracts/agent-connector-limits', 'packages/contracts/src/agent-connector-limits.ts'],
     ['@sapilume/contracts/agent-connector-contract', 'packages/contracts/src/agent-connector-contract.ts'],
     ['@sapilume/contracts/codex-connector-extension-contract', 'packages/contracts/src/codex-connector-extension-contract.ts'],
     ['@sapilume/contracts/claude-code-connector-extension-contract', 'packages/contracts/src/claude-code-connector-extension-contract.ts'],
@@ -25,6 +26,9 @@ export function workspaceSourceAliases(repositoryRoot: URL) {
     ['@sapilume/agent-connector-bridge/windows-core-service', 'packages/agent-connector-bridge/src/windows-core-service.ts'],
     ['@sapilume/agent-connector-bridge/gap-diagnostics', 'packages/agent-connector-bridge/src/gap-diagnostics.ts'],
     ['@sapilume/agent-connector-bridge/safe-files', 'packages/agent-connector-bridge/src/safe-files.ts'],
+    ['@sapilume/agent-connector-bridge/deferred-json', 'packages/agent-connector-bridge/src/deferred-json.ts'],
+    ['@sapilume/agent-connector-bridge/workbuddy-native', 'packages/agent-connector-bridge/src/workbuddy-native.ts'],
+    ['@sapilume/agent-connector-bridge/workbuddy-transcript-files', 'packages/agent-connector-bridge/src/workbuddy-transcript-files.ts'],
     ['@sapilume/agent-connector-bridge/secure-native-files', 'packages/agent-connector-bridge/src/secure-native-files.ts'],
     ['@sapilume/contracts/runtime-descriptor', 'packages/contracts/src/runtime-descriptor.ts'],
     ['@sapilume/contracts/credential-account', 'packages/contracts/src/credential-account.ts'],

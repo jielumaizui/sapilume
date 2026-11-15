@@ -1,7 +1,7 @@
+import type { SourceEvidenceRepository } from './source-evidence-persistence-contract.js';
+import { paragraphBoundaries, SourceEvidenceSequenceInvalid, SourceWebCommitConflict, sourceDigest, stableOriginKey } from './source-evidence-values.js';
 import type { SourceParserId } from './source-import-formats.js';
 import type { SourceParseWarning } from './source-parsers.js';
-import type { SourceEvidenceRepository } from './source-evidence-persistence-contract.js';
-import { paragraphBoundaries, sourceDigest, SourceEvidenceSequenceInvalid, SourceWebCommitConflict, stableOriginKey } from './source-evidence-values.js';
 
 export interface CommitReadableWebSourceInput {
   readonly operationId: string;
@@ -60,10 +60,6 @@ export class SourceWebCommitService {
     return this.repository.findWebSourceReceiptsByOperation(operationId);
   }
 
-  sourceForSource(sourceId: string) {
-    return this.repository.findWebSourceReceiptBySourceId(sourceId, Date.now());
-  }
-
   expiredTargets(nowMs: number, limit: number) {
     return this.repository.expiredWebSourceTargets(nowMs, limit);
   }
@@ -110,6 +106,7 @@ export class SourceWebCommitService {
       // A fetch has its own retention deadline. Re-fetching a URL must not
       // extend an older copy or make an expired copy delete the newer one.
       const source = this.repository.insertSource({
+        conversationCaptureGeneration: 0,
         userId: input.userId,
         sourceKind: 'WEB',
         stableOriginKey: stableOriginKey('WEB', [input.operationId, input.resultId]),

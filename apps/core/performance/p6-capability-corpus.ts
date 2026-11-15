@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import type { RunningCore } from '../src/composition/root.js';
-import { startCapabilityLearningHttpFixture } from '../src/test-support/capability-learning-http-fixture.js';
 import { exactDataUseScope } from '../src/modules/data-lifecycle/data-lifecycle-contract.js';
+import { syntheticCapabilityGuardSource } from '../src/test-support/capability-applicability-fixture.js';
+import { startCapabilityLearningHttpFixture } from '../src/test-support/capability-learning-http-fixture.js';
 
 const object = (properties: Record<string, unknown>) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
 const number = { type: 'number' };
@@ -49,7 +50,12 @@ function syntheticMeasurementBuild(trained: boolean) {
       problemClass: 'CHANGE_EXPLANATION_V1',
       inputSchemaJson: JSON.stringify(object({ evidence: { type: 'array', maxItems: 22, items: evidence } })),
       outputSchemaJson,
-      applicability: { requiredInputs: ['Comparable records'], conditions: ['Synthetic load corpus'], exclusions: ['Real learning benefit'] },
+      applicability: {
+        requiredInputs: ['Comparable records'],
+        conditions: ['Synthetic load corpus'],
+        exclusions: ['Real learning benefit'],
+        guard: syntheticCapabilityGuardSource(),
+      },
       workflow: [
         { nodeId: 1, kind: 'read_evidence', next: 2 },
         { nodeId: 2, kind: 'compute', programId: 'measure', input: { nodeId: 1 }, outputSchemaJson, next: 3 },

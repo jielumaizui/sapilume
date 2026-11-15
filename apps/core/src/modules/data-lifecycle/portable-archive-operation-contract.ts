@@ -81,6 +81,8 @@ export interface PortableArchiveOperationView {
 export interface PortableArchiveOperationStore {
   createRequested(input: { operationId: string; userId: string; createdAtMs: number; expiresAtMs: number }): void;
   find(operationId: string): PortableArchiveOperationView | null;
+  /** Latest creation for one user; progress on an older operation cannot retarget the panel. */
+  findCurrent(userId: string): PortableArchiveOperationView | null;
   /**
    * Enumerates one stable startup-recovery window. `beforeUpdatedAtMs` and
    * `after` are an ephemeral cursor only; operation rows remain the sole

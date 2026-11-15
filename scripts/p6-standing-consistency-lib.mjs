@@ -36,16 +36,22 @@ export function p6Summary(execution) {
   if (current === '00' || schema < 53) return null;
   const repairs = execution.repair_candidates ?? [];
   if (!Array.isArray(repairs) || (repairs.length > 0 && slices['07'] !== 'IMPLEMENTED')) return null;
+  let connector = ORDER.indexOf(current) >= ORDER.indexOf('03') && slices['03'] === 'IMPLEMENTED' ? 16 : 15;
   for (const repair of repairs) {
-    if (repair?.migration_version === undefined) continue;
-    if (!Number.isSafeInteger(repair.migration_version) || repair.migration_version < schema) return null;
-    schema = repair.migration_version;
+    if (repair?.migration_version !== undefined) {
+      if (!Number.isSafeInteger(repair.migration_version) || repair.migration_version < schema) return null;
+      schema = repair.migration_version;
+    }
+    if (repair?.connector_version !== undefined) {
+      if (!Number.isSafeInteger(repair.connector_version) || repair.connector_version < connector) return null;
+      connector = repair.connector_version;
+    }
   }
   return {
     currentSlice: current === '07' && slices['07'] === 'IMPLEMENTED' ? 'P6_LOCAL_IMPLEMENTED' : `P6_${current}_${slices[current]}`,
     nextSlice: current === '07' ? 'P6_EXTERNAL_EVIDENCE_IN_PROGRESS' : `P6_${ORDER[ORDER.indexOf(current) + 1]}_NOT_STARTED`,
     restoreSchemaVersion: schema,
-    connectorVersion: ORDER.indexOf(current) >= ORDER.indexOf('03') && slices['03'] === 'IMPLEMENTED' ? 16 : 15,
+    connectorVersion: connector,
   };
 }
 
@@ -106,15 +112,31 @@ export function validateP6Execution(snapshot, manifest, summary, migrationMax, c
         productDocumentationDescendant({ ...snapshot, productHead: receipt.product_parent_commit }, parent, execution.productExecutionRecord),
         'P6 repair candidate does not continue the previous candidate through documentation only',
       );
-      const commits = snapshot.productCommitsSinceTested?.(receipt.product_parent_commit, receipt.resulting_product_commit);
-      check(
-        Array.isArray(commits) &&
-          commits.length === 1 &&
-          commits[0].commit === receipt.resulting_product_commit &&
-          commits[0].parentCount === 1 &&
-          snapshot.productFirstParent?.(receipt.resulting_product_commit) === receipt.product_parent_commit,
-        'P6 repair candidate is not one direct non-merge commit',
-      );
+      if (receipt.kind === 'REVIEWED_BRANCH_CONSOLIDATION') {
+        const parents = snapshot.productParents?.(receipt.resulting_product_commit);
+        check(
+          receipt.product_parent_commit === parent &&
+            commitId(receipt.main_parent_commit) &&
+            receipt.main_parent_commit !== parent &&
+            Array.isArray(parents) &&
+            parents.length === 2 &&
+            parents[0] === receipt.main_parent_commit &&
+            parents[1] === parent &&
+            snapshot.productFirstParent?.(receipt.resulting_product_commit) === receipt.main_parent_commit,
+          'P6 consolidation must bind the exact main first parent and previous candidate second parent',
+        );
+      } else {
+        check(receipt.kind === undefined, 'P6 repair candidate kind is invalid');
+        const commits = snapshot.productCommitsSinceTested?.(receipt.product_parent_commit, receipt.resulting_product_commit);
+        check(
+          Array.isArray(commits) &&
+            commits.length === 1 &&
+            commits[0].commit === receipt.resulting_product_commit &&
+            commits[0].parentCount === 1 &&
+            snapshot.productFirstParent?.(receipt.resulting_product_commit) === receipt.product_parent_commit,
+          'P6 repair candidate is not one direct non-merge commit',
+        );
+      }
       check(snapshot.productTree?.(receipt.resulting_product_commit) === receipt.product_tree, 'P6 repair candidate tree is invalid');
       check(snapshot.isBlueprintAncestor?.(receipt.blueprint_input_commit) === true, 'P6 repair candidate blueprint input is invalid');
       check(

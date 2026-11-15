@@ -17,6 +17,9 @@ export function behaviorPolicyDigest(bundle: BehaviorPolicyBundle): string {
     .digest('hex');
 }
 
+/** Fixed default identity; dynamic candidate bundles still use behaviorPolicyDigest. */
+export const BASELINE_BEHAVIOR_DIGEST = behaviorPolicyDigest(BASELINE_BEHAVIOR_BUNDLE);
+
 export function contextQaDigest(bundle: BehaviorPolicyBundle): string {
   return behaviorPolicyDigest({ ...BASELINE_BEHAVIOR_BUNDLE, context: bundle.context, llm: bundle.llm });
 }

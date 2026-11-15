@@ -9,6 +9,8 @@
 - 使用 Git 克隆后，准备本克隆自己的工具链和依赖；不要借用其他 checkout 的 `.sapilume-toolchains`。
 - 原生依赖构建还需对应系统的 C/C++ 编译工具；Windows 构建环境见 [Windows shared preflight](../.github/workflows/p2-windows-shared-preflight.yml)。
 - better-sqlite3 13.0.3 通过 [精确依赖补丁](../patches/better-sqlite3@13.0.3.patch)以 `SQLITE_DIRECT_OVERFLOW_READ=0` 编译，沿 SQLite 既有页缓存读取溢出页。安装必须执行该包的构建脚本；本机编译产物原子替换该包原 loader 使用的本平台 prebuild，开发 Core、只读 worker 和打包使用同一产物。不要使用 `--ignore-scripts` 或手动复制其他平台二进制；打包会检查实际 SQLite 编译选项。缓存容量、事务、WAL 和业务读取算法不变。
+- macOS checkpoint 子进程由 Core 构建链接上述安装产物 `build/Release/sqlite3.a`，核对实际 source ID 与全部编译选项后进入构建回执及可搬迁 generation。缺少静态库须重新执行正式依赖安装；不使用系统 SQLite 或 Node 备用入口。Windows 继续使用原 Node checkpoint 入口，两平台共用 Core 的 READY/START、超时、终止与 close 回收 owner。
+- 同一依赖补丁将备份复制步骤放入原生异步工作队列，继续使用原 source/destination 连接与备份句柄；连接以 SQLite `FULLMUTEX` 打开，关闭等待正在执行的复制步骤退场。进度回调仍在调用线程、下一复制步骤之前执行；回调错误保留原异常及 SQLite 目标回滚语义。不能用重开源路径的独立连接代替已有读事务或活跃迭代器的快照。
 - 正式根测试要求 PATH 中存在 Codex CLI ≥0.142.0。浏览器测试需要 Playwright Chromium 和系统 Google Chrome。
 - 架构/行为修改还需访问独立蓝图，见[架构导航](architecture.md)。
 
@@ -73,7 +75,7 @@ $LockedNode = Join-Path $PWD '.sapilume-toolchains/node-v24.19.0-pnpm-10.30.3-wi
 
 | 命令 | 用途与前提 |
 | --- | --- |
-| `pnpm build` | 通过现役构建 owner 构建十个 workspace package；生成 contracts 等运行时 `dist` |
+| `pnpm build` | 通过现役构建 owner 构建各 workspace package；生成 contracts 等运行时 `dist` |
 | `pnpm typecheck` | workspace strict 类型检查及 E2E 类型检查 |
 | `pnpm check:source-quality` | 格式、lint 与源码质量检查；不要用整仓 format 修无关文件 |
 | `pnpm test` | 根前置检查、构建、构建契约与各包测试；不等于全部浏览器/性能/平台门 |
@@ -156,3 +158,9 @@ runner 仅为其子进程选择工具链，不修改当前 shell 的 PATH。手�
 ## 如何报告验证结果
 
 记录命令、候选 SHA/tree、蓝图输入、平台、PASS/FAIL/SKIP/BLOCKED 及日志。缺少前置记 BLOCKED；保留失败根命令，之后分段通过不改写原结果。文档修改先检查链接、脚本存在性与 standing；不因文档通过而重签产品平台证据。
+
+### macOS Core 分配策略
+
+开发构建的 macOS executable generation 包含认证的 `core/allocation-policy.v1` 和 stable launcher。策略固定启用 `MallocSpaceEfficient=1` 与 `MallocNanoZone=1`。稳定入口在完整校验后、Core 启动意图前通过同 PID `execve` 应用策略；服务定义、argv 和生命周期状态合同保持不变。历史 generation 无策略文件时沿用原环境，重新选择历史 generation 时精确恢复原来的两个变量。瞬态交接标记在加载 Core 前移除。
+
+升级仅由既有 FINALIZING owner 发布通过认证的新 launcher；已安装旧 launcher 启动的目标进程从下一次正常启动起应用该策略。直接调用 `startCore` 不经过稳定入口，不能当作策略已采用的证明。测试使用隔离 installation、合成数据与 absent Agent probes；Windows 不应用该策略。真实服务切换和整套性能验收另行验证。

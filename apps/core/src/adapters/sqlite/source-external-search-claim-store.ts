@@ -203,7 +203,7 @@ export class SqliteExternalSearchClaimStore extends SqliteExternalSearchBudgetSt
         this.cancelReservedAttempts(row.operation_id, nowMs);
         this.db.run(
           `UPDATE se_external_search_attempts
-           SET state = 'SENT_UNKNOWN', accepted_input_cut_json = coalesce(accepted_input_cut_json, '{}'),
+           SET state = 'SENT_UNKNOWN', accepted_input_cut_json = coalesce(accepted_input_cut_json, '{"schema":"EXTERNAL_SEARCH_CUT_UNKNOWN_V1"}'),
                error_code = 'RESTORED_AFTER_DURABLE_INTENT', settled_at_ms = ?
            WHERE operation_id = ? AND state IN ('SEND_INTENT_DURABLE', 'SENT')`,
           nowMs,
@@ -246,7 +246,7 @@ export class SqliteExternalSearchClaimStore extends SqliteExternalSearchBudgetSt
         for (const attempt of uncertain) {
           this.db.run(
             `UPDATE se_external_search_attempts
-             SET state = 'SENT_UNKNOWN', accepted_input_cut_json = coalesce(accepted_input_cut_json, '{}'),
+             SET state = 'SENT_UNKNOWN', accepted_input_cut_json = coalesce(accepted_input_cut_json, '{"schema":"EXTERNAL_SEARCH_CUT_UNKNOWN_V1"}'),
                  error_code = 'RECOVERED_AFTER_DURABLE_INTENT', settled_at_ms = ?
              WHERE attempt_id = ? AND state IN ('SEND_INTENT_DURABLE', 'SENT')`,
             nowMs,
@@ -267,16 +267,19 @@ export class SqliteExternalSearchClaimStore extends SqliteExternalSearchBudgetSt
     });
   }
 
-  settleInvalidated(nowMs: number): number {
+  settleInvalidated(nowMs: number, operationId?: string): number {
     return this.db.transaction(() => {
       const rows = this.db.all<{ operation_id: string }>(
         `SELECT operation_id FROM se_external_search_operations
-         WHERE status = 'INVALIDATED' AND (reserved_search_requests > 0 OR reserved_fetch_requests > 0 OR reserved_fetch_bytes > 0)`,
+         WHERE status = 'INVALIDATED' AND (? IS NULL OR operation_id = ?)
+           AND (reserved_search_requests > 0 OR reserved_fetch_requests > 0 OR reserved_fetch_bytes > 0)`,
+        operationId ?? null,
+        operationId ?? null,
       );
       for (const row of rows) {
         this.db.run(
           `UPDATE se_external_search_attempts
-           SET state = 'SENT_UNKNOWN', accepted_input_cut_json = coalesce(accepted_input_cut_json, '{}'),
+           SET state = 'SENT_UNKNOWN', accepted_input_cut_json = coalesce(accepted_input_cut_json, '{"schema":"EXTERNAL_SEARCH_CUT_UNKNOWN_V1"}'),
                error_code = 'QUERY_PLAN_INVALIDATED', settled_at_ms = ?
            WHERE operation_id = ? AND state IN ('SEND_INTENT_DURABLE', 'SENT')`,
           nowMs,
@@ -284,6 +287,52 @@ export class SqliteExternalSearchClaimStore extends SqliteExternalSearchBudgetSt
         );
         this.cancelReservedAttempts(row.operation_id, nowMs);
         this.reconcileBudget(row.operation_id, nowMs);
+      }
+      return rows.length;
+    });
+  }
+
+  cancelQueuedAndReserved(reason: string, nowMs: number): number {
+    return this.db.transaction(() => {
+      const rows = this.db.all<{ operation_id: string }>(
+        `SELECT operation_id FROM se_external_search_operations
+         WHERE status = 'QUEUED' OR (status IN ('SEARCHING', 'FETCHING') AND send_intent_count = 0)`,
+      );
+      for (const { operation_id: operationId } of rows) {
+        this.cancelReservedAttempts(operationId, nowMs);
+        this.db.run(
+          `UPDATE se_external_search_operations
+           SET status = 'CANCELLED', wait_reason = NULL, terminal_reason = ?, claim_token = NULL,
+               claimed_at_ms = NULL, lease_until_ms = NULL, generation = generation + 1,
+               updated_at_ms = ? WHERE operation_id = ?`,
+          reason,
+          nowMs,
+          operationId,
+        );
+        this.reconcileBudget(operationId, nowMs);
+      }
+      return rows.length;
+    });
+  }
+
+  invalidateUnsentAuthorization(authorizationId: string, nowMs: number): number {
+    return this.db.transaction(() => {
+      const rows = this.db.all<{ operation_id: string }>(
+        `SELECT operation_id FROM se_external_search_operations
+         WHERE authorization_id = ? AND send_intent_count = 0
+           AND status IN ('QUEUED', 'SEARCHING', 'FETCHING')`,
+        authorizationId,
+      );
+      for (const { operation_id: operationId } of rows) {
+        this.db.run(
+          `UPDATE se_external_search_operations
+           SET status = 'INVALIDATED', wait_reason = NULL, terminal_reason = 'AUTHORIZATION_REVOKED',
+               claim_token = NULL, claimed_at_ms = NULL, lease_until_ms = NULL,
+               generation = generation + 1, updated_at_ms = ? WHERE operation_id = ?`,
+          nowMs,
+          operationId,
+        );
+        this.reconcileBudget(operationId, nowMs);
       }
       return rows.length;
     });

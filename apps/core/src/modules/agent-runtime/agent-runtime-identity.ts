@@ -25,9 +25,20 @@ export function initialContextRequestId(runKey: string): string {
   return `initial:${lengthPrefixedHash([runKey, 'INITIAL'])}`;
 }
 
-export function explicitContextRequestFingerprint(input: { readonly runId: string; readonly baseExposureId: string; readonly queryText: string }): string {
+export function explicitContextRequestFingerprint(input: {
+  readonly runId: string;
+  readonly baseExposureId: string;
+  readonly queryText: string;
+  readonly nativeCallerKey?: string | undefined;
+}): string {
   const queryDigest = lengthPrefixedHash([input.queryText]);
-  return lengthPrefixedHash([input.runId, input.baseExposureId, 'EXPLICIT_REFRESH', queryDigest]);
+  return lengthPrefixedHash([
+    input.runId,
+    input.baseExposureId,
+    'EXPLICIT_REFRESH',
+    queryDigest,
+    ...(input.nativeCallerKey === undefined ? [] : [input.nativeCallerKey]),
+  ]);
 }
 
 export function nativeTurnCoordinationId(input: {

@@ -470,6 +470,7 @@ describe('Run feedback owner transaction', () => {
       const delivery = await requestSourceBoundContext(
         core,
         {
+          conversationCaptureGeneration: 0,
           turnId: nativeTurnId,
           nativeTurnId,
           agentRegistrationId: connection.agentRegistrationId,
@@ -582,6 +583,7 @@ describe('Run feedback owner transaction', () => {
     const shadowDelivery = await requestSourceBoundContext(
       core,
       {
+        conversationCaptureGeneration: 0,
         turnId: 'p4-shadow-turn',
         nativeTurnId: 'p4-shadow-turn',
         agentRegistrationId: connection.agentRegistrationId,
@@ -712,6 +714,7 @@ describe('Run feedback owner transaction', () => {
     const next = await requestSourceBoundContext(
       core,
       {
+        conversationCaptureGeneration: 0,
         turnId: 'p4-context-learned-turn',
         nativeTurnId: 'p4-context-learned-turn',
         agentRegistrationId: connection.agentRegistrationId,
@@ -1158,6 +1161,7 @@ describe('Run feedback owner transaction', () => {
     } as const;
     const oldDelivery = await core.stack.agentRuntime.requestContextForRun(
       {
+        conversationCaptureGeneration: 0,
         ...oldInput,
         userId,
         contextPermissionGeneration: contextGrant.generation,
@@ -1235,6 +1239,7 @@ describe('Run feedback owner transaction', () => {
     };
     const nextDelivery = await core.stack.agentRuntime.requestContextForRun(
       {
+        conversationCaptureGeneration: 0,
         ...nextInput,
         userId,
         contextPermissionGeneration: contextGrant.generation,

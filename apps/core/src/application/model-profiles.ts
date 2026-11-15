@@ -15,7 +15,7 @@ import {
   type TaskQueryModelPort,
 } from '../modules/context/task-query-model.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
-import { type DataEligibilityPort, dataUseGrantCovers, exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
+import { type DataEligibilityPort, type DataUseGrant, dataUseGrantCovers, exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { buildCapabilityBuildSmokeRequest, type CapabilityBuildModelPort, type CapabilityBuildResult } from '../modules/evolution/capability-build-model.js';
 import { type ModelProcessingPurpose, modelPurposesForProfileRole } from '../modules/user-control/model-purpose-catalog.js';
 import type { CognitionModelProfile, UserControl } from '../modules/user-control/user-control.js';
@@ -221,7 +221,10 @@ export class ModelProfileService {
     const profiles = this.dependencies.userControl.listCognitionModelProfiles().filter((profile) => profile.role === role);
     const active = profiles.find((profile) => profile.state === 'active') ?? null;
     const backups = profiles.filter((profile) => profile.state === 'candidate' || profile.state === 'verified');
-    return { active: active === null ? null : this.toView(active), backups: backups.map((profile) => this.toView(profile)) };
+    const grants = profiles.some((profile) => profile.state === 'active' || profile.state === 'verified')
+      ? this.dependencies.dataLifecycle.listCurrentGrantedGrants('MODEL_PROCESSING', this.dependencies.userControl.getState().userId)
+      : [];
+    return { active: active === null ? null : this.toView(active, grants), backups: backups.map((profile) => this.toView(profile, grants)) };
   }
 
   /** Exact read never substitutes another role or profile. */
@@ -644,12 +647,11 @@ export class ModelProfileService {
   }
 
   /** Exact-purpose grant hints, resolved against the real DataLifecycle truth. */
-  private remoteProcessingGrants(profile: CognitionModelProfile): ModelProfileView['remoteProcessingGrants'] {
-    if (profile.state !== 'active' && profile.state !== 'verified') {
-      return null;
-    }
-    const grants = this.dependencies.dataLifecycle.listCurrentGrantedGrants('MODEL_PROCESSING', this.dependencies.userControl.getState().userId);
-    const destinationFingerprint = modelDestinationFingerprint(profile.destination);
+  private remoteProcessingGrants(
+    profile: CognitionModelProfile,
+    destinationFingerprint: string,
+    grants: readonly DataUseGrant[],
+  ): ModelProfileView['remoteProcessingGrants'] {
     return modelPurposesForProfileRole(profile.role).filter((modelPurpose) => {
       const scope = exactDataUseScope({
         processingLocation: 'REMOTE',
@@ -663,11 +665,20 @@ export class ModelProfileService {
     });
   }
 
-  private toView(profile: CognitionModelProfile): ModelProfileView {
+  private toView(profile: CognitionModelProfile, grants?: readonly DataUseGrant[]): ModelProfileView {
     if (profile.state === 'retired') {
       // Retired profiles are history: the working card never renders them.
       throw new ModelProfileUnknown(profile.profileId);
     }
+    const destinationFingerprint = modelDestinationFingerprint(profile.destination);
+    const remoteProcessingGrants =
+      profile.state === 'active' || profile.state === 'verified'
+        ? this.remoteProcessingGrants(
+            profile,
+            destinationFingerprint,
+            grants ?? this.dependencies.dataLifecycle.listCurrentGrantedGrants('MODEL_PROCESSING', this.dependencies.userControl.getState().userId),
+          )
+        : null;
     return {
       profileId: profile.profileId,
       role: profile.role,
@@ -675,7 +686,7 @@ export class ModelProfileService {
       endpointUrl: profile.endpointUrl,
       modelId: profile.modelId,
       destination: profile.destination,
-      destinationFingerprint: modelDestinationFingerprint(profile.destination),
+      destinationFingerprint,
       credentialSet: profile.credentialRef !== null,
       credentialFingerprint: profile.credentialFingerprint,
       limits: profile.limits,
@@ -683,7 +694,7 @@ export class ModelProfileService {
       state: profile.state,
       generation: profile.generation,
       verifiedAtMs: profile.state === 'verified' || profile.state === 'active' ? profile.updatedAtMs : null,
-      remoteProcessingGrants: this.remoteProcessingGrants(profile),
+      remoteProcessingGrants,
       createdAtMs: profile.createdAtMs,
       updatedAtMs: profile.updatedAtMs,
     };

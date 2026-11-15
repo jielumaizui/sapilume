@@ -33,14 +33,17 @@ export function buildReadModelStack(input: {
   const hive = new CognitionHiveReadModel(input.database, input.publication.hiveCellWrite);
   const moc = new CognitionMocReadModel(input.database);
   const garden = new GardenSummaryReadModel(input.database);
+  const status = new ReadModelStatusReader(input.store, input.ownerGenerations);
   return {
-    sources,
-    workshop,
-    hive,
-    moc,
-    discovery: new GlobalDiscoveryReadModel(input.database, garden, input.selector, input.evidencePackager, input.evidenceAnswer, input.userId),
-    status: new ReadModelStatusReader(input.store, input.ownerGenerations),
-    maintenance: new ReadModelMaintenance({
+    sourceLibraryReadModel: sources,
+    cognitionWorkshopReadModel: workshop,
+    cognitionHiveReadModel: hive,
+    queryHiveTile: (query: Parameters<CognitionHiveReadModel['tile']>[0]) =>
+      input.database.transaction(() => ({ tile: hive.tile(query), readModel: status.status('hive') })),
+    cognitionMocReadModel: moc,
+    globalDiscoveryReadModel: new GlobalDiscoveryReadModel(input.database, garden, input.selector, input.evidencePackager, input.evidenceAnswer, input.userId),
+    readModelStatus: status,
+    readModelMaintenance: new ReadModelMaintenance({
       store: input.store,
       sources,
       workshop,
@@ -54,3 +57,5 @@ export function buildReadModelStack(input: {
     }),
   };
 }
+
+export type HiveTileQuery = ReturnType<typeof buildReadModelStack>['queryHiveTile'];

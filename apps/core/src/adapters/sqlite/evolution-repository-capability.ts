@@ -1,4 +1,3 @@
-import { problemAssociationCurrent } from './problem-episode-associations.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { ProblemSourceRefSchema } from '../../modules/cognition/problem-thread.js';
 import { readCapabilityCaseInput } from '../../modules/evolution/capability-case-evidence.js';
@@ -10,10 +9,17 @@ import {
   validateCapabilityCaseSplit,
 } from '../../modules/evolution/capability-evaluation-protocol.js';
 import { type CapabilityGap, CapabilityGapSchema } from '../../modules/evolution/capability-gap.js';
-import { CapabilityRevisionSchema, capabilityDigest, matchesJsonSchema } from '../../modules/evolution/capability-revision.js';
+import {
+  CapabilityRevisionSchema,
+  capabilityDigest,
+  capabilityRevisionWithinLimits,
+  decodeExecutableCapabilityRevision,
+  matchesJsonSchema,
+} from '../../modules/evolution/capability-revision.js';
 import { ChangeAnalysisOracleSchema } from '../../modules/evolution/change-analysis-cases.js';
 import { canonicalJson } from '../../support/canonical-json.js';
 import { SqliteEvolutionRepositoryCapabilityResults } from './evolution-repository-capability-results.js';
+import { problemAssociationCurrent } from './problem-episode-associations.js';
 
 function sourceCaseLineageHashes(item: CapabilityCase): readonly string[] {
   if (item.input.kind !== 'SOURCE_EVIDENCE_REF') return [];
@@ -165,7 +171,8 @@ export class SqliteEvolutionRepositoryCapability extends SqliteEvolutionReposito
     );
     const protocol = this.capabilityProtocol(evaluationId);
     if (row === undefined || protocol === null || protocol.validUntilMs <= Date.now()) return null;
-    const revision = CapabilityRevisionSchema.parse(JSON.parse(row.manifestJson));
+    const revision = decodeExecutableCapabilityRevision(JSON.parse(row.manifestJson));
+    if (revision === null) return null;
     if (
       capabilityDigest(revision) !== row.digest ||
       revision.capabilityId !== protocol.capabilityId ||
@@ -200,9 +207,15 @@ export class SqliteEvolutionRepositoryCapability extends SqliteEvolutionReposito
       .map(({ capabilityId, revisionId, digest }) => ({ capabilityId, revisionId, digest }));
   }
 
-  applicableCapabilityMethods(userId: string, input: unknown): readonly string[] {
+  candidateCapabilityMethods(
+    userId: string,
+    input: unknown,
+    triedRootDigests: readonly string[],
+    current: (capabilityId: string, revisionId: string) => boolean,
+  ): readonly string[] {
     return this.activeCapabilityLibrary(userId)
       .filter((item) => {
+        if (triedRootDigests.includes(item.digest) || !current(item.capabilityId, item.revisionId)) return false;
         const body = this.db.get<{ manifest_json: string }>(
           "SELECT manifest_json FROM ev_capability_bodies WHERE revision_id = ? AND content_state = 'AVAILABLE'",
           item.revisionId,
@@ -210,14 +223,8 @@ export class SqliteEvolutionRepositoryCapability extends SqliteEvolutionReposito
         if (body === undefined) return false;
         const revision = CapabilityRevisionSchema.parse(JSON.parse(body.manifest_json));
         const spec = revision.specification;
-        // Free-text conditions need an explicit applicability judgment, not schema inference.
-        return (
-          capabilityDigest(revision) === item.digest &&
-          spec.problemClass === 'CHANGE_EXPLANATION_V1' &&
-          spec.applicability.conditions.length === 0 &&
-          spec.applicability.exclusions.length === 0 &&
-          matchesJsonSchema(input, spec.inputSchema)
-        );
+        // Schema/qualification/permission narrow candidates; only Action checks executable applicability on the actual input.
+        return capabilityDigest(revision) === item.digest && spec.problemClass === 'CHANGE_EXPLANATION_V1' && matchesJsonSchema(input, spec.inputSchema);
       })
       .map((item) => item.revisionId);
   }
@@ -695,7 +702,7 @@ export class SqliteEvolutionRepositoryCapability extends SqliteEvolutionReposito
 
   saveTemporaryCapabilityMethod(executionId: string, revision: import('../../modules/evolution/capability-revision.js').CapabilityRevision): void {
     const encoded = canonicalJson(CapabilityRevisionSchema.parse(revision));
-    if (Buffer.byteLength(encoded) > 262144) throw new Error('CAPABILITY_TEMPORARY_METHOD_TOO_LARGE');
+    if (!capabilityRevisionWithinLimits(revision)) throw new Error('CAPABILITY_TEMPORARY_METHOD_TOO_LARGE');
     if (
       this.db.run(
         `UPDATE ev_capability_trial_results SET temporary_method_json = ? WHERE execution_id = ?

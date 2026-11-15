@@ -1,3 +1,4 @@
+import type { InstallContainerKey, InstallLogStream } from './installation-owned-preparation-contract.js';
 import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 import { readStableLauncherStore } from './stable-launcher-store.js';
 import { INSTALLATION_LIFECYCLE_MAX_FILE_BYTES } from './installation-lifecycle-limits.js';
@@ -84,6 +85,7 @@ export function managedAgentPaths(layout: InstallLayout) {
       'codex-marketplace': join(layout.externalAssetsRoot, 'codex-marketplace'),
       'codex-connector/main.js': join(layout.externalAssetsRoot, 'codex-connector', 'main.js'),
       'claude-code-connector/main.js': join(layout.externalAssetsRoot, 'claude-code-connector', 'main.js'),
+      'workbuddy-connector/main.js': join(layout.externalAssetsRoot, 'workbuddy-connector', 'main.js'),
       'opencode-connector/plugin.js': join(layout.externalAssetsRoot, 'opencode-connector', 'plugin.js'),
       'hermes-connector/main.js': join(layout.externalAssetsRoot, 'hermes-connector', 'main.js'),
       'cline-connector/plugin.js': join(layout.externalAssetsRoot, 'cline-connector', 'plugin.js'),
@@ -278,4 +280,21 @@ export function resolveWindowsInstallLayout(env: NodeJS.ProcessEnv = process.env
     coreServiceId: coreService.serviceId,
     coreServiceDefinitionPath: coreService.definitionRef,
   };
+}
+
+export function installContainerPath(layout: Pick<InstallLayout, 'installationRoot' | 'generationsRoot' | 'controlRoot'>, key: InstallContainerKey): string {
+  const paths: Record<InstallContainerKey, string> = {
+    GENERATIONS: layout.generationsRoot,
+    EXECUTABLE_PARENT: join(layout.generationsRoot, 'executable'),
+    DATA_PARENT: join(layout.generationsRoot, 'data'),
+    RUNTIME_PARENT: join(layout.controlRoot, 'runtime'),
+    LAUNCHER_PARENT: join(layout.controlRoot, 'launcher'),
+    OPERATIONS_PARENT: join(layout.controlRoot, 'operations'),
+    LOGS_PARENT: join(layout.controlRoot, 'logs'),
+  };
+  return paths[key];
+}
+
+export function installLogPath(layout: Pick<InstallLayout, 'stdoutPath' | 'stderrPath'>, stream: InstallLogStream): string {
+  return stream === 'STDOUT' ? layout.stdoutPath : layout.stderrPath;
 }

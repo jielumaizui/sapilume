@@ -1,9 +1,15 @@
 import { z } from 'zod';
 import type { CognitionModelCallOptions } from '../cognition/cognition-model-port.js';
-import { ForwardBranchSchema, type GeneratedCapabilitySpec, GeneratedCapabilitySpecSchema } from './capability-revision.js';
+import {
+  CapabilityGuardSourceSchema,
+  ForwardBranchSchema,
+  type GeneratedCapabilitySpec,
+  GeneratedCapabilitySpecSchema,
+  sealCapabilityGuard,
+} from './capability-revision.js';
 import { type ProductChangeProposal, ProductChangeProposalSchema } from './product-change-proposal.js';
 
-export const CAPABILITY_BUILD_PROMPT_VERSION = 'CAPABILITY_BUILD_V5';
+export const CAPABILITY_BUILD_PROMPT_VERSION = 'CAPABILITY_BUILD_V6';
 export const CapabilityBuildSnapshotSchema = z
   .object({
     profileId: z.string().min(1).max(128),
@@ -58,6 +64,16 @@ string(maxLength<=65536,optional enum), number(optional minimum/maximum/enum), b
 expressions. Output must match outputSchemaJson. The view binds only declared output fields by JSON Pointer: card, table, evidence aliases,
 timeline or read-only question; no markup, script, style, navigation or permission controls. Specify conditions and exclusions, and explain the
 changed problem-solving step.
+Include applicability.guard {contract:"CAPABILITY_APPLICABILITY_GUARD_V1",programId,sourceUtf8,abi:"JSON_PURE_V1"}.
+Its id must differ from all business programme ids. This separate pure guard is not a business programme or a fifth compute slot.
+Guard source and its JSON metadata each fit 32KiB. Core seals the exact UTF-8 source digest; do not supply a digest.
+The guard transform receives {input,observations,context}: input is the actual method input, observations are exact authorized new evidence,
+and context contains only contract,revisionDigest,currentCutDigest,invocationOffset,phase (INITIAL or CONTINUATION).
+Return exactly {verdict:"APPLICABLE"|"NOT_APPLICABLE"|"UNKNOWN",reasonCode:ASCII [A-Z0-9_]{1,64}} within 4KiB.
+APPLICABLE means the declared, tested workflow can legally run, including its legitimate request_observation path; it does not claim enough data
+already exists to solve the task. Enforce declared exclusions and required inputs at their proper stage; UNKNOWN never grants applicability.
+Use a constant APPLICABLE guard only when inputSchema fully enforces requiredInputs and no additional semantic conditions exist.
+No model, IO, permission changes or effects occur in a guard. Do not embed supplied text, case answers or credentials in guard source.
 When the goal requires a missing native effect, Core interface, file parser or navigation change, return REQUIRES_PRODUCT_CHANGE. Give a
 complete product proposal: observed problem, exact supplied evidence aliases, current owner and consumers, minimum contract, paths to
 replace, expected benefit, concrete input/expected validation samples and external effect range. Keep the proposal within 4096 UTF-8 bytes.
@@ -77,6 +93,7 @@ export const CapabilityBuildWireSchema = z.discriminatedUnion('kind', [
       specification: z
         .object({
           ...GeneratedCapabilitySpecSchema.shape,
+          applicability: GeneratedCapabilitySpecSchema.shape.applicability.extend({ guard: CapabilityGuardSourceSchema }),
           inputSchemaJson: SchemaJson,
           outputSchemaJson: SchemaJson,
           workflow: z
@@ -156,6 +173,7 @@ export function parseCapabilityBuildResult(value: unknown): CapabilityBuildResul
     kind: 'BUILT',
     specification: GeneratedCapabilitySpecSchema.parse({
       ...rest,
+      applicability: { ...rest.applicability, guard: sealCapabilityGuard(rest.applicability.guard) },
       inputSchema: JSON.parse(inputSchemaJson) as unknown,
       outputSchema: JSON.parse(outputSchemaJson) as unknown,
       workflow: workflow.map((node) => {
@@ -175,7 +193,7 @@ export interface CapabilityBuildRequest {
     readonly title: string;
     readonly inputSchema: import('./capability-revision.js').JsonSchemaSubset;
     readonly outputSchema: import('./capability-revision.js').JsonSchemaSubset;
-    readonly applicability: GeneratedCapabilitySpec['applicability'];
+    readonly applicability: Omit<GeneratedCapabilitySpec['applicability'], 'guard'>;
     readonly dependencyLayers: number;
   })[];
   readonly question: string;

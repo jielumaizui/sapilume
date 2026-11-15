@@ -4,11 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HISTORY_READER_CALL_TIMEOUT_MS } from '../../modules/source-evidence/source-conversation-history-contract.js';
-import { PosixCodexAppServerProcessLifecycle } from './codex-app-server-process-lifecycle.js';
+import { runAllCleanups } from '../../support/resource-cleanup.js';
 import { CodexAppServerClient } from './codex-app-server-client.js';
+import { PosixCodexAppServerProcessLifecycle } from './codex-app-server-process-lifecycle.js';
 import { createCodexPlatformPolicy } from './codex-platform-policy.js';
 import { WindowsCodexAppServerProcessLifecycle } from './platform/windows-codex-app-server-process-lifecycle.js';
-import { runAllCleanups } from '../../support/resource-cleanup.js';
 
 const directories: string[] = [];
 const TERMINAL_PROTOCOL_TEST_HARD_FENCE_MS = process.platform === 'win32' ? HISTORY_READER_CALL_TIMEOUT_MS + 3_000 : 1_000;
@@ -279,7 +279,7 @@ describe('CodexAppServerClient', () => {
     expect(readFileSync(closedMarker, 'utf8')).toBe('closed');
   });
 
-  it('keeps the baseline envelope listener and error-observer truth while the child is owned', async () => {
+  it('owns the POSIX envelope and decoder end listeners until cleanup completes', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'sapilume-codex-app-server-baseline-'));
     directories.push(directory);
     const script = join(directory, 'baseline-envelope.mjs');
@@ -296,6 +296,9 @@ describe('CodexAppServerClient', () => {
     `,
     );
     let listeners: Record<string, number> | null = null;
+    let ownedChild: ChildProcessWithoutNullStreams | null = null;
+    let ownedEndListener: (() => void) | undefined;
+    const externalEndListener = (): void => undefined;
     const client = new CodexAppServerClient({
       executable: process.execPath,
       codexHome: directory,
@@ -304,8 +307,12 @@ describe('CodexAppServerClient', () => {
         detached: false,
         sessionSettlement: 'baseline-posix',
         terminate: async (child, closed) => {
+          ownedChild = child;
+          ownedEndListener = child.stdout.listeners('end').find((listener) => listener.name === 'stdoutEnd') as (() => void) | undefined;
+          child.stdout.on('end', externalEndListener);
           listeners = {
             stdoutData: child.stdout.listenerCount('data'),
+            stdoutEnd: child.stdout.listeners('end').filter((listener) => listener === ownedEndListener).length,
             stdoutError: child.stdout.listenerCount('error'),
             stderrData: child.stderr.listenerCount('data'),
             stderrError: child.stderr.listenerCount('error'),
@@ -316,10 +323,6 @@ describe('CodexAppServerClient', () => {
           };
           child.stdin.end();
           await waitForChildClose(closed);
-          child.stdout.removeAllListeners();
-          child.stderr.removeAllListeners();
-          child.stdin.removeAllListeners();
-          child.removeAllListeners();
         },
       },
     });
@@ -329,6 +332,7 @@ describe('CodexAppServerClient', () => {
     ).resolves.toEqual({ thread: {} });
     expect(listeners).toEqual({
       stdoutData: 1,
+      stdoutEnd: 1,
       stdoutError: 0,
       stderrData: 1,
       stderrError: 0,
@@ -337,6 +341,18 @@ describe('CodexAppServerClient', () => {
       childExit: 1,
       childClose: 1,
     });
+    expect(ownedChild).not.toBeNull();
+    const child = ownedChild as unknown as ChildProcessWithoutNullStreams;
+    expect(child.stdout.listenerCount('data')).toBe(0);
+    expect(ownedEndListener).toBeTypeOf('function');
+    expect(child.stdout.listeners('end')).not.toContain(ownedEndListener);
+    expect(child.stdout.listeners('end')).toContain(externalEndListener);
+    child.stdout.off('end', externalEndListener);
+    expect(child.stderr.listenerCount('data')).toBe(0);
+    expect(child.stdin.listenerCount('error')).toBe(0);
+    expect(child.listenerCount('error')).toBe(0);
+    expect(child.listenerCount('exit')).toBe(0);
+    expect(child.listenerCount('close')).toBe(0);
   });
 
   it.skipIf(process.platform !== 'win32')('charges invocation and spawn setup against the bounded Windows deadline', async () => {

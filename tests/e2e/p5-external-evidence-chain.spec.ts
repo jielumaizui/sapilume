@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { openReadonlyDatabase } from '../../apps/core/dist/adapters/sqlite/database.js';
+import { openReadonlyDatabase } from '../../apps/core/dist/composition/readonly-database-platform-policy.js';
 import {
   codexHome,
   crashCoreInstance,

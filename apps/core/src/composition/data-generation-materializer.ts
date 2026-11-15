@@ -4,7 +4,14 @@ import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-nativ
 import { openDatabase } from './database-platform-policy.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { highestAvailableMigrationVersion, runMigrations } from '../adapters/sqlite/migrations.js';
-import { directoryIdentity, ownerOnlyDirectoryIdentity, regularFileIdentity, reserveOwnerOnlyRegularFile, rootIdentityV1 } from './fs-target-discipline.js';
+import {
+  type RootIdentityV1,
+  directoryIdentity,
+  ownerOnlyDirectoryIdentity,
+  regularFileIdentity,
+  reserveOwnerOnlyRegularFile,
+  rootIdentityV1,
+} from './fs-target-discipline.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 
@@ -12,6 +19,7 @@ const invalid = (detail: string): Error => new Error(`DATA_GENERATION_MATERIALIZ
 
 export interface DataGenerationIdentityInput {
   readonly generationsRoot: string;
+  readonly expectedParent?: RootIdentityV1 | undefined;
   readonly dataGenerationId: string;
   readonly activePairBindingId: string;
   readonly installationId: string;
@@ -25,8 +33,9 @@ export function prepareDataGenerationRoot(input: DataGenerationIdentityInput) {
     throw invalid('data generation identity is not a canonical UUID');
   }
   const dataParentPath = join(input.generationsRoot, 'data');
-  secureNativeFiles.ensureOwnerOnlyDirectory(dataParentPath);
-  const parent = directoryIdentity(dataParentPath, invalid);
+  if (input.expectedParent === undefined) secureNativeFiles.ensureOwnerOnlyDirectory(dataParentPath);
+  const parent =
+    input.expectedParent === undefined ? directoryIdentity(dataParentPath, invalid) : ownerOnlyDirectoryIdentity(dataParentPath, invalid, input.expectedParent);
   const dataDir = join(parent.path, input.dataGenerationId);
   const ownerBytes = canonicalJsonScj1(
     {

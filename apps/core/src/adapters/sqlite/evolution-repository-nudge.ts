@@ -2,7 +2,7 @@ import type { EvolutionDependency } from '../../modules/evolution/evolution-pers
 import { BASELINE_BEHAVIOR_BUNDLE, behaviorPolicyDigest, type BehaviorPolicyBundle } from '../../modules/evolution/behavior-policy.js';
 import type { NudgeMode } from '../../modules/evolution/evolution-nudge.js';
 import { SqliteEvolutionRepositoryRetry } from './evolution-repository-retry.js';
-import { EvolutionCapacityExceeded } from './evolution-repository-policy.js';
+import { EvolutionCapacityExceeded } from '../../modules/evolution/evolution-persistence-contract.js';
 
 export class SqliteEvolutionRepositoryNudge extends SqliteEvolutionRepositoryRetry {
   eligibleNudge(programmeId: string, nowMs: number, mode: NudgeMode) {

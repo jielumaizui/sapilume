@@ -162,8 +162,10 @@ function serializeScj1(value: unknown, invalid: Invalid, ancestors: Set<object>,
       let ordered = true;
       for (let index = 0; index < keys.length; index += 1) {
         const key = keys[index]!;
-        assertUnicodeScalars(key, invalid);
-        if (!isAscii(key)) allAscii = false;
+        if (!isAscii(key)) {
+          assertUnicodeScalars(key, invalid);
+          allAscii = false;
+        }
         if (index > 0 && keys[index - 1]! > key) ordered = false;
       }
       const sortedKeys = allAscii

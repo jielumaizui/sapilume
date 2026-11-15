@@ -1,19 +1,9 @@
-import type { DirectoryBindingView, DirectoryScanView } from '@sapilume/core/control-center/directory-bindings-contract';
+import type { DirectoryBindingView } from '@sapilume/core/control-center/directory-bindings-contract';
 
 /** Pure DirectorySyncPanel decisions, extracted for direct unit tests. */
 
 /** Scan observation polls the detail read with a one-entry page, never the full entry list. */
 export const SCAN_OBSERVATION_ENTRY_LIMIT = 1;
-
-/** A polled scan receipt is FINAL only when the requested operation is terminal. */
-export function scanReceiptIsTerminal(scan: DirectoryScanView | null, operationId: string): boolean {
-  return scan !== null && scan.operationId === operationId && scan.state !== 'PENDING' && scan.state !== 'RUNNING';
-}
-
-/** Entries reload only when the finished scan belongs to the currently expanded binding. */
-export function shouldReloadEntries(expandedBindingId: string | null, finishedBindingId: string): boolean {
-  return expandedBindingId === finishedBindingId;
-}
 
 /** Escape closes the inline retire confirmation. */
 export function shouldCloseRetireDialog(key: string): boolean {

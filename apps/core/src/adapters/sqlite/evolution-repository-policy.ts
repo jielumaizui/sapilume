@@ -1,16 +1,10 @@
 import { type BehaviorPolicyBundle, BehaviorPolicyBundleSchema, behaviorPolicyDigest } from '../../modules/evolution/behavior-policy.js';
 import type { EvolutionConfiguration } from '../../modules/evolution/evolution-configuration.js';
-import type { EvolutionDependency } from '../../modules/evolution/evolution-persistence-contract.js';
+import { EvolutionCapacityExceeded, type EvolutionDependency } from '../../modules/evolution/evolution-persistence-contract.js';
 import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { capabilityContentPinnedSql } from './capability-content-pins.js';
 import { clearCapabilityEvaluationContent } from './capability-evaluation-content.js';
 import type { SqliteDatabase } from './database.js';
-
-export class EvolutionCapacityExceeded extends Error {
-  constructor(readonly code: 'EVOLUTION_EVALUATION_CAPACITY' | 'EVOLUTION_CANDIDATE_CAPACITY') {
-    super(code);
-  }
-}
 
 export class SqliteEvolutionRepositoryPolicy {
   constructor(
@@ -166,7 +160,7 @@ export class SqliteEvolutionRepositoryPolicy {
     return this.db.transaction(operation);
   }
 
-  listEvaluations(programmeId: string, after: { readonly createdAtMs: number; readonly evaluationId: string } | null, limit: number, historyOnly: boolean) {
+  listEvaluations(userId: string, after: { readonly createdAtMs: number; readonly evaluationId: string } | null, limit: number, historyOnly: boolean) {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 51) throw new Error('EVOLUTION_PAGE_INVALID');
     return this.db.all<{
       evaluationId: string;
@@ -182,11 +176,12 @@ export class SqliteEvolutionRepositoryPolicy {
       `SELECT evaluation_id AS evaluationId, state, target, mode, intent,
               candidate_id AS candidateId, revision, created_at_ms AS createdAtMs,
               valid_until_ms AS validUntilMs
-       FROM ev_evaluations WHERE programme_id = ? AND retention_class = 'MATERIALIZED'
+       FROM ev_evaluations WHERE programme_id = (SELECT programme_id FROM ev_programme WHERE user_id = ?)
+         AND retention_class = 'MATERIALIZED'
          AND (? = 0 OR state IN ('NO_CANDIDATE', 'PASS', 'FAIL', 'INSUFFICIENT', 'INVALIDATED', 'CANCELLED'))
          AND (? IS NULL OR created_at_ms < ? OR (created_at_ms = ? AND evaluation_id < ?))
        ORDER BY created_at_ms DESC, evaluation_id DESC LIMIT ?`,
-      programmeId,
+      userId,
       historyOnly ? 1 : 0,
       after?.createdAtMs ?? null,
       after?.createdAtMs ?? null,

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { canonicalJsonScj1, canonicalJson } from '../../support/canonical-json.js';
+import { canonicalJson, canonicalJsonScj1 } from '../../support/canonical-json.js';
 import type { LearnerExecutionPort, LearnerNodeInput } from '../action/action-method-port.js';
 import type { FrozenActionExecution } from '../action/action-persistence-port.js';
 import type { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
@@ -8,11 +8,19 @@ import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js'
 import type { CapabilityCandidateProducer } from './capability-candidate-producer.js';
 import type { CapabilityEvaluation } from './capability-evaluation.js';
 import type { CapabilityLearningRepository, LearningAttempt } from './capability-learning-contract.js';
-import { capabilityDigest, type CapabilityRevision } from './capability-revision.js';
+import { CAPABILITY_MANIFEST_MAX_BYTES, type CapabilityRevision, capabilityDigest } from './capability-revision.js';
 import { scoreChangeAnalysisReport } from './change-analysis-cases.js';
 
 const CandidateRef = z.object({ candidateId: z.string().uuid(), digest: z.string().regex(/^[a-f0-9]{64}$/u) }).strict();
-const BuiltManifest = z.object({ kind: z.literal('BUILT'), manifestJson: z.string().max(270336) }).strict();
+const BuiltManifest = z
+  .object({
+    kind: z.literal('BUILT'),
+    manifestJson: z
+      .string()
+      .max(CAPABILITY_MANIFEST_MAX_BYTES)
+      .refine((value) => Buffer.byteLength(value) <= CAPABILITY_MANIFEST_MAX_BYTES),
+  })
+  .strict();
 
 /** A bounded producer driver; hidden evaluation and activation remain outside these ports. */
 export class LearningMethodExecution implements LearnerExecutionPort {

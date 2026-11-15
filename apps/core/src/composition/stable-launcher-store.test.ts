@@ -5,6 +5,15 @@ import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { installationLifecycleStoreCodec } from './installation-lifecycle-store.js';
 import { applyStableLauncherTransition, decideStableLaunch, encodeStableLauncherStore, readStableLauncherStore } from './stable-launcher-store.js';
 
+function envelope(payload: unknown): string {
+  return canonicalJsonScj1({
+    schema: 'INSTALLATION_LIFECYCLE_FILE_V1',
+    schemaVersion: 1,
+    payload,
+    payloadSha256: createHash('sha256').update(canonicalJsonScj1(payload), 'utf8').digest('hex'),
+  });
+}
+
 function futureStore(root: string): string {
   const current = lifecyclePayloadFixture(root, 'ACTIVE');
   if (current.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('fixture is not active');
@@ -35,6 +44,77 @@ function futureStore(root: string): string {
 }
 
 describe('stable launcher store projection', () => {
+  it.each(['DEVELOPMENT_LOCAL', 'TEST_SIGNED_ISOLATED'] as const)('shares the full ACTIVE and retained field domain for %s', (provenance) => {
+    for (const mode of ['ACTIVE', 'RETAINED'] as const) {
+      const payload = lifecyclePayloadFixture('/tmp/lifecycle', mode);
+      const state = payload.launcherControl.installationState;
+      if (state.mode !== 'ACTIVE' && state.mode !== 'UNINSTALLED_DATA_RETAINED') throw new Error('fixture state is invalid');
+      const changed =
+        state.mode === 'ACTIVE'
+          ? { ...state, activePair: { ...state.activePair, provenance } }
+          : { ...state, retainedDataGeneration: { ...state.retainedDataGeneration, provenance } };
+      const bytes = installationLifecycleStoreCodec.encode({ ...payload, launcherControl: { ...payload.launcherControl, installationState: changed } });
+      const full = installationLifecycleStoreCodec.decode(bytes);
+      const narrow = readStableLauncherStore(bytes);
+      expect(narrow.launcherControl).toEqual(full.launcherControl);
+      expect(narrow.coordinatorPayloadScj1).toBe(canonicalJsonScj1(full.coordinatorPayload));
+      expect(readStableLauncherStore(encodeStableLauncherStore(narrow, narrow.launcherControl))).toEqual(narrow);
+    }
+  });
+
+  it.each(['UNKNOWN', '', null])('rejects invalid provenance %s in both field domains and both readers', (provenance) => {
+    for (const mode of ['ACTIVE', 'RETAINED'] as const) {
+      const payload = lifecyclePayloadFixture('/tmp/lifecycle', mode);
+      const state = payload.launcherControl.installationState;
+      const changed =
+        state.mode === 'ACTIVE'
+          ? { ...state, activePair: { ...state.activePair, provenance } }
+          : { ...state, retainedDataGeneration: { ...state.retainedDataGeneration, provenance } };
+      const bytes = envelope({ ...payload, launcherControl: { ...payload.launcherControl, installationState: changed } });
+      expect(() => installationLifecycleStoreCodec.decode(bytes)).toThrow();
+      expect(() => readStableLauncherStore(bytes)).toThrow('provenance is not a supported literal');
+    }
+  });
+
+  it('preserves future coordinator exact bytes while reading a signed retained projection', () => {
+    const current = readStableLauncherStore(futureStore('/tmp/lifecycle'));
+    const payload = lifecyclePayloadFixture('/tmp/lifecycle');
+    const state = payload.launcherControl.installationState;
+    if (state.mode !== 'UNINSTALLED_DATA_RETAINED') throw new Error('fixture is not retained');
+    const retained = readStableLauncherStore(
+      encodeStableLauncherStore(current, {
+        ...payload.launcherControl,
+        installationState: { ...state, retainedDataGeneration: { ...state.retainedDataGeneration, provenance: 'TEST_SIGNED_ISOLATED' } },
+      }),
+    );
+    expect(retained.coordinatorPayloadScj1).toBe(current.coordinatorPayloadScj1);
+    expect(decideStableLaunch(retained.launcherControl)).toEqual({ action: 'NOT_INSTALLED_DATA_RETAINED' });
+  });
+
+  it.each(['DEVELOPMENT_LOCAL', 'TEST_SIGNED_ISOLATED'] as const)('still rejects malformed retained root identities for %s', (provenance) => {
+    const payload = lifecyclePayloadFixture('/tmp/lifecycle');
+    const state = payload.launcherControl.installationState;
+    if (state.mode !== 'UNINSTALLED_DATA_RETAINED') throw new Error('fixture is not retained');
+    const retained = { ...state.retainedDataGeneration, provenance };
+    for (const changed of [
+      { platform: 'unknown' },
+      { canonicalPathSha256: 'not-a-digest' },
+      { deviceIdDecimal: '0' },
+      { inodeDecimal: '-1' },
+      { foreign: true },
+    ]) {
+      const bytes = envelope({
+        ...payload,
+        launcherControl: {
+          ...payload.launcherControl,
+          installationState: { ...state, retainedDataGeneration: { ...retained, dataDirIdentity: { ...retained.dataDirIdentity, ...changed } } },
+        },
+      });
+      expect(() => installationLifecycleStoreCodec.decode(bytes)).toThrow();
+      expect(() => readStableLauncherStore(bytes)).toThrow(/retainedDataGeneration.dataDirIdentity/u);
+    }
+  });
+
   it('starts only a normal active pair behind an open admission barrier', () => {
     const payload = lifecyclePayloadFixture('/tmp/lifecycle', 'ACTIVE');
     const view = readStableLauncherStore(installationLifecycleStoreCodec.encode(payload));
