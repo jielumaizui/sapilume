@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { type Browser, type BrowserContext, type CDPSession, chromium, expect, type Page, type Request, test } from '@playwright/test';
 import { HIVE_TILE_SIZE, hivePosition } from '../../apps/control-center/src/features/cognition-hive/hive-viewport.js';
-import { startIsolatedCore } from '../../apps/core/performance/read-model-performance-runtime.js';
+import { type IsolatedCore, IsolatedCoreScope } from '../../apps/core/performance/read-model-performance-runtime.js';
 import { buildCanonicalWebCorpus } from '../../apps/core/performance/web-performance-fixture.js';
 import { completedResponseBytes, type EndpointResponseSample, requiredEndpointBudgetFailures } from '../../apps/core/performance/web-response-budget.js';
 import { COGNITION_HIVE_TILE_ROUTE, COGNITION_LIST_ROUTE } from '../../apps/core/src/adapters/loopback-http/contracts/hive.js';
@@ -15,6 +15,7 @@ const SAMPLES = 30;
 const COLD_STARTUP_SAMPLES = process.platform === 'win32' ? 20 : 5;
 let performanceRoot = '';
 let baseDatabase = '';
+let sampleCores = new IsolatedCoreScope();
 
 type RouteKind = 'garden' | 'sources' | 'workshop' | 'hive';
 type LatencyLimits = { p95: number; p99: number; max: number; responseBytes: number };
@@ -272,14 +273,14 @@ async function sampleRoute(
 }> {
   const sampleDir = join(root, `${kind}-${ordinal}`);
   mkdirSync(sampleDir);
-  let core: Awaited<ReturnType<typeof startIsolatedCore>> | undefined;
+  let core: IsolatedCore | undefined;
   let context: BrowserContext | undefined;
   const failures: unknown[] = [];
   const responseReads: Promise<void>[] = [];
   let stopResponseAdmissions = () => {};
   try {
     copyFileSync(baseDatabase, join(sampleDir, 'sapilume.db'));
-    core = await startIsolatedCore(sampleDir);
+    core = await sampleCores.start(sampleDir);
     context = await browser.newContext();
     const page = await context.newPage();
     const cdp = await context.newCDPSession(page);
@@ -351,8 +352,10 @@ async function sampleRoute(
         }
       },
       () => context?.close(),
-      () => core?.close(),
-      () => rmSync(sampleDir, { recursive: true, force: true }),
+      async () => {
+        await sampleCores.close(core);
+        if (core !== undefined) rmSync(sampleDir, { recursive: true, force: true });
+      },
     ]) {
       try {
         await cleanup();
@@ -368,12 +371,12 @@ async function sampleRoute(
 async function sampleHivePan(browser: Browser, baseDatabase: string, root: string): Promise<{ samples: number[]; maxLongTaskMs: number }> {
   const sampleDir = join(root, 'hive-pan');
   mkdirSync(sampleDir);
-  let core: Awaited<ReturnType<typeof startIsolatedCore>> | undefined;
+  let core: IsolatedCore | undefined;
   let context: BrowserContext | undefined;
   const failures: unknown[] = [];
   try {
     copyFileSync(baseDatabase, join(sampleDir, 'sapilume.db'));
-    core = await startIsolatedCore(sampleDir);
+    core = await sampleCores.start(sampleDir);
     context = await browser.newContext();
     const page = await context.newPage();
     await installBrowserState(page, core.sessionToken);
@@ -423,25 +426,26 @@ async function sampleHivePan(browser: Browser, baseDatabase: string, root: strin
     failures.push(error);
     throw error;
   } finally {
-    if (process.platform === 'win32') {
-      for (const cleanup of [() => context?.close(), () => core?.close(), () => rmSync(sampleDir, { recursive: true, force: true })]) {
-        try {
-          await cleanup();
-        } catch (error) {
-          failures.push(error);
-        }
+    for (const cleanup of [
+      () => context?.close(),
+      async () => {
+        await sampleCores.close(core);
+        if (core !== undefined) rmSync(sampleDir, { recursive: true, force: true });
+      },
+    ]) {
+      try {
+        await cleanup();
+      } catch (error) {
+        failures.push(error);
       }
-      if (failures.length > 1) throw new AggregateError(failures, 'web performance sample and cleanup failed');
-      if (failures.length === 1) throw failures[0];
-    } else {
-      await context?.close();
-      await core?.close();
-      rmSync(sampleDir, { recursive: true, force: true });
     }
+    if (failures.length > 1) throw new AggregateError(failures, 'web performance sample and cleanup failed');
+    if (failures.length === 1) throw failures[0];
   }
 }
 
 test.beforeAll(async () => {
+  sampleCores = new IsolatedCoreScope();
   performanceRoot = mkdtempSync(join(tmpdir(), 'sapilume-web-performance-'));
   const corpusDir = join(performanceRoot, 'corpus');
   mkdirSync(corpusDir);
@@ -449,7 +453,8 @@ test.beforeAll(async () => {
   baseDatabase = join(corpusDir, 'sapilume.db');
 });
 
-test.afterAll(() => {
+test.afterAll(async () => {
+  await sampleCores.drain();
   if (performanceRoot !== '') rmSync(performanceRoot, { recursive: true, force: true });
 });
 
@@ -568,12 +573,12 @@ test('P1R-08 Hive pan converges within the interaction budget', async ({ browser
 test('P1R-08 virtual lists navigate all 1000 items with a bounded accessible DOM', async ({ browser }) => {
   const sampleDir = join(performanceRoot, 'virtual-list-accessibility');
   mkdirSync(sampleDir);
-  let core: Awaited<ReturnType<typeof startIsolatedCore>> | undefined;
+  let core: IsolatedCore | undefined;
   let context: BrowserContext | undefined;
   const failures: unknown[] = [];
   try {
     copyFileSync(baseDatabase, join(sampleDir, 'sapilume.db'));
-    core = await startIsolatedCore(sampleDir);
+    core = await sampleCores.start(sampleDir);
     context = await browser.newContext();
     const page = await context.newPage();
     await installBrowserState(page, core.sessionToken);
@@ -601,20 +606,20 @@ test('P1R-08 virtual lists navigate all 1000 items with a bounded accessible DOM
     failures.push(error);
     throw error;
   } finally {
-    if (process.platform === 'win32') {
-      for (const cleanup of [() => context?.close(), () => core?.close(), () => rmSync(sampleDir, { recursive: true, force: true })]) {
-        try {
-          await cleanup();
-        } catch (error) {
-          failures.push(error);
-        }
+    for (const cleanup of [
+      () => context?.close(),
+      async () => {
+        await sampleCores.close(core);
+        if (core !== undefined) rmSync(sampleDir, { recursive: true, force: true });
+      },
+    ]) {
+      try {
+        await cleanup();
+      } catch (error) {
+        failures.push(error);
       }
-      if (failures.length > 1) throw new AggregateError(failures, 'web performance sample and cleanup failed');
-      if (failures.length === 1) throw failures[0];
-    } else {
-      await context?.close();
-      await core?.close();
-      rmSync(sampleDir, { recursive: true, force: true });
     }
+    if (failures.length > 1) throw new AggregateError(failures, 'web performance sample and cleanup failed');
+    if (failures.length === 1) throw failures[0];
   }
 });

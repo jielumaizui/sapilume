@@ -443,6 +443,54 @@ async function finishIsolatedCoreStartup(
   };
 }
 
+/** Keeps a timed-out browser test from removing a Core's data before it has stopped. */
+export class IsolatedCoreScope {
+  private readonly starting = new Set<Promise<IsolatedCore>>();
+  private readonly active = new Set<IsolatedCore>();
+  private readonly startupFailures: unknown[] = [];
+  private draining: Promise<void> | undefined;
+
+  constructor(private readonly startCore: (dataDir: string) => Promise<IsolatedCore> = startIsolatedCore) {}
+
+  async start(dataDir: string): Promise<IsolatedCore> {
+    if (this.draining !== undefined) throw new Error('isolated Core scope is closing');
+    const starting = this.startCore(dataDir);
+    this.starting.add(starting);
+    let core: IsolatedCore;
+    try {
+      core = await starting;
+    } catch (error) {
+      this.startupFailures.push(error);
+      throw error;
+    } finally {
+      this.starting.delete(starting);
+    }
+    this.active.add(core);
+    if (this.draining !== undefined) {
+      await this.close(core);
+      throw new Error('isolated Core scope closed during startup');
+    }
+    return core;
+  }
+
+  async close(core: IsolatedCore | undefined): Promise<void> {
+    if (core === undefined) return;
+    await core.close();
+    this.active.delete(core);
+  }
+
+  drain(): Promise<void> {
+    this.draining ??= (async () => {
+      await Promise.allSettled(this.starting);
+      const closing = await Promise.allSettled([...this.active].map((core) => this.close(core)));
+      const failures = [...this.startupFailures, ...closing.flatMap((result) => (result.status === 'rejected' ? [result.reason] : []))];
+      if (failures.length === 1) throw failures[0];
+      if (failures.length > 1) throw new AggregateError(failures, 'isolated Core scope did not drain');
+    })();
+    return this.draining;
+  }
+}
+
 /** Uses the reader owned by this isolated Core's startup and close lifecycle. */
 export function isolatedCoreResidentBytes(core: IsolatedCore): Promise<number> {
   return core.readResidentBytes('tree');
