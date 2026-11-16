@@ -1,5 +1,5 @@
 import { scheduler } from 'node:timers/promises';
-import { SerialCognitionForegroundPublisher, type CognitionForegroundPublisher } from '../application/cognition-foreground-publisher.js';
+import type { CognitionForegroundPublisher } from '../application/cognition-foreground-publisher.js';
 import type { Cognition } from '../modules/cognition/cognition.js';
 import {
   CognitionCommandInvalid,
@@ -9,7 +9,7 @@ import {
   type CognitionSubmitRequest,
 } from '../modules/cognition/cognition-contract.js';
 
-export const WINDOWS_COGNITION_FOREGROUND_BATCH_LIMIT = 64;
+export const COGNITION_FOREGROUND_BATCH_LIMIT = 64;
 export const WINDOWS_COGNITION_FOREGROUND_QUEUE_LIMIT = 1_024;
 
 export class CognitionForegroundOverloaded extends Error {
@@ -94,12 +94,12 @@ class BoundedTurnBatch<Input, Output> {
   }
 }
 
-/** Windows same-turn group commit with explicit batch and queue bounds. */
-export class WindowsCognitionForegroundPublisher implements CognitionForegroundPublisher {
+/** Same-turn publication shares a commit; each command retains its domain savepoint. */
+export class GroupedCognitionForegroundPublisher implements CognitionForegroundPublisher {
   private readonly admissions: BoundedTurnBatch<CognitionSubmitRequest, CognitionSubmitReceipt>;
   private readonly deliveries: BoundedTurnBatch<string, void>;
 
-  constructor(cognition: Cognition, transaction: CognitionForegroundTransaction) {
+  constructor(cognition: Cognition, transaction: CognitionForegroundTransaction, queueLimit: number) {
     this.admissions = new BoundedTurnBatch(
       (requests) =>
         transaction.transaction(() =>
@@ -113,8 +113,8 @@ export class WindowsCognitionForegroundPublisher implements CognitionForegroundP
             }
           }),
         ),
-      WINDOWS_COGNITION_FOREGROUND_BATCH_LIMIT,
-      WINDOWS_COGNITION_FOREGROUND_QUEUE_LIMIT,
+      COGNITION_FOREGROUND_BATCH_LIMIT,
+      queueLimit,
     );
     this.deliveries = new BoundedTurnBatch<string, void>(
       (commandIds) =>
@@ -124,8 +124,8 @@ export class WindowsCognitionForegroundPublisher implements CognitionForegroundP
             return { value: undefined };
           }),
         ),
-      WINDOWS_COGNITION_FOREGROUND_BATCH_LIMIT,
-      WINDOWS_COGNITION_FOREGROUND_QUEUE_LIMIT,
+      COGNITION_FOREGROUND_BATCH_LIMIT,
+      queueLimit,
     );
   }
 
@@ -143,5 +143,8 @@ export function createCognitionForegroundPublisher(
   transaction: CognitionForegroundTransaction,
   platform: NodeJS.Platform = process.platform,
 ): CognitionForegroundPublisher {
-  return platform === 'win32' ? new WindowsCognitionForegroundPublisher(cognition, transaction) : new SerialCognitionForegroundPublisher(cognition);
+  // Preserve the existing Windows admission bound and other platforms' waiting
+  // capacity. Only the number committed per event-loop turn changes on macOS.
+  const queueLimit = platform === 'win32' ? WINDOWS_COGNITION_FOREGROUND_QUEUE_LIMIT : Number.POSITIVE_INFINITY;
+  return new GroupedCognitionForegroundPublisher(cognition, transaction, queueLimit);
 }

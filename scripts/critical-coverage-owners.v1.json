@@ -384,7 +384,7 @@
     "evidence": [
       {
         "path": "apps/core/src/composition/package-candidate-attestation.test.ts",
-        "testSourceSha256": "10612f5752f48ef8d23d9df79779d6ef3e871a96d5af9e8331ac81c10d26e049",
+        "testSourceSha256": "0ce129c6ce5bedd86552bf59f5503a92f42b30ddaf2ecb9bd60d82a95a536ff9",
         "testNamePatterns": [
           "runs the package new-build process exactly once for MIGRATE and once for read-only ATTEST$"
         ],

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { WindowsCognitionForegroundPublisher } from '../../composition/cognition-foreground-publisher-composition.js';
+import { createCognitionForegroundPublisher } from '../../composition/cognition-foreground-publisher-composition.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { Cognition } from '../../modules/cognition/cognition.js';
 import { CognitionConfiguration } from '../../modules/cognition/cognition-configuration.js';
@@ -18,6 +18,7 @@ import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { runAllCleanups } from '../../support/resource-cleanup.js';
 import { createFixtureBoundedDriver } from '../../test-support/fixture-bounded-driver.js';
+import { registerCognitionForegroundPublicationCases } from '../../test-support/cognition-foreground-publication-cases.js';
 import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
 import { CognitionOrganizationStore } from './cognition-organization-store.js';
 import { SqliteCognitionRepository } from './cognition-repository.js';
@@ -867,9 +868,11 @@ describe('P2-03A Cognition episode owner', () => {
     },
   );
 
-  it.runIf(process.platform === 'win32')('isolates an invalid Windows group-admission request while durably queuing its valid neighbor', async () => {
+  registerCognitionForegroundPublicationCases(() => setup(() => closed('UNUSED')));
+
+  it('isolates an invalid group-admission request while durably queuing its valid neighbor', async () => {
     const harness = setup(() => closed('UNUSED'));
-    const publisher = new WindowsCognitionForegroundPublisher(harness.cognition, harness.database);
+    const publisher = createCognitionForegroundPublisher(harness.cognition, harness.database, 'win32');
     const [invalid, valid] = await Promise.allSettled([
       publisher.admit({ kind: 'DISTILL' } as never),
       publisher.admit({
@@ -891,9 +894,9 @@ describe('P2-03A Cognition episode owner', () => {
     });
   });
 
-  it.runIf(process.platform === 'win32')('rolls back the whole Windows admission group when a durable write fails', async () => {
+  it('rolls back the whole admission group when a durable write fails', async () => {
     const harness = setup(() => closed('UNUSED'));
-    const publisher = new WindowsCognitionForegroundPublisher(harness.cognition, harness.database);
+    const publisher = createCognitionForegroundPublisher(harness.cognition, harness.database, 'win32');
     const insert = harness.repository.insertExplicitCommand.bind(harness.repository);
     let calls = 0;
     const spy = vi.spyOn(harness.repository, 'insertExplicitCommand').mockImplementation((command) => {

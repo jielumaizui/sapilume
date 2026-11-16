@@ -2,9 +2,8 @@ import { setImmediate as waitForImmediate } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
 import type { Cognition } from '../modules/cognition/cognition.js';
 import type { CognitionCommandView } from '../modules/cognition/cognition-contract.js';
-import { WindowsCognitionForegroundPublisher } from '../composition/cognition-foreground-publisher-composition.js';
+import { createCognitionForegroundPublisher } from '../composition/cognition-foreground-publisher-composition.js';
 import { ApplicationCommandRouter } from './application-command-router.js';
-import { SerialCognitionForegroundPublisher } from './cognition-foreground-publisher.js';
 
 const commandInput = (callerIdempotencyKey: string) => ({
   kind: 'DISTILL' as const,
@@ -37,7 +36,7 @@ describe('application command admission', () => {
       } as unknown as Cognition;
       const router = new ApplicationCommandRouter({
         cognition,
-        foregroundPublisher: new SerialCognitionForegroundPublisher(cognition),
+        foregroundPublisher: createCognitionForegroundPublisher(cognition, { transaction: (operation) => operation() }, 'darwin'),
         foregroundWork: {
           wake,
           withForegroundPriority: async (operation) => {
@@ -67,30 +66,20 @@ describe('application command admission', () => {
     }
   });
 
-  it.each([
-    {
-      label: 'baseline serial publication',
-      windows: false,
-      expected: ['submit-1', 'read-operation-1', 'deliver-command-1', 'event-loop-boundary', 'submit-2', 'read-operation-2', 'deliver-command-2'],
-    },
-    {
-      label: 'Windows bounded group publication',
-      windows: true,
-      expected: [
-        'transaction-start',
-        'submit-1',
-        'submit-2',
-        'transaction-end',
-        'read-operation-1',
-        'read-operation-2',
-        'event-loop-boundary',
-        'transaction-start',
-        'deliver-command-1',
-        'deliver-command-2',
-        'transaction-end',
-      ],
-    },
-  ])('keeps $label explicit and delivers each completed command once', async ({ windows, expected }) => {
+  it.each(['darwin', 'win32'] as const)('keeps %s group publication committed before returning and delivers each completed command once', async (platform) => {
+    const expected = [
+      'transaction-start',
+      'submit-1',
+      'submit-2',
+      'transaction-end',
+      'read-operation-1',
+      'read-operation-2',
+      'event-loop-boundary',
+      'transaction-start',
+      'deliver-command-1',
+      'deliver-command-2',
+      'transaction-end',
+    ];
     const events: string[] = [];
     const views = new Map<string, CognitionCommandView>();
     let ordinal = 0;
@@ -127,16 +116,18 @@ describe('application command admission', () => {
     let foregroundHolders = 0;
     const router = new ApplicationCommandRouter({
       cognition,
-      foregroundPublisher: windows
-        ? new WindowsCognitionForegroundPublisher(cognition, {
-            transaction: <T>(operation: () => T): T => {
-              events.push('transaction-start');
-              const result = operation();
-              events.push('transaction-end');
-              return result;
-            },
-          })
-        : new SerialCognitionForegroundPublisher(cognition),
+      foregroundPublisher: createCognitionForegroundPublisher(
+        cognition,
+        {
+          transaction: <T>(operation: () => T): T => {
+            events.push('transaction-start');
+            const result = operation();
+            events.push('transaction-end');
+            return result;
+          },
+        },
+        platform,
+      ),
       foregroundWork: {
         wake: () => {
           throw new Error('terminal commands must not schedule more work');

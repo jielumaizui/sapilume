@@ -85,10 +85,12 @@ describe('P2-I Windows publication strategy boundaries', () => {
     expect(cognition).not.toContain('submitAndClaimBatch');
     expect(cognition).not.toContain('markNotificationsDeliveredBatch');
     expect(targetResolution).not.toContain('modelResolver');
-    expect(composition).toContain('WINDOWS_COGNITION_FOREGROUND_BATCH_LIMIT = 64');
+    expect(composition).toContain('COGNITION_FOREGROUND_BATCH_LIMIT = 64');
     expect(composition).toContain('WINDOWS_COGNITION_FOREGROUND_QUEUE_LIMIT = 1_024');
     expect(composition).toContain('transaction.transaction(() =>');
     expect(composition).toContain("platform === 'win32'");
+    expect(composition).toContain('WINDOWS_COGNITION_FOREGROUND_QUEUE_LIMIT : Number.POSITIVE_INFINITY');
+    expect(composition).not.toContain('SerialCognitionForegroundPublisher');
   });
 
   it('keeps Source exact-quote slicing and claim release in the Windows adapter', () => {
