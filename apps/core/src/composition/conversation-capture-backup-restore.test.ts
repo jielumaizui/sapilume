@@ -128,7 +128,7 @@ describe('DS01 authenticated original inventory before migration', () => {
     const staged = await stageRestoredDatabase(f.dependencies, f.archivePath);
     databases.add(staged.stagingDb);
     expect(staged.preview).toMatchObject({ schemaVersion: 63, inventory: f.manifest.inventory });
-    expect(staged.stagingDb.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 72 });
+    expect(staged.stagingDb.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 73 });
     expect(readBackupInventory(staged.stagingDb)).toMatchObject({ sources: 1, pendingOwnerWork: kind === 'deleted' ? 0 : 1 });
     const head = staged.stagingDb.get<{ generation: number; active_source_id: string | null }>(
       'SELECT generation,active_source_id FROM se_conversation_heads',

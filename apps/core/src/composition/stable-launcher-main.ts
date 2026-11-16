@@ -80,9 +80,7 @@ async function runStableLaunch(argv: readonly string[]): Promise<NodeJS.ProcessE
     const prepare = (pair: ActivePair, control: LauncherControl): NodeJS.ProcessEnv | undefined => {
       const allocation = attestStableLaunchArtifacts({ installationRoot, launcherPath, control, pair });
       const environment = allocationReexecutionEnvironment(allocation, process.env, process.pid);
-      if (environment !== undefined && (process.platform !== 'darwin' || typeof process.execve !== 'function')) {
-        throw new Error('STABLE_LAUNCHER_EXEC_UNAVAILABLE');
-      }
+      if (environment !== undefined) policy.assertAllocationReexecutionAvailable();
       return environment;
     };
     const start = async (pair: ActivePair, control: LauncherControl, launchAttemptToken: string | null): Promise<void> => {

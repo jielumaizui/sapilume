@@ -43,8 +43,10 @@ function percentile(samples: readonly number[], value: number): number {
   return sorted[Math.max(0, Math.ceil(sorted.length * value) - 1)]!;
 }
 
-it('looks up the current six 500-range discovery pages without scanning any 20k-range history', () => {
-  expect(AGENT_TYPES).toHaveLength(6);
+it('looks up every current Agent’s 500-range discovery pages without scanning any 20k-range history', () => {
+  const expectedAgents = ['claude-code', 'codex', 'openclaw', 'hermes', 'opencode', 'cline'];
+  if (process.platform === 'darwin' || process.platform === 'win32') expectedAgents.push('workbuddy');
+  expect([...AGENT_TYPES].sort()).toEqual(expectedAgents.sort());
   runMigrations(database, defaultMigrationsDir);
   database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
   database.transaction(() => {

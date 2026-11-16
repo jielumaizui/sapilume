@@ -373,8 +373,9 @@ export const mutations = [
           target: 'apps/core/src/adapters/sqlite/checkpoint-sqlite-database.ts',
           search:
             "    if (this.asyncTransactionBarrierCount !== 0) throw new Error('SQLITE_ASYNC_TRANSACTION_UNSUPPORTED');\n" +
-            "    if (this.checkpointFailure !== undefined) throw new Error('SQLITE_CHECKPOINT_RECOVERY_REQUIRED');",
-          replacement: "    if (this.checkpointFailure !== undefined) throw new Error('SQLITE_CHECKPOINT_RECOVERY_REQUIRED');",
+            "    if (this.checkpointFailure !== undefined) throw new Error('SQLITE_CHECKPOINT_RECOVERY_REQUIRED', { cause: this.checkpointFailure.error });",
+          replacement:
+            "    if (this.checkpointFailure !== undefined) throw new Error('SQLITE_CHECKPOINT_RECOVERY_REQUIRED', { cause: this.checkpointFailure.error });",
           suite: checkpointProcessSuite,
           testNamePattern: 'rolls back an explicit async transaction and fences its continuation until settlement',
         },

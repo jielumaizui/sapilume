@@ -10,8 +10,8 @@ export const mutations = [
   {
     name: 'read-model performance child runtime policy injection',
     target: 'apps/core/performance/source-core-process.mjs',
-    search: 'const core = await startCore({ dataDir, port, platform, runtimePlatformPolicy, autoOpen: false, ...ISOLATED_AGENT_PROBES });',
-    replacement: 'const core = await startCore({ dataDir, port, platform, autoOpen: false, ...ISOLATED_AGENT_PROBES });',
+    search: 'core = await startCore({ dataDir, port, platform, runtimePlatformPolicy, autoOpen: false, ...ISOLATED_AGENT_PROBES });',
+    replacement: 'core = await startCore({ dataDir, port, platform, autoOpen: false, ...ISOLATED_AGENT_PROBES });',
     suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
     testNamePattern: 'keeps performance startup on the canonical composition root',
   },

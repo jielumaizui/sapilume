@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { type BigIntStats, closeSync, existsSync, fstatSync, lstatSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
 import { openRegularFileNoFollowSync } from '../platform/open-regular-file-no-follow.js';
 import type { InstallationCredentialStore } from '../platform/platform-adapter.js';
@@ -27,9 +27,9 @@ import {
   target,
   writePlan,
 } from './installation-reset-files.js';
-import { assertResetMutationRecoveryQualified, completeResetMutation } from './installation-reset-native-action.js';
-import { InstallationResetProgress } from './installation-reset-progress.js';
-import { type InstallationResetService, servicePlan } from './installation-reset-service.js';
+import { completeResetMutation } from './installation-reset-native-action.js';
+import { InstallationResetProgress, type InstallationResetProgressValue } from './installation-reset-progress.js';
+import { type InstallationResetService, retiredServiceDescriptor, servicePlan } from './installation-reset-service.js';
 import { inventoryLegacyCredentialRefs } from './legacy-credential-census.js';
 import { snapshotLegacyExternalEffects } from './legacy-external-effect-snapshot.js';
 import { type LifecycleExternalEffect, type LifecycleExternalEffectRegistry, lifecycleMutationSettlement } from './lifecycle-external-effects.js';
@@ -73,48 +73,26 @@ export interface InstallationResetPlan {
   readonly stagingDirectory: string;
 }
 
+/** Qualification is necessary; the caller must also hold the original archived Core lock. */
+function assertResetMutationRecoveryQualified(pending: InstallationResetProgressValue['pending'] | undefined, plan: InstallationResetPlan): void {
+  if (
+    pending != null &&
+    (process.platform !== 'darwin' ||
+      pending.kind !== 'EFFECT' ||
+      pending.retirement === undefined ||
+      plan.sourceFamily !== 'sapilume-global-v1' ||
+      pending.retirement.path !== [...plan.externalEffects].reverse()[pending.index]?.objectRef ||
+      pending.retirement.parentDev !== pending.retirement.fileDev)
+  )
+    throw new InstallationResetRefused('INSTALLATION_RESET_TARGET_REFUSED', 'native mutation retirement is unconfirmed; no further reset writes are allowed');
+}
+
 const invalid = (detail: string): InstallationResetRefused => new InstallationResetRefused('INSTALLATION_RESET_TARGET_REFUSED', detail);
 const sha256 = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const same = (left: unknown, right: unknown): boolean => canonicalJsonScj1(left, invalid) === canonicalJsonScj1(right, invalid);
 const failureDetail = (error: unknown): string => (error instanceof Error ? `${error.name}: ${error.message}` : String(error));
 const compareRefs = (left: InstallationResetCredentialRef, right: InstallationResetCredentialRef): number =>
   Buffer.compare(Buffer.from(left.service), Buffer.from(right.service)) || Buffer.compare(Buffer.from(left.account), Buffer.from(right.account));
-
-function retiredServiceDescriptor(owners: InstallationResetOwners): CoreServiceDescriptor {
-  const descriptor = legacyServiceDescriptor(owners.layout);
-  const installed = owners.launcher.readInstalledDefinition();
-  if (installed === null || installed === owners.launcher.renderDefinition(descriptor)) return descriptor;
-
-  const marker = '/__sapilume_installation_reset_node__';
-  const renderedMarker = owners.launcher.renderDefinition({
-    ...descriptor,
-    programArguments: [marker, ...descriptor.programArguments.slice(1)],
-  });
-  const markerOffset = renderedMarker.indexOf(marker);
-  if (markerOffset < 0 || markerOffset !== renderedMarker.lastIndexOf(marker)) {
-    throw invalid('native service renderer cannot isolate the historical program executable');
-  }
-  const prefix = renderedMarker.slice(0, markerOffset);
-  const suffix = renderedMarker.slice(markerOffset + marker.length);
-  if (!installed.startsWith(prefix) || !installed.endsWith(suffix) || installed.length <= prefix.length + suffix.length) {
-    throw invalid('installed native service definition is foreign or changed');
-  }
-  const programExecutable = installed.slice(prefix.length, installed.length - suffix.length);
-  if (
-    Buffer.byteLength(programExecutable) > 4096 ||
-    !isAbsolute(programExecutable) ||
-    resolve(programExecutable) !== programExecutable ||
-    basename(programExecutable) !== 'node' ||
-    /[\0\r\n]/u.test(programExecutable)
-  ) {
-    throw invalid('installed native service program executable is invalid');
-  }
-  const historical = { ...descriptor, programArguments: [programExecutable, ...descriptor.programArguments.slice(1)] };
-  if (owners.launcher.renderDefinition(historical) !== installed) {
-    throw invalid('installed native service definition is foreign or changed');
-  }
-  return historical;
-}
 
 async function sourcePlan(
   owners: InstallationResetOwners,
@@ -380,7 +358,7 @@ async function finishResetNativeCleanup(
     await assertStoppedService();
     await assertCompletedEffectsAbsent();
     if (!(await effects.queryAbsent([effect], context))) {
-      const nativeRemoval = plan.sourceFamily === 'retired-project-family' ? null : effects.prepareRemovalWithNativeIntent(effect, context);
+      const nativeRemoval = plan.sourceFamily === 'sapilume-global-v1' ? effects.prepareRemovalWithNativeIntent(effect, context) : null;
       if (nativeRemoval !== null) {
         await completeResetMutation(
           progress,

@@ -423,7 +423,7 @@ export class CheckpointSqliteDatabase extends SqliteDatabase implements SqliteCh
   protected assertWriteAllowed(): void {
     this.assertTransactionHealthy();
     if (this.asyncTransactionBarrierCount !== 0) throw new Error('SQLITE_ASYNC_TRANSACTION_UNSUPPORTED');
-    if (this.checkpointFailure !== undefined) throw new Error('SQLITE_CHECKPOINT_RECOVERY_REQUIRED');
+    if (this.checkpointFailure !== undefined) throw new Error('SQLITE_CHECKPOINT_RECOVERY_REQUIRED', { cause: this.checkpointFailure.error });
     if (this.writeAheadLogEnabled && this.checkpointLifecycle !== 'OPEN') {
       throw new Error('SQLITE_WRITE_DURING_CHECKPOINT_DRAIN');
     }

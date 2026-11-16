@@ -158,7 +158,7 @@ async function restoreArchive(path: string) {
   const root = temporaryRoot();
   const database = openDatabase(join(root, 'sapilume.db'), 1_000);
   databases.push(database);
-  expect(runMigrations(database, defaultMigrationsDir)).toHaveLength(72);
+  expect(runMigrations(database, defaultMigrationsDir)).toHaveLength(73);
   const scratch = join(root, 'relationships.sqlite');
   writeFileSync(scratch, '', { mode: 0o600, flag: 'wx' });
   const relationships = SqlitePortableArchiveRelationshipIndex.open({

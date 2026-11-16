@@ -5,8 +5,8 @@ import type { DurableWorkRunner } from '../support/durable-work/durable-work-run
 import { baselineDatabasePhysicalFiles } from './backup-restore.js';
 import {
   baselineCoreRuntimePlatformPolicy,
-  macOSCoreRuntimePlatformPolicy,
   coreRuntimePlatformPolicyFor,
+  macOSCoreRuntimePlatformPolicy,
   windowsCoreRuntimePlatformPolicy,
 } from './core-runtime-platform-policy.js';
 import type { CoreStack } from './core-stack.js';
@@ -229,4 +229,16 @@ it('keeps startup serialization and credentials while baseline child retirement 
   });
   expect(database.close).not.toHaveBeenCalled();
   expect(release).not.toHaveBeenCalled();
+});
+
+it('admits allocation reexecution only on a capable macOS host and never for a Windows pair', () => {
+  const execve = vi.fn();
+  expect(() => baselineStableLauncherPlatformPolicy.assertAllocationReexecutionAvailable({ platform: 'darwin', execve })).not.toThrow();
+  for (const host of [{ platform: 'darwin' as const }, { platform: 'win32' as const, execve }, { platform: 'linux' as const, execve }]) {
+    expect(() => baselineStableLauncherPlatformPolicy.assertAllocationReexecutionAvailable(host)).toThrow('STABLE_LAUNCHER_EXEC_UNAVAILABLE');
+  }
+  expect(() => windowsStableLauncherPlatformPolicy.assertAllocationReexecutionAvailable({ platform: 'darwin', execve })).toThrow(
+    'STABLE_LAUNCHER_EXEC_UNAVAILABLE',
+  );
+  expect(execve).not.toHaveBeenCalled();
 });

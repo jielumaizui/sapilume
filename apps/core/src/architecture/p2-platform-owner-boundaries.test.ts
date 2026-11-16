@@ -77,7 +77,7 @@ describe('P2-06 platform-service ownership boundary', () => {
     const codexMcp = readFileSync(join(repositoryRoot, 'apps/codex-connector/src/mcp-main.ts'), 'utf8');
     const root = readFileSync(join(repositoryRoot, 'apps/core/src/composition/root.ts'), 'utf8');
 
-    expect(main).toContain("const commands = ['open', 'doctor', 'restore', 'install', 'repair', 'uninstall', 'reset']");
+    expect(main).toContain("const commands = ['open', 'doctor', 'restore', 'install', 'repair', 'uninstall', 'reset', 'upgrade']");
     expect(main).toContain("openControlCenter({ runtimeRoot: join(layout.controlRoot, 'runtime') }");
     expect(bridge).toContain("'Sapilume', 'control', 'runtime'");
     expect(bridge).toContain('readConnectorRuntimeDescriptor');
@@ -823,6 +823,7 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(portableCryptoPolicy).toContain("return platform === 'win32' ? windowsPortableArchiveCryptoPolicy : baselinePortableArchiveCryptoPolicy");
     expect(portableCryptoPolicy).toContain('protectBorrowedKey: (key) => createSecretKey(key)');
     expect(stableLauncher).not.toContain('process.platform');
+    expect(stableLauncher).toContain('if (environment !== undefined) policy.assertAllocationReexecutionAvailable()');
     expect(stableLauncher).toContain('policy.preparedTransition(control)');
     expect(stableLauncher).toContain('policy.releaseBatonAfterLaunch(failed)');
     expect(stableLauncherPolicy).toContain("control.operationControl?.kindToken === 'PORTABLE_RESTORE_ACTIVATION'");

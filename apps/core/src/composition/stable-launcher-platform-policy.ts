@@ -40,6 +40,7 @@ function baselineDurability(loaded: Partial<ProcessDirectoryLockDurability>): Pr
 }
 
 export interface StableLauncherPlatformPolicy {
+  assertAllocationReexecutionAvailable(host?: { readonly platform: NodeJS.Platform; readonly execve?: unknown }): void;
   nativeDurability(loaded: Partial<ProcessDirectoryLockDurability>): ProcessDirectoryLockDurability;
   preparedTransition(control: LauncherControl): StableLauncherTransition;
   releaseBatonAfterLaunch(failed: boolean): boolean;
@@ -47,6 +48,9 @@ export interface StableLauncherPlatformPolicy {
 }
 
 export const baselineStableLauncherPlatformPolicy: StableLauncherPlatformPolicy = Object.freeze({
+  assertAllocationReexecutionAvailable: (host = process) => {
+    if (host.platform !== 'darwin' || typeof host.execve !== 'function') throw new Error('STABLE_LAUNCHER_EXEC_UNAVAILABLE');
+  },
   nativeDurability: baselineDurability,
   preparedTransition: () => 'ADVANCE_PREPARED',
   releaseBatonAfterLaunch: () => true,
@@ -55,6 +59,9 @@ export const baselineStableLauncherPlatformPolicy: StableLauncherPlatformPolicy 
 });
 
 export const windowsStableLauncherPlatformPolicy: StableLauncherPlatformPolicy = Object.freeze({
+  assertAllocationReexecutionAvailable: () => {
+    throw new Error('STABLE_LAUNCHER_EXEC_UNAVAILABLE');
+  },
   nativeDurability: (loaded: Partial<ProcessDirectoryLockDurability>) => {
     const durability = baselineDurability(loaded);
     if (typeof loaded.windowsProcessIdentity !== 'function') {

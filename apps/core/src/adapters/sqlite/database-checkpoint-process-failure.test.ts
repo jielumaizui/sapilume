@@ -44,6 +44,13 @@ it.runIf(process.platform === 'win32' || process.platform === 'darwin')(
       expect(openedDatabase.transaction(() => openedDatabase.all('SELECT id FROM payload'))).toEqual([{ id: 1 }]);
       expect(() => openedDatabase.transaction(() => openedDatabase.run('INSERT INTO payload VALUES (2)'))).toThrow('SQLITE_CHECKPOINT_RECOVERY_REQUIRED');
       expect(passiveCalls).toBe(2);
+      let refused: unknown;
+      try {
+        openedDatabase.run('INSERT INTO payload VALUES (2)');
+      } catch (error) {
+        refused = error;
+      }
+      expect(passiveCalls).toBe(2);
 
       complete = true;
       expect(() => openedDatabase.run('INSERT INTO payload VALUES (2)')).toThrow('SQLITE_CHECKPOINT_RECOVERY_REQUIRED');
@@ -53,6 +60,13 @@ it.runIf(process.platform === 'win32' || process.platform === 'darwin')(
       await openedDatabase.waitForWriteAheadLogCheckpoint();
       expect(passiveCalls).toBe(4);
       await openedDatabase.drainWriteAheadLogCheckpoint();
+      expect(refused).toBeInstanceOf(Error);
+      const cause = (refused as Error).cause;
+      expect(cause).toBeInstanceOf(AggregateError);
+      expect((cause as AggregateError).errors).toHaveLength(2);
+      for (const error of (cause as AggregateError).errors) {
+        expect(error.message).toBe('SQLITE_CHECKPOINT_PROCESS_INCOMPLETE:PASSIVE:0:2:1');
+      }
     } catch (error) {
       productionResourceCleanupPolicy.rethrow(error, 'checkpoint recovery fixture and cleanup failed', [
         () => {

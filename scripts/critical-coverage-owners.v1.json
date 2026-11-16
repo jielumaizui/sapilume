@@ -417,7 +417,7 @@
     ]
   },
   "apps/core/src/composition/stable-launcher-main.ts": {
-    "sourceSha256": "c6642f9859023715017ab3dc9f583ab8f6686cdd5b99500baa97ce2e08a4f43e",
+    "sourceSha256": "5baf6001761ba615b990c887b214d97d69c9b0016d9f07a031f60fc18d00e4af",
     "evidence": [
       {
         "path": "apps/core/src/composition/stable-launcher-bundle.integration.test.ts",
@@ -425,6 +425,20 @@
         "testNamePatterns": [
           "holds the lifecycle baton while importing the active Core and releases it on exit$",
           "releases the lifecycle baton when the actual imported Core fails$"
+        ]
+      },
+      {
+        "path": "apps/core/src/composition/runtime-platform-policy.test.ts",
+        "testSourceSha256": "72a0ea6c011c61152e242829655da7f724cbe6d82c35dd4fa94ce3129f89ce0d",
+        "testNamePatterns": [
+          "admits allocation reexecution only on a capable macOS host and never for a Windows pair$"
+        ]
+      },
+      {
+        "path": "apps/core/src/architecture/p2-platform-owner-boundaries.test.ts",
+        "testSourceSha256": "488f4c21ba1a4b5cccf9d60f4e9d518ecc2de33a50c21aeb2f07cfa27eabb559",
+        "testNamePatterns": [
+          "keeps the explicit non-Windows branches at their canonical owners$"
         ]
       }
     ]

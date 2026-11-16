@@ -18,7 +18,7 @@ const harness = createGlobalSchemaTestHarness();
 afterEach(harness.cleanup);
 const scope = { userId: 'user-1', agentRegistrationId: 'agent-1', connectorInstallationId: 'installation-1', nativeSessionId: 'session-1' };
 const limits = { maxPendingEvents: 1000, maxPendingPayloadBytes: 100_000 };
-function fixture(version = 72) {
+function fixture(version = 73) {
   const migrations = harness.temporaryDirectory();
   for (const name of readdirSync(defaultMigrationsDir).filter((name) => /^\d{4}_.+\.sql$/u.test(name) && Number(name.slice(0, 4)) <= version))
     copyFileSync(join(defaultMigrationsDir, name), join(migrations, name));
@@ -107,7 +107,7 @@ it('migrates only a provable upper fence, preserves legacy facts and resumes inf
     f.db.all('SELECT acceptance_seq,acceptance_order_known,connector_turn_id,origin,live_observed_at_ms FROM se_connector_turns ORDER BY acceptance_seq');
   const before = facts(),
     high = allocator(f);
-  expect(runMigrations(f.db, defaultMigrationsDir)).toEqual([66, 67, 68, 69, 70, 71, 72]);
+  expect(runMigrations(f.db, defaultMigrationsDir)).toEqual([66, 67, 68, 69, 70, 71, 72, 73]);
   expect(facts()).toEqual(before);
   expect(allocator(f)).toEqual(high);
   expect(
@@ -134,7 +134,7 @@ it('migrates only a provable upper fence, preserves legacy facts and resumes inf
 it('does not miss a NULL unknown fence beside a bounded legacy fence', () => {
   const f = fixture(65);
   legacyTurn(f, -1, 'bounded', 'USER_PROMPT_SUBMITTED', 'LIVE');
-  expect(runMigrations(f.db, defaultMigrationsDir)).toEqual([66, 67, 68, 69, 70, 71, 72]);
+  expect(runMigrations(f.db, defaultMigrationsDir)).toEqual([66, 67, 68, 69, 70, 71, 72, 73]);
   legacyTurn(f, -2, 'unbounded', 'USER_PROMPT_SUBMITTED', 'LIVE');
   accept(f, event('fresh'));
   accept(f, event('fresh', 'ASSISTANT_STOP_OBSERVED'));
@@ -274,7 +274,7 @@ it('rolls back schema, columns and fences when publishing migration 66 fails', (
   expect(allocator(f)).toEqual(high);
   expect(f.db.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 65 });
   f.db.exec('DROP TRIGGER reject_schema_66');
-  expect(runMigrations(f.db, defaultMigrationsDir)).toEqual([66, 67, 68, 69, 70, 71, 72]);
+  expect(runMigrations(f.db, defaultMigrationsDir)).toEqual([66, 67, 68, 69, 70, 71, 72, 73]);
 });
 
 it('uses ordered source metadata and two indexed unknown-fence probes without sorting payloads', () => {
@@ -381,7 +381,7 @@ it.each([65, 66])('authenticates a schema %s synthetic backup and preserves its 
   );
   try {
     expect(staged.preview).toMatchObject({ schemaVersion: version, inventory });
-    expect(staged.stagingDb.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 72 });
+    expect(staged.stagingDb.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 73 });
     expect(staged.stagingDb.all('SELECT acceptance_seq,connector_turn_id,origin,live_observed_at_ms FROM se_connector_turns ORDER BY acceptance_seq')).toEqual(
       oldFacts,
     );
@@ -498,7 +498,7 @@ it('rejects a substituted same-scope target through authenticated backup staging
       key,
       databasePath: snapshotPath,
       archivePath,
-      manifest: { createdAtMs: 1, installationId: 'hook-corrupt-archive', schemaVersion: 72, inventory: readBackupInventory(f.db) },
+      manifest: { createdAtMs: 1, installationId: 'hook-corrupt-archive', schemaVersion: 73, inventory: readBackupInventory(f.db) },
     });
   } finally {
     key.fill(0);

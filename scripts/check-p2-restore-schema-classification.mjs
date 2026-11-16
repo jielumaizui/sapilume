@@ -46,7 +46,7 @@ function argument(args, name, fallback) {
 export function readClassificationRegistry(path) {
   const registry = JSON.parse(readFileSync(path, 'utf8'));
   invariant(registry?.schema === 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1', 'registry schema');
-  invariant(registry?.schemaVersion === 72, 'registry schema version');
+  invariant(registry?.schemaVersion === 73, 'registry schema version');
   invariant(Array.isArray(registry.objects), 'registry objects');
   const names = new Set();
   for (const entry of registry.objects) {
@@ -80,7 +80,7 @@ function buildCurrentSchema(database, migrationsDir) {
   const migrations = readdirSync(migrationsDir)
     .filter((name) => /^\d{4}_[a-z0-9_]+\.sql$/u.test(name))
     .sort();
-  invariant(migrations.length === 72, `expected 72 migrations, found ${migrations.length}`);
+  invariant(migrations.length === 73, `expected 73 migrations, found ${migrations.length}`);
   runMigrations(database, migrationsDir);
   invariant(database.pragmaValue('foreign_keys') === 1, 'foreign keys disabled');
 }
@@ -146,7 +146,7 @@ export function checkClassification({ registryPath = DEFAULT_REGISTRY, migration
         JSON.stringify({
           schemaFamily: 'sapilume-global-v1',
           payloadKind: 'RUNTIME',
-          schemaVersion: 72,
+          schemaVersion: 73,
           restoreEpoch: 0,
         }),
       'current schema metadata seed',

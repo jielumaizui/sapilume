@@ -16,12 +16,12 @@ export const mutations = [
     testNamePattern: "rejects a replaced '?ancestor'? by '?directory'? at '?after-prepare'? before accepting any Source",
   },
   {
-    name: 'directory missing deletion rechecks its observed ancestry',
+    name: 'directory missing deletion rechecks its observed ancestry after the directory witness',
     target: 'apps/core/src/modules/source-evidence/source-directory-scan-reconcile.ts',
-    search: 'anchor.parent(anchor.nearestParent(missing.relativePath));',
+    search: 'anchor.assertMissingPathNotReappeared(missing.relativePath);',
     replacement: 'anchor.parent(anchor.root);',
-    suite: 'src/adapters/sqlite/global-source-directory.test.ts',
-    testNamePattern: 'keeps a missing Source when its enumerated ancestor changes during another file preparation',
+    suite: 'src/adapters/sqlite/global-source-directory-reappearance.test.ts',
+    testNamePattern: 'preserves a missing Source when its ancestor is replaced after the directory witness',
   },
   {
     name: 'directory move publication retains the ancestor identity fence',

@@ -112,3 +112,43 @@ it('preserves a Source when a directory occupies its old file name before deleti
   expect(test.sourceEvidence.inspectSource(prior.sourceId!)?.source.lifecycleState).toBe('ACTIVE');
   expect(test.sourceEvidence.directorySync.scanOperation(scan.operationId)).toMatchObject({ state: 'COMPLETED_WITH_GAPS', counts: { missing: 0, gap: 1 } });
 });
+
+it('preserves a missing Source when its ancestor is replaced after the directory witness', async () => {
+  const root = temporaryDirectory('sapilume-directory-final-ancestor-');
+  const outside = temporaryDirectory('sapilume-directory-final-ancestor-held-');
+  write(root, 'nested/item.md', '# original content\n');
+  let armed = false;
+  let reads = 0;
+  const test = harness({
+    rootRead: async (path) => {
+      if (armed && ++reads === 2) {
+        renameSync(join(root, 'nested'), join(outside, 'held'));
+        mkdirSync(join(root, 'nested'));
+      }
+      return readDirectoryRootAtCut(path);
+    },
+  });
+  const { binding } = test.service.authorizeAndBindDirectory({ userId: 'user-1', rootPath: root });
+  test.service.requestDirectoryScan({ bindingId: binding.bindingId });
+  await driveScans(test.sourceEvidence.directorySync);
+  const prior = test.sourceEvidence.directorySync.directoryEntries(binding.bindingId)[0]!;
+  rmSync(join(root, 'nested/item.md'));
+  const deletion = vi.spyOn(SourceDeletionCommandCoordinator.prototype, 'request');
+  try {
+    const scan = test.service.requestDirectoryScan({ bindingId: binding.bindingId });
+    armed = true;
+    await driveScans(test.sourceEvidence.directorySync);
+    expect(reads).toBe(2);
+    expect(deletion).not.toHaveBeenCalled();
+    expect(test.sourceEvidence.directorySync.directoryEntries(binding.bindingId)).toEqual([prior]);
+    expect(test.sourceEvidence.inspectSource(prior.sourceId!)?.source.lifecycleState).toBe('ACTIVE');
+    expect(test.sourceEvidence.directorySync.scanOperation(scan.operationId)).toMatchObject({ state: 'COMPLETED_WITH_GAPS', counts: { missing: 0, gap: 1 } });
+  } finally {
+    deletion.mockRestore();
+    armed = false;
+  }
+  const retry = test.service.requestDirectoryScan({ bindingId: binding.bindingId });
+  await driveScans(test.sourceEvidence.directorySync);
+  expect(test.sourceEvidence.directorySync.scanOperation(retry.operationId)).toMatchObject({ state: 'COMPLETED', counts: { missing: 1, gap: 0 } });
+  expect(test.sourceEvidence.inspectSource(prior.sourceId!)?.source.lifecycleState).toBe('CONTENT_REMOVED');
+});

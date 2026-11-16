@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { isAbsolute } from 'node:path';
+import { basename, isAbsolute, resolve } from 'node:path';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
 import type { InstallLayout } from './install-layout.js';
+import { legacyServiceDescriptor } from './installation-lifecycle-baseline-support.js';
 import { InstallationResetRefused } from './installation-reset-errors.js';
 
 const invalid = (detail: string): InstallationResetRefused => new InstallationResetRefused('INSTALLATION_RESET_TARGET_REFUSED', detail);
@@ -38,4 +39,40 @@ export async function servicePlan(
     present: installed !== null,
     wasLoaded: await owners.launcher.isLoaded(),
   });
+}
+
+export function retiredServiceDescriptor(owners: { readonly layout: InstallLayout; readonly launcher: CoreServiceController }): CoreServiceDescriptor {
+  const descriptor = legacyServiceDescriptor(owners.layout);
+  const installed = owners.launcher.readInstalledDefinition();
+  if (installed === null || installed === owners.launcher.renderDefinition(descriptor)) return descriptor;
+
+  const marker = '/__sapilume_installation_reset_node__';
+  const renderedMarker = owners.launcher.renderDefinition({
+    ...descriptor,
+    programArguments: [marker, ...descriptor.programArguments.slice(1)],
+  });
+  const markerOffset = renderedMarker.indexOf(marker);
+  if (markerOffset < 0 || markerOffset !== renderedMarker.lastIndexOf(marker)) {
+    throw invalid('native service renderer cannot isolate the historical program executable');
+  }
+  const prefix = renderedMarker.slice(0, markerOffset);
+  const suffix = renderedMarker.slice(markerOffset + marker.length);
+  if (!installed.startsWith(prefix) || !installed.endsWith(suffix) || installed.length <= prefix.length + suffix.length) {
+    throw invalid('installed native service definition is foreign or changed');
+  }
+  const programExecutable = installed.slice(prefix.length, installed.length - suffix.length);
+  if (
+    Buffer.byteLength(programExecutable) > 4096 ||
+    !isAbsolute(programExecutable) ||
+    resolve(programExecutable) !== programExecutable ||
+    basename(programExecutable) !== 'node' ||
+    /[\0\r\n]/u.test(programExecutable)
+  ) {
+    throw invalid('installed native service program executable is invalid');
+  }
+  const historical = { ...descriptor, programArguments: [programExecutable, ...descriptor.programArguments.slice(1)] };
+  if (owners.launcher.renderDefinition(historical) !== installed) {
+    throw invalid('installed native service definition is foreign or changed');
+  }
+  return historical;
 }

@@ -4,10 +4,10 @@
 >
 > 近期结果入口：[Mac 完整复验](#2026-10-13-macos-complete-revalidation-result)、[依赖整改本地分段证据](#2026-10-13-dependency-security-remediation)、[依赖候选 Mac 原生验证](#2026-10-13-dependency-candidate-macos-native-validation)、[历史 Windows D 盘 R3 补录](#2026-10-13-补录2026-10-11-d-盘-windows-r3-结果)。不同候选与平台分别阅读，不能拼成当前全平台 PASS。
 
-> 当前执行投影：`P6_LOCAL_IMPLEMENTED / P6_EXTERNAL_EVIDENCE_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0072 / CONNECTOR_V17`
+> 当前执行投影：`P6_LOCAL_IMPLEMENTED / P6_EXTERNAL_EVIDENCE_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0073 / CONNECTOR_V17`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_LOCAL_IMPLEMENTED","nextSlice":"P6_EXTERNAL_EVIDENCE_IN_PROGRESS","migrationRange":"0001-0072","connectorContract":"CONNECTOR_V17","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"IMPLEMENTED","02B":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED"}}
+{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_LOCAL_IMPLEMENTED","nextSlice":"P6_EXTERNAL_EVIDENCE_IN_PROGRESS","migrationRange":"0001-0073","connectorContract":"CONNECTOR_V17","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"IMPLEMENTED","02B":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
 状态：`P6_LOCAL_IMPLEMENTED / P6_EXTERNAL_EVIDENCE_IN_PROGRESS`。本文件记录产品施工事实；跨仓当前状态以蓝图 `manifest.json` 为准。P5-09 的各证据轨保持原身份，本记录不继承其平台回执。
@@ -2372,3 +2372,22 @@ WorkBuddy transcript 文件读取与 Hook 探针增加实际临时文件回归�
 - 新增升级预览只读生命周期元数据与迁移清单，不打开业务数据库、不执行升级、不写系统服务或凭据。未建立可信包与数据库账本证明时明确 BLOCKED。
 - 本地构建、类型检查及关联 57 个测试文件通过：697 项通过、38 项条件跳过。平台条件跳过不构成 Windows 原生证据；Windows 仍单列，整套性能验收未运行，不推送。当前状态校验在原 owner 中增加精确双父归并回执校验，历史单父修复与原回执规则保持。
 - 逐文件处置、完整工作树备份、Git bundle、验证命令和最终 SHA/tree 见外部证据目录 /Users/zhuwei/Documents/Codex/sapilume-workbuddy-consolidation-2026-11-15。清理前复核存档与现场一致，归并提交保留两侧历史。
+
+
+## 2026-11-16 完整本地门根因修复与未完成回执索引候选（B890—B900）
+
+输入产品 `97fa96be1699f9d217146f6f24b976409d8f8bef`，蓝图 `9f0d2469cdc408b640278510027bae1894529385`；本地 darwin-arm64，锁定 Node 24.19.0 / pnpm 10.30.3。本节记录提交前资格验证；完整门最终结果以对应精确候选回执为准。
+
+- 修复 reset 类型反向依赖：恢复资格判定留在原 reset owner，既有服务描述构造移至原 service owner；删除原位置实现，不增加第二状态/合同 owner。原生恢复仍只允许当前全局 family 的既有精确保护，未知外部 pending 不放开。
+- 将稳定启动器分配策略重执行的平台准入归回原 platform-policy owner；原入口仅委托，macOS 能力检查与 Windows 拒绝语义保留。扩展原覆盖证据绑定，既有实际 bundle 分母保留。
+- Agent 历史性能分母恢复为现役七 Agent（含已采用 WorkBuddy），负载、延迟及内存阈值不变。更新四类已漂移的原 owner 变异锚点及目录最终见证回归；修复变异入口，没有删除反例或放宽断言。
+- checkpoint 恢复错误保留原 AggregateError cause，两个失败尝试、fence 与拒用逻辑不变。新增因果链回归及去 cause 负向变异；旧 P3 偶发失败的底层原因仍未确认，后续通过不改写其失败。
+- B891 在上述候选运行完整 17 阶段，16 PASS / 1 RED；唯一红项为 30 万 Source 的 32 并发引用（p99 697.56ms / 最大 704.52ms，门限 240/420ms）。B892 私有实际 Core 重放 12 窗口中 4 次复现，捕获 WAL 帧头 pwrite 869.94ms 而线程 CPU 0.076ms；不能进一步断言物理 I/O、文件系统或内核调度的占比。B894 归属约 43% WAL frame 至原投影回执及索引。
+- B895 聚簇表和 B896 广辅助索引收益不足，未采用；B897/B898 较复杂整表重建仅保留诊断证据。B899 简化为原水位索引只含 `status <> 'done'`，私有实际 Core ABBA 的 WAL frame 减少 5.815%。因此新增 forward migration `0073_unfinished_projection_watermark`：原名称/列、唯一约束、全部回执行、失败/租约/计划水位阻塞及生产查询不变，无新表、辅助索引或业务状态；原全回执索引在同迁移事务中替换。
+- schema73 的当前恢复、升级预览、归档及分类消费者同步；旧迁移文件不改，历史证据保持原版本。新回归先红，首次候选因 metadata 未发布失败，修正后验证事务失败精确回滚、原行/约束/水位不变、租约恢复、未来任务、完成回执保留及重开幂等；移除部分索引条件的私有负向变异被杀死。
+
+提交前 B900 构建、类型、源码质量、恢复分类（215 对象 / 325 索引及触发器）通过。82 个关联文件首轮 502 PASS / 2 FAIL / 12 SKIP，两项为原 5000ms 超时；未改候选、断言或超时，两个文件单独重跑 54 PASS，首轮原因尚未确认。测试期间候选清单保持不变，源清单 SHA-256 `0b078c1fd658e598fbb6210d50f34e33f721ed80be4abc609e3db02dad0c1ab9`（本节文档更新之前）。
+
+原始 Source runner 的 source/cascade 两个分区共四项全部通过（各分区有互补过滤，合计没有遗漏）：120 次冷导入、120 次热导入、30 万 Source 索引/投影/联合收敛及 32 并发引用、四语料级联。引用 p95 54.37ms、p99 66.76ms、最大 75.24ms；1 万级联确认 p99/最大 1097.59ms，原门限不变。局部通过证明当前分母，不宣称极端存储等待消失；B891 的完整通过项不借给 schema73。
+
+证据：外部施工目录 `sapilume-optimization-repair-2026-10-26/evidence` 下 B890—B900（尤其 B900 `REPORT.md`、候选清单、原始失败/复跑/变异/Source 性能回执）。固定后继候选将执行完整 17 阶段本地门，结果单独记录，不预签 PASS。SE-01 无有效原生计数时的完整缺失证明、IL-02 未知外部原生操作结束确认/实例绑定仍未闭合；Windows、缺文件系统环境、真实模型/用户、cutover/release 单列。未操作真实 profile、当前系统服务或凭据，不推送。

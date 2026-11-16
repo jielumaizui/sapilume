@@ -37,7 +37,7 @@ it('upgrades populated profiles without changing identity, activation references
   db.run('INSERT INTO ct_model_route_inflight VALUES (?, ?, ?, ?)', 'pending-exposure', profile.profileId, 7, 1);
   const before = db.all('SELECT * FROM uc_cognition_model_profiles');
   const triggers = db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name");
-  expect(runMigrations(db, defaultMigrationsDir)).toEqual([52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72]);
+  expect(runMigrations(db, defaultMigrationsDir)).toEqual([52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73]);
   expect(repository.findProfileById(profile.profileId)).toEqual(profile);
   expect(db.all('SELECT * FROM uc_cognition_model_profiles')).toEqual(before);
   expect(db.all("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name")).toEqual(

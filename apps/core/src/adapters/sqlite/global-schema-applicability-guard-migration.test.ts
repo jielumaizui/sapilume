@@ -40,7 +40,7 @@ function version66() {
 it('preserves exact historical manifests, digests, parent references and immutable constraints while adding bounded guard capacity', () => {
   const { db, body } = version66();
   const before = db.all('SELECT * FROM ev_capability_bodies ORDER BY candidate_id');
-  expect(runMigrations(db, defaultMigrationsDir)).toEqual([67, 68, 69, 70, 71, 72]);
+  expect(runMigrations(db, defaultMigrationsDir)).toEqual([67, 68, 69, 70, 71, 72, 73]);
   expect(db.all('SELECT * FROM ev_capability_bodies ORDER BY candidate_id')).toEqual(before);
   expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
   expect(db.all("SELECT name FROM sqlite_schema WHERE name LIKE '%v66%'")).toEqual([]);
@@ -68,6 +68,6 @@ it('rolls back the body rebuild and new Action columns together if schema67 publ
   expect(db.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 66 });
   expect(db.pragmaValue<number>('foreign_keys')).toBe(1);
   db.exec('DROP TRIGGER reject_guard_publication');
-  expect(runMigrations(db, defaultMigrationsDir)).toEqual([67, 68, 69, 70, 71, 72]);
+  expect(runMigrations(db, defaultMigrationsDir)).toEqual([67, 68, 69, 70, 71, 72, 73]);
   expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
 });

@@ -47,7 +47,7 @@ it.each(['50000', '9007199254740993', '9223372036854775807'])(
     expect(() => runMigrations(db, defaultMigrationsDir)).toThrow('synthetic migration failure');
     expect(db.all('SELECT * FROM se_connector_turns')).toEqual(old);
     db.exec('DROP TRIGGER synthetic_migration_rejection');
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([72]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([72, 73]);
     const migrated = db.all<Record<string, unknown>>('SELECT * FROM se_connector_turns').map(({ native_event_json, native_event_key, ...row }) => {
       expect(native_event_json).toBeNull();
       expect(native_event_key).toBe('');
