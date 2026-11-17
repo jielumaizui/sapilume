@@ -692,12 +692,23 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 's
       mkdirSync(runDataDir);
       copyFileSync(join(exactIndexBase, 'sapilume.db'), join(runDataDir, 'sapilume.db'));
       const core = await startIsolatedCore(runDataDir);
+      const coreFailures: unknown[] = [];
       try {
         const metric = await waitForSourceDerivation(core, 'exact-quote', run);
         exactIndexRuns.push(metric);
         process.stdout.write(`300k exact-quote index run ${run}: ${JSON.stringify(metric)}\n`);
+      } catch (error) {
+        coreFailures.push(error);
+        throw error;
       } finally {
-        await core.close();
+        try {
+          await core.close();
+        } catch (cleanupError) {
+          if (coreFailures.length > 0) {
+            throw new AggregateError([...coreFailures, cleanupError], 'Source measurement and Core shutdown both failed');
+          }
+          throw cleanupError;
+        }
       }
       rmSync(runDataDir, { recursive: true, force: true });
     }
@@ -713,12 +724,23 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 's
       mkdirSync(runDataDir);
       copyFileSync(join(sourceProjectionBase, 'sapilume.db'), join(runDataDir, 'sapilume.db'));
       const core = await startIsolatedCore(runDataDir);
+      const coreFailures: unknown[] = [];
       try {
         const metric = await waitForSourceDerivation(core, 'sources', run);
         sourceProjectionRuns.push(metric);
         process.stdout.write(`300k Sources projection run ${run}: ${JSON.stringify(metric)}\n`);
+      } catch (error) {
+        coreFailures.push(error);
+        throw error;
       } finally {
-        await core.close();
+        try {
+          await core.close();
+        } catch (cleanupError) {
+          if (coreFailures.length > 0) {
+            throw new AggregateError([...coreFailures, cleanupError], 'Source measurement and Core shutdown both failed');
+          }
+          throw cleanupError;
+        }
       }
       if (run === SOURCE_CONVERGENCE_SAMPLES) dataDir = runDataDir;
       else rmSync(runDataDir, { recursive: true, force: true });
@@ -729,11 +751,22 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 's
     mkdirSync(jointDataDir);
     copyFileSync(join(corpusDataDir, 'sapilume.db'), join(jointDataDir, 'sapilume.db'));
     const jointCore = await startIsolatedCore(jointDataDir);
+    const jointFailures: unknown[] = [];
     try {
       const joint = await waitForSourceDerivation(jointCore, 'joint', 1);
       expectSourceConvergence('300k Source exact-index and projection linkage', [joint], SOURCE_PERFORMANCE_BUDGETS.joint);
+    } catch (error) {
+      jointFailures.push(error);
+      throw error;
     } finally {
-      await jointCore.close();
+      try {
+        await jointCore.close();
+      } catch (cleanupError) {
+        if (jointFailures.length > 0) {
+          throw new AggregateError([...jointFailures, cleanupError], 'Source measurement and Core shutdown both failed');
+        }
+        throw cleanupError;
+      }
     }
 
     database = openDatabase(join(dataDir, 'sapilume.db'), 5_000);
@@ -787,6 +820,7 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 's
     database = null;
 
     const quoteCore = await startIsolatedCore(dataDir);
+    const quoteFailures: unknown[] = [];
     try {
       const short = await resolveExactQuoteThroughHttp(quoteCore, '短', -4);
       expect(short.body).toMatchObject({
@@ -811,8 +845,18 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 's
         return resolved.bytes;
       });
       expectLatency('300k Source exact quote (32 concurrent HTTP requests)', quoteMetrics, SOURCE_PERFORMANCE_BUDGETS.quote);
+    } catch (error) {
+      quoteFailures.push(error);
+      throw error;
     } finally {
-      await quoteCore.close();
+      try {
+        await quoteCore.close();
+      } catch (cleanupError) {
+        if (quoteFailures.length > 0) {
+          throw new AggregateError([...quoteFailures, cleanupError], 'Source measurement and Core shutdown both failed');
+        }
+        throw cleanupError;
+      }
     }
 
     database = openDatabase(join(dataDir, 'sapilume.db'), 5_000);
@@ -957,6 +1001,7 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 'c
     database = null;
 
     const cascadeCore = await startIsolatedCore(dataDir);
+    const cascadeFailures: unknown[] = [];
     const previewSamples: CascadePreviewBody[] = [];
     const overCapSamples: Array<{ readonly elapsedMs: number; readonly bytes: number }> = [];
     try {
@@ -1015,8 +1060,18 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 'c
       // parents/evidence and the Source barrier. This gate prevents regression
       // beyond the audited atomic-write envelope without faking async success.
       expectLatency('10k cascade confirm (production HTTP)', confirmMetrics, SOURCE_PERFORMANCE_BUDGETS.cascadeConfirm);
+    } catch (error) {
+      cascadeFailures.push(error);
+      throw error;
     } finally {
-      await cascadeCore.close();
+      try {
+        await cascadeCore.close();
+      } catch (cleanupError) {
+        if (cascadeFailures.length > 0) {
+          throw new AggregateError([...cascadeFailures, cleanupError], 'Source measurement and Core shutdown both failed');
+        }
+        throw cleanupError;
+      }
     }
 
     database = openDatabase(join(dataDir, 'sapilume.db'), 5_000);

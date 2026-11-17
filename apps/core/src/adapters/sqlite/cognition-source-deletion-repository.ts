@@ -137,10 +137,12 @@ export class CognitionSourceDeletionRepository {
     const hash = createHash('sha256');
     const length = Buffer.allocUnsafe(4);
     let activeHeadCount = 0;
+    // Valid heads have unique cognition IDs. A second ordering term adds a
+    // temporary SQLite sort without changing their canonical digest order.
     for (const row of this.db.iterate<CognitionHeadRow>(
       `SELECT cognition_id, current_revision_id FROM cg_cognitions
        WHERE lifecycle_state = 'ACTIVE' AND current_revision_id IS NOT NULL
-       ORDER BY cognition_id, current_revision_id`,
+       ORDER BY cognition_id`,
     )) {
       if (row.cognition_id.length === 0 || row.current_revision_id.length === 0) {
         throw new CognitionStateCorrupt();
