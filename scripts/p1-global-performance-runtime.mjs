@@ -156,3 +156,84 @@ export function performanceRuntimeConfig(files) {
   const pattern = external.elements[0];
   return pattern.kind === ts.SyntaxKind.RegularExpressionLiteral && pattern.text === /[/\\](?:apps|packages)[/\\][^/\\]+[/\\]dist[/\\]/.toString();
 }
+
+// Bind the browser consumer to the current lifetime owner and its original
+// Core starter. The retired direct-call spelling is not an alternate path.
+export function performanceBrowserCoreScope(browserText, runtimeText) {
+  const browser = parseSource('p1-global-web.spec.ts', browserText);
+  const runtime = parseSource('read-model-performance-runtime.ts', runtimeText);
+  if (browser.diagnostics.length > 0 || runtime.diagnostics.length > 0) return false;
+  const nodes = (root) => {
+    const found = [];
+    const visit = (node, parent) => {
+      found.push({ node, parent });
+      node.forEachChild((child) => visit(child, node));
+    };
+    visit(root, undefined);
+    return found;
+  };
+  const imports = browser.source.statements.filter(
+    (node) =>
+      ts.isImportDeclaration(node) &&
+      ts.isStringLiteral(node.moduleSpecifier) &&
+      node.moduleSpecifier.text === '../../apps/core/performance/read-model-performance-runtime.js',
+  );
+  if (imports.length !== 1 || imports[0].importClause?.isTypeOnly) return false;
+  const bindings = imports[0].importClause?.namedBindings;
+  if (
+    !bindings ||
+    !ts.isNamedImports(bindings) ||
+    !bindings.elements.some((element) => !element.isTypeOnly && !element.propertyName && named(element.name, 'IsolatedCoreScope'))
+  )
+    return false;
+  const createsScope = (node) => node !== undefined && ts.isNewExpression(node) && named(node.expression, 'IsolatedCoreScope') && node.arguments?.length === 0;
+  const browserNodes = nodes(browser.source);
+  const declarations = browserNodes.filter(({ node }) => ts.isVariableDeclaration(node) && named(node.name, 'sampleCores'));
+  if (declarations.length !== 1 || !createsScope(declarations[0].node.initializer)) return false;
+  const assignments = browserNodes.filter(({ node }) => ts.isBinaryExpression(node) && named(node.left, 'sampleCores'));
+  if (!assignments.every(({ node }) => node.operatorToken.kind === ts.SyntaxKind.EqualsToken && createsScope(node.right))) return false;
+  const constructions = browserNodes.filter(({ node }) => ts.isNewExpression(node) && named(node.expression, 'IsolatedCoreScope'));
+  if (constructions.length !== declarations.length + assignments.length || !constructions.every(({ node }) => createsScope(node))) return false;
+  const calls = (method) =>
+    browserNodes.filter(
+      ({ node }) =>
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        named(node.expression.expression, 'sampleCores') &&
+        named(node.expression.name, method),
+    );
+  const starts = calls('start');
+  const closes = calls('close');
+  const drains = calls('drain');
+  if (starts.length === 0 || closes.length !== starts.length || drains.length !== 1) return false;
+  for (const [entries, argumentsCount] of [
+    [starts, 1],
+    [closes, 1],
+    [drains, 0],
+  ]) {
+    if (!entries.every(({ node, parent }) => node.arguments.length === argumentsCount && parent && ts.isAwaitExpression(parent))) return false;
+  }
+  const scopes = runtime.source.statements.filter((node) => ts.isClassDeclaration(node) && named(node.name, 'IsolatedCoreScope'));
+  if (scopes.length !== 1) return false;
+  const constructors = scopes[0].members.filter(ts.isConstructorDeclaration);
+  if (constructors.length !== 1 || constructors[0].parameters.length !== 1) return false;
+  const starter = constructors[0].parameters[0];
+  if (!named(starter.name, 'startCore') || !named(starter.initializer, 'startIsolatedCore')) return false;
+  const methods = scopes[0].members.filter((node) => ts.isMethodDeclaration(node) && named(node.name, 'start'));
+  if (methods.length !== 1 || !methods[0].body) return false;
+  const methodNodes = nodes(methods[0].body);
+  const startsCore = methodNodes.filter(({ node }) => ts.isVariableDeclaration(node) && named(node.name, 'starting'));
+  if (startsCore.length !== 1) return false;
+  const call = startsCore[0].node.initializer;
+  if (
+    !call ||
+    !ts.isCallExpression(call) ||
+    !ts.isPropertyAccessExpression(call.expression) ||
+    call.expression.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+    !named(call.expression.name, 'startCore') ||
+    call.arguments.length !== 1 ||
+    !named(call.arguments[0], 'dataDir')
+  )
+    return false;
+  return methodNodes.some(({ node }) => ts.isAwaitExpression(node) && named(node.expression, 'starting'));
+}

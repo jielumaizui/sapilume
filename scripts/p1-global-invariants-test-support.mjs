@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { INVARIANT_COMMAND } from './p1-global-invariants-baseline.mjs';
 import { analyzeRepository, validateAnalysis, validateGovernance } from './p1-global-invariants-lib.mjs';
 
@@ -526,33 +527,13 @@ export function p1r08Fixture() {
   definition.scripts['test:performance:p1-global:web'] = 'pnpm build && pnpm build:stable-runtime && playwright test --config playwright.performance.config.ts';
   files['package.json'] = JSON.stringify(definition);
   files['playwright.performance.config.ts'] = "export default { testDir: './tests/performance', workers: 1 };\n";
-  files['apps/core/performance/read-model-performance-runtime.ts'] = [
-    "httpRequest({ hostname: '127.0.0.1', host: canonicalHost });",
-    'async function startIsolatedCore() {',
-    'try { return await finishIsolatedCoreStartup(child); } catch (error) {',
-    'startupAbort.abort();',
-    'await bindMs.catch(() => undefined);',
-    'try {',
-    'if (closeWindowsChild === undefined) await terminateFailedStartup(child);',
-    'else await closeWindowsChild(true);',
-    '}',
-    'catch (cleanupError) { throw new AggregateError([error, cleanupError]); }',
-    'throw error;',
-    '}',
-    '}',
-    'const activeSocket = socket;',
-    'socket = undefined;',
-    "if (process.platform === 'win32' && activeSocket !== undefined) {",
-    'const closeTimeout = setTimeout(() => {}, 1_000);',
-    "activeSocket.once('close', () => { clearTimeout(closeTimeout); });",
-    'activeSocket.destroy();',
-    'return;',
-    '}',
-    'activeSocket?.destroy();',
-    'if (settled) return; if (signal.aborted) return;',
-    "child.off('message', onMessage);",
-  ].join('\n');
+  files['apps/core/performance/read-model-performance-runtime.ts'] = readFileSync(
+    new URL('../apps/core/performance/read-model-performance-runtime.ts', import.meta.url),
+    'utf8',
+  );
   files['tests/performance/p1-global-web.spec.ts'] = [
+    "import { IsolatedCoreScope } from '../../apps/core/performance/read-model-performance-runtime.js';",
+    'let sampleCores = new IsolatedCoreScope();',
     'const CORPUS_SIZE = 1_000;',
     'const WARMUPS = 3;',
     'const SAMPLES = 30;',
@@ -564,7 +545,9 @@ export function p1r08Fixture() {
     'const pan = { p95: 250, p99: 500, max: 750 };',
     'await buildCanonicalWebCorpus(corpusDir, CORPUS_SIZE);',
     'copyFileSync(baseDatabase, sampleDatabase);',
-    'await startIsolatedCore(sampleDir);',
+    'const core = await sampleCores.start(sampleDir);',
+    'await sampleCores.close(core);',
+    'test.afterAll(async () => { await sampleCores.drain(); });',
     'await waitForDisplayCache(page);',
     'await sampleHivePan(browser);',
     "test('virtual lists navigate all 1000 items', async () => new AxeBuilder({ page }).analyze());",

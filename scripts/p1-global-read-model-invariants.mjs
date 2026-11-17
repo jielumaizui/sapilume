@@ -1,4 +1,4 @@
-import { performanceStartupCleanup } from './p1-global-performance-runtime.mjs';
+import { performanceBrowserCoreScope, performanceStartupCleanup } from './p1-global-performance-runtime.mjs';
 
 function completePerformanceChain(runner, scripts, nestedChildren = []) {
   const commands = runner
@@ -417,7 +417,7 @@ export function analyzeReadModelContracts(files) {
       realPath:
         /buildCanonicalWebCorpus/.test(webPerformance) &&
         /copyFileSync\(baseDatabase/.test(webPerformance) &&
-        /startIsolatedCore/.test(webPerformance) &&
+        performanceBrowserCoreScope(webPerformance, performanceRuntime) &&
         /waitForDisplayCache/.test(webPerformance) &&
         /new AxeBuilder/.test(webPerformance) &&
         /data-hive-requested-tile/.test(webPerformance) &&

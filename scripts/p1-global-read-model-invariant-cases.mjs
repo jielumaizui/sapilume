@@ -3,6 +3,40 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { analyzeRepository, failures, p1r07Fixture, p1r08Fixture, p1r09Fixture } from './p1-global-invariants-test-support.mjs';
 
+test('P1R-08 binds the actual browser consumer to its current Core lifetime owner', () => {
+  const files = p1r08Fixture();
+  for (const path of ['tests/performance/p1-global-web.spec.ts', 'apps/core/performance/read-model-performance-runtime.ts']) {
+    files[path] = readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+  }
+  assert.deepEqual(failures(files), []);
+});
+
+test('P1R-08 rejects bypassed or unawaited scope owners even when old starter tokens remain', () => {
+  const browserPath = 'tests/performance/p1-global-web.spec.ts';
+  const runtimePath = 'apps/core/performance/read-model-performance-runtime.ts';
+  const files = p1r08Fixture();
+  for (const path of [browserPath, runtimePath]) files[path] = readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+  const cases = [
+    [browserPath, '../../apps/core/performance/read-model-performance-runtime.js', './unrelated-runtime.js'],
+    [browserPath, 'new IsolatedCoreScope()', 'new IsolatedCoreScope(fakeStarter)'],
+    [browserPath, 'await sampleCores.start(sampleDir)', 'sampleCores.start(sampleDir)'],
+    [browserPath, 'await sampleCores.start(sampleDir)', 'await startIsolatedCore(sampleDir)'],
+    [browserPath, 'await sampleCores.close(core)', 'sampleCores.close(core)'],
+    [browserPath, 'await sampleCores.drain();', '/* await sampleCores.drain(); */'],
+    [runtimePath, '= startIsolatedCore) {}', '= unrelatedStarter) {}'],
+    [runtimePath, 'const starting = this.startCore(dataDir);', 'const starting = unrelatedStarter(dataDir);'],
+    [runtimePath, 'core = await starting;', 'core = fakeCore;'],
+    [runtimePath, 'export class IsolatedCoreScope {', 'export class UnrelatedCoreScope {'],
+  ];
+  for (const [path, before, after] of cases) {
+    assert.ok(files[path].includes(before), before);
+    const changed = { ...files, [path]: files[path].replace(before, after) + '\n// startIsolatedCore(sampleDir)\n' };
+    assert.match(failures(changed).join('\n'), /canonical browser proof/, after);
+  }
+  const spaced = { ...files, [browserPath]: files[browserPath].replaceAll('await sampleCores.start', 'await /* lifetime owner */\n sampleCores.start') };
+  assert.deepEqual(failures(spaced), []);
+});
+
 test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner proof and unbounded paths', () => {
   assert.deepEqual(failures(p1r07Fixture()), []);
 
