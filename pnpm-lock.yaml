@@ -6,7 +6,7 @@ settings:
 
 patchedDependencies:
   better-sqlite3@13.0.3:
-    hash: 11405a348f43d2bd8f26bbacab92f314f1940580ffefd2f6d92ff54456f79eb1
+    hash: 56e7b8588ff42c9214426414b267377a87c139149d4938b9b7a1abc07de1b02c
     path: patches/better-sqlite3@13.0.3.patch
 
 importers:
@@ -160,7 +160,7 @@ importers:
         version: link:../../packages/contracts
       better-sqlite3:
         specifier: ^13.0.3
-        version: 13.0.3(patch_hash=11405a348f43d2bd8f26bbacab92f314f1940580ffefd2f6d92ff54456f79eb1)
+        version: 13.0.3(patch_hash=56e7b8588ff42c9214426414b267377a87c139149d4938b9b7a1abc07de1b02c)
       fast-xml-parser:
         specifier: ^5.11.2
         version: 5.11.2
@@ -2570,7 +2570,7 @@ snapshots:
 
   axe-core@4.13.0: {}
 
-  better-sqlite3@13.0.3(patch_hash=11405a348f43d2bd8f26bbacab92f314f1940580ffefd2f6d92ff54456f79eb1):
+  better-sqlite3@13.0.3(patch_hash=56e7b8588ff42c9214426414b267377a87c139149d4938b9b7a1abc07de1b02c):
     dependencies:
       node-addon-api: 8.9.2
 

@@ -662,3 +662,53 @@ diff --git a/lib/methods/backup.js b/lib/methods/backup.js
  				if (!progress.remainingPages) {
  					backup.close();
  					resolve(progress);
+diff --git a/deps/sqlite3/sqlite3.c b/deps/sqlite3/sqlite3.c
+--- a/deps/sqlite3/sqlite3.c
++++ b/deps/sqlite3/sqlite3.c
+@@ -71553,3 +71553,34 @@
++#if defined(__APPLE__)
++#define WAL_DATA_BATCH_BYTES 32768
++/* Write complete non-commit frames contiguously. Keep the last frame,
++** overwrite/spill paths, padding, synchronization and publication with the
++** original SQLite owners. All bytes reach the VFS before the wal-index can publish this batch.
++*/
++static int walWriteAdjacentDataFrames(
++  WalWriter *w, PgHdr **pp, u32 *piFrame, i64 *piOffset
++){
++  unsigned char batch[WAL_DATA_BATCH_BYTES];
++  const int frameBytes = w->szPage + WAL_FRAME_HDRSIZE;
++  int used = 0, rc;
++  PgHdr *first = *pp, *next = first;
++  assert( next && next->pDirty && next->pDirty->pDirty );
++  assert( frameBytes<=WAL_DATA_BATCH_BYTES/2 );
++  do{
++    walEncodeFrame(w->pWal, next->pgno, 0, next->pData, batch+used);
++    memcpy(batch+used+WAL_FRAME_HDRSIZE, next->pData, w->szPage);
++    used += frameBytes;
++    next = next->pDirty;
++  }while( next->pDirty && used+frameBytes<=(int)sizeof(batch) );
++  rc = walWriteToLog(w, batch, used, *piOffset);
++  if( rc!=SQLITE_OK ) return rc;
++  *piOffset += used;
++  *piFrame += (u32)(used/frameBytes);
++  for(; first!=next; first=first->pDirty) first->flags |= PGHDR_WAL_APPEND;
++  *pp = next;
++  return SQLITE_OK;
++}
++#endif
++
+ /*
+ ** Write a set of frames to the log. The caller must hold the write-lock
+ ** on the log file (obtained using sqlite3WalBeginWriteTransaction()).
+@@ -71658,3 +71689,11 @@
+   /* Write all frames into the log file exactly once */
+   for(p=pList; p; p=p->pDirty){
+     int nDbSize;   /* 0 normally.  Positive == commit flag */
++
++#if defined(__APPLE__)
++    if( isCommit && iFirst==0 && szFrame<=WAL_DATA_BATCH_BYTES/2 && p->pDirty && p->pDirty->pDirty ){
++      rc = walWriteAdjacentDataFrames(&w, &p, &iFrame, &iOffset);
++      if( rc ) return rc;
++      /* Process the first unbatched page in the ordinary path below. */
++    }
++#endif

@@ -8,7 +8,7 @@
 - 正式可复现门保留 Node 24.19.0、pnpm 10.30.3 基线；版本与归档身份由 [node-toolchain-contract.mjs](../scripts/node-toolchain-contract.mjs)、[.node-version](../.node-version)和 [package.json](../package.json)维护。
 - 使用 Git 克隆后，准备本克隆自己的工具链和依赖；不要借用其他 checkout 的 `.sapilume-toolchains`。
 - 原生依赖构建还需对应系统的 C/C++ 编译工具；Windows 构建环境见 [Windows shared preflight](../.github/workflows/p2-windows-shared-preflight.yml)。
-- better-sqlite3 13.0.3 通过 [精确依赖补丁](../patches/better-sqlite3@13.0.3.patch)以 `SQLITE_DIRECT_OVERFLOW_READ=0` 编译，沿 SQLite 既有页缓存读取溢出页。安装必须执行该包的构建脚本；本机编译产物原子替换该包原 loader 使用的本平台 prebuild，开发 Core、只读 worker 和打包使用同一产物。不要使用 `--ignore-scripts` 或手动复制其他平台二进制；打包会检查实际 SQLite 编译选项。缓存容量、事务、WAL 和业务读取算法不变。
+- better-sqlite3 13.0.3 通过 [精确依赖补丁](../patches/better-sqlite3@13.0.3.patch)以 `SQLITE_DIRECT_OVERFLOW_READ=0` 编译，沿 SQLite 既有页缓存读取溢出页。安装必须执行该包的构建脚本；本机编译产物原子替换该包原 loader 使用的本平台 prebuild，开发 Core、只读 worker 和打包使用同一产物。不要使用 `--ignore-scripts` 或手动复制其他平台二进制；打包会检查实际 SQLite 编译选项。macOS 写入新 WAL 帧时，将相邻的非提交数据帧以最多 32 KiB 一次交给文件系统。SQLite 继续负责提交帧、同步和恢复。
 - macOS checkpoint 子进程由 Core 构建链接上述安装产物 `build/Release/sqlite3.a`，核对实际 source ID 与全部编译选项后进入构建回执及可搬迁 generation。缺少静态库须重新执行正式依赖安装；不使用系统 SQLite 或 Node 备用入口。Windows 继续使用原 Node checkpoint 入口，两平台共用 Core 的 READY/START、超时、终止与 close 回收 owner。
 - 同一依赖补丁将备份复制步骤放入原生异步工作队列，继续使用原 source/destination 连接与备份句柄；连接以 SQLite `FULLMUTEX` 打开，关闭等待正在执行的复制步骤退场。进度回调仍在调用线程、下一复制步骤之前执行；回调错误保留原异常及 SQLite 目标回滚语义。不能用重开源路径的独立连接代替已有读事务或活跃迭代器的快照。
 - 正式根测试要求 PATH 中存在 Codex CLI ≥0.142.0。浏览器测试需要 Playwright Chromium 和系统 Google Chrome。
