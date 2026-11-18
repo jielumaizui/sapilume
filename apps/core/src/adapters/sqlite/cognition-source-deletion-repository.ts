@@ -339,7 +339,7 @@ export class CognitionSourceDeletionRepository {
                   revision.applicability_json, revision.allowed_influence_json,
                   revision.temporal_validity, revision.effective_from_ms, revision.expires_at_ms,
                   revision.uncertainty, revision.assertion_status, ?, 'RETRACTED', ?
-           FROM json_each(?) AS item
+           FROM jsonb_each(?) AS item
            JOIN cg_cognitions AS cognition
              ON cognition.cognition_id = json_extract(item.value, '$[0]')
             AND cognition.current_revision_id = json_extract(item.value, '$[1]')
@@ -358,7 +358,7 @@ export class CognitionSourceDeletionRepository {
            )
            SELECT json_extract(value, '$[2]'),
                   json_extract(value, '$[1]'), 'RETRACTS', ?
-           FROM json_each(?)`,
+           FROM jsonb_each(?)`,
           input.createdAtMs,
           payload,
         ).changes;
@@ -369,7 +369,7 @@ export class CognitionSourceDeletionRepository {
            )
            SELECT json_extract(item.value, '$[2]'), evidence.evidence_span_id,
                   evidence.source_revision_id, evidence.link_role, evidence.ordinal
-           FROM json_each(?) AS item
+           FROM jsonb_each(?) AS item
            JOIN cg_revision_evidence AS evidence
              ON evidence.cognitive_revision_id = json_extract(item.value, '$[1]')`,
           payload,
@@ -380,7 +380,7 @@ export class CognitionSourceDeletionRepository {
         if (evidence < batch.length) throw new CognitionStateCorrupt();
         const expectedStandardPayloads = this.db.get<{ count: number }>(
           `SELECT COUNT(*) AS count
-           FROM json_each(?) AS item
+           FROM jsonb_each(?) AS item
            JOIN cg_judgment_standard_payloads AS standard
              ON standard.cognitive_revision_id = json_extract(item.value, '$[1]')`,
           payload,
@@ -390,7 +390,7 @@ export class CognitionSourceDeletionRepository {
         }
         const admittedStandardRevisions = this.db.get<{ count: number }>(
           `SELECT COUNT(*) AS count
-           FROM json_each(?) AS item
+           FROM jsonb_each(?) AS item
            WHERE EXISTS (
              SELECT 1 FROM cg_admission_decisions AS decision
              WHERE decision.result_revision_id = json_extract(item.value, '$[1]')
@@ -409,7 +409,7 @@ export class CognitionSourceDeletionRepository {
                   NULL, standard.payload_version, standard.payload_json,
                   standard.canonical_digest, standard.norm_source_revision_id,
                   standard.norm_evidence_span_id, standard.material_applicability_covered, ?
-           FROM json_each(?) AS item
+           FROM jsonb_each(?) AS item
            JOIN cg_judgment_standard_payloads AS standard
              ON standard.cognitive_revision_id = json_extract(item.value, '$[1]')`,
           input.createdAtMs,
@@ -420,7 +420,7 @@ export class CognitionSourceDeletionRepository {
           `UPDATE cg_cognitions AS cognition
            SET current_revision_id = json_extract(item.value, '$[2]'),
                lifecycle_state = 'WITHDRAWN'
-           FROM json_each(?) AS item
+           FROM jsonb_each(?) AS item
            WHERE cognition.cognition_id = json_extract(item.value, '$[0]')
              AND cognition.current_revision_id = json_extract(item.value, '$[1]')`,
           payload,

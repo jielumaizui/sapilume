@@ -5,12 +5,12 @@ import type {
   ExactQuoteIndexReadiness,
   SourceExactQuoteIndexRepository,
 } from '../../modules/source-evidence/source-evidence-persistence-contract.js';
+import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
 import {
   BASELINE_EXACT_QUOTE_BATCH_CHUNKS,
   EXACT_QUOTE_CHUNK_BYTES,
   EXACT_QUOTE_CHUNK_OVERLAP_BYTES,
 } from '../../modules/source-evidence/source-exact-quote-index-work.js';
-import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
 import type { SqliteDatabase } from './database.js';
 import { EXACT_QUOTE_CANDIDATES_SQL } from './source-evidence-sql.js';
 
@@ -27,12 +27,16 @@ export interface SqliteExactQuoteIndexWorkRow {
 }
 
 interface SmallBatchCandidateRow {
+  work_rowid: string;
   receipt_id: string;
+  evidence_id: string;
+  source_revision_id: string;
   content_bytes: number | null;
 }
 
 export const EXACT_QUOTE_SMALL_BATCH_CANDIDATE_SELECT = `SELECT work.receipt_id,
-       work.content_bytes
+       CAST(work.rowid AS TEXT) AS work_rowid,
+       work.evidence_id, work.source_revision_id, work.content_bytes
   FROM se_exact_quote_index_work AS work`;
 
 export const EXACT_QUOTE_CLAIM_DUE_SQL = `UPDATE se_exact_quote_index_work
@@ -45,11 +49,8 @@ export const EXACT_QUOTE_CLAIM_DUE_SQL = `UPDATE se_exact_quote_index_work
   RETURNING receipt_id, evidence_id, source_revision_id, claim_token, lease_until_ms,
             next_utf8_byte_offset, next_chunk_ordinal, attempt_count, status`;
 
-export const EXACT_QUOTE_SMALL_BATCH_SETTLE_SQL = `WITH selected(receipt_id) AS MATERIALIZED (
-    SELECT CAST(value AS TEXT) FROM json_each(?)
-  ), selected_rows(rowid) AS MATERIALIZED (
-    SELECT work.rowid FROM selected
-    JOIN se_exact_quote_index_work AS work USING (receipt_id)
+export const EXACT_QUOTE_SMALL_BATCH_SETTLE_SQL = `WITH selected_rows(rowid) AS MATERIALIZED (
+    SELECT CAST(value AS INTEGER) FROM json_each(?)
   )
   UPDATE se_exact_quote_index_work AS work NOT INDEXED
   SET status = 'done', claim_token = NULL, lease_until_ms = NULL,
@@ -215,55 +216,57 @@ export class SqliteSourceExactQuoteIndexRepository implements SourceExactQuoteIn
         selected.push(candidate);
       }
       if (selected[0]?.receipt_id !== anchor.receiptId) throw new SourceEvidenceStateCorrupt();
-      const indexedIds = selected.filter(({ content_bytes: bytes }) => bytes !== null).map(({ receipt_id: id }) => id);
-      const indexedReceiptIds = JSON.stringify(indexedIds);
-      if (indexedReceiptIds !== '[]') {
+      // Selection and publication share this transaction; keep the selected
+      // identities instead of resolving each work receipt again during INSERT.
+      const indexedRows = selected.filter(({ content_bytes: bytes }) => bytes !== null);
+      const indexedIdentities = JSON.stringify(indexedRows.map((row) => [row.evidence_id, row.source_revision_id]));
+      if (indexedRows.length > 0) {
         const indexed = this.db.run(
-          `WITH selected(receipt_id) AS (
-             SELECT CAST(value AS TEXT) FROM json_each(?)
+          `WITH selected(evidence_id, source_revision_id) AS (
+             SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?)
            )
            INSERT INTO se_exact_quote_index (rowid, content)
            SELECT document.document_id, CAST(content.payload AS TEXT)
            FROM selected
-           JOIN se_exact_quote_index_work AS work USING (receipt_id)
            JOIN se_evidence AS evidence
-             ON evidence.evidence_id = work.evidence_id
-            AND evidence.source_revision_id = work.source_revision_id
+             ON evidence.evidence_id = selected.evidence_id
+            AND evidence.source_revision_id = selected.source_revision_id
            JOIN se_source_revisions AS revision USING (source_revision_id)
            JOIN se_sources AS source USING (source_id)
            JOIN se_content_objects AS content USING (content_id)
            JOIN se_exact_quote_documents AS document
-             ON document.evidence_id = work.evidence_id AND document.chunk_ordinal = 0
+             ON document.evidence_id = selected.evidence_id AND document.chunk_ordinal = 0
            WHERE source.lifecycle_state = 'ACTIVE' AND content.payload IS NOT NULL
              AND NOT EXISTS (
                SELECT 1 FROM se_source_revisions AS newer
                WHERE newer.source_id = revision.source_id
                  AND newer.revision_seq > revision.revision_seq
              )`,
-          indexedReceiptIds,
+          indexedIdentities,
         ).changes;
-        if (indexed > indexedIds.length) throw new SourceEvidenceStateCorrupt();
-        if (indexed < indexedIds.length) {
+        if (indexed > indexedRows.length) throw new SourceEvidenceStateCorrupt();
+        if (indexed < indexedRows.length) {
           this.db.run(
-            `WITH selected(receipt_id) AS (
-               SELECT CAST(value AS TEXT) FROM json_each(?)
+            `WITH selected(evidence_id) AS (
+               SELECT json_extract(value, '$[0]') FROM json_each(?)
              )
              DELETE FROM se_exact_quote_documents
              WHERE chunk_ordinal = 0
                AND evidence_id IN (
-                 SELECT work.evidence_id FROM selected
-                 JOIN se_exact_quote_index_work AS work USING (receipt_id)
+                 SELECT evidence_id FROM selected
                )
                AND NOT EXISTS (
                  SELECT 1 FROM se_exact_quote_index AS search
                  WHERE search.rowid = se_exact_quote_documents.document_id
                )`,
-            indexedReceiptIds,
+            indexedIdentities,
           );
         }
       }
-      const settled = selected.map((candidate) => candidate.receipt_id);
-      const settledAnchor = settled[0];
+      // Rowids are transaction-local and encoded as text to retain all 64 bits.
+      // No row identity survives this synchronous selection/publication boundary.
+      const settled = selected.map((candidate) => candidate.work_rowid);
+      const settledAnchor = selected[0]?.receipt_id;
       if (settledAnchor !== anchor.receiptId) {
         throw new SourceEvidenceStateCorrupt();
       }

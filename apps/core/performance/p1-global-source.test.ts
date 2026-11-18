@@ -1181,14 +1181,14 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 'c
     expect(quoteBatchPlan).not.toContain('USE TEMP B-TREE');
     const quoteSettlePlan = plan(
       EXACT_QUOTE_SMALL_BATCH_SETTLE_SQL,
-      JSON.stringify(['receipt-1', 'receipt-2']),
+      JSON.stringify(['1', '2']),
       Date.now(),
       'receipt-1',
       'claim-token',
       'receipt-1',
       Date.now(),
     );
-    expect(quoteSettlePlan).toContain('sqlite_autoindex_se_exact_quote_index_work_1');
+    expect(quoteSettlePlan).not.toContain('sqlite_autoindex_se_exact_quote_index_work_1');
     expect(quoteSettlePlan).toContain('USING INTEGER PRIMARY KEY (rowid=?)');
     expect(quoteSettlePlan).not.toContain('se_exact_quote_index_work_due');
     expect(quoteSettlePlan).not.toMatch(/SCAN se_exact_quote_index_work\b/u);
