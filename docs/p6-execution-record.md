@@ -2587,3 +2587,9 @@ B956 对本批独立 SQLite 合成进程尝试 DTrace，实际退出 1：SIP 开
 B957 冻结候选的完整根测试记录 Core 5163 PASS/3 FAIL/350 SKIP。三个失败来自两处最新迁移列表仍止于 73，实际已经应用新增 74；外部搜索的 COMPLETED/FAILED 结算和 legacy grant 迁移的后续语义断言未删除。修正为完整列举至 74 后，关联两文件 48 PASS，构建与源码质量 PASS。原红项和因其结束的聚合运行保留，后续在新的精确候选、隔离 profile 上从头执行完整 17 门。生产逻辑保持 B957 的覆盖索引候选，B958 原生写入原型未采用。
 
 SE-01、IL-02 仍按用户范围暂缓，依赖的源代码候选验证不替代安装、编译消费者或原生平台资格；未推送。详细日志见外部施工目录 `evidence/batch-959-source-index-qualification.7l6s18y7/`。
+
+### B960：覆盖率测试身份同步与完整门重启
+
+B959 同候选根功能6582 PASS/394 SKIP、E2E236 PASS/10 SKIP；覆盖率测试通过，但替代覆盖owner仍绑定package-candidate-attestation.test.ts的旧摘要，正确拒绝采用。该测试只更新三处schema73→74的完整断言，本批只同步其审查SHA；所有owner、testNamePatterns、支持源码摘要和门槛保留。全表静态摘要复核及原覆盖率owner检查通过，新的完整门仍须从头执行，旧运行不改签。
+
+B959 原Source性能分母完成：quote lag p99=6.285695 ms，级联confirm p95/p99=642.222875/660.025750 ms，原阈值和安全断言保持；其coverage绑定RED及停止后的未运行阶段独立记录。Source测量不拼接到本批验收。B958原生写入原型仍未采用，SE-01/IL-02保持暂缓，8项依赖按父链、编译消费者、安装与平台缺口继续HOLD。主工作树尚未采用；未推送。证据见外部施工目录 `evidence/batch-960-coverage-binding.zgjewy46/`。
