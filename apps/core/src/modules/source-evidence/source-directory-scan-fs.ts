@@ -136,6 +136,7 @@ export interface DirectoryEnumeration {
    * only counted: the canonical key's own receipt speaks for them.
    */
   readonly unsupported: readonly string[];
+  readonly hardlinkWinners: ReadonlyMap<string, ObservedFile>;
   readonly foldDuplicates: number;
 }
 
@@ -153,7 +154,8 @@ export async function enumerateDirectory(
   const unsupported: string[] = [];
   let foldDuplicates = 0;
   const seenKeys = new Set<string>();
-  const seenInodes = new Set<string>();
+  const seenInodes = new Map<string, ObservedFile>();
+  const hardlinkWinners = new Map<string, ObservedFile>();
   const root: ObservedDirectory = { parent: null, name: rootPath, relativePath: '', dev: rootDev, ino: rootIno };
   let anchor: DirectoryScanAnchor;
   try {
@@ -161,7 +163,7 @@ export async function enumerateDirectory(
     anchor = new DirectoryScanAnchor(root);
   } catch {
     signal.throwIfAborted();
-    return { anchor: null, files, gaps: ['.'], unsupported, foldDuplicates };
+    return { anchor: null, files, gaps: ['.'], unsupported, hardlinkWinners, foldDuplicates };
   }
   const canContinue = (node: ObservedDirectory): boolean => {
     signal.throwIfAborted();
@@ -186,6 +188,7 @@ export async function enumerateDirectory(
       try {
         page = directoryScan.page(handle);
       } catch {
+        anchor.discardIncompleteLinks(node);
         signal.throwIfAborted();
         gaps.push(node.relativePath || '.');
         return null;
@@ -216,7 +219,10 @@ export async function enumerateDirectory(
         invalidName = true;
       } else decoded.push(text);
     }
-    if (invalidName) gaps.push(node.relativePath || '.');
+    if (invalidName) {
+      anchor.discardIncompleteLinks(node);
+      gaps.push(node.relativePath || '.');
+    }
     return decoded;
   };
   type Frame = { node: ObservedDirectory; names: string[]; index: number };
@@ -240,10 +246,12 @@ export async function enumerateDirectory(
       try {
         stats = directoryScan.stat(anchor.parent(frame.node), rawName);
       } catch {
+        anchor.discardIncompleteLinks(frame.node);
         gaps.push(relativePath);
         continue;
       }
       if (!canContinue(frame.node)) break;
+      anchor.observeLink(frame.node, stats);
       if (stats.kind === 'DIRECTORY' || stats.kind === 'FILE') {
         if (seenKeys.has(relativePath)) {
           foldDuplicates += 1;
@@ -265,10 +273,12 @@ export async function enumerateDirectory(
         if (childNames !== null) stack.push({ node, names: childNames, index: 0 });
       } else if (stats.kind === 'FILE') {
         const inodeKey = `${stats.dev}:${stats.ino}`;
-        if (seenInodes.has(inodeKey)) unsupported.push(relativePath);
-        else {
-          seenInodes.add(inodeKey);
-          files.push({
+        const winner = seenInodes.get(inodeKey);
+        if (winner !== undefined) {
+          unsupported.push(relativePath);
+          hardlinkWinners.set(relativePath, winner);
+        } else {
+          const observed = {
             relativePath,
             parent: frame.node,
             leaf: rawName,
@@ -277,7 +287,9 @@ export async function enumerateDirectory(
             byteLength: Number(stats.size),
             mtimeNs: String(stats.mtimeNs),
             ctimeNs: String(stats.ctimeNs),
-          });
+          };
+          files.push(observed);
+          seenInodes.set(inodeKey, observed);
         }
       } else unsupported.push(relativePath);
       sinceYield += 1;
@@ -287,7 +299,7 @@ export async function enumerateDirectory(
         checkpoint();
       }
     }
-    return { anchor, files, gaps, unsupported, foldDuplicates };
+    return { anchor, files, gaps, unsupported, hardlinkWinners, foldDuplicates };
   } catch (error) {
     anchor.close();
     throw error;

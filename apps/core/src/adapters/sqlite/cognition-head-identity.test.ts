@@ -35,6 +35,7 @@ it('preserves the canonical complete head digest across UTF-8, embedded nulls an
     .map(({ detail }) => detail)
     .join('\n');
   expect(plan).not.toMatch(/USE TEMP B-TREE/u);
+  expect(plan).toContain('COVERING INDEX cg_cognitions_active_heads');
   const heads: Array<readonly [string, string]> = [
     ['a', 'bc'],
     ['ab', 'c'],

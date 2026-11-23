@@ -57,7 +57,7 @@ it('publishes the feedback index atomically and keeps distinct counts correct th
   expect(db.all('SELECT * FROM ar_run_fact_links ORDER BY link_id')).toEqual(before);
   expect(db.get("SELECT sql FROM sqlite_schema WHERE name='ar_p4_policy_evaluation'")).toEqual(policyIndexBefore);
   db.exec('DROP TRIGGER reject_index');
-  expect(runMigrations(db, defaultMigrationsDir)).toEqual([69, 70, 71, 72, 73]);
+  expect(runMigrations(db, defaultMigrationsDir)).toEqual([69, 70, 71, 72, 73, 74]);
   expect(db.all<{ name: string }>(schemaObjectsSql).map((row) => row.name)).toEqual(
     [
       ...schemaObjectsBefore,
@@ -65,9 +65,10 @@ it('publishes the feedback index atomically and keeps distinct counts correct th
       'se_sources_native_capture_origin',
       'app_source_library_exact_cardinality',
       'se_connector_native_event_immutable',
+      'cg_cognitions_active_heads',
     ].sort(),
   );
-  expect(db.get(ownedSchemaCountSql)).toEqual({ count: 325 });
+  expect(db.get(ownedSchemaCountSql)).toEqual({ count: 326 });
   expect(db.all('SELECT * FROM ar_run_fact_links ORDER BY link_id')).toEqual(before);
   expect(db.all('SELECT * FROM ar_run_coordination_records')).toEqual(runsBefore);
   expect(db.get<{ sql: string }>("SELECT sql FROM sqlite_schema WHERE name='ar_p4_policy_evaluation'")?.sql).toContain(
@@ -104,5 +105,5 @@ it('publishes the feedback index atomically and keeps distinct counts correct th
   const reopened = harness.databaseAt(path);
   expect(runMigrations(reopened, defaultMigrationsDir)).toEqual([]);
   expect(new SqliteAgentRuntimeRepository(reopened).feedbackCountsForRuns(['run']).size).toBe(0);
-  expect(reopened.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 73 });
+  expect(reopened.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 74 });
 });

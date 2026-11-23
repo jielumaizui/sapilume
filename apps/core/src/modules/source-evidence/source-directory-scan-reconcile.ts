@@ -15,7 +15,7 @@ import {
   type DirectoryScanOperationRecord,
   type DirectorySyncPorts,
 } from './source-directory-contract.js';
-import type { DirectoryScanAnchor } from './source-directory-scan-anchor.js';
+import type { DirectoryScanAnchor, ObservedDirectory } from './source-directory-scan-anchor.js';
 import { enumerateDirectory, type ObservedFile } from './source-directory-scan-fs.js';
 import type { SourceEvidenceRepository } from './source-evidence-persistence-contract.js';
 import {
@@ -35,9 +35,13 @@ type MutableCounts = { -readonly [K in keyof DirectoryScanCounts]: number };
 
 const DIRECTORY_RECONCILE_ENTRY_PAGE_SIZE = 256;
 
-async function checkDirectoryWitnesses(anchor: DirectoryScanAnchor, canContinue: () => boolean): Promise<'UNCHANGED' | 'CHANGED' | 'STOPPED'> {
+async function checkDirectoryWitnesses(
+  anchor: DirectoryScanAnchor,
+  directories: Iterable<ObservedDirectory>,
+  canContinue: () => boolean,
+): Promise<'UNCHANGED' | 'CHANGED' | 'STOPPED'> {
   let checked = 0;
-  for (const directory of anchor.directories.values()) {
+  for (const directory of directories) {
     if (!canContinue()) return 'STOPPED';
     try {
       anchor.assertDirectoryWitnessUnchanged(directory);
@@ -46,7 +50,24 @@ async function checkDirectoryWitnesses(anchor: DirectoryScanAnchor, canContinue:
     }
     if (++checked % DIRECTORY_RECONCILE_ENTRY_PAGE_SIZE === 0) await yieldToEventLoop();
   }
-  return 'UNCHANGED';
+  return canContinue() ? 'UNCHANGED' : 'STOPPED';
+}
+
+function stableFile(anchor: DirectoryScanAnchor, file: ObservedFile): boolean {
+  try {
+    const parent = anchor.parent(file.parent);
+    const current = directoryScan.stat(parent, file.leaf);
+    return (
+      current.kind === 'FILE' &&
+      String(current.dev) === file.dev &&
+      String(current.ino) === file.ino &&
+      Number(current.size) === file.byteLength &&
+      String(current.mtimeNs) === file.mtimeNs &&
+      anchor.valid()
+    );
+  } catch {
+    return false;
+  }
 }
 
 function formatForPath(relativePath: string) {
@@ -105,6 +126,60 @@ function createDirectoryReceiptRecorder(repository: SourceEvidenceRepository, bi
   };
 }
 
+function recordUnsupportedEntry(
+  unsupportedPath: string,
+  prior: DirectoryEntryRecord | undefined,
+  file: ObservedFile | undefined,
+  recordReceipt: (input: DirectoryReceiptInput) => void,
+): void {
+  if (
+    prior?.lastOutcome === 'TERMINAL_UNSUPPORTED' &&
+    (file === undefined ? prior.byteLength === null && prior.mtimeNs === null : prior.byteLength === file.byteLength && prior.mtimeNs === file.mtimeNs)
+  ) {
+    // Identical unsupported observation: counted, not rewritten.
+    return;
+  }
+  recordReceipt({
+    relativePath: unsupportedPath,
+    outcome: 'TERMINAL_UNSUPPORTED',
+    sourceId: prior?.sourceId ?? null,
+    quality: 'UNAVAILABLE',
+    file: file ?? null,
+    contentSha256: null,
+  });
+}
+
+function commitObservedMove(
+  repository: SourceEvidenceRepository,
+  bindingId: string,
+  move: { file: ObservedFile; prior: DirectoryEntryRecord; unsupported: boolean },
+  recordReceipt: (input: DirectoryReceiptInput) => void,
+): void {
+  repository.transact(() => {
+    const organization = repository.findSourceOrganization(move.prior.sourceId!);
+    if (organization !== null) {
+      // MOVED changes only organization/path facts; Source, SourceRevision
+      // and EvidenceSpan identities are untouched.
+      repository.saveSourceOrganization({
+        sourceId: move.prior.sourceId!,
+        displayName: organization.displayName,
+        folderId: organization.folderId,
+        observedPathHint: move.file.relativePath,
+        expectedOrganizationRevision: organization.organizationRevision,
+      });
+    }
+    repository.deleteDirectoryEntry(bindingId, move.prior.relativePath);
+    recordReceipt({
+      relativePath: move.file.relativePath,
+      outcome: move.unsupported ? 'TERMINAL_UNSUPPORTED' : 'MOVED_COMMITTED',
+      sourceId: move.prior.sourceId,
+      quality: move.unsupported ? 'UNAVAILABLE' : 'STABLE',
+      file: move.file,
+      contentSha256: move.unsupported ? null : move.prior.contentSha256,
+    });
+  });
+}
+
 async function loadDirectoryPriors(input: {
   readonly context: DirectoryReconcileContext;
   readonly bindingId: string;
@@ -112,11 +187,14 @@ async function loadDirectoryPriors(input: {
   readonly signal: AbortSignal;
   readonly observedFileByPath: ReadonlyMap<string, ObservedFile>;
   readonly observedNonFilePaths: ReadonlySet<string>;
+  readonly hardlinkWinners: ReadonlyMap<string, ObservedFile>;
 }) {
   const { context, signal, observedFileByPath, observedNonFilePaths } = input;
   const { repository } = context;
   const priorByPath = new Map<string, DirectoryReconcileEntry>();
   const priorByInode = new Map<string, DirectoryReconcileEntry>();
+  const replacements = new Set<string>();
+  const displacedByIdentity = new Map<string, DirectoryReconcileEntry>();
   const activeMissingPriors: DirectoryReconcileEntry[] = [];
   const sourceLessMissingPaths: string[] = [];
   let afterRelativePath: string | null = null;
@@ -139,7 +217,23 @@ async function loadDirectoryPriors(input: {
     }
     afterRelativePath = last.relativePath;
     for (const prior of page) {
-      if (observedFileByPath.has(prior.relativePath) || observedNonFilePaths.has(prior.relativePath)) {
+      const occupant = observedFileByPath.get(prior.relativePath);
+      if (occupant !== undefined || observedNonFilePaths.has(prior.relativePath)) {
+        if (
+          prior.activeSourceGeneration !== null &&
+          prior.entryIno !== null &&
+          prior.entryDev !== null &&
+          occupant !== undefined &&
+          (prior.entryDev !== occupant.dev || prior.entryIno !== occupant.ino)
+        ) {
+          displacedByIdentity.set(`${prior.entryDev}:${prior.entryIno}`, prior);
+        }
+        const winner = input.hardlinkWinners.get(prior.relativePath);
+        if (winner !== undefined && prior.activeSourceGeneration !== null && prior.entryDev === winner.dev && prior.entryIno === winner.ino) {
+          // A previously leading hardlink now sorts after another link to the same file.
+          // Transfer the Source before publishing its old receipt as a source-less tail.
+          displacedByIdentity.set(`${winner.dev}:${winner.ino}`, prior);
+        }
         priorByPath.set(prior.relativePath, prior);
       } else if (prior.sourceId === null) {
         // Loading history is read-only. Even source-less receipts must survive
@@ -156,7 +250,23 @@ async function loadDirectoryPriors(input: {
     if (page.length < DIRECTORY_RECONCILE_ENTRY_PAGE_SIZE) break;
     await yieldToEventLoop();
   }
-  return { priorByPath, priorByInode, activeMissingPriors, sourceLessMissingPaths };
+  // A new occupant at the old name cannot claim a Source whose original
+  // identity was seen at another unclaimed destination in the same scan.
+  if (displacedByIdentity.size > 0)
+    for (const file of observedFileByPath.values()) {
+      const key = `${file.dev}:${file.ino}`;
+      const original = displacedByIdentity.get(key);
+      if (original === undefined || priorByPath.get(file.relativePath)?.sourceId != null) continue;
+      if (priorByInode.has(key)) continue;
+      const occupant = observedFileByPath.get(original.relativePath);
+      if (occupant !== undefined) {
+        const occupantKey = `${occupant.dev}:${occupant.ino}`;
+        if (priorByInode.has(occupantKey) || displacedByIdentity.has(occupantKey)) continue;
+      }
+      priorByInode.set(key, original);
+      replacements.add(original.relativePath);
+    }
+  return { priorByPath, priorByInode, activeMissingPriors, sourceLessMissingPaths, replacements };
 }
 
 /**
@@ -258,22 +368,9 @@ export async function runDirectoryReconcile(
   }
   try {
     context.checkpoint();
-    const stableFile = (file: ObservedFile): boolean => {
-      try {
-        const parent = anchor.parent(file.parent);
-        const current = directoryScan.stat(parent, file.leaf);
-        return (
-          current.kind === 'FILE' &&
-          String(current.dev) === file.dev &&
-          String(current.ino) === file.ino &&
-          Number(current.size) === file.byteLength &&
-          String(current.mtimeNs) === file.mtimeNs &&
-          anchor.valid()
-        );
-      } catch {
-        return false;
-      }
-    };
+    const links = await anchor.checkLinks(authorizeNextEffect);
+    if (links === 'CHANGED' && (await authorizeMissingRoot())) finishGap(DIRECTORY_SCAN_ERROR_ENTRY_DRIFT);
+    if (links !== 'UNCHANGED') return;
     const observedFileByPath = new Map(observed.files.map((file) => [file.relativePath, file] as const));
     // Non-file observations also occupy their receipt key; they are never MISSING.
     const observedNonFilePaths = new Set([...observed.unsupported, ...observed.gaps]);
@@ -284,15 +381,17 @@ export async function runDirectoryReconcile(
       signal,
       observedFileByPath,
       observedNonFilePaths,
+      hardlinkWinners: observed.hardlinkWinners,
     });
     context.checkpoint();
     if (priors === null) {
       finishGap(DIRECTORY_SCAN_ERROR_DEADLINE);
       return;
     }
-    const { priorByPath, priorByInode, activeMissingPriors, sourceLessMissingPaths } = priors;
+    const { priorByPath, priorByInode, activeMissingPriors, sourceLessMissingPaths, replacements } = priors;
     const consumedPriors = new Set<string>();
     const maxBytes = fileCommits.fileMaxSizeBytes();
+    const relocated = new Set<string>();
 
     interface ChangePlan {
       readonly file: ObservedFile;
@@ -306,7 +405,7 @@ export async function runDirectoryReconcile(
     const missingCandidates: DirectoryReconcileEntry[] = [];
 
     for (const file of observed.files) {
-      const prior = priorByPath.get(file.relativePath);
+      const prior = replacements.has(file.relativePath) ? undefined : priorByPath.get(file.relativePath);
       const moveSource =
         prior === undefined || prior.sourceId === null || prior.lastOutcome === 'BLOCKING_GAP' ? priorByInode.get(`${file.dev}:${file.ino}`) : undefined;
       // Older failed rename receipts may already associate both paths with the
@@ -361,13 +460,22 @@ export async function runDirectoryReconcile(
       creations.push({ file, sourceId: null, quality: 'STABLE', movedFrom: null });
     }
 
+    // Assigning a new inode to an existing Source relies on the original not
+    // having moved elsewhere in this cut. Check before publishing its revision.
+    if (creations.some((plan) => plan.quality === 'PATH_SCOPED')) {
+      const result = await checkDirectoryWitnesses(anchor, anchor.generationWitnesses(), authorizeNextEffect);
+      if (result === 'CHANGED' && (await authorizeMissingRoot())) finishGap(DIRECTORY_SCAN_ERROR_ENTRY_DRIFT);
+      if (result !== 'UNCHANGED') return;
+    }
+
     for (const prior of activeMissingPriors) {
       if (!consumedPriors.has(prior.relativePath) && !observedNonFilePaths.has(prior.relativePath)) missingCandidates.push(prior);
     }
 
     const recordReceipt = createDirectoryReceiptRecorder(repository, binding.bindingId, operation.scanGeneration);
+    const retainedPrior = (path: string) => (relocated.has(path) ? undefined : priorByPath.get(path));
     const recordFileGap = (file: ObservedFile, code: string): void => {
-      recordReceipt({ relativePath: file.relativePath, outcome: 'BLOCKING_GAP', prior: priorByPath.get(file.relativePath) });
+      recordReceipt({ relativePath: file.relativePath, outcome: 'BLOCKING_GAP', prior: retainedPrior(file.relativePath) });
       counts.gap += 1;
       lastErrorCode = code;
     };
@@ -383,63 +491,58 @@ export async function runDirectoryReconcile(
     if (observed.gaps.length > 0) lastErrorCode = DIRECTORY_SCAN_ERROR_ENUMERATION;
 
     counts.unsupported += observed.foldDuplicates;
-    for (const unsupportedPath of unsupportedPaths) {
-      const prior = priorByPath.get(unsupportedPath);
-      const file = observedFileByPath.get(unsupportedPath);
-      if (
-        prior?.lastOutcome === 'TERMINAL_UNSUPPORTED' &&
-        (file === undefined ? prior.byteLength === null && prior.mtimeNs === null : prior.byteLength === file.byteLength && prior.mtimeNs === file.mtimeNs)
-      ) {
-        // Identical unsupported observation: counted, not rewritten.
-        counts.unsupported += 1;
-        continue;
-      }
-      recordReceipt({
-        relativePath: unsupportedPath,
-        outcome: 'TERMINAL_UNSUPPORTED',
-        sourceId: prior?.sourceId ?? null,
-        quality: 'UNAVAILABLE',
-        file: file ?? null,
-        contentSha256: null,
-      });
+    const recordUnsupported = (path: string): void => {
+      recordUnsupportedEntry(path, retainedPrior(path), observedFileByPath.get(path), recordReceipt);
       counts.unsupported += 1;
+    };
+    for (const unsupportedPath of unsupportedPaths) {
+      if (!replacements.has(unsupportedPath)) recordUnsupported(unsupportedPath);
     }
 
     for (const move of moves) {
       if (!authorizeNextEffect()) return;
-      if (!stableFile(move.file)) {
+      if (!stableFile(anchor, move.file)) {
         recordFileGap(move.file, DIRECTORY_SCAN_ERROR_ENTRY_DRIFT);
         continue;
       }
-      repository.transact(() => {
-        const organization = repository.findSourceOrganization(move.prior.sourceId!);
-        if (organization !== null) {
-          // MOVED changes only organization/path facts; Source, SourceRevision
-          // and EvidenceSpan identities are untouched.
-          repository.saveSourceOrganization({
-            sourceId: move.prior.sourceId!,
-            displayName: organization.displayName,
-            folderId: organization.folderId,
-            observedPathHint: move.file.relativePath,
-            expectedOrganizationRevision: organization.organizationRevision,
-          });
-        }
-        repository.deleteDirectoryEntry(binding.bindingId, move.prior.relativePath);
-        recordReceipt({
-          relativePath: move.file.relativePath,
-          outcome: move.unsupported ? 'TERMINAL_UNSUPPORTED' : 'MOVED_COMMITTED',
-          sourceId: move.prior.sourceId,
-          quality: move.unsupported ? 'UNAVAILABLE' : 'STABLE',
-          file: move.file,
-          contentSha256: move.unsupported ? null : move.prior.contentSha256,
-        });
-      });
+      commitObservedMove(repository, binding.bindingId, move, recordReceipt);
+      if (replacements.has(move.prior.relativePath)) relocated.add(move.prior.relativePath);
       if (move.unsupported) counts.unsupported += 1;
       else counts.moved += 1;
       context.checkpoint();
     }
 
-    for (const plan of creations) {
+    const recordRejectedContent = (plan: ChangePlan): void => {
+      if (!stableFile(anchor, plan.file)) {
+        recordFileGap(plan.file, DIRECTORY_SCAN_ERROR_ENTRY_DRIFT);
+        return;
+      }
+      if (plan.movedFrom === null) {
+        recordReceipt({
+          relativePath: plan.file.relativePath,
+          outcome: 'TERMINAL_UNSUPPORTED',
+          sourceId: plan.sourceId,
+          quality: 'UNAVAILABLE',
+          file: plan.file,
+          contentSha256: null,
+        });
+      } else {
+        commitObservedMove(repository, binding.bindingId, { file: plan.file, prior: plan.movedFrom, unsupported: true }, recordReceipt);
+        if (replacements.has(plan.movedFrom.relativePath)) relocated.add(plan.movedFrom.relativePath);
+      }
+      counts.unsupported += 1;
+    };
+
+    const orderedCreations =
+      replacements.size === 0
+        ? creations
+        : [...creations.filter((plan) => !replacements.has(plan.file.relativePath)), ...creations.filter((plan) => replacements.has(plan.file.relativePath))];
+    for (const plan of orderedCreations) {
+      if (replacements.has(plan.file.relativePath) && !relocated.has(plan.file.relativePath)) {
+        counts.gap += 1;
+        lastErrorCode ??= DIRECTORY_SCAN_ERROR_ENTRY_DRIFT;
+        continue;
+      }
       if (!authorizeNextEffect()) return;
       let parent: DirectoryScanHandle;
       try {
@@ -477,15 +580,7 @@ export async function runDirectoryReconcile(
       }
       const bytes = read.bytes;
       if (bytes.byteLength > maxBytes) {
-        recordReceipt({
-          relativePath: plan.file.relativePath,
-          outcome: 'TERMINAL_UNSUPPORTED',
-          sourceId: plan.sourceId,
-          quality: 'UNAVAILABLE',
-          file: plan.file,
-          contentSha256: null,
-        });
-        counts.unsupported += 1;
+        recordRejectedContent(plan);
         continue;
       }
       const format = formatForPath(plan.file.relativePath);
@@ -515,7 +610,7 @@ export async function runDirectoryReconcile(
             receivedAtMs: Date.now(),
           });
           if (!authorizeNextEffect()) return;
-          if (!stableFile(plan.file)) {
+          if (!stableFile(anchor, plan.file)) {
             recordFileGap(plan.file, DIRECTORY_SCAN_ERROR_ENTRY_DRIFT);
             break;
           }
@@ -533,6 +628,7 @@ export async function runDirectoryReconcile(
               contentSha256: prepared.originalSha256.slice('sha256:'.length),
             });
           });
+          if (plan.movedFrom !== null && replacements.has(plan.movedFrom.relativePath)) relocated.add(plan.movedFrom.relativePath);
           if (plan.sourceId === null) counts.new += 1;
           else counts.changed += 1;
           break;
@@ -553,15 +649,8 @@ export async function runDirectoryReconcile(
             }
           }
           if (error instanceof SourceFileImportInvalid || error instanceof SourceFileImportUnsupported) {
-            recordReceipt({
-              relativePath: plan.file.relativePath,
-              outcome: 'TERMINAL_UNSUPPORTED',
-              sourceId: plan.sourceId,
-              quality: 'UNAVAILABLE',
-              file: plan.file,
-              contentSha256: null,
-            });
-            counts.unsupported += 1;
+            if (!authorizeNextEffect()) return;
+            recordRejectedContent(plan);
             break;
           }
           if (
@@ -574,7 +663,7 @@ export async function runDirectoryReconcile(
             recordReceipt({
               relativePath: plan.file.relativePath,
               outcome: 'BLOCKING_GAP',
-              prior: priorByPath.get(plan.file.relativePath),
+              prior: retainedPrior(plan.file.relativePath),
             });
             counts.gap += 1;
             lastErrorCode = error.code;
@@ -586,10 +675,19 @@ export async function runDirectoryReconcile(
       context.checkpoint();
     }
 
-    // A move can invalidate any visited directory, not just the old parent.
-    // This change veto is not a capability-independent ScanCut.
-    if (counts.gap === 0 && (missingCandidates.length > 0 || sourceLessMissingPaths.length > 0)) {
-      const result = await checkDirectoryWitnesses(anchor, authorizeNextEffect);
+    for (const path of unsupportedPaths) {
+      if (!replacements.has(path)) continue;
+      if (!authorizeNextEffect()) return;
+      if (relocated.has(path)) recordUnsupported(path);
+      else {
+        counts.gap += 1;
+        lastErrorCode ??= DIRECTORY_SCAN_ERROR_ENTRY_DRIFT;
+      }
+    }
+    if (counts.gap === 0) {
+      const destructiveCleanup = missingCandidates.length > 0 || sourceLessMissingPaths.length > 0;
+      const directories = destructiveCleanup ? anchor.directories.values() : anchor.generationWitnesses();
+      const result = await checkDirectoryWitnesses(anchor, directories, authorizeNextEffect);
       if (result === 'CHANGED' && (await authorizeMissingRoot())) finishGap(DIRECTORY_SCAN_ERROR_ENTRY_DRIFT);
       if (result !== 'UNCHANGED') return;
     }

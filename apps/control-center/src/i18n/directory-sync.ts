@@ -32,6 +32,10 @@ export const DIRECTORY_SYNC_STRINGS = {
   directoryScanRunning: { zh: '扫描进行中', en: 'Scan running' },
   directoryScanCompleted: { zh: '扫描完成', en: 'scan completed' },
   directoryScanWithGaps: { zh: '扫描完成（有缺口）', en: 'scan completed with gaps' },
+  directoryScanEntryDrift: {
+    zh: '本轮未能确认目录在扫描期间保持不变。目录稳定后可重新扫描。',
+    en: 'This scan could not verify that the directory stayed unchanged. Scan again when the directory is stable.',
+  },
   directoryScanRevoked: { zh: '扫描因撤权终止', en: 'scan revoked' },
   directoryScanFailed: { zh: '扫描失败', en: 'scan failed' },
   directoryCountNew: { zh: '新增', en: 'new' },

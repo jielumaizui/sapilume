@@ -4,10 +4,10 @@
 >
 > 近期结果入口：[Mac 完整复验](#2026-10-13-macos-complete-revalidation-result)、[依赖整改本地分段证据](#2026-10-13-dependency-security-remediation)、[依赖候选 Mac 原生验证](#2026-10-13-dependency-candidate-macos-native-validation)、[历史 Windows D 盘 R3 补录](#2026-10-13-补录2026-10-11-d-盘-windows-r3-结果)。不同候选与平台分别阅读，不能拼成当前全平台 PASS。
 
-> 当前执行投影：`P6_LOCAL_IMPLEMENTED / P6_EXTERNAL_EVIDENCE_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0073 / CONNECTOR_V17`
+> 当前执行投影：`P6_LOCAL_IMPLEMENTED / P6_EXTERNAL_EVIDENCE_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0074 / CONNECTOR_V17`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_LOCAL_IMPLEMENTED","nextSlice":"P6_EXTERNAL_EVIDENCE_IN_PROGRESS","migrationRange":"0001-0073","connectorContract":"CONNECTOR_V17","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"IMPLEMENTED","02B":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED"}}
+{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_LOCAL_IMPLEMENTED","nextSlice":"P6_EXTERNAL_EVIDENCE_IN_PROGRESS","migrationRange":"0001-0074","connectorContract":"CONNECTOR_V17","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"IMPLEMENTED","02B":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
 状态：`P6_LOCAL_IMPLEMENTED / P6_EXTERNAL_EVIDENCE_IN_PROGRESS`。本文件记录产品施工事实；跨仓当前状态以蓝图 `manifest.json` 为准。P5-09 的各证据轨保持原身份，本记录不继承其平台回执。
@@ -2460,3 +2460,124 @@ B928 在 macOS ARM64 锁定工具链上执行原级联分区，确认 p95 1151.1
 B930 在 20 万项 Hive 投影后的增量窗口测得事件循环 p99 52.854783 ms，原门限为 50 ms。B931 在同一写入路径上捕获 73.453 ms 的 WAL pwrite，调用线程 CPU 约 0.19 ms。B930 的原日志缺少系统调用明细，无法回溯该次超限的具体调用。B932 在 macOS 上把同一提交内相邻的非提交数据帧合为最多 32 KiB 的 VFS 写入。SQLite 继续独立写入最后一帧，执行原有的同步、覆盖重算、检查点及恢复。
 
 相同 271920 字节的隔离样本中逻辑 pwrite 从 132 次降至 28 次。反向排序、无探针的 24 对扩展窗口，事件循环 p99 中位数由 6.164 降至 3.992 ms；候选仍有单组件 111.186 ms 的观测。正式冻结依赖构建、类型、源码质量通过。关联 99 项通过，7 项条件跳过。8 种页大小的帧顺序、提交边界及页内容与原绑定一致。数据帧写入途中强杀、磁盘满、短写后磁盘满均由原绑定恢复到上次提交。原 Hive 冷投影、平移、远端、星形及增量入口通过，30×64 增量事件循环 p99 4.399103 ms，组件 p99 6.068 ms。SE-01 无有效计数时的完整缺失证明和 IL-02 外部原生操作结束确认仍开放。Windows x64 及缺测试卷验证单列。
+
+## 2026-11-20 目录扫描与外部清理恢复（B942—B943）
+
+B943 从 main `4befdae623418a82a48f16d9f986a4215b182875` 及原有 28 路径修改继续。起始工作树与 B942 最终补丁逐字节相同，B942 实际候选 tree 为 `84a93bded6d5aa4db1a0b25da1f285c42de36acb`。B942 预检元数据仍引用 B941 候选。B938—B941 既有修复及其他修改均保留。证据在外部施工目录 `evidence/batch-943-local-reliability.iHXiXo/REPORT.md`。
+
+**SE-01 仍开放。** 目录监听随枚举句柄关闭，文件可以两次移入已扫描且未监听的目录。APFS 固定时间夹具及 HFS+ 实际时间、计数置空的夹具均保留了磁盘 inode，但原 Source 进入 `CONTENT_REMOVED`。持续持有 vnode 见证的试验，同一候选在两个卷各 11/11 通过，包括原九项、往返、新时序，以及原 Source、修订、墓碑、无 Source 回执和真缺失自动清理。单轮变体去掉重复枚举及时间检查，APFS 对照通过。持续监听在 2,048 子目录的原分母占用 4,118 个描述符，硬限制 256 时静止树也不能完成。试验已撤回。最终工作树两个卷各 10 PASS / 1 FAIL，失败均为 B942 新时序。B941 原宽目录 ABBA 对照和本轮样本均保留。
+
+**IL-02 局部修复。** macOS 现役 Codex marketplace owner 在 CLI 与本地渲染清理完成后，将终态写入原 reset 进度。重入先取得原归档锁并只读确认精确登记缺失，随后原子推进游标并清除 pending。实际 Codex CLI 和生产 runner 的六项隔离用例通过。两次新进程重入均保留同根重建与异根同名替代登记。CLI 已退出而终态尚未落盘时仍按原规则拒绝。原数据库实例绑定也保持开放。同一主库 inode 的两个名称，在合成 SQLite 对照中使用了不同 WAL，独立重开漏读已提交行。FileDL 合法换 inode 和字节相同副本替换的现有证据边界保留。
+
+最终受测代码 tree 为 `379bfdea30e6ecad0e39d21bf3345d01ca6e2bc8`。构建及 16 组产物对应、类型、源码质量通过。Core 361 PASS / 98 SKIP，目录桥 6 PASS / 1 SKIP，UI 52 PASS，Chromium 1 PASS。P2 生命周期 235 PASS / 5 SKIP，原 1,000 项性能通过，CAS p95 1.069 ms，稳定启动读取 p95 0.133 ms。SE-01 仍有功能红项，完整 17 阶段根门 NOT_RUN。真实无计数卷、网络卷缺环境。未调用真实用户 profile、Keychain、launchd，未执行实际数据重置、Windows 实机、远程 CI、提交、推送或发布。此记录在验证后追加。
+
+## 2026-11-20 其余本地性能复验与完整门（B944）
+
+沿用 main `4befdae623418a82a48f16d9f986a4215b182875` 及进场时的 B943 工作树。SE-01、IL-02 本轮排除，进场改动逐字节保留。WorkBuddy 指南按已纳入本地 main 的 `ee448b3c` 更新源码归并状态。证据在外部施工目录 `evidence/batch-944-remaining-local-gates.ow6PyD/REPORT.md`。
+
+- **Source 仍开放。** 原两个性能分区共 4 PASS，分区过滤的互补项各自在另一分区执行。原 240 次冷热导入、30 万项 32 路引用、高扇出级联均实际执行。该轮引用 p95 49.055 ms、p99 55.589 ms、max 66.438 ms，级联确认 p99 887.654 ms。两个分区完成后外层脚本退出 127，原日志保留。随后用同一 30 万项语料的独立副本做四对 ABBA/BAAB 复验，每窗保留 3×32 预热、30×32 测量及原功能断言。对照 1 PASS / 3 FAIL。合并无模型时目标绑定和原终态提交的试验 2 PASS / 2 FAIL，最坏 max 从 587.755 降至 273.423 ms，两窗 p95 仍分别为 153.699 和 151.136 ms，超过原 120 ms。试验和复现回归已归档撤回，响应及持久化合同沿用进场代码。
+- **Hive 本轮 2 PASS，稳定性待完整门复验。** 20 万项冷投影原五窗均通过，最慢绑定 250.111 ms，门限 1000 ms。20 万项后的 30×64 增量事件循环 p99 3.860479 ms，门限 50 ms。B933、B935、B936 历史超限保留。
+- **P3 本轮 7 PASS，稳定性待完整门复验。** 50 万档删除 15.988 ms，门限 20 ms。B933 的 22.480 ms 保留。
+- **外部条件继续开放。** 核对 Cline CLI 3.0.74 与 OpenClaw 2026.11.6 的官方元数据，沿用 DEP-01 至 DEP-08 的 HOLD。Windows x64 同候选八格及物理机、WorkBuddy 正式签名与切换、P6 真实纵向验证未运行。
+
+完整本地门使用既有 17 阶段入口、原分母、断言和阈值，在本轮新建的隔离数据和 profile 中复验。运行身份和各阶段结果以 `full/` 回执为准。
+
+## 2026-11-20 Source 引用的领取与结算复验（B945—B946）
+
+B944 候选门在浏览器阶段中断，为下一候选留出独占性能窗口。退出前浏览器 22 项通过，原分母 246，未产生完整回执，覆盖及之后阶段未运行。B944 日志与退出回执留存。SE-01、IL-02 的现有工作沿用原候选。
+
+Cognition 在既有 MODEL 顺序和应用 mutation lease 内，将可同步结算的无活跃 LLM 精确引用、原领取、目标和终态放入同一 SQLite 事务。每次选择现役队首，四条或达到 4 ms 即停止开始新条目。现有模型路径、幂等键、精确索引、权限、删除检查、失败与续跑映射保持原合同，模型并发仍为 1，SQLite 持久化仍用 FULL。新增回归在进场版本看到独立已提交领取，候选只公开完整终态和已绑定目标。
+
+B945 八条一组在与 B944 根测试同机的筛选中 2 PASS / 2 FAIL。独占复验仍有事件循环 p99 31.943 ms 超过 30 ms，其他窗口及候选请求延迟通过。B946 用同一份刚封存的合成 30 万项语料，按反向 BAAB/ABBA 比较每组四条和八条。每窗保持原四类功能、错令牌及错 CSRF、3×32 预热及 30×32 计时。两臂各 4 PASS。四条候选最坏 p95 38.662 ms、p99 48.758 ms、max 57.295 ms，事件循环 p99 6.630 ms。未据此推断八条试验超限的唯一根因。
+
+B946 相关 182 项通过，浏览器 Cognition replay/CAS 10 项通过。完整本地门继续使用 17 阶段、原分母、断言和阈值。依赖采用 HOLD 和现有原生验收授权保留。证据见外部施工目录 `evidence/batch-945-close-remaining.aghGPM/STATUS.md`。
+
+B947 将全量验收限于本轮负责的本地问题。独立候选从 main 基线和 B946 Source 改动组装，搁置的 SE-01、IL-02 工作树原封保留。B946 含待办修改的完整门已中断。静态不变量的三个报错均可追溯到在途的 `installation-reset.ts`，只替换该文件为进场 HEAD 版本即可通过。B947 同时将现役领取归属反证定位重新绑定到重构后的相同条件，沿用原断言、原替换行为。应以 B947 同候选完整回执结算本轮，其余在途修改及平台回执原样保留。
+
+## 2026-11-21 MODEL 领取回归与全量复验（B948）
+
+B947 暂停前的原全量日志记录了 Evolution 续签失败，恢复后的根测试另有一项 Darwin bridge fixture 在 700 ms 内未输出 ENTER。两个运行的原日志保留。Darwin 项定向复测 4 次通过，B948 原 bridge 矩阵 301 PASS / 37 SKIP，保持原超时和断言。
+
+原 Evolution 续签用例在 B947 反复 3 次失败，进场 HEAD 对照 2 次通过。B947 对已配置活跃模型的 Cognition 也等待本地结算专用 lease，普通模型领取因此额外让出调度。B948 在申请 lease 前仅为可同步处理的本地 Source 引用提供结算入口，获取 lease 后继续确认活跃模型状态。原续签用例连续 3 次通过，关联 191 项通过，10 项 Chromium replay/CAS 通过。原 30 万、32 路、4 对配对复验的 B948 与四条上限对照均为 4 PASS，B948 最坏 p95 34.840 ms、p99 47.591 ms、max 54.742 ms，事件循环 p99 4.803 ms。
+
+全量门继续绑定独立候选与原 17 阶段。证据及本次回执见外部施工目录 `evidence/batch-945-close-remaining.aghGPM/` 下 `b948-preflight/`、`b948-quote/` 和 `full-b948/`。进场 SE-01、IL-02 状态及原生平台授权边界沿用。
+
+
+B948 独立候选 tree `1bc13f23b42ff3318fae12cff977d8e1fd5261d8` 在 macOS ARM64 锁定工具链上完成原 17 阶段全量门，17 PASS / 0 RED / 0 BLOCKED，16 个性能入口全部通过。Core 根测试 5100 PASS / 350 SKIP，浏览器 236 PASS / 10 SKIP，31 个关键覆盖率 owner 检查通过。原始失败、跳过与中断按各自候选保存。完整门在外部证据目录的回执为 `full-b948/summary.json`。
+
+- Source 原 240 次冷热导入、索引、投影及高扇出级联通过。30 万项 32 路精确引用的 p95 82.642 ms、p99 87.839 ms、max 99.433 ms，原门限为 120 / 240 / 420 ms。事件循环 p99 16.247 ms，门限 30 ms。级联确认 p99 691.357 ms，门限 1600 ms。
+- Hive 20 万项冷投影五窗通过，最慢绑定 229.807 ms，门限 1000 ms。30×64 增量事件循环 p99 3.901 ms，门限 50 ms。
+- P3 50 万档原删除量子 5.863 ms，门限 20 ms，原七项通过。
+
+已将 B948 的受测代码应用到本地产品工作树。原 SE-01、IL-02 在途变更逐字节保留，本条 17 阶段回执绑定独立候选。依赖采用 HOLD、Windows x64 和 WorkBuddy 正式签名与切换仍保留外部验收状态。
+
+合入工作树后，构建、类型、源码质量及 Source 认知命令、Evolution 续签、MODEL runner 共 55 项关联测试通过。
+
+## 2026-11-21 高速往返移动与 CLI 结算前异常（B949）
+
+进场补丁与 B948 合入后的补丁逐字节一致。受测 tree 为 `3309eeb65b1fd0d9725094a7925f82c251ca2536`。功能范围限于目录同步诊断和安装重置保护。构建及 16 组产物对应、类型、源码质量、P1 原 35 项静态单元和实际分类均通过。关联 Core 362 PASS / 98 SKIP，目录 bridge 6 PASS / 1 SKIP，目录 UI 52 PASS，Chromium 1 PASS。P2 生命周期 235 PASS / 5 SKIP。原 1,000 项性能通过，CAS p95 1.010 ms、稳定启动读取 p95 0.160 ms。
+
+**SE-01 仍开放。** 同候选的 APFS 和 HFS+ 强制无计数夹具各 10 PASS / 1 FAIL。原九项及往返通过，真实 unlink 仍触发自动清理。B942 新时序在两个卷都让同一 inode 移入已扫且监听已关闭的目录，从两轮枚举漏过，原 Source 进入 `CONTENT_REMOVED` 并写入墓碑。补充 APFS 用例的第二条硬链接也越过两轮枚举，原 Source、修订和墓碑完好，原无 Source 回执却被清除，完成游标错误推进。独立 APFS 探针中，100 次真实往返后的立即 `FSEventStreamFlushSync` 有 80 次返回时尚无事件。B943 持续保留 vnode 描述符的试验仍有宽目录资源红项。B941 的原 2048 子目录、32 文件 ABBA 对照保留。B949 两轮中位数 477.510 ms，256 硬限制对照峰值 23、结束为 17。没有采用依赖时间戳或重复枚举的完整性证明。真实无计数卷和网络卷缺环境。
+
+**IL-02 局部修复。** macOS 现役 Codex CLI 成功、结算发布前抛错时，旧流程清除 EFFECT 意图，后续用旧计划误删同名重建对象。现在保留待确认意图。真实 CLI 修后回归只执行一次删除，重建登记及 inode 保留。原六项切点和扩展至八项的隔离验证通过。已有持久结算、游标未写时可恢复；CLI 已完成但结算尚未保存的更早切点仍安全拒绝，原根和另一根的同名对象均保留。独立观察进程原型证实调用方中断后可发布完成证据，观察进程同时中断时证据仍缺。SQLite 隔离反证确认原事务锁不覆盖同路径、同字节、同 application ID 的不同 inode 副本。Keychain 原实例的跨进程绑定和更早的 CLI 结算缺口仍开放。
+
+证据及原始失败见外部施工目录 `evidence/batch-949-se-il.FuOvyM/REPORT.md`。当前候选完整 17 阶段根门 NOT_RUN，B948 既有回执保留在原候选。仅使用自建隔离数据与 profile。没有操作真实用户数据、Keychain 或 launchd，未执行 Windows 实机、远端 CI、切换、发布、提交或推送。
+
+## 2026-11-21 整次扫描日志与原计划结算鉴定（B950）
+
+受测 tree 为 `0c5b597d9452f1aa71cb38e1884fde9e47647b4c`。进场全部产品代码与 B949 候选逐字节一致。关联构建、稳定运行时、16 组产物对应、类型、源码质量通过。Core 362 PASS / 98 SKIP，目录 bridge 6 PASS / 1 SKIP，UI 52 PASS，Chromium 1 PASS。
+
+**SE-01 仍开放。** 权威写入日志原型在真实文件操作前后由独立子进程发布记录。扫描核对根身份、起止位置和重放摘要，只枚举一次。APFS 与 HFS+ 各 12 项通过，涵盖原九项、往返、Source 误删和无 Source 回执误清，真缺失仍自动清理。日志留有未完成操作时完成游标不推进。原 2,048 子目录、32 文件的 ABBA 中位数为现役 462.407 ms、受控原型 142.617 ms。256 描述符限制下峰值 22、结束为 17。普通 POSIX 写入不经过日志写入方时，两种误判均再次出现。普通挂载尚无满足要求的全覆盖日志或可用快照，原型未采用。B941 宽目录对照继续独立保存。
+
+**IL-02 仍开放。** 独立执行进程持原安装仲裁和原归档 Core 锁。实际 CLI 返回后强杀启动方，执行者仍可在既有进度记录写入原计划的结算回执。执行者在游标写入前退场后，新进程只推进原游标，CLI 合计执行一次。八项切点通过，包括错误计划、错误序号、替换后的发布根、同名登记保留及回执前双方中断的安全拒绝。第九项在本地递归删除调用前换入同名渲染目录，实测替代目录被误删。提前隔离原渲染目录能保护 CLI 完成后出现的替代项。但实际名称式 CLI 仍会删除调用前换入的同名登记，两次 JSON 输出相同。独立执行原型未采用。隔离 SQLite 探针可由持有的连接发现原库被替换，但新连接在同路径打开同字节替代库仍能写入，原数据库实例绑定未闭合。
+
+完整 17 阶段根门 NOT_RUN。只使用本批创建的隔离数据、镜像和 profile。HFS+ 镜像已核对 UUID 并卸载。真实数据重置、用户 profile、Keychain、launchd、Windows 实机、远程 CI 和发布沿用各自授权边界。未提交、未推送。原始材料见外部施工目录 `evidence/batch-950-integrity-and-settlement.VGOBYU/REPORT.md`。
+
+## B951 私有 HFS+ 原生冻结检查点
+
+macOS ARM64，受测 tree `91d5a9f200c9769478ff1281fff6bb6ad0e7e266`。在本次创建的日志式 HFS+ 镜像中，冻结整卷后克隆 backing image，解冻后普通 POSIX 移动和删除发生在实时卷；经私有回放，独立只读副本仍有原位置及同 inode 两个硬链接。直接只读挂载冻结镜像失败。该权限属于挂载拥有者，当前普通目录绑定未取得整卷冻结权。中断时尚未接入 SourceEvidence，两种误判、真缺失和宽目录专项未在原型上执行。IL-02 两处换入及原数据库实例绑定本批也未完成。
+
+现有候选构建、16 组产物对应、类型和质量通过，Core 362 通过 / 98 跳过，bridge 6 通过 / 1 跳过，UI 52 通过，Chromium 1 通过。两项仍开放，17 阶段全量门未启动。本批两处私有挂载已卸载。原始实验及回执见外部施工目录 `evidence/batch-951-native-cut.picocr/REPORT.md`。
+
+## B952 其余本地问题台账复核与全量复验
+
+61 项原台账中，SE-01、IL-02 按本轮指令暂缓，11 项已有无需修复裁决，40 项已有本地验证记录，8 项依赖的采用仍为 HOLD。B948 受测的 12 个代码路径逐文件核对一致，当前代码补丁与 B951 进场保存的补丁逐字节一致。修正了 B951 施工记录中指向开发机绝对路径的证据引用。Cline 3.0.75 将 core、llms 升至 0.2.1，本轮复核两包依赖差异，原涉及的第三方依赖声明均未改变。
+
+本轮本地复验使用当前集成工作树的隔离副本、全新 profile 和原 17 阶段入口，保留两项暂缓问题的在途代码和全部测试。当前候选及门禁进程、逐阶段日志和退出结果由外部施工目录 `evidence/batch-952-other-local.kSnz3Q/` 记录。
+
+
+B952 当前集成候选 tree `71d426395c0e45ec403f80ed7bd3f17ac0ddc667` 的 17 阶段完整执行，16 PASS / 1 RED / 0 BLOCKED。补丁前后相同。16 个原性能入口全部通过；Core 根测试 5165 PASS / 350 SKIP，浏览器 236 PASS / 10 SKIP，关键覆盖率 31 个 owner 通过。唯一失败是全局不变量门的目录移动反证仍定位旧调用 `stableFile(move.file)`，实际实现已显式传入 anchor。166 个原行为文件通过，后续反证链因预检失败未执行。B952 红项回执保留，不以独立阶段通过改签整门。
+
+## B953 依赖实际消费者和原分母复验
+
+本批新建隔离目录，经 npm SHA512 核对后检查 Cline 3.0.75、node-forge 1.4.3、Hono 4.13.20 和 OpenClaw 2026.11.6。原 Forge、JKS、Hono 功能矩阵 89 项通过。Hono 沿用原 38,400 次请求及断言，公共静态路径 p95 8.933→9.509 微秒，拒绝路径 4.709→4.219 微秒，POST 7.063→6.643 微秒。单轮混合结果未取得完整非退步资格。Forge 的 PEM、RSA、ASN.1 实现与原 1.4.2 相同，未重复运行同一性能候选。
+
+Cline 当前 macOS ARM64 编译包仍包含旧 PEM 正则代码；外部库测试不能证明编译消费者已替换，未据静态内容宣称所有命令可达。OpenClaw 当前包声明的 Node 范围已包含锁定的 24.19.0。实际 resource/OAuth 导出入口的八种隔离重定向中，保护断言 6 PASS / 2 FAIL：resource 的跨源 307、308 仍向第二个合成接收方发送 POST 正文，OAuth 对照拒绝。其他五项依赖的本轮父链核查见 B952。八项采用继续 HOLD，不能计入全部闭合。夹具初次失败及最终证据均保留在外部 `evidence/batch-953-dependency-consumers.NqCL0I/REPORT.md`。产品依赖未改。
+
+## B954 目录身份反证定位修复
+
+修正门禁配置，使原目录移动反证定位现役的 `stableFile(anchor, move.file)`；替换仍为 `if (false)`，原祖先替换用例和断言保持不变。新增快速检查直接用现役生产源码验证四个目录身份反证的唯一目标，修前明确失败、修后通过。SE-01、IL-02 的业务代码及现有失败证据保留。关联行为反证和新候选完整门的结果由外部 `evidence/batch-954-mutation-binding.lks_dazi/` 记录。
+
+B954 关联构建、源码质量、109 项 build-contract 及四个原目录身份行为反证通过。完整候选 tree `12f688a85e0bc52b20e50446eb95dbdf18c50303` 于 2026-11-22 05:53–08:54 PST 跑完原 17 阶段：16 PASS / 1 RED / 0 BLOCKED，入场和退出补丁完全相同。全局不变量门和平台可靠性门均通过；记录的 722 个变异结果为 719 KILLED、3 COVERAGE_REJECTED，目标全部恢复。工作区根测试合计 6581 PASS / 394 SKIP，另有根 build-contract 109 PASS、开发入口 2 PASS / 1 SKIP；E2E 236 PASS / 10 SKIP，31 个关键覆盖 owner 通过。
+
+唯一红项为 Source 性能，16 个性能叶子为 15 PASS / 1 RED。原 300000 Source 引用 lag p99 为 30.140799ms，超过 30ms；原级联确认 p95 为 1392.040041ms，超过 1300ms。其他指标不能抵消这两个失败，B952 的性能通过也不能拼接为 B954 通过。PERF-01 当前重新开放，原历史验证保留。
+
+## 2026-11-22 Source 性能归因与平台观测边界（B955—B956）
+
+B955 在同一 B954 产品候选上新建合成数据和 profile。八个引用对照窗口通过，但其联合派生基线不同于原门；随后追加原 Source 完整分区，3 PASS / 1 互补分区 SKIP，保留冷热导入、300000 语料、5+5+1 收敛、FTS 删除/恢复及 960 引用计时请求。该次引用 lag p99 为 4.999551ms。四组有效原级联对照均为 1 PASS / 3 互补分区 SKIP，原 33 组确认及 330000 被撤回 Cognition 保持，p95 依次为 919.167、980.704、869.670、784.926ms。初次校准和两次探针启动失败分别保留，不能算性能失败或性能通过。
+
+八个观测进程、十个窗口完整结束，无采样缓冲丢弃。轨迹确认完整头扫描/哈希及同步 I/O 成本，其中一次 pread 为 243.536ms、线程 CPU 为 0.0965ms；只保留了至少 0.5ms 的单次 I/O，不能据此把全部非 CPU 时间归为物理磁盘。B954 两个原失败窗口未复现，根因仍未闭合，诊断不替换完整门的 RED。查重确认摘要缓冲已在 B915 否决，B956 未重复实现或测量该方案，没有新增性能产品改动。
+
+B956 对本批独立 SQLite 合成进程尝试 DTrace，实际退出 1：SIP 开启，初始化返回 `DTrace requires additional privileges`。该进程随后正常关闭。未提权、未修改平台保护，也未操作真实 profile、Keychain、launchd、实际 reset、Windows 实机或远端 CI。此阻断属于底层诊断，不改写 B954 根门的 0 BLOCKED。原始日志、探针、采样和校验分别归档于外部 `evidence/batch-955-source-lag-attribution.fn4c2yq2/` 和 `evidence/batch-956-cognition-head-digest.99pjgpeb/`。
+
+当前 SE-01、IL-02 按用户指令暂缓；其余事项中仍有 PERF-01 的实际性能红项及八项依赖采用 HOLD，不能宣称全部闭合。B948–B951 及其他在途代码保留；未提交、未推送。后续文档整理独立核验，不把文档后的工作树冒充上述完整门受测 tree。
+
+### B957：Source 覆盖索引候选与依赖实际 owner 根因复验（执行中）
+
+保留 B948–B956 和入口工作树；SE-01、IL-02 继续按本轮范围暂缓。有效 ABBA 对照已确认完整 Cognition 头扫描的覆盖索引消除逐行回表：两次候选级联 confirm p95 为 740.664/748.444 ms，基线为 1016.099/1072.111 ms；所有原规模、断言和阈值保持。初轮配置实际四次均为基线，证据保留且不计覆盖索引资格。
+
+隔离正式迁移候选 tree `139bea844445bb597bc902e966a7239117ebe353` 增加 forward-only 0074 索引迁移，原摘要和 watermark 算法不变。迁移回滚/重开及原完整头摘要、损坏计数拒绝共 3 PASS，构建 PASS；完整 Source 性能分母正在执行。当前主工作树未采用该迁移，schema 投影更新、quote 延迟根因和稳定候选完整 17 门仍待完成。B954 的 16/17 RED 保持原判。
+
+官方 node-forge 1.4.4 原 owner 矩阵 68 PASS（含同候选 JKS 消费者）；并非完整 89 项依赖矩阵或编译 Cline 原生资格。官方 OpenClaw 2026.11.7 原八重定向场景为 6 PASS/2 FAIL，根因是资源 fetch 显式选择跨源 replay；同一实际 owner 的隔离 reject 策略候选 8 PASS。原官方文件、下载完整性和失败日志保留，未将补丁伪装成官方安装产物；8 项依赖 HOLD 尚未整体闭合。
+
+证据：`/Users/zhuwei/Documents/Codex/sapilume-optimization-repair-2026-10-26/evidence/batch-957-source-and-dependency-roots.0rxn0h6s/REPORT.md`。仅本批隔离合成数据/profile；未触及实际 reset、真实 profile、Keychain、launchd、remote CI、物理 Windows 或发布，未推送。

@@ -64,7 +64,7 @@ if (fs.existsSync(servicePath)) {
 // They exercise durable control flow, not native CLI process retirement.
 const registration = join(dirname(dataDir), 'synthetic-registration');
 const syntheticEffect = {
-  kind: 'codex-plugin',
+  kind: process.env.SAPILUME_TEST_RESET_MARKETPLACE === '1' ? 'codex-marketplace' : 'codex-plugin',
   objectRef: registration,
   definitionDigest: `sha256:${createHash('sha256').update('synthetic registration').digest('hex')}`,
 };
@@ -74,29 +74,40 @@ owners.managedExternalEffects = new LifecycleExternalEffectRegistry([
     plan: async () => syntheticEffect,
     query: async () => (fs.existsSync(registration) ? syntheticEffect : null),
     apply: forbidden,
-    remove: async () => {
+    remove: async (_effect, _context, onRemovalSettled) => {
       fs.unlinkSync(registration);
       if (cut === 'EFFECT_REMOVED') process.kill(process.pid, 'SIGKILL');
+      if (cut === 'MARKETPLACE_BEFORE_SETTLEMENT_ERROR') throw new Error('marketplace removal failed before publishing settlement');
+      onRemovalSettled?.();
+      if (cut === 'MARKETPLACE_SETTLED') process.kill(process.pid, 'SIGKILL');
     },
   },
 ]);
 owners.credentials.delete = async (service, account) => {
   if (service !== 'synthetic-reset' || account !== 'synthetic-account') forbidden();
-  fs.rmSync(join(dirname(dataDir), 'synthetic-credential'), { force: true });
+  const selected = fs.existsSync(credentialPath) ? credentialPath : otherCredentialPath;
+  fs.rmSync(selected, { force: true });
+  if (cut === 'CREDENTIAL_POSTCHECK_FAILED') {
+    fs.writeFileSync(otherCredentialPath, 'same account in another fixture store', { flag: 'wx', mode: 0o600 });
+    throw Object.assign(new Error('fixture metadata lookup found another credential after deletion'), { code: 'MACOS_KEYCHAIN_DELETE_OUTCOME_UNCONFIRMED' });
+  }
   if (cut === 'CREDENTIAL_REMOVED') process.kill(process.pid, 'SIGKILL');
 };
 const credentialPath = join(dirname(dataDir), 'synthetic-credential');
+const otherCredentialPath = join(dirname(dataDir), 'second-store-credential');
 if (cut === 'NO_CREDENTIAL_MUTATION' || cut === 'CREDENTIAL_ABSENCE_OBSERVED') fs.rmSync(credentialPath, { force: true });
 owners.credentials.isPresent = (service, account) => {
   if (service !== 'synthetic-reset' || account !== 'synthetic-account') forbidden();
-  const present = fs.existsSync(credentialPath);
+  const present = fs.existsSync(credentialPath) || fs.existsSync(otherCredentialPath);
   if (cut === 'CREDENTIAL_ABSENCE_OBSERVED') process.kill(process.pid, 'SIGKILL');
   return present;
 };
 const writeProgress = InstallationResetProgress.prototype.write;
 InstallationResetProgress.prototype.write = function (change) {
+  const pendingKind = this.value.pending?.kind;
   writeProgress.call(this, change);
   if (
+    (pendingKind !== undefined && change.pending === null && cut === pendingKind + '_RESULT_PUBLISHED') ||
     (cut === 'EFFECT_INTENT' && change.pending?.kind === 'EFFECT') ||
     (cut === 'EFFECT_DONE' && change.effectsRemoved === 1) ||
     (cut === 'CREDENTIAL_INTENT' && change.pending?.kind === 'CREDENTIAL') ||

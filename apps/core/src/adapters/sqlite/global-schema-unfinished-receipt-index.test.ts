@@ -17,6 +17,10 @@ it('atomically replaces only the unfinished lookup index and preserves failed, l
   for (const name of readdirSync(defaultMigrationsDir).filter((name) => /^\d{4}_.+\.sql$/u.test(name) && Number(name.slice(0, 4)) <= 72)) {
     copyFileSync(join(defaultMigrationsDir, name), join(migrations, name));
   }
+  const receiptMigrations = harness.temporaryDirectory();
+  for (const name of readdirSync(defaultMigrationsDir).filter((name) => /^\d{4}_.+\.sql$/u.test(name) && Number(name.slice(0, 4)) <= 73)) {
+    copyFileSync(join(defaultMigrationsDir, name), join(receiptMigrations, name));
+  }
   const path = join(harness.temporaryDirectory(), 'receipts.db');
   const db = harness.databaseAt(path);
   expect(runMigrations(db, migrations)).toHaveLength(72);
@@ -57,14 +61,14 @@ it('atomically replaces only the unfinished lookup index and preserves failed, l
   const originalIndex = db.get("SELECT sql FROM sqlite_schema WHERE name='app_projection_work_watermark'");
   db.exec(`CREATE TRIGGER reject_receipt_index BEFORE UPDATE OF schema_version ON sl_schema_metadata
     WHEN NEW.schema_version=73 BEGIN SELECT RAISE(ABORT,'synthetic receipt index failure'); END`);
-  expect(() => runMigrations(db, defaultMigrationsDir)).toThrow('synthetic receipt index failure');
+  expect(() => runMigrations(db, receiptMigrations)).toThrow('synthetic receipt index failure');
   expect(db.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 72 });
   expect(db.get("SELECT sql FROM sqlite_schema WHERE name='app_projection_work_watermark'")).toEqual(originalIndex);
   expect(rows()).toEqual(originalRows);
   expect(watermarks()).toEqual(originalWatermarks);
   db.exec('DROP TRIGGER reject_receipt_index');
 
-  expect(runMigrations(db, defaultMigrationsDir)).toEqual([73]);
+  expect(runMigrations(db, receiptMigrations)).toEqual([73]);
   expect(rows()).toEqual(originalRows);
   expect(watermarks()).toEqual(originalWatermarks);
   expect(otherSchema()).toEqual(originalSchema);
@@ -102,6 +106,6 @@ it('atomically replaces only the unfinished lookup index and preserves failed, l
   expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
   db.close();
   const reopened = harness.databaseAt(path);
-  expect(runMigrations(reopened, defaultMigrationsDir)).toEqual([]);
+  expect(runMigrations(reopened, receiptMigrations)).toEqual([]);
   expect(reopened.get(READ_MODEL_FIRST_UNFINISHED_SQL, 'SOURCES', 0)).toEqual({ owner_watermark: failed.receipts[0]!.ownerWatermark });
 });

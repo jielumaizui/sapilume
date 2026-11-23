@@ -1,7 +1,9 @@
+import { execFile } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DatabaseIntegrityChildUnreapedError } from './adapters/sqlite/database-integrity.js';
 import { resolveInstallLayout } from './composition/install-layout.js';
@@ -11,6 +13,7 @@ import {
   executeInstallCommand,
   executeRestoreCommand,
   formatInstallLifecycleTargets,
+  handleCliFailure,
   isInvokedAsScript,
   parseCliArguments,
   requireInstallLifecyclePlatform,
@@ -191,6 +194,61 @@ describe('cli entry detection', () => {
     expect(isInvokedAsScript(pathToFileURL(main).href, other)).toBe(false);
     expect(isInvokedAsScript(pathToFileURL(main).href, undefined)).toBe(false);
     expect(isInvokedAsScript(pathToFileURL(main).href, join(dir, 'missing.js'))).toBe(false);
+  });
+});
+
+describe('CLI native operation retirement', () => {
+  it('reports failure without exiting while the native owner still has work, and retires its signal handlers when the owner settles', async () => {
+    let retire!: () => void;
+    const settlement = new Promise<void>((resolve) => {
+      retire = resolve;
+    });
+    const failure = new Error('synthetic reset failure', {
+      cause: Object.assign(new Error('synthetic native operation is still running'), { processSettlement: settlement }),
+    });
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+    const stderr = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const previousExitCode = process.exitCode;
+    const sigint = process.listenerCount('SIGINT');
+    const sigterm = process.listenerCount('SIGTERM');
+    try {
+      handleCliFailure(failure);
+      expect(exit).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(1);
+      expect(stderr).toHaveBeenCalledWith('synthetic reset failure');
+      expect(process.listenerCount('SIGINT')).toBe(sigint + 1);
+      expect(process.listenerCount('SIGTERM')).toBe(sigterm + 1);
+      process.emit('SIGINT');
+      process.emit('SIGTERM');
+      expect(exit).not.toHaveBeenCalled();
+    } finally {
+      retire();
+      await settlement;
+      await vi.waitFor(() => {
+        expect(process.listenerCount('SIGINT')).toBe(sigint);
+        expect(process.listenerCount('SIGTERM')).toBe(sigterm);
+      });
+      process.exitCode = previousExitCode;
+      stderr.mockRestore();
+      exit.mockRestore();
+    }
+  });
+
+  it('keeps the built CLI process alive for retirement even with no other referenced handles', async () => {
+    const moduleUrl = new URL('../dist/main.js', import.meta.url).href;
+    const script = `
+      import { handleCliFailure } from ${JSON.stringify(moduleUrl)};
+      const settlement = new Promise((resolve) => setTimeout(() => {
+        console.log('synthetic owner retired');
+        resolve();
+      }, 80).unref());
+      handleCliFailure(Object.assign(new Error('synthetic CLI failure'), { processSettlement: settlement }));
+    `;
+    await expect(promisify(execFile)(process.execPath, ['--input-type=module', '--eval', script], { timeout: 4_000 })).rejects.toMatchObject({
+      code: 1,
+      stdout: 'synthetic owner retired\n',
+      stderr: expect.stringContaining('Waiting for the native operation to settle.'),
+    });
   });
 });
 

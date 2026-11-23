@@ -26,6 +26,15 @@ export const directoryScan = {
   stat(handle: DirectoryScanHandle, leaf: string) {
     return secureNativeFiles.statDirectoryScanEntry(handle.native, leaf);
   },
+  watch(root: DirectoryScanHandle, handle: DirectoryScanHandle): void {
+    if (process.platform === 'darwin') secureNativeFiles.watchDirectoryScan(root.native, handle.native);
+  },
+  sawChange(root: DirectoryScanHandle): boolean {
+    return process.platform === 'darwin' && secureNativeFiles.directoryScanSawChange(root.native);
+  },
+  changeTime(handle: DirectoryScanHandle): bigint {
+    return secureNativeFiles.directoryScanChangeTime(handle.native);
+  },
   generation(handle: DirectoryScanHandle): number | null {
     return secureNativeFiles.directoryScanGeneration(handle.native);
   },

@@ -100,3 +100,50 @@ it('keeps the original Source through a drifting unsupported destination and rep
   expect(test.sourceEvidence.directorySync.directoryEntries(binding.bindingId)).toHaveLength(1);
   expect(test.database.all('PRAGMA foreign_key_check')).toEqual([]);
 });
+
+it.each(['unchanged', 'changed with a failed read', 'rejected by the parser'] as const)('preserves Source identity on name reuse (%s)', async (kind) => {
+  const root = temporaryDirectory('sapilume-directory-reoccupied-');
+  const moved = join(root, 'z', 'moved.md');
+  let rejectOriginal = false;
+  const owner = harness({
+    fileRead: (input) => (input.absolutePath === moved && rejectOriginal ? Promise.resolve({ kind: 'UNREADABLE' }) : readDirectoryFileAtCut(input)),
+  });
+  write(root, 'a/source.md', 'same bytes');
+  mkdirSync(join(root, 'z'));
+  const { binding } = owner.service.authorizeAndBindDirectory({ userId: 'user-1', rootPath: root });
+  const scan = async () => {
+    const op = owner.service.requestDirectoryScan({ bindingId: binding.bindingId });
+    await driveScans(owner.sourceEvidence.directorySync);
+    return owner.sourceEvidence.directorySync.scanOperation(op.operationId);
+  };
+  await scan();
+  const entries = () => owner.sourceEvidence.directorySync.directoryEntries(binding.bindingId);
+  const prior = entries()[0]!;
+  const original = () => owner.sourceEvidence.inspectSource(prior.sourceId!)!;
+  const initialRevision = original().latestRevision!;
+  renameSync(join(root, 'a/source.md'), moved);
+  write(root, 'a/source.md', 'same bytes');
+  if (kind === 'rejected by the parser') write(root, 'z/moved.md', Buffer.from([0xff]));
+  if (kind === 'changed with a failed read') {
+    write(root, 'z/moved.md', 'updated original');
+    rejectOriginal = true;
+    expect(await scan()).toMatchObject({ state: 'COMPLETED_WITH_GAPS', counts: { missing: 0 } });
+    expect(entries()).toContainEqual(prior);
+    expect(original().latestRevision).toEqual(initialRevision);
+    rejectOriginal = false;
+  }
+  expect(await scan()).toMatchObject({ state: 'COMPLETED', counts: { missing: 0, gap: 0, new: 1 } });
+  const movedRow = entries().find((entry) => entry.relativePath === 'z/moved.md');
+  const replacement = entries().find((entry) => entry.relativePath === 'a/source.md');
+  expect(movedRow?.sourceId).toBe(prior.sourceId);
+  expect(replacement?.sourceId).toEqual(expect.any(String));
+  expect(replacement?.sourceId).not.toBe(prior.sourceId);
+  expect(original().latestRevision?.revisionSeq).toBe(kind === 'changed with a failed read' ? initialRevision.revisionSeq + 1 : initialRevision.revisionSeq);
+  if (kind === 'rejected by the parser') expect(movedRow?.lastOutcome).toBe('TERMINAL_UNSUPPORTED');
+  if (kind !== 'changed with a failed read') expect(original().latestRevision?.sourceRevisionId).toBe(initialRevision.sourceRevisionId);
+  expect(owner.database.all('SELECT target_key FROM dl_deletion_tombstones')).toEqual([]);
+  rmSync(moved);
+  expect(await scan()).toMatchObject({ state: 'COMPLETED', counts: { missing: 1 } });
+  expect(owner.database.all('SELECT target_key FROM dl_deletion_tombstones')).toEqual([{ target_key: prior.sourceId }]);
+  expect(owner.sourceEvidence.inspectSource(replacement!.sourceId!)?.source.lifecycleState).toBe('ACTIVE');
+});

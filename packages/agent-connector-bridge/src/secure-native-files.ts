@@ -77,6 +77,9 @@ interface SecureNativeFiles {
   closeDirectoryScan(handle: NativeDirectoryScanHandle): void;
   /** POSIX keeps raw byte names for scandir ordering; Windows preserves UTF-16 names in native order. */
   readDirectoryScanPage(handle: NativeDirectoryScanHandle): readonly (string | Buffer)[] | null;
+  watchDirectoryScan(root: NativeDirectoryScanHandle, current: NativeDirectoryScanHandle): void;
+  directoryScanSawChange(root: NativeDirectoryScanHandle): boolean;
+  directoryScanChangeTime(handle: NativeDirectoryScanHandle): bigint;
   /** Native data-change generation; null means unavailable, never proof of no change. */
   directoryScanGeneration(handle: NativeDirectoryScanHandle): number | null;
   statDirectoryScanEntry(handle: NativeDirectoryScanHandle, leaf: string): NativeDirectoryEntrySnapshot;

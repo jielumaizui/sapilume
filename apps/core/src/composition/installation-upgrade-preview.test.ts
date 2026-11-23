@@ -53,10 +53,10 @@ describe('read-only upgrade preview', () => {
     const files = readdirSync(root, { recursive: true });
     const result = previewInstallationUpgrade(layout, defaultMigrationsDir);
     expect(result).toMatchObject({ status: 'BLOCKED', executable: false, databaseEvidence: 'LIFECYCLE_METADATA_ONLY', lifecycle: { storeVersion: 2 } });
-    expect(result.candidate.migration).toMatchObject({ fromVersion: 31, targetVersion: 73, checksumConvention: 'RUNTIME_LEDGER_NORMALIZED_UTF8_LF' });
-    expect(result.candidate.migration.steps).toHaveLength(42);
+    expect(result.candidate.migration).toMatchObject({ fromVersion: 31, targetVersion: 74, checksumConvention: 'RUNTIME_LEDGER_NORMALIZED_UTF8_LF' });
+    expect(result.candidate.migration.steps).toHaveLength(43);
     expect(result.candidate.migration.steps[0]).toMatchObject({ fromVersion: 31, toVersion: 32 });
-    expect(result.candidate.migration.steps.at(-1)).toMatchObject({ fromVersion: 72, toVersion: 73 });
+    expect(result.candidate.migration.steps.at(-1)).toMatchObject({ fromVersion: 73, toVersion: 74 });
     expect(result.blockers).toContain('FORMAL_TRUST_SOURCE_NOT_ESTABLISHED');
     expect(result.blockers).toContain('DATABASE_LEDGER_NOT_INSPECTED');
     expect(previewInstallationUpgrade(layout, defaultMigrationsDir)).toEqual(result);
@@ -140,9 +140,9 @@ describe('read-only upgrade preview', () => {
   });
 
   it('does not call a source-schema downgrade a forward migration', () => {
-    expect(() => previewRuntimeMigrations(defaultMigrationsDir, 74)).toThrow('cannot downgrade');
+    expect(() => previewRuntimeMigrations(defaultMigrationsDir, 75)).toThrow('cannot downgrade');
     expect(() => previewRuntimeMigrations(defaultMigrationsDir, -1)).toThrow('invalid source');
-    expect(previewRuntimeMigrations(defaultMigrationsDir, 73).steps).toEqual([]);
+    expect(previewRuntimeMigrations(defaultMigrationsDir, 74).steps).toEqual([]);
   });
 
   it('makes plan explicit and rejects execution and user-provided trust overrides', () => {

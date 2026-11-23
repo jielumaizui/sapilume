@@ -7,6 +7,7 @@ import {
   removeUtf8RegularFileIfExact,
   replaceUtf8RegularFileIfExact,
 } from '@sapilume/agent-connector-bridge/safe-files';
+import type { NativeUnlinkIntent } from '@sapilume/agent-connector-bridge/secure-native-files';
 import {
   nativeRecord,
   WORKBUDDY_HOOK_EVENTS,
@@ -192,9 +193,9 @@ export class WorkBuddyInstaller {
     ensureNonSymlinkDirectory(this.paths.profileRoot);
     publish(definition.path, current, definition.content);
   }
-  removeInstallationIdentity(id: string): void {
+  removeInstallationIdentity(id: string, intent?: NativeUnlinkIntent): void {
     const definition = this.installationIdentityDefinition(id);
-    if (this.queryInstallationIdentity(id)) removeUtf8RegularFileIfExact(definition.path, definition.content);
+    if (this.queryInstallationIdentity(id)) removeUtf8RegularFileIfExact(definition.path, definition.content, intent);
   }
   mcpDefinition() {
     const server = {

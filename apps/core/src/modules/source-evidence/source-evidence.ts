@@ -618,8 +618,7 @@ export class SourceEvidence {
   }
 
   async resolveExactQuote(input: { quote: string }): Promise<ExactQuoteResolution> {
-    const scalarLength = unicodeScalarLength(input.quote);
-    if (scalarLength === null || scalarLength < 3) throw new ExactQuoteTooShort();
+    this.assertExactQuoteLength(input.quote);
     const resolution = this.exactQuoteReadTail.then(async () => {
       const nowMs = performance.now();
       if (this.exactQuoteTimerTurn !== null && nowMs >= this.exactQuoteTimerTurnDeadlineMs) {
@@ -639,6 +638,17 @@ export class SourceEvidence {
       () => undefined,
     );
     return resolution;
+  }
+
+  /** The durable owner already bounds its synchronous turn and owns the transaction. */
+  resolveExactQuoteInOwnerTurn(quote: string): ExactQuoteResolution {
+    this.assertExactQuoteLength(quote);
+    return this.resolveExactQuoteNow(quote);
+  }
+
+  private assertExactQuoteLength(quote: string): void {
+    const scalarLength = unicodeScalarLength(quote);
+    if (scalarLength === null || scalarLength < 3) throw new ExactQuoteTooShort();
   }
 
   private resolveExactQuoteNow(quote: string): ExactQuoteResolution {

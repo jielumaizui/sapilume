@@ -35,6 +35,7 @@ const ProgressSchema = z
     pending: z
       .discriminatedUnion('kind', [
         z.object({ kind: z.literal('EFFECT'), index: Index, retirement: NativeLocalUnlink.optional() }).strict(),
+        z.object({ kind: z.literal('EFFECT_SETTLED'), index: Index }).strict(),
         z.object({ kind: z.literal('SERVICE') }).strict(),
         z.object({ kind: z.literal('CREDENTIAL'), index: Index }).strict(),
       ])
@@ -81,7 +82,10 @@ export class InstallationResetProgress {
   private validate(value: InstallationResetProgressValue): void {
     ProgressSchema.parse(value);
     if (value.effectsRemoved > this.effectCount || value.credentialsRemoved > this.credentialCount) throw invalid('completed denominator exceeds plan');
-    if (value.pending?.kind === 'EFFECT' && (value.pending.index !== value.effectsRemoved || value.pending.index >= this.effectCount || !value.forwardOnly))
+    if (
+      (value.pending?.kind === 'EFFECT' || value.pending?.kind === 'EFFECT_SETTLED') &&
+      (value.pending.index !== value.effectsRemoved || value.pending.index >= this.effectCount || !value.forwardOnly)
+    )
       throw invalid('effect intent differs from next authorized target');
     if (value.pending?.kind === 'SERVICE' && (value.effectsRemoved !== this.effectCount || value.serviceRemoved))
       throw invalid('service intent is out of order');
@@ -103,6 +107,12 @@ export class InstallationResetProgress {
     const next = { ...this.current, ...change };
     this.validate(next);
     if (
+      (next.pending?.kind === 'EFFECT_SETTLED' &&
+        this.current.pending?.kind !== 'EFFECT_SETTLED' &&
+        (this.current.pending?.kind !== 'EFFECT' || this.current.pending.retirement !== undefined)) ||
+      (this.current.pending?.kind === 'EFFECT_SETTLED' &&
+        next.pending?.kind !== 'EFFECT_SETTLED' &&
+        (next.pending !== null || next.effectsRemoved !== this.current.effectsRemoved + 1)) ||
       next.planDigest !== this.current.planDigest ||
       canonicalJsonScj1(next.publishedRoot) !== canonicalJsonScj1(this.current.publishedRoot) ||
       (this.current.forwardOnly && !next.forwardOnly) ||

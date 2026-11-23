@@ -11,6 +11,7 @@ import {
   normalizeMutationTestOutput,
   replaceMutationTargetExactly,
 } from './p2-adverse-mutation-runner.mjs';
+import { mutations as directoryScanIdentity } from './p2-adverse-mutations/directory-scan-identity.mjs';
 import { mutations as p5DecisionDelivery } from './p2-adverse-mutations/p5-decision-delivery.mjs';
 import { mutations as p5DecisionSupport } from './p2-adverse-mutations/p5-decision-support.mjs';
 import { mutations as p5JudgmentEvidence } from './p2-adverse-mutations/p5-judgment-evidence.mjs';
@@ -193,6 +194,14 @@ test('keeps the mutation checkout prefix short enough for native Windows build o
   assert.equal(mutationScratchTemplate(temporaryDirectory, repositoryRoot, 'win32', 'D:\\audit\\temp'), 'D:\\audit\\temp\\s2m-');
   assert.equal(mutationScratchTemplate(temporaryDirectory, repositoryRoot, 'darwin', '/audit/temp'), join('/audit/temp', 's2m-'));
   assert.throws(() => mutationScratchTemplate(temporaryDirectory, repositoryRoot, 'win32', 'relative'), /must be absolute/);
+});
+
+test('directory identity mutations remain bound to the current production guards', () => {
+  for (const mutation of directoryScanIdentity) {
+    const source = readFileSync(resolve(import.meta.dirname, '..', mutation.target), 'utf8');
+    const mutated = replaceMutationTargetExactly(source, mutation.search, mutation.replacement, mutation.name, mutation.target);
+    assert.notEqual(mutated, source, mutation.name);
+  }
 });
 
 test('mutation targets survive formatter-only whitespace changes', () => {

@@ -38,7 +38,7 @@ it('atomically upgrades the exact count access path and preserves writes, deleti
   expect(db.get('SELECT name FROM sqlite_schema WHERE name=?', index)).toBeUndefined();
   expect(db.all('SELECT * FROM app_source_library_rows ORDER BY source_id')).toEqual(before);
   db.exec('DROP TRIGGER reject_cardinality_index');
-  expect(runMigrations(db, defaultMigrationsDir)).toEqual([71, 72, 73]);
+  expect(runMigrations(db, defaultMigrationsDir)).toEqual([71, 72, 73, 74]);
   expect(db.all('SELECT * FROM app_source_library_rows ORDER BY source_id')).toEqual(before);
   expect(db.all<{ detail: string }>('EXPLAIN QUERY PLAN SELECT COUNT(*) FROM app_source_library_rows').some((row) => row.detail.includes(index))).toBe(true);
   expect(rows.count(filters)).toBe(2);

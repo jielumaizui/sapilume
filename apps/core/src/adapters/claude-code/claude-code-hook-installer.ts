@@ -9,6 +9,7 @@ import {
   replaceUtf8RegularFileIfExact,
   replaceUtf8RegularFileNoFollow,
 } from '@sapilume/agent-connector-bridge/safe-files';
+import type { NativeUnlinkIntent } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { canonicalJson, canonicalJsonScj1, formatJson } from '../../support/canonical-json.js';
 import {
   CLAUDE_CODE_HOOK_EVENTS,
@@ -381,10 +382,10 @@ export class ClaudeCodeHookInstaller {
     if (next.changed) this.settingsFiles.replace(settingsPath, content, `${formatJson(next.settings, (detail) => new ClaudeCodeHookInstallFailed(detail))}\n`);
   }
 
-  removeInstallationIdentity(installationId: string): void {
+  removeInstallationIdentity(installationId: string, intent?: NativeUnlinkIntent): void {
     const definition = this.installationIdentityDefinition(installationId);
     const content = readOptionalRegularFile(definition.path, 4 * 1024);
-    if (content !== null) removeUtf8RegularFileIfExact(definition.path, definition.content);
+    if (content !== null) removeUtf8RegularFileIfExact(definition.path, definition.content, intent);
   }
 
   async installOrRepair(): Promise<string> {

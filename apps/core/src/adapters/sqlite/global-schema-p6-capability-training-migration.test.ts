@@ -119,7 +119,7 @@ describe('P6-02A migration 0054', () => {
   it('preserves all six historical EV targets, linked work, usage, and baseline execution while enforcing trusted training', () => {
     const db = version53();
     const before = snapshot(db);
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74]);
     for (const [table, rows] of Object.entries(before)) expect(db.all(`SELECT ${Object.keys(rows[0]!).join(',')} FROM ${table} ORDER BY 1`)).toEqual(rows);
     expect(db.get('SELECT purpose, capability_revision_id, training_permit_id FROM ac_executions')).toEqual({
       purpose: 'TASK',
@@ -245,7 +245,7 @@ describe('P6-05 migration 0058', () => {
     const db = legacyAutonomyCosts();
     if (unknownTokens) db.run(`UPDATE ev_model_attempts SET input_tokens = NULL WHERE attempt_id = 'attempt-0'`);
     const authorization = db.get<Record<string, unknown>>('SELECT * FROM uc_behavior_activation_authorizations');
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74]);
     expect(db.get(`SELECT compute_elapsed_ms,reserved_compute_ms FROM ac_execution_steps WHERE node_id = 2`)).toEqual({
       compute_elapsed_ms: 171.25,
       reserved_compute_ms: 172,
@@ -300,7 +300,7 @@ describe('P6-06 migration 0059', () => {
       before = Object.fromEntries(tables.map((table) => [table, db.all<Record<string, unknown>>(`SELECT * FROM ${table} ORDER BY 1`)]));
     db.run("INSERT INTO ev_policy_state (programme_id,slot_kind,slot_id,updated_at_ms) VALUES ('programme-1','BEHAVIOR_POLICY','default',1)");
     const policy = db.get("SELECT * FROM ev_policy_state WHERE slot_kind = 'BEHAVIOR_POLICY'");
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74]);
     for (const [table, rows] of Object.entries(before)) expect(db.all(`SELECT ${Object.keys(rows[0]!).join(',')} FROM ${table} ORDER BY 1`)).toEqual(rows);
     expect(db.get("SELECT * FROM ev_policy_state WHERE slot_kind = 'BEHAVIOR_POLICY'")).toEqual(policy);
     expect(db.get("SELECT state,revision,active_candidate_id,active_authorization_id FROM ev_policy_state WHERE slot_kind = 'LEARNING_METHOD'")).toEqual({

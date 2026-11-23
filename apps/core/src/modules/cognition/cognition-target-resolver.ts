@@ -1,9 +1,13 @@
-import { CognitionStateCorrupt, TERMINAL_STATE_TO_FINAL_RESULT, type CognitionTargetSpanRef } from './cognition-contract.js';
+import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
+import { CognitionStateCorrupt, CognitionWorkInvariantViolation, TERMINAL_STATE_TO_FINAL_RESULT, type CognitionTargetSpanRef } from './cognition-contract.js';
 import type { CognitionOperationRecord } from './cognition-persistence-contract.js';
 import type { CognitionDependencies } from './cognition-dependencies.js';
 import type { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
 import type { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
 import { ExactQuoteIndexUnavailable, ExactQuoteTooShort } from '../source-evidence/source-evidence-values.js';
+import type { ExactQuoteResolution } from '../source-evidence/source-evidence-persistence-contract.js';
+
+import { isDirectCognitionCommand } from './cognition-orchestration-internals.js';
 
 /** Resolves one explicit target against the original SourceEvidence owner. */
 export class CognitionTargetResolver {
@@ -13,7 +17,33 @@ export class CognitionTargetResolver {
     private readonly provenance: CognitionSourceProvenancePolicy,
   ) {}
 
-  async resolve(claimToken: string, operation: CognitionOperationRecord): Promise<void> {
+  /** Advance a quote claim without yielding only when there can be no model call. */
+  settleLocalQuote(claim: OwnerWorkClaim, settle: (operation: CognitionOperationRecord) => void): boolean {
+    const evidence = this.dependencies.sourceEvidence;
+    const localQuote = evidence.resolveExactQuoteInOwnerTurn;
+    if (localQuote === undefined) return false;
+    const operation = this.dependencies.repository.getOperation(claim.workId);
+    if (operation?.claimToken !== claim.claimToken) throw new CognitionWorkInvariantViolation(claim.workId);
+    if (
+      operation.triggerKind !== 'EXPLICIT_COMMAND' ||
+      operation.permissionSnapshot !== null ||
+      (operation.state !== 'received' && operation.state !== 'waiting_for_evidence')
+    )
+      return false;
+    const command = this.admission.requireCommand(operation.operationId);
+    if (isDirectCognitionCommand(command.kind) || command.targetHint?.kind !== 'EXACT_QUOTE') return false;
+    this.resolve(claim.claimToken, operation, (quote) => localQuote.call(evidence, quote));
+    const resolved = this.dependencies.repository.getOperation(claim.workId);
+    if (resolved?.claimToken === claim.claimToken) {
+      if (resolved.state !== 'target_resolved') throw new CognitionWorkInvariantViolation(claim.workId);
+      settle(resolved);
+    }
+    return true;
+  }
+
+  resolve(claimToken: string, operation: CognitionOperationRecord): Promise<void> | void;
+  resolve(claimToken: string, operation: CognitionOperationRecord, localQuote: (quote: string) => ExactQuoteResolution): void;
+  resolve(claimToken: string, operation: CognitionOperationRecord, localQuote?: (quote: string) => ExactQuoteResolution): Promise<void> | void {
     const command = this.admission.requireCommand(operation.operationId);
     const terminateAs = (state: 'needs_target' | 'discarded_deleted_generation', detailCode: string): void => {
       this.admission.terminate(operation, claimToken, {
@@ -87,10 +117,7 @@ export class CognitionTargetResolver {
       return;
     }
     if (hint.kind === 'COGNITION_ID') throw new CognitionStateCorrupt();
-    let resolution: Awaited<ReturnType<CognitionDependencies['sourceEvidence']['resolveExactQuote']>>;
-    try {
-      resolution = await this.dependencies.sourceEvidence.resolveExactQuote({ quote: hint.quote });
-    } catch (error) {
+    const handleError = (error: unknown): void => {
       if (error instanceof ExactQuoteTooShort) {
         terminateAs('needs_target', 'TARGET_QUOTE_TOO_SHORT');
         return;
@@ -100,19 +127,32 @@ export class CognitionTargetResolver {
         return;
       }
       throw error;
+    };
+    const applyResolution = (resolution: ExactQuoteResolution): void => {
+      if (resolution.outcome === 'NOT_FOUND') {
+        waitOrTimeout('TARGET_QUOTE_NOT_FOUND');
+        return;
+      }
+      if (resolution.outcome === 'AMBIGUOUS') {
+        terminateAs('needs_target', 'TARGET_QUOTE_AMBIGUOUS');
+        return;
+      }
+      if (!resolution.span.eligibleForCognition || !this.admission.modelRoleFor(resolution.span.role)) {
+        terminateAs('needs_target', 'TARGET_EVIDENCE_INELIGIBLE');
+        return;
+      }
+      resolveTo([{ evidenceSpanId: resolution.span.evidenceSpanId, sourceRevisionId: resolution.span.sourceRevisionId, sourceId: resolution.span.sourceId }]);
+    };
+    if (localQuote === undefined) {
+      return this.dependencies.sourceEvidence.resolveExactQuote({ quote: hint.quote }).then(applyResolution, handleError);
     }
-    if (resolution.outcome === 'NOT_FOUND') {
-      waitOrTimeout('TARGET_QUOTE_NOT_FOUND');
+    let resolution: ExactQuoteResolution;
+    try {
+      resolution = localQuote(hint.quote);
+    } catch (error) {
+      handleError(error);
       return;
     }
-    if (resolution.outcome === 'AMBIGUOUS') {
-      terminateAs('needs_target', 'TARGET_QUOTE_AMBIGUOUS');
-      return;
-    }
-    if (!resolution.span.eligibleForCognition || !this.admission.modelRoleFor(resolution.span.role)) {
-      terminateAs('needs_target', 'TARGET_EVIDENCE_INELIGIBLE');
-      return;
-    }
-    resolveTo([{ evidenceSpanId: resolution.span.evidenceSpanId, sourceRevisionId: resolution.span.sourceRevisionId, sourceId: resolution.span.sourceId }]);
+    applyResolution(resolution);
   }
 }

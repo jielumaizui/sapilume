@@ -104,6 +104,65 @@ async function fixture() {
 }
 
 describe('direct Cognition intent and accepted-target replay through real HTTP and SQLite', () => {
+  it('commits no-model exact quote claims with their target and terminal receipt', async () => {
+    const { core, domain, evidence } = await fixture();
+    const { db, cognition, durableWorkRunner, sourceEvidence } = core.stack;
+    await expect.poll(() => sourceEvidence.exactQuoteIndexReadiness()).toBe('CURRENT');
+    await durableWorkRunner.stop();
+
+    const requests = ['first quote', 'second quote'].map((callerIdempotencyKey) =>
+      domain({
+        kind: 'DISTILL',
+        commandText: 'Distill the synthetic basis.',
+        callerIdempotencyKey,
+        targetHint: { kind: 'EXACT_QUOTE', quote: 'Synthetic immutable basis' },
+      }),
+    );
+    const accepted = requests.map((request) => cognition.submit(request));
+    const states = new Map<string, Set<string>>();
+    function observeCommit() {
+      if (db.inTransaction) return;
+      for (const { operationId } of accepted) {
+        const row = db.get<{ state: string; claim_token: string | null }>('SELECT state, claim_token FROM cg_operations WHERE operation_id = ?', operationId)!;
+        const observed = states.get(operationId) ?? new Set();
+        observed.add(row.claim_token === null ? row.state : `${row.state} claimed`);
+        states.set(operationId, observed);
+      }
+    }
+    const transact = db.transaction.bind(db);
+    const run = db.run.bind(db);
+    const transactions = vi.spyOn(db, 'transaction').mockImplementation((operation) => {
+      const value = transact(operation);
+      observeCommit();
+      return value;
+    });
+    const writes = vi.spyOn(db, 'run').mockImplementation((...parameters) => {
+      const result = run(...parameters);
+      observeCommit();
+      return result;
+    });
+    try {
+      for (const _command of accepted) await durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+    } finally {
+      transactions.mockRestore();
+      writes.mockRestore();
+    }
+
+    for (const [index, receipt] of accepted.entries()) {
+      expect(states.get(receipt.operationId)).toContain('blocked_model_setup');
+      for (const state of states.get(receipt.operationId)!) expect(['received', 'blocked_model_setup']).toContain(state);
+      expect(cognition.commandView(receipt.operationId)).toMatchObject({ finalResult: 'MODEL_SETUP_REQUIRED' });
+      expect(cognition.submit(requests[index]!)).toEqual({ ...receipt, replayed: true });
+    }
+    expect(
+      db.all(
+        `SELECT source_revision_id, source_id FROM cg_triggers AS trigger
+        JOIN cg_operations USING (trigger_id) WHERE operation_id IN (?, ?)`,
+        ...accepted.map(({ operationId }) => operationId),
+      ),
+    ).toEqual(accepted.map(() => ({ source_revision_id: evidence.sourceRevisionId, source_id: evidence.sourceId })));
+  });
+
   it.each(['CORRECT', 'FORGET'] as const)(
     'keeps a stale explicit %s target and returns durable conflict without replacing the current head',
     async (operation) => {

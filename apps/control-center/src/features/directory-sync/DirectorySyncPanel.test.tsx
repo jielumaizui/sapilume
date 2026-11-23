@@ -539,6 +539,26 @@ describe('DirectorySyncPanel replaceable request ownership', () => {
     await act(async () => vi.waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull()));
     expect(container.querySelector('[role="alertdialog"]')).not.toBeNull();
   });
+
+  it.each([
+    ['en', 'This scan could not verify that the directory stayed unchanged. Scan again when the directory is stable.', 'Scan now'],
+    ['zh', '本轮未能确认目录在扫描期间保持不变。目录稳定后可重新扫描。', '立即扫描'],
+  ] as const)('explains an incomplete directory scan and leaves retry available in %s', async (locale, description, retry) => {
+    const selected = {
+      ...binding('binding-a', 'C:\\notes-a'),
+      latestScan: {
+        ...scan('COMPLETED_WITH_GAPS'),
+        counts: { ...scan('COMPLETED_WITH_GAPS').counts, gap: 1 },
+        lastErrorCode: 'DIRECTORY_ENTRY_CHANGED_MID_SCAN',
+      },
+    };
+    mocks.directoryBindings.mockResolvedValue({ bindings: [selected], nextCursor: null });
+    await act(async () => root.render(<DirectorySyncPanel locale={locale} />));
+    expect(container.textContent).toContain(description);
+    expect(button(container, retry).disabled).toBe(false);
+    expect(mocks.requestDirectoryScan).not.toHaveBeenCalled();
+  });
+
   it.each(['PENDING', 'RUNNING', 'COMPLETED', 'COMPLETED_WITH_GAPS', 'REVOKED', 'FAILED', null])(
     'recovers only the expanded binding latest %s receipt without starting another scan',
     async (state) => {

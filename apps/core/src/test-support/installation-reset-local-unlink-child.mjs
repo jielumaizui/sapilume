@@ -8,7 +8,18 @@ import { LifecycleExternalEffectRegistry } from '../../dist/composition/lifecycl
 import { createProductionLifecycleExternalEffects } from '../../dist/composition/production-lifecycle-external-effects.js';
 
 const [dataDir, digest, kind] = process.argv.slice(2);
-if (!['cline-installation-identity', 'cline-plugin', 'cline-session-shutdown-hook', 'opencode-plugin', 'opencode-installation-identity'].includes(kind))
+if (
+  ![
+    'claude-code-installation-identity',
+    'workbuddy-installation-identity',
+    'hermes-installation-identity',
+    'cline-installation-identity',
+    'cline-plugin',
+    'cline-session-shutdown-hook',
+    'opencode-plugin',
+    'opencode-installation-identity',
+  ].includes(kind)
+)
   throw new Error('invalid local unlink effect');
 const temporary = dirname(dataDir);
 if (basename(dataDir) !== 'installation' || !basename(temporary).startsWith('sapilume-reset-local-unlink-')) throw new Error('invalid local unlink fixture');
@@ -35,7 +46,12 @@ const owners = {
   },
   credentials: { read: forbidden, create: forbidden, delete: forbidden, isPresent: forbidden },
   legacyExternalEffects: new LifecycleExternalEffectRegistry([]),
-  managedExternalEffects: createProductionLifecycleExternalEffects({ layout, cliTimeoutMs: 1_000, codexRunner: { run: forbidden } }),
+  managedExternalEffects: createProductionLifecycleExternalEffects({
+    layout,
+    cliTimeoutMs: 1_000,
+    codexRunner: { run: forbidden },
+    hermesRunner: { run: forbidden },
+  }),
 };
 // This fixture installs one real owner, so its lifecycle inventory is that
 // subset. Query/removal/intent handling remain the production implementations.

@@ -355,6 +355,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     sourceEvidence,
     dataLifecycle,
     modelResolver,
+    hasActiveLlmProfile: () => userControl.listCognitionModelProfiles().some((profile) => profile.role === 'LLM' && profile.state === 'active'),
     modelProfileCurrent: (profileId, generation) => {
       const active = userControl.listCognitionModelProfiles().find((profile) => profile.role === 'LLM' && profile.state === 'active');
       return active?.profileId === profileId && active.generation === generation && (evolution?.eligibleActiveLlm(profileId, generation) ?? true);

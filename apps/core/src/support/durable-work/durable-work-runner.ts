@@ -1,4 +1,11 @@
-import { OWNER_WORK_LANES, type OwnerWorkClaim, type OwnerWorkLane, type OwnerWorkParticipant } from './owner-work-contract.js';
+import {
+  OWNER_WORK_LANES,
+  ownerWorkErrorCode,
+  type OwnerWorkClaim,
+  type OwnerWorkLane,
+  type OwnerWorkParticipant,
+  type SettleLocalOwnerWork,
+} from './owner-work-contract.js';
 import type { OwnerWorkRegistry } from './owner-work-registry.js';
 import type { ApplicationAdmissionGate, ApplicationExclusiveAdmission } from '../request-quiescence.js';
 
@@ -249,7 +256,7 @@ export class DurableWorkRunner {
         return;
       }
       this.laneFailureActive.add(lane);
-      this.reportFailure(lane, this.errorCode(error));
+      this.reportFailure(lane, ownerWorkErrorCode(error));
     } finally {
       this.laneBusy.delete(lane);
     }
@@ -268,10 +275,15 @@ export class DurableWorkRunner {
       try {
         const nowMs = Date.now();
         participant.recoverExpiredClaims(nowMs);
-        attempted +=
-          lane === 'MAINTENANCE'
-            ? await this.runMaintenanceQuantum(participant, signal, config.claimLimit, inheritedExclusive)
-            : await this.executeClaims(participant, this.claimDue(participant, nowMs, config.claimLimit), signal, config.concurrency, inheritedExclusive);
+        if (lane === 'MAINTENANCE') {
+          attempted += await this.runMaintenanceQuantum(participant, signal, config.claimLimit, inheritedExclusive);
+        } else {
+          const settleLocal = lane === 'MODEL' ? participant.prepareLocalPass?.() : undefined;
+          const local = settleLocal === undefined ? null : await this.runLocalPass(participant, settleLocal, nowMs, signal, inheritedExclusive);
+          attempted += local?.completed ?? 0;
+          const claims = local === null ? this.claimDue(participant, nowMs, config.claimLimit) : local.claim === null ? [] : [local.claim];
+          attempted += await this.executeClaims(participant, claims, signal, config.concurrency, inheritedExclusive);
+        }
       } catch (error) {
         // A structurally broken participant is contained to its own claim
         // batch: the lane reports it once per streak and the other
@@ -283,6 +295,25 @@ export class DurableWorkRunner {
       throw structuralFailure;
     }
     return attempted;
+  }
+
+  private async runLocalPass(
+    participant: OwnerWorkParticipant,
+    settleLocal: SettleLocalOwnerWork,
+    nowMs: number,
+    signal: AbortSignal,
+    inheritedExclusive: ApplicationExclusiveAdmission | undefined,
+  ) {
+    const leaseId = `durable-work:${participant.participantId}:local-pass`;
+    await this.dependencies.admissionGate.enter(leaseId, 'MUTATION', signal, inheritedExclusive);
+    try {
+      if (this.claimAdmissionSuspended || signal.aborted) return { completed: 0, claim: null };
+      const pass = settleLocal(nowMs);
+      if (pass?.claim) this.validateClaim(participant, pass.claim);
+      return pass;
+    } finally {
+      this.dependencies.admissionGate.leave(leaseId);
+    }
   }
 
   /**
@@ -348,9 +379,9 @@ export class DurableWorkRunner {
           // The owner gets the original claim token back; the runner never
           // writes owner tables itself.
           try {
-            participant.failClaim(claim, { errorCode: this.errorCode(error) });
+            participant.failClaim(claim, { errorCode: ownerWorkErrorCode(error) });
           } catch (failureError) {
-            this.reportFailure(participant.lane, this.errorCode(failureError));
+            this.reportFailure(participant.lane, ownerWorkErrorCode(failureError));
           }
         } finally {
           if (admitted) this.dependencies.admissionGate.leave(leaseId);
@@ -370,32 +401,27 @@ export class DurableWorkRunner {
 
   private claimDue(participant: OwnerWorkParticipant, nowMs: number, limit: number): readonly OwnerWorkClaim[] {
     const claims = participant.claimDue(nowMs, limit);
-    for (const claim of claims) {
-      if (
-        claim.ownerId !== participant.participantId ||
-        claim.workId.length === 0 ||
-        claim.claimToken.length === 0 ||
-        !Number.isSafeInteger(claim.leaseUntilMs) ||
-        !Number.isSafeInteger(claim.deadlineMs)
-      ) {
-        throw new OwnerWorkClaimInvalid(participant.participantId);
-      }
-    }
+    for (const claim of claims) this.validateClaim(participant, claim);
     return claims;
+  }
+
+  private validateClaim(participant: OwnerWorkParticipant, claim: OwnerWorkClaim): void {
+    if (
+      claim.ownerId !== participant.participantId ||
+      claim.workId.length === 0 ||
+      claim.claimToken.length === 0 ||
+      !Number.isSafeInteger(claim.leaseUntilMs) ||
+      !Number.isSafeInteger(claim.deadlineMs)
+    ) {
+      throw new OwnerWorkClaimInvalid(participant.participantId);
+    }
   }
 
   private reportFailure(lane: OwnerWorkLane, errorCode: string): void {
     try {
       this.dependencies.onUnexpectedFailure(lane, errorCode);
     } catch (error) {
-      process.stderr.write(`[sapilume] owner work failure reporting failed (${this.errorCode(error)})\n`);
+      process.stderr.write(`[sapilume] owner work failure reporting failed (${ownerWorkErrorCode(error)})\n`);
     }
-  }
-
-  private errorCode(error: unknown): string {
-    if (typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string') {
-      return error.code;
-    }
-    return error instanceof Error ? error.name : 'DURABLE_WORK_FAILED';
   }
 }

@@ -3,6 +3,7 @@
 #include <memory>
 #ifdef __APPLE__
 #include <sys/attr.h>
+#include <sys/event.h>
 #endif
 
 namespace sapilume::secure_files {
@@ -137,12 +138,108 @@ bool open_scan_directory(napi_env env, napi_value* args, DirectoryScanHandle* pa
 
 } // namespace
 
+#ifdef __APPLE__
+// All borrowed directory descriptors of a scan share one queue. A positive
+// event survives closing its descriptor; silence is never an absence proof.
+struct DirectoryScanEvents {
+  FileDescriptor queue{kqueue()};
+  bool dirty = false;
+  DirectoryScanEvents() {
+    if (queue.get() >= 0 && fcntl(queue.get(), F_SETFD, FD_CLOEXEC) < 0)
+      queue = FileDescriptor();
+  }
+
+  bool saw_change() {
+    if (!dirty) {
+      struct kevent event{};
+      const struct timespec now{};
+      int result;
+      do {
+        result = kevent(queue.get(), nullptr, 0, &event, 1, &now);
+      } while (result < 0 && errno == EINTR);
+      dirty = result != 0;
+    }
+    return dirty;
+  }
+};
+#endif
+
+napi_value watch_directory_scan(napi_env env, napi_callback_info info) {
+  napi_value args[2];
+  size_t count = 2;
+  napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+  if (count != 2) {
+    throw_error(env, "CONNECTOR_DIRECTORY_SCAN_INVALID", "expected scan root and directory handles");
+    return nullptr;
+  }
+  auto* root = directory_scan_handle(env, args[0]);
+  if (root == nullptr)
+    return nullptr;
+  auto* current = directory_scan_handle(env, args[1]);
+  if (current == nullptr)
+    return nullptr;
+#ifdef __APPLE__
+  if (!root->events)
+    root->events = std::make_shared<DirectoryScanEvents>();
+  auto& events = *root->events;
+  if (current->events && current->events != root->events) {
+    throw_error(env, "CONNECTOR_DIRECTORY_SCAN_INVALID", "directory belongs to another scan");
+    return nullptr;
+  }
+  struct kevent entry{};
+  EV_SET(&entry, current->directory.get(), EVFILT_VNODE, EV_ADD | EV_CLEAR,
+         NOTE_WRITE | NOTE_LINK | NOTE_RENAME | NOTE_DELETE | NOTE_REVOKE, 0, nullptr);
+  int status = -1;
+  if (events.queue.get() >= 0) {
+    do {
+      status = kevent(events.queue.get(), &entry, 1, nullptr, 0, nullptr);
+    } while (status < 0 && errno == EINTR);
+  }
+  if (status == 0) {
+    current->events = root->events;
+  } else if (events.queue.get() < 0 || (errno != ENOTSUP && errno != ENOSYS)) {
+    throw_errno(env, "CONNECTOR_DIRECTORY_SCAN_WATCH_FAILED", current->path);
+    return nullptr;
+  }
+  // Unsupported filters contribute no observations; the link checks still run.
+#endif
+  napi_value result;
+  napi_get_undefined(env, &result);
+  return result;
+}
+
+napi_value directory_scan_saw_change(napi_env env, napi_callback_info info) {
+  napi_value arg;
+  size_t count = 1;
+  napi_get_cb_info(env, info, &count, &arg, nullptr, nullptr);
+  if (count != 1) {
+    throw_error(env, "CONNECTOR_DIRECTORY_SCAN_INVALID", "expected scan root");
+    return nullptr;
+  }
+  auto* root = directory_scan_handle(env, arg);
+  if (root == nullptr)
+    return nullptr;
+  bool changed = false;
+#ifdef __APPLE__
+  changed = root->events && root->events->saw_change();
+#endif
+  napi_value result;
+  napi_get_boolean(env, changed, &result);
+  return result;
+}
+
 DirectoryScanHandle::~DirectoryScanHandle() { close(); }
 
 void DirectoryScanHandle::close() {
   if (closed)
     return;
   closed = true;
+#ifdef __APPLE__
+  if (events) {
+    events->saw_change();
+    events.reset();
+  }
+#endif
 #ifdef _WIN32
   directory = WindowsHandle();
 #else
@@ -211,6 +308,35 @@ napi_value close_directory_scan(napi_env env, napi_callback_info info) {
   handle->close();
   napi_value result;
   napi_get_undefined(env, &result);
+  return result;
+}
+
+napi_value directory_scan_change_time(napi_env env, napi_callback_info info) {
+  napi_value argument;
+  size_t count = 1;
+  napi_get_cb_info(env, info, &count, &argument, nullptr, nullptr);
+  if (count != 1) {
+    throw_error(env, "CONNECTOR_DIRECTORY_SCAN_INVALID", "expected one directory scan handle");
+    return nullptr;
+  }
+  DirectoryScanHandle* handle = directory_scan_handle(env, argument);
+  if (handle == nullptr)
+    return nullptr;
+#ifdef _WIN32
+  WindowsFileSnapshot snapshot{};
+  if (!windows_snapshot(env, handle->directory.get(), handle->path, &snapshot))
+    return nullptr;
+  const uint64_t change = snapshot.change_ns;
+#else
+  struct stat snapshot{};
+  if (fstat(handle->directory.get(), &snapshot) != 0) {
+    throw_errno(env, "CONNECTOR_PATH_CHANGED", handle->path);
+    return nullptr;
+  }
+  const uint64_t change = change_ns(snapshot);
+#endif
+  napi_value result;
+  napi_create_bigint_uint64(env, change, &result);
   return result;
 }
 

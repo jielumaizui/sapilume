@@ -144,12 +144,27 @@ function retiredProjectResetClassifier(files, productionPaths) {
     source.includes('const descriptor = retired ? { ...current, programArguments:') &&
     source.includes('[plan.service.programExecutable, ...current.programArguments.slice(1)] } : current');
   const exactEffectDispatch = source.includes("plan.sourceFamily === 'retired-project-family' ? owners.legacyExternalEffects : owners.managedExternalEffects");
+  const normalized = source.replace(/\s+/gu, ' ');
+  const settlementQualification = [
+    'function canRecordRemovalSettlement(plan: InstallationResetPlan, index: number): boolean {',
+    'return (',
+    "process.platform === 'darwin' &&",
+    "plan.sourceFamily === 'sapilume-global-v1' &&",
+    "plan.externalEffects[plan.externalEffects.length - 1 - index]?.kind === 'codex-marketplace'",
+    '); }',
+  ].join(' ');
+  const cleanupDispatch = [
+    "if (plan.sourceFamily === 'retired-project-family') await effects.removeRetired([effect], context);",
+    "else if (recordSettlement) await effects.remove([effect], context, () => progress.write({ pending: { kind: 'EFFECT_SETTLED', index } }));",
+    'else await effects.remove([effect], context);',
+  ].join(' ');
   const exactRetiredCleanupDispatch =
-    source.includes("if (plan.sourceFamily === 'retired-project-family') await effects.removeRetired([effect], context);") &&
-    source.includes('else await effects.remove([effect], context);') &&
+    normalized.includes(cleanupDispatch) &&
+    source.includes('const recordSettlement = canRecordRemovalSettlement(plan, index);') &&
+    normalized.includes(settlementQualification) &&
     source.includes('const context = { installationId: plan.installationId };') &&
     source.includes("progress.write({ forwardOnly: true, pending: { kind: 'EFFECT', index } });") &&
-    source.includes('await finishResetNativeCleanup(plan, owners, published, progress ?? createResetProgress(plan, published));') &&
+    source.includes('await finishResetNativeCleanup(plan, owners, published, progress ?? createResetProgress(plan, published), recovery);') &&
     source.includes('await finishResetNativeCleanup(planned, input, published, progress);');
   return {
     path: RETIRED_PROJECT_RESET_PATH,

@@ -1,5 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
+import {
+  type LocalOwnerWorkPass,
+  type OwnerWorkClaim,
+  type OwnerWorkFailure,
+  type OwnerWorkParticipant,
+  type SettleLocalOwnerWork,
+} from '../../support/durable-work/owner-work-contract.js';
 import { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
 import { CognitionAutomaticWorker } from './cognition-automatic-worker.js';
 import { COGNITION_INTERPRETATION_MAX_ROUNDS_KEY } from './cognition-configuration.js';
@@ -33,7 +39,7 @@ import type { CognitionDependencies } from './cognition-dependencies.js';
 import { CognitionDirectCommandCoordinator } from './cognition-direct-command-coordinator.js';
 import { CognitionEvaluationPreview, type CognitionEvaluationPreviewInput, type CognitionEvaluationPreviewResult } from './cognition-evaluation-preview.js';
 import { CognitionExplicitCoordinator } from './cognition-explicit-coordinator.js';
-import type { CognitionOrchestrationOwnerPort } from './cognition-orchestration-internals.js';
+import { settleLocalQuotePass, type CognitionOrchestrationOwnerPort } from './cognition-orchestration-internals.js';
 import { CognitionOrganization } from './cognition-organization.js';
 import type {
   CognitionCollection,
@@ -56,6 +62,7 @@ import type {
   CognitionCommandRecord,
   CognitionExportRevisionPage,
   CognitionHeadIdentity,
+  CognitionOperationClaim,
   DistillationStateRecord,
   ExclusiveSourceCognitionSnapshot,
 } from './cognition-persistence-contract.js';
@@ -692,15 +699,43 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
   // ---- OwnerWorkParticipant (MODEL lane) ----
 
   claimDue(nowMs: number, limit: number): readonly OwnerWorkClaim[] {
+    this.prepareDueClaims();
+    return this.dependencies.repository.claimDue(nowMs, limit, this.dependencies.claimLeaseMs).map((claimed) => this.ownerClaim(claimed));
+  }
+
+  prepareLocalPass(): SettleLocalOwnerWork | undefined {
+    const canSettle = () => this.dependencies.hasActiveLlmProfile?.() === false && this.dependencies.sourceEvidence.resolveExactQuoteInOwnerTurn !== undefined;
+    if (!canSettle()) return undefined;
+    // The profile can change while the runner waits for its mutation lease.
+    return (nowMs) => (canSettle() ? this.claimAndSettleLocal(nowMs) : null);
+  }
+
+  private claimAndSettleLocal(nowMs: number): LocalOwnerWorkPass {
+    this.prepareDueClaims();
+    return settleLocalQuotePass(
+      this.repository,
+      () => {
+        const [claimed] = this.repository.claimDue(nowMs, 1, this.dependencies.claimLeaseMs);
+        return claimed === undefined ? null : this.ownerClaim(claimed);
+      },
+      (claim) => this.explicit.settleLocalQuote(claim),
+      (claim, failure) => this.failClaim(claim, failure),
+    );
+  }
+
+  private prepareDueClaims(): void {
     this.readiness.drain();
     this.problemHistory?.recover();
-    return this.dependencies.repository.claimDue(nowMs, limit, this.dependencies.claimLeaseMs).map((claimed) => ({
+  }
+
+  private ownerClaim(claimed: CognitionOperationClaim): OwnerWorkClaim {
+    return {
       ownerId: this.participantId,
       workId: claimed.operationId,
       claimToken: claimed.claimToken,
       leaseUntilMs: claimed.leaseUntilMs,
       deadlineMs: claimed.leaseUntilMs,
-    }));
+    };
   }
 
   renewClaim(claim: OwnerWorkClaim, leaseUntilMs: number): boolean {

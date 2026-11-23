@@ -52,4 +52,4 @@ Mac 使用 bundle identity 与 POSIX Hook；Windows 使用应用元数据探测�
 
 按[开发指南](development.md)先构建，再验证全部 Connector、WorkBuddy Hook/MCP、Core WorkBuddy 联调、0072 升级/回滚/高水位、Source 历史与对话 cut、目录/安装生命周期，以及受影响共享契约。普通测试只用临时 profile、内存凭据和显式 absent probes。真实 Keychain、桌面和平台证据分别报告；与性能采样协调独占窗口。
 
-完整 delta 已在主树 v831 输入上受控应用，既有修复保留。主树关联检查及恢复链路的 0072 采用修复见 [执行记录](p6-execution-record.md) 的 B783；源码仍未提交、未发布。旧隔离候选的 Mac 原生回执保持原身份，不能转签当前主树；Windows x64 实机继续待验。
+WorkBuddy 源码已归并至本地 main。B783、0072 恢复链路修复及后续归并见 [执行记录](p6-execution-record.md)。Mac 原生回执绑定对应的隔离验收候选。正式发布和 Windows x64 实机验收待办。

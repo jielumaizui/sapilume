@@ -72,10 +72,10 @@ it('upgrades the lineage trigger atomically while preserving protected cases and
   expect(db.all('SELECT * FROM sl_schema_migrations ORDER BY version')).toEqual(ledger);
   expect(db.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 59 });
   db.exec('DROP TRIGGER reject_lineage_migration');
-  expect(runMigrations(db, defaultMigrationsDir)).toEqual([60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73]);
+  expect(runMigrations(db, defaultMigrationsDir)).toEqual([60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74]);
   expect(db.all('SELECT * FROM sl_schema_migrations WHERE version <= 59 ORDER BY version')).toEqual(ledger);
   expect(db.all('SELECT * FROM ev_capability_cases ORDER BY case_id')).toEqual(cases);
-  expect(db.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 73 });
+  expect(db.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 74 });
   expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
   expect(runMigrations(db, defaultMigrationsDir)).toEqual([]);
   expect(() => runMigrations(db, migrationsDir)).toThrow();

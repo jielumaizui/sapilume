@@ -663,8 +663,8 @@ const inlineMutations = [
   {
     name: 'durable runner foreign owner rejection',
     target: 'apps/core/src/support/durable-work/durable-work-runner.ts',
-    search: '        claim.ownerId !== participant.participantId ||',
-    replacement: "        typeof claim.ownerId !== 'string' ||",
+    search: 'claim.ownerId !== participant.participantId ||',
+    replacement: "typeof claim.ownerId !== 'string' ||",
     suite: 'src/support/durable-work/durable-work-runner.test.ts',
     expectedFailureTestPattern: 'rejects a claim whose declared owner is foreign before executing it',
   },

@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
@@ -14,7 +14,7 @@ const child = fileURLToPath(new URL('../test-support/installation-reset-crash-ch
 
 function withInstallation(
   test: (dataDir: string, run: (...args: string[]) => ReturnType<typeof runChild>, bytes: string) => void,
-  nativeFixture: boolean | 'SERVICE_ONLY' = false,
+  nativeFixture: boolean | 'SERVICE_ONLY' | 'MARKETPLACE' = false,
 ): void {
   const temporary = realpathSync.native(mkdtempSync(join(tmpdir(), 'sapilume-reset-crash-')));
   try {
@@ -30,7 +30,7 @@ function withInstallation(
       if (nativeFixture !== 'SERVICE_ONLY') {
         const objectRef = join(temporary, 'synthetic-registration');
         payload.coordinatorPayload.externalEffects.push({
-          kind: 'codex-plugin',
+          kind: nativeFixture === 'MARKETPLACE' ? 'codex-marketplace' : 'codex-plugin',
           objectRef,
           definitionDigest: `sha256:${createHash('sha256').update('synthetic registration').digest('hex')}`,
         });
@@ -62,19 +62,19 @@ function withInstallation(
       },
     });
     writeFileSync(join(control, 'installation-lifecycle.json'), bytes, { mode: 0o600 });
-    test(dataDir, (...args) => runChild(temporary, dataDir, args), bytes);
+    test(dataDir, (...args) => runChild(temporary, dataDir, args, nativeFixture === 'MARKETPLACE'), bytes);
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }
 }
 
-function runChild(temporary: string, dataDir: string, args: string[]) {
+function runChild(temporary: string, dataDir: string, args: string[], marketplace: boolean) {
   return spawnSync(process.execPath, [child, dataDir, ...args], {
     encoding: 'utf8',
     timeout: 8_000,
     killSignal: 'SIGKILL',
     maxBuffer: 64 * 1024,
-    env: { HOME: join(temporary, 'home'), TMPDIR: temporary },
+    env: { HOME: join(temporary, 'home'), TMPDIR: temporary, ...(marketplace ? { SAPILUME_TEST_RESET_MARKETPLACE: '1' } : {}) },
   });
 }
 
@@ -233,6 +233,94 @@ it.runIf(process.platform === 'darwin')('finishes an absent-credential reset wit
     expect(readdirSync(dataDir)).toEqual([]);
   }, true);
 });
+
+it.runIf(process.platform === 'darwin').each(['EFFECT', 'SERVICE', 'CREDENTIAL'] as const)(
+  'preserves a replacement after the %s result is published and the executor dies',
+  (kind) => {
+    withInstallation((dataDir, run) => {
+      const directory = dirname(dataDir);
+      const path = join(directory, { EFFECT: 'synthetic-registration', SERVICE: 'synthetic-service.json', CREDENTIAL: 'synthetic-credential' }[kind]);
+      const before = readFileSync(path, 'utf8');
+      const replacement = kind === 'SERVICE' ? JSON.stringify({ definition: JSON.parse(before).definition, loaded: false }) : before;
+      const cut = run(kind + '_RESULT_PUBLISHED');
+      expect(cut.signal, cut.stderr).toBe('SIGKILL');
+      const plan: InstallationResetPlan = JSON.parse(cut.stdout);
+      writeFileSync(path, replacement, { mode: 0o600 });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const resumed = run('resume', plan.planDigest);
+        expect(readFileSync(path, 'utf8')).toBe(replacement);
+        if (kind === 'CREDENTIAL') expect(resumed.status, resumed.stderr).toBe(0);
+        else {
+          expect(resumed.status).not.toBe(0);
+          expect(resumed.stderr).toMatch(/reappeared/u);
+        }
+      }
+      const completed = { EFFECT: { effectsRemoved: 1 }, SERVICE: { serviceRemoved: true }, CREDENTIAL: { credentialsRemoved: 1 } }[kind];
+      expect(JSON.parse(readFileSync(join(plan.recoveryDirectory, 'reset-progress.json'), 'utf8'))).toMatchObject({ ...completed, pending: null });
+    }, true);
+  },
+);
+
+it.runIf(process.platform === 'darwin')('preserves a credential in a second store after an uncertain delete', () => {
+  withInstallation((dataDir, run) => {
+    const first = run('CREDENTIAL_POSTCHECK_FAILED');
+    expect(first.status).toBe(1);
+    const plan: InstallationResetPlan = JSON.parse(first.stdout);
+    const replacement = join(dirname(dataDir), 'second-store-credential');
+    expect(readdirSync(dirname(dataDir))).not.toContain('synthetic-credential');
+    expect(readFileSync(replacement, 'utf8')).toBe('same account in another fixture store');
+    const progressPath = join(plan.recoveryDirectory, 'reset-progress.json');
+    const before = readFileSync(progressPath, 'utf8');
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const retry = run('resume', plan.planDigest);
+      expect(readFileSync(replacement, 'utf8')).toBe('same account in another fixture store');
+      expect(retry.status).toBe(1);
+      expect(retry.stderr).toContain('native mutation retirement is unconfirmed');
+      expect(readFileSync(progressPath, 'utf8')).toBe(before);
+    }
+    expect(JSON.parse(before)).toMatchObject({ pending: { kind: 'CREDENTIAL', index: 0 }, credentialsRemoved: 0, complete: false });
+  }, true);
+});
+
+it.runIf(process.platform === 'darwin').each(['UNCONFIRMED', 'SETTLED', 'RECREATED', 'FAILED_AFTER_REMOVE'] as const)(
+  'reenters marketplace cleanup with %s state and an unpublished completion cursor',
+  (state) => {
+    withInstallation((_dataDir, run) => {
+      const failedAfterRemove = state === 'FAILED_AFTER_REMOVE';
+      const cut = failedAfterRemove ? 'MARKETPLACE_BEFORE_SETTLEMENT_ERROR' : state === 'UNCONFIRMED' ? 'EFFECT_REMOVED' : 'MARKETPLACE_SETTLED';
+      const interrupted = run(cut);
+      if (failedAfterRemove) {
+        expect(interrupted.status).toBe(1);
+        expect(interrupted.stderr).toContain('marketplace removal failed before publishing settlement');
+      } else expect(interrupted.signal, interrupted.stderr).toBe('SIGKILL');
+      const plan: InstallationResetPlan = JSON.parse(interrupted.stdout);
+      const effect = plan.externalEffects[0]!;
+      const progressPath = join(plan.recoveryDirectory, 'reset-progress.json');
+      const before = readFileSync(progressPath, 'utf8');
+      expect(JSON.parse(before)).toMatchObject({
+        pending: { kind: state === 'UNCONFIRMED' || failedAfterRemove ? 'EFFECT' : 'EFFECT_SETTLED', index: 0 },
+        effectsRemoved: 0,
+        complete: false,
+      });
+      const replacement = 'synthetic registration';
+      const sameNameReplacement = state === 'RECREATED' || failedAfterRemove;
+      if (sameNameReplacement) writeFileSync(effect.objectRef, replacement, { flag: 'wx', mode: 0o600 });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const resumed = run('resume', plan.planDigest);
+        if (state === 'SETTLED') {
+          expect(resumed.status, resumed.stderr).toBe(0);
+          expect(JSON.parse(resumed.stdout).state).toBe('READY_FOR_FRESH_INSTALL');
+          expect(JSON.parse(readFileSync(progressPath, 'utf8'))).toMatchObject({ pending: null, effectsRemoved: 1, complete: true });
+        } else {
+          expect(resumed.status).toBe(1);
+          expect(resumed.stderr).toContain(state === 'RECREATED' ? 'settled native registration reappeared' : 'native mutation retirement is unconfirmed');
+          expect(readFileSync(progressPath, 'utf8')).toBe(before);
+        }
+        if (sameNameReplacement) expect(readFileSync(effect.objectRef, 'utf8')).toBe(replacement);
+      }
+    }, 'MARKETPLACE');
+  },
+);
 
 it.runIf(process.platform === 'darwin')('resumes after the execution process dies during the read-only credential absence check', () => {
   withInstallation((dataDir, run) => {

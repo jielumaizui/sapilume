@@ -50,7 +50,8 @@ export interface LifecycleExternalEffectNativeOwner {
   queryCleanupState?(objectRef: string, context: LifecycleExternalEffectContext): Promise<LifecycleExternalEffectCleanupState>;
   captureState?(expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext): Promise<string>;
   restoreState?(expected: LifecycleExternalEffect, beforeState: string, context: LifecycleExternalEffectContext): Promise<void>;
-  remove(expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext): Promise<void>;
+  /** A supporting owner publishes settlement after all of its mutations and CLI processes have finished. */
+  remove(expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext, onRemovalSettled?: () => void): Promise<void>;
   /** Only a native implementation that publishes intent inside its actual unlink may expose this. */
   prepareRemovalWithNativeIntent?(expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext): ((intent: NativeUnlinkIntent) => void) | null;
   /** Removes one journaled retired effect by its exact native identity without requiring current-version bytes. */
@@ -237,9 +238,17 @@ export class LifecycleExternalEffectRegistry {
     return this.prepare(planned, context, false);
   }
 
-  private async removeOne(owner: LifecycleExternalEffectNativeOwner, effect: LifecycleExternalEffect, context: LifecycleExternalEffectContext): Promise<void> {
+  private async removeOne(
+    owner: LifecycleExternalEffectNativeOwner,
+    effect: LifecycleExternalEffect,
+    context: LifecycleExternalEffectContext,
+    onRemovalSettled?: () => void,
+  ): Promise<void> {
     const state = await this.cleanupState(owner, effect, context);
-    if (state !== 'ABSENT') await owner.remove(effect, context);
+    if (state !== 'ABSENT') {
+      if (onRemovalSettled === undefined) await owner.remove(effect, context);
+      else await owner.remove(effect, context, onRemovalSettled);
+    }
     const afterState =
       owner.queryCleanupState === undefined
         ? (await owner.query(effect.objectRef, context)) === null
@@ -249,12 +258,16 @@ export class LifecycleExternalEffectRegistry {
     if (afterState !== 'ABSENT') throw invalid(`${effect.kind} remained after cleanup`);
   }
 
-  private async removeAll(expected: readonly LifecycleExternalEffect[], context: LifecycleExternalEffectContext): Promise<readonly unknown[]> {
+  private async removeAll(
+    expected: readonly LifecycleExternalEffect[],
+    context: LifecycleExternalEffectContext,
+    onRemovalSettled?: () => void,
+  ): Promise<readonly unknown[]> {
     const failures: unknown[] = [];
     const steps = this.ownersFor(expected, false);
     for (const { owner, effect } of [...steps].reverse()) {
       try {
-        await this.removeOne(owner, effect, context);
+        await this.removeOne(owner, effect, context, onRemovalSettled);
       } catch (error) {
         failures.push(error);
         if (this.retainUnsettledFailure(error)) break;
@@ -442,9 +455,10 @@ export class LifecycleExternalEffectRegistry {
     return absent;
   }
 
-  async remove(expected: readonly LifecycleExternalEffect[], context: LifecycleExternalEffectContext): Promise<void> {
+  async remove(expected: readonly LifecycleExternalEffect[], context: LifecycleExternalEffectContext, onRemovalSettled?: () => void): Promise<void> {
     this.requireSettledProcess();
-    const failures = await this.removeAll(expected, context);
+    if (onRemovalSettled !== undefined && expected.length !== 1) throw invalid('settlement requires a single planned effect');
+    const failures = await this.removeAll(expected, context, onRemovalSettled);
     if (failures.length > 0) throw new AggregateError(failures, 'LIFECYCLE_EXTERNAL_EFFECT_CLEANUP_FAILED');
   }
 

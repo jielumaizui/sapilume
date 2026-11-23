@@ -27,7 +27,7 @@ describe('portable archive operation schema', () => {
     expect(database.all("SELECT name FROM sqlite_schema WHERE name='dl_portable_archive_operations_current'")).toEqual([]);
     expect(database.all('SELECT * FROM dl_portable_archive_operations')).toEqual(before);
     database.exec('DROP TRIGGER reject_current_publication');
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([68, 69, 70, 71, 72, 73]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([68, 69, 70, 71, 72, 73, 74]);
     expect(database.all('SELECT * FROM dl_portable_archive_operations')).toEqual(before);
     expect(
       database.all<{ name: string; desc: number }>(
@@ -44,7 +44,7 @@ describe('portable archive operation schema', () => {
 
   it('freezes 0029 as the only durable portable operation and pin owner', () => {
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
-    expect(runMigrations(database, defaultMigrationsDir)).toHaveLength(73);
+    expect(runMigrations(database, defaultMigrationsDir)).toHaveLength(74);
 
     expect(
       database.all<{ name: string; type: string; notnull: number; pk: number }>(

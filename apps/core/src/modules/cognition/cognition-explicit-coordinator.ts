@@ -118,56 +118,72 @@ export class CognitionExplicitCoordinator {
     }
   }
 
-  /** target_resolved / retry_pending → interpreting → applying | retry_pending | terminal. */
-  private async interpretPhase(claim: OwnerWorkClaim, operation: CognitionOperationRecord, signal: AbortSignal): Promise<void> {
-    const command = this.dependencies.repository.findCommandByOperationId(operation.operationId);
+  settleLocalQuote(claim: OwnerWorkClaim): boolean {
+    return this.targets.settleLocalQuote(claim, (operation) => {
+      if (this.interpretationReady(operation, claim.claimToken)) this.settleMissingModel(operation, claim.claimToken);
+    });
+  }
+
+  private interpretationReady(operation: CognitionOperationRecord, claimToken: string): boolean {
     const refs = operation.targetSpanRefs;
     if (refs.length === 0) {
       throw new CognitionStateCorrupt();
     }
     const maxRounds = operation.effectiveMaxRounds ?? this.dependencies.configuration.effective(COGNITION_INTERPRETATION_MAX_ROUNDS_KEY);
     if (this.dependencies.repository.hasUnsettledModelRound(operation.operationId)) {
-      this.admission.terminate(operation, claim.claimToken, {
+      this.admission.terminate(operation, claimToken, {
         state: 'failed',
         finalResult: 'FAILED',
         detailCode: 'UNKNOWN_ATTEMPT',
       });
-      return;
+      return false;
     }
     if (operation.interpretationRounds >= maxRounds) {
-      const terminated = this.admission.terminate(operation, claim.claimToken, {
+      const terminated = this.admission.terminate(operation, claimToken, {
         state: 'failed',
         finalResult: 'FAILED',
         detailCode: 'COGNITION_INTERPRETATION_ROUNDS_EXHAUSTED',
       });
-      if (!terminated) return;
+      if (!terminated) return false;
       this.dependencies.onTerminalFailure?.({
         operationId: operation.operationId,
         errorCode: 'COGNITION_INTERPRETATION_ROUNDS_EXHAUSTED',
         attempts: operation.retryCount,
       });
-      return;
+      return false;
     }
     if (this.provenance.barrierTripped(refs, operation.observedDeletionGeneration)) {
-      this.admission.terminate(operation, claim.claimToken, {
+      this.admission.terminate(operation, claimToken, {
         state: 'discarded_deleted_generation',
         finalResult: 'REFUSED',
         detailCode: 'DISCARDED_DELETED_GENERATION',
       });
-      return;
+      return false;
     }
     if ([...refs, ...operation.contextSpanRefs].some((ref) => this.dependencies.modelInputSourceAllowed?.(ref.sourceId) === false)) {
-      this.admission.terminate(operation, claim.claimToken, { state: 'blocked_permission', finalResult: 'MODEL_PERMISSION_REQUIRED', detailCode: null });
-      return;
+      this.admission.terminate(operation, claimToken, { state: 'blocked_permission', finalResult: 'MODEL_PERMISSION_REQUIRED', detailCode: null });
+      return false;
     }
+    return true;
+  }
+
+  private settleMissingModel(operation: CognitionOperationRecord, claimToken: string): void {
+    const snapshot = operation.permissionSnapshot;
+    this.admission.terminate(operation, claimToken, {
+      state: snapshot === null ? 'blocked_model_setup' : 'failed',
+      finalResult: snapshot === null ? 'MODEL_SETUP_REQUIRED' : 'FAILED',
+      detailCode: snapshot === null ? null : 'MODEL_PROFILE_SNAPSHOT_STALE',
+    });
+  }
+
+  /** target_resolved / retry_pending → interpreting → applying | retry_pending | terminal. */
+  private async interpretPhase(claim: OwnerWorkClaim, operation: CognitionOperationRecord, signal: AbortSignal): Promise<void> {
+    const command = this.dependencies.repository.findCommandByOperationId(operation.operationId);
+    if (!this.interpretationReady(operation, claim.claimToken)) return;
     let snapshot = operation.permissionSnapshot;
     let model = await this.dependencies.modelResolver(snapshot);
     if (model === null) {
-      this.admission.terminate(operation, claim.claimToken, {
-        state: snapshot === null ? 'blocked_model_setup' : 'failed',
-        finalResult: snapshot === null ? 'MODEL_SETUP_REQUIRED' : 'FAILED',
-        detailCode: snapshot === null ? null : 'MODEL_PROFILE_SNAPSHOT_STALE',
-      });
+      this.settleMissingModel(operation, claim.claimToken);
       return;
     }
     if (snapshot === null) {

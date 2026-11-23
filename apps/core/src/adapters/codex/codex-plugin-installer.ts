@@ -601,7 +601,7 @@ export class CodexPluginInstaller {
     }
   }
 
-  async removeMarketplace(codexHome: string, marketplaceDir: string): Promise<void> {
+  async removeMarketplace(codexHome: string, marketplaceDir: string, onRemovalSettled?: () => void): Promise<void> {
     const before = await this.pluginProbe(codexHome).probeCodexPlugin();
     if (before.error !== null) throw new CodexPluginInstallFailed(before.error);
     if (this.platformPolicy.verifyMarketplaceTreeOwnership) {
@@ -620,6 +620,8 @@ export class CodexPluginInstaller {
       await this.runner.run(['plugin', 'marketplace', 'remove', CODEX_MARKETPLACE_NAME], codexHome);
     }
     for (const artifact of marketplaceRenderArtifactPaths(marketplaceDir)) this.removeRenderedMarketplace(artifact);
+    // The CLI runner and the local render cleanup have both finished here.
+    onRemovalSettled?.();
   }
 
   async removeRetiredMarketplace(codexHome: string, marketplaceDir: string): Promise<void> {

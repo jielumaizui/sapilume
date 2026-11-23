@@ -15,6 +15,7 @@ export interface CognitionEvidencePort {
   read(request: EvidenceReadRequest): EvidenceBundle;
   evidenceProvenance(evidenceSpanIds: readonly string[]): EvidenceProvenanceProjection;
   resolveExactQuote(input: { quote: string }): Promise<ExactQuoteResolution>;
+  resolveExactQuoteInOwnerTurn?(quote: string): ExactQuoteResolution;
   findSourceDeletionTarget(sourceId: string): { readonly sourceId: string; readonly sourceGeneration: number } | null;
   listSourceRevisionIds(sourceId: string): readonly string[];
   readConversationStreamWindow(input: {

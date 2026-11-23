@@ -1,3 +1,5 @@
+import { isUtf8 } from 'node:buffer';
+import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import { type DirectoryScanHandle, directoryScan } from '../../platform/directory-scan.js';
 
 /** Shared ancestry, one node per directory instead of a copied chain per file. */
@@ -9,9 +11,34 @@ export interface ObservedDirectory {
   readonly ino: string;
 }
 
+type EntryStat = ReturnType<typeof directoryScan.stat>;
+
+function linkKey(entry: EntryStat): string {
+  return `${entry.kind}:${entry.dev}:${entry.ino}`;
+}
+
+function matchLinkPage(reader: DirectoryScanHandle, counts: Map<string, number>): 'MORE' | 'COMPLETE' | 'CHANGED' {
+  try {
+    const page = directoryScan.page(reader);
+    if (page === null) return counts.size === 0 ? 'COMPLETE' : 'CHANGED';
+    for (const raw of page) {
+      if (Buffer.isBuffer(raw) && !isUtf8(raw)) return 'CHANGED';
+      const key = linkKey(directoryScan.stat(reader, typeof raw === 'string' ? raw : raw.toString('utf8')));
+      const count = counts.get(key);
+      if (count === undefined) return 'CHANGED';
+      if (count === 1) counts.delete(key);
+      else counts.set(key, count - 1);
+    }
+    return 'MORE';
+  } catch {
+    return 'CHANGED';
+  }
+}
+
 /** Holds the root and only the current ancestry, bounded by tree depth. */
 export class DirectoryScanAnchor {
   readonly directories = new Map<string, ObservedDirectory>();
+  private readonly links = new Map<ObservedDirectory, { changeTime: bigint; counts: Map<string, number> }>();
   private readonly generations = new Map<ObservedDirectory, number>();
   private readonly held: Array<{ node: ObservedDirectory; handle: DirectoryScanHandle }>;
 
@@ -64,14 +91,79 @@ export class DirectoryScanAnchor {
   }
 
   recordGeneration(node: ObservedDirectory): void {
-    const generation = directoryScan.generation(this.parent(node));
-    if (generation !== null) this.generations.set(node, generation);
+    const handle = this.parent(node);
+    const generation = directoryScan.generation(handle);
+    if (generation === null) {
+      directoryScan.watch(this.held[0]!.handle, handle);
+      this.links.set(node, { changeTime: directoryScan.changeTime(handle), counts: new Map() });
+    } else this.generations.set(node, generation);
+  }
+
+  discardIncompleteLinks(directory: ObservedDirectory): void {
+    this.links.delete(directory);
+  }
+
+  observeLink(directory: ObservedDirectory, entry: EntryStat): void {
+    const links = this.links.get(directory)?.counts;
+    if (links === undefined) return;
+    const key = linkKey(entry);
+    links.set(key, (links.get(key) ?? 0) + 1);
+  }
+
+  /** Each page counts links before Source hardlink deduplication. Names are only used for handle-relative stat. */
+  async checkLinks(canContinue: () => boolean): Promise<'UNCHANGED' | 'CHANGED' | 'STOPPED'> {
+    let checked = 0;
+    for (const [node, witness] of this.links) {
+      if (!canContinue()) return 'STOPPED';
+      let reader: DirectoryScanHandle;
+      try {
+        const parent = node.parent === null ? undefined : this.parent(node.parent);
+        reader = directoryScan.open(node.name, node.dev, node.ino, parent);
+      } catch {
+        return 'CHANGED';
+      }
+      try {
+        try {
+          directoryScan.watch(this.held[0]!.handle, reader);
+        } catch {
+          return 'CHANGED';
+        }
+        for (;;) {
+          const page = matchLinkPage(reader, witness.counts);
+          if (page === 'CHANGED') return 'CHANGED';
+          if (page === 'COMPLETE') break;
+          await yieldToEventLoop();
+          if (!canContinue()) return 'STOPPED';
+        }
+      } finally {
+        directoryScan.close(reader);
+      }
+      if (++checked % 256 === 0) await yieldToEventLoop();
+    }
+    // A dirty directory can have regained exactly the same set of objects.
+    // A changed native timestamp vetoes the cut; a matching timestamp alone does not establish it.
+    for (const node of this.links.keys()) {
+      if (!canContinue()) return 'STOPPED';
+      try {
+        this.assertDirectoryWitnessUnchanged(node);
+      } catch {
+        return 'CHANGED';
+      }
+      if (++checked % 256 === 0) await yieldToEventLoop();
+    }
+    return this.links.size > 0 && directoryScan.sawChange(this.held[0]!.handle) ? 'CHANGED' : 'UNCHANGED';
+  }
+
+  generationWitnesses(): IterableIterator<ObservedDirectory> {
+    return this.generations.keys();
   }
 
   /** Identity drift vetoes deletion even without a generation capability. Neither proves a complete cut. */
   assertDirectoryWitnessUnchanged(node: ObservedDirectory): void {
     const handle = this.parent(node);
     if (!this.valid()) throw new Error('DIRECTORY_SCAN_DIRECTORY_IDENTITY_CHANGED');
+    const weak = this.links.get(node);
+    if (weak !== undefined && directoryScan.changeTime(handle) !== weak.changeTime) throw new Error('DIRECTORY_SCAN_DIRECTORY_CHANGED');
     const before = this.generations.get(node);
     if (before !== undefined && directoryScan.generation(handle) !== before) {
       throw new Error('DIRECTORY_SCAN_DIRECTORY_GENERATION_CHANGED');
@@ -80,6 +172,7 @@ export class DirectoryScanAnchor {
 
   /** Positive evidence veto only: ENOENT here is not a complete namespace cut. */
   assertMissingPathNotReappeared(relativePath: string): void {
+    if (this.links.size > 0 && directoryScan.sawChange(this.held[0]!.handle)) throw new Error('DIRECTORY_SCAN_DIRECTORY_CHANGED');
     const parent = this.nearestParent(relativePath);
     const handle = this.parent(parent);
     // If an ancestor was absent from enumeration, its reappearance alone

@@ -5,6 +5,43 @@ import { SourceDeletionCommandCoordinator } from '../../application/source-delet
 import { directoryScan } from '../../platform/directory-scan.js';
 import { driveScans, harness, temporaryDirectory, write } from '../../test-support/source-directory-test-harness.js';
 
+it.runIf(process.platform === 'darwin')('reports a wholly omitted new file as an incomplete scan even without a missing prior', async () => {
+  const root = temporaryDirectory('sapilume-directory-generation-new-file-');
+  mkdirSync(join(root, 'a'));
+  write(root, 'b/item.md', 'synthetic new evidence');
+  const test = harness();
+  const { binding } = test.service.authorizeAndBindDirectory({ userId: 'user-1', rootPath: root });
+  const scan = async () => {
+    const request = test.service.requestDirectoryScan({ bindingId: binding.bindingId });
+    await driveScans(test.sourceEvidence.directorySync);
+    return test.sourceEvidence.directorySync.scanOperation(request.operationId);
+  };
+  const page = directoryScan.page;
+  let moved = false;
+  const interception = vi.spyOn(directoryScan, 'page').mockImplementation((handle) => {
+    const result = page(handle);
+    if (handle.path === join(root, 'a') && result === null && !moved) {
+      renameSync(join(root, 'b/item.md'), join(root, 'a/item.md'));
+      moved = true;
+    }
+    return result;
+  });
+  try {
+    expect(await scan()).toMatchObject({
+      state: 'COMPLETED_WITH_GAPS',
+      lastErrorCode: 'DIRECTORY_ENTRY_CHANGED_MID_SCAN',
+      counts: { new: 0, missing: 0, gap: 1 },
+    });
+    expect(moved).toBe(true);
+    expect(test.sourceEvidence.directorySync.directoryEntries(binding.bindingId)).toEqual([]);
+  } finally {
+    interception.mockRestore();
+  }
+  expect(await scan()).toMatchObject({ state: 'COMPLETED', counts: { new: 1, missing: 0, gap: 0 } });
+  expect(test.sourceEvidence.directorySync.directoryEntries(binding.bindingId)).toMatchObject([{ relativePath: 'a/item.md', sourceId: expect.any(String) }]);
+  expect(test.database.all('PRAGMA foreign_key_check')).toEqual([]);
+});
+
 it.runIf(process.platform === 'darwin').each(['MOVE', 'HARDLINK', 'PARENT', 'SOURCE_LESS'] as const)(
   'vetoes a completely omitted %s after a visited directory changes and converges on retry',
   async (kind) => {

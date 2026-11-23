@@ -14,10 +14,19 @@ function retiredResetClassifierSource(extra = '') {
     'const descriptor = retired ? { ...current, programArguments: [plan.service.programExecutable, ...current.programArguments.slice(1)] } : current;',
     "const effects = plan.sourceFamily === 'retired-project-family' ? owners.legacyExternalEffects : owners.managedExternalEffects;",
     'const context = { installationId: plan.installationId };',
+    'function canRecordRemovalSettlement(plan: InstallationResetPlan, index: number): boolean {',
+    '  return (',
+    "    process.platform === 'darwin' &&",
+    "    plan.sourceFamily === 'sapilume-global-v1' &&",
+    "    plan.externalEffects[plan.externalEffects.length - 1 - index]?.kind === 'codex-marketplace'",
+    '  );',
+    '}',
+    'const recordSettlement = canRecordRemovalSettlement(plan, index);',
     "if (plan.sourceFamily === 'retired-project-family') await effects.removeRetired([effect], context);",
+    "else if (recordSettlement) await effects.remove([effect], context, () => progress.write({ pending: { kind: 'EFFECT_SETTLED', index } }));",
     'else await effects.remove([effect], context);',
     "progress.write({ forwardOnly: true, pending: { kind: 'EFFECT', index } });",
-    'await finishResetNativeCleanup(plan, owners, published, progress ?? createResetProgress(plan, published));',
+    'await finishResetNativeCleanup(plan, owners, published, progress ?? createResetProgress(plan, published), recovery);',
     'await finishResetNativeCleanup(planned, input, published, progress);',
     extra,
   ].join('\n');
@@ -156,7 +165,7 @@ test('allows only the exact destructive retired-family reset classifier in globa
   currentCleanup[RETIRED_RESET_PATH] = retiredResetClassifierSource().replace('effects.removeRetired([effect], context)', 'effects.remove([effect], context)');
   assert.match(failures(currentCleanup).join('\n'), /Project|destructive classifier/);
   for (const call of [
-    'await finishResetNativeCleanup(plan, owners, published, progress ?? createResetProgress(plan, published));',
+    'await finishResetNativeCleanup(plan, owners, published, progress ?? createResetProgress(plan, published), recovery);',
     'await finishResetNativeCleanup(planned, input, published, progress);',
   ]) {
     const skipped = p1r05Fixture();

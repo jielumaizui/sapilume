@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
+import { ownerWorkErrorCode, type LocalOwnerWorkPass, type OwnerWorkClaim, type OwnerWorkFailure } from '../../support/durable-work/owner-work-contract.js';
 import type { CognitionLexicalProjection, DistillationSubjectRef } from './cognition-contract.js';
 import {
   type COGNITION_TERMINAL_STATES,
@@ -20,6 +20,7 @@ import {
 import type {
   CognitionInterpretationRecord,
   CognitionProposalRecord,
+  CognitionRepository,
   CognitionRevisionHeadRecord,
   DistillationStateRecord,
 } from './cognition-persistence-contract.js';
@@ -32,6 +33,34 @@ export interface CognitionOrchestrationOwnerPort {
   conversationEpisodeSettled?(episodeId: string): void;
   readLexicalProjection(revisionId: string): CognitionLexicalProjection | null;
   renewClaim(claim: OwnerWorkClaim, leaseUntilMs: number): boolean;
+}
+
+const LOCAL_QUOTE_PASS_LIMIT = 4;
+const LOCAL_QUOTE_PASS_BUDGET_MS = 4;
+
+/** Only synchronous local quote work shares a commit. All other work leaves a single ordinary claim. */
+export function settleLocalQuotePass(
+  repository: Pick<CognitionRepository, 'transact'>,
+  claimNext: () => OwnerWorkClaim | null,
+  settleLocalQuote: (claim: OwnerWorkClaim) => boolean,
+  failClaim: (claim: OwnerWorkClaim, failure: OwnerWorkFailure) => void,
+): LocalOwnerWorkPass {
+  return repository.transact(() => {
+    const deadline = performance.now() + LOCAL_QUOTE_PASS_BUDGET_MS;
+    let completed = 0;
+    do {
+      const claim = claimNext();
+      if (claim === null) break;
+      try {
+        // Preserve prior settlements if this claim fails and its savepoint rolls back.
+        if (!repository.transact(() => settleLocalQuote(claim))) return { completed, claim };
+      } catch (error) {
+        failClaim(claim, { errorCode: ownerWorkErrorCode(error) });
+      }
+      completed += 1;
+    } while (completed < LOCAL_QUOTE_PASS_LIMIT && performance.now() < deadline);
+    return { completed, claim: null };
+  });
 }
 
 export const USER_CONFIRMATION_REQUIRED_TYPES = ['UserPreference', 'UserDirective', 'UserDecision', 'UserBelief'] as const;

@@ -1,7 +1,20 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
@@ -15,13 +28,26 @@ const childPath = fileURLToPath(new URL('../test-support/installation-reset-loca
 const cutSource = fileURLToPath(new URL('../test-support/installation-reset-local-unlink-cut.c', import.meta.url));
 
 const effectKinds = [
+  'claude-code-installation-identity',
+  'workbuddy-installation-identity',
+  'hermes-installation-identity',
   'cline-installation-identity',
   'cline-plugin',
   'cline-session-shutdown-hook',
   'opencode-plugin',
   'opencode-installation-identity',
 ] as const;
-const scenarios = ['BEFORE', 'AFTER', 'FOREIGN_BEFORE', 'FOREIGN_AFTER', 'OLD_INTENT'] as const;
+const scenarios = [
+  'BEFORE',
+  'AFTER',
+  'FOREIGN_BEFORE',
+  'FOREIGN_AFTER',
+  'IDENTICAL_BEFORE',
+  'IDENTICAL_AFTER',
+  'PARENT_BEFORE',
+  'PARENT_AFTER',
+  'OLD_INTENT',
+] as const;
 it.runIf(process.platform === 'darwin').each(effectKinds.flatMap((kind) => scenarios.map((scenario) => [kind, scenario] as const)))(
   'recovers only qualified production unlink operations after executor death: %s %s',
   { timeout: 30_000 },
@@ -31,23 +57,29 @@ it.runIf(process.platform === 'darwin').each(effectKinds.flatMap((kind) => scena
     const env = { HOME: join(temporary, 'home'), TMPDIR: temporary };
     let child: ReturnType<typeof spawn> | undefined;
     let closed: Promise<void> | undefined;
+    let original: number | undefined;
     try {
       const layout = resolveInstallLayout({ HOME: env.HOME, CLINE_HOME: join(temporary, 'cline') }, dataDir);
       mkdirSync(join(dataDir, 'control'), { recursive: true, mode: 0o700 });
       const payload = lifecyclePayloadFixture(dataDir, 'ACTIVE', { platform: 'darwin', arch: process.arch === 'x64' ? 'x64' : 'arm64' });
+      const forbiddenCli = async () => {
+        throw new Error('unexpected CLI');
+      };
       const registry = createProductionLifecycleExternalEffects({
         layout,
         cliTimeoutMs: 1_000,
-        codexRunner: {
-          run: async () => {
-            throw new Error('unexpected CLI');
-          },
-        },
+        codexRunner: { run: forbiddenCli },
+        hermesRunner: { run: forbiddenCli },
       });
       const context = { installationId: payload.launcherControl.installationId };
       const effects = await registry.planSubset([kind], context);
-      await registry.applySubset(effects, context);
       const target = effects[0]!.objectRef;
+      expect(target.startsWith(temporary + '/')).toBe(true);
+      await registry.applySubset(effects, context);
+      expect(realpathSync.native(target)).toBe(target);
+      const originalBytes = readFileSync(target);
+      const originalIdentity = statSync(target, { bigint: true });
+      original = openSync(target, 'r');
       const runtime = payload.launcherControl.stableRuntime;
       const bytes = installationLifecycleStoreCodec.encode({
         ...payload,
@@ -107,6 +139,22 @@ it.runIf(process.platform === 'darwin').each(effectKinds.flatMap((kind) => scena
       await closed;
       expect(existsSync(target)).toBe(!scenario.endsWith('AFTER'));
       if (scenario.startsWith('FOREIGN')) writeFileSync(target, 'foreign replacement', { mode: 0o600 });
+      if (scenario.startsWith('IDENTICAL')) {
+        if (existsSync(target)) renameSync(target, join(temporary, 'original-attachment'));
+        writeFileSync(target, originalBytes, { mode: 0o600 });
+        expect(statSync(target, { bigint: true }).ino).not.toBe(originalIdentity.ino);
+      }
+      if (scenario.startsWith('PARENT')) {
+        const parent = dirname(target);
+        const retiredParent = join(temporary, 'original-parent');
+        expect(realpathSync.native(parent).startsWith(temporary + '/')).toBe(true);
+        renameSync(parent, retiredParent);
+        mkdirSync(parent, { mode: 0o700 });
+        if (scenario === 'PARENT_BEFORE') {
+          renameSync(join(retiredParent, basename(target)), target);
+          expect(statSync(target, { bigint: true }).ino).toBe(originalIdentity.ino);
+        }
+      }
       if (scenario === 'OLD_INTENT') {
         const progress = JSON.parse(intent);
         delete progress.pending.retirement;
@@ -123,6 +171,15 @@ it.runIf(process.platform === 'darwin').each(effectKinds.flatMap((kind) => scena
         expect(result.status).not.toBe(0);
         expect(result.stderr).not.toContain('native mutation retirement is unconfirmed');
         expect(readFileSync(target, 'utf8')).toBe('foreign replacement');
+        expect(readFileSync(progressPath, 'utf8')).toBe(beforeResume);
+      } else if (scenario.startsWith('IDENTICAL') || scenario.startsWith('PARENT')) {
+        expect(result.status, result.stdout).not.toBe(0);
+        expect(result.stderr).toMatch(/native unlink (target|parent) identity differs/u);
+        expect(readFileSync(progressPath, 'utf8')).toBe(beforeResume);
+        expect(resume().status).not.toBe(0);
+        expect(readFileSync(progressPath, 'utf8')).toBe(beforeResume);
+        if (scenario === 'PARENT_AFTER') expect(existsSync(target)).toBe(false);
+        else expect(readFileSync(target)).toEqual(originalBytes);
       } else {
         expect(result.status, result.stderr).toBe(0);
         expect(JSON.parse(result.stdout).state).toBe('READY_FOR_FRESH_INSTALL');
@@ -136,6 +193,7 @@ it.runIf(process.platform === 'darwin').each(effectKinds.flatMap((kind) => scena
     } finally {
       if (child && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
       await closed;
+      if (original !== undefined) closeSync(original);
       rmSync(temporary, { recursive: true, force: true });
     }
   },

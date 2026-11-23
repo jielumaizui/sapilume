@@ -2,6 +2,7 @@
 import { realpathSync } from 'node:fs';
 import { dirname, join, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MessageChannel } from 'node:worker_threads';
 import { pendingDatabaseChildren } from './adapters/sqlite/database-integrity.js';
 import { artifactMaterializationRetirements } from './composition/artifact-materialization-retirement.js';
 import { type OpenedControlCenter, openControlCenter } from './composition/control-center-launcher.js';
@@ -14,6 +15,7 @@ import { InstallationLifecycleInProgress, type InstallationLifecycleLockBaton } 
 import { InstallationLifecycleStore } from './composition/installation-lifecycle-store.js';
 import { executeInstallationReset, type InstallationResetOwners, planInstallationReset } from './composition/installation-reset.js';
 import { attestStableCoreActivation } from './composition/lifecycle-activation.js';
+import { lifecycleMutationSettlement } from './composition/lifecycle-external-effects.js';
 import { type OfflineRestoreResult, restoreOfflineBackup } from './composition/offline-restore.js';
 import { createProductionLifecycleExternalEffectRegistries, ProductionInstallationLifecycle } from './composition/production-installation-lifecycle.js';
 import { type RunningCore, type StartCoreOptions, startCore } from './composition/root.js';
@@ -643,35 +645,52 @@ export function isInvokedAsScript(metaUrl: string, argv1: string | undefined): b
   }
 }
 
-if (isInvokedAsScript(import.meta.url, process.argv[1])) {
-  main().catch((error: unknown) => {
-    console.error(error instanceof Error ? error.message : error);
-    const readers = pendingDatabaseChildren(error);
-    const baseline = pendingBaselineMaterializationRetirements(error);
-    const artifacts = artifactMaterializationRetirements(error);
-    const inspectionIncomplete = baseline.inspectionIncomplete || artifacts.inspectionIncomplete;
-    if (readers.length > 0 || baseline.retirements.length > 0 || artifacts.retirements.length > 0 || inspectionIncomplete) {
-      // Preserve the original lock owner while its terminated or still-unconfirmed reader is
-      // awaiting close. Normal repeated signals cannot bypass retirement.
-      const retainOwner = (): void => undefined;
-      process.on('SIGINT', retainOwner);
-      process.on('SIGTERM', retainOwner);
-      process.exitCode = 1;
-      if (baseline.inspectionIncomplete) console.error('BASELINE_RETIREMENT_ERROR_INSPECTION_INCOMPLETE');
-      if (artifacts.inspectionIncomplete) console.error('ARTIFACT_RETIREMENT_ERROR_INSPECTION_INCOMPLETE');
-      void Promise.allSettled([
-        ...readers.map((reader) => reader.settlement),
-        ...baseline.retirements.map((item) => item.retirement),
-        ...artifacts.retirements.map((item) => item.retirement),
-      ]).then((outcomes) => {
-        for (const outcome of outcomes) if (outcome.status === 'rejected') console.error(outcome.reason);
-        if (!inspectionIncomplete) {
-          process.off('SIGINT', retainOwner);
-          process.off('SIGTERM', retainOwner);
-        }
-      });
-      return;
-    }
+export function handleCliFailure(error: unknown): void {
+  console.error(error instanceof Error ? error.message : error);
+  const readers = pendingDatabaseChildren(error);
+  const baseline = pendingBaselineMaterializationRetirements(error);
+  const artifacts = artifactMaterializationRetirements(error);
+  const mutation = lifecycleMutationSettlement(error);
+  const inspectionIncomplete = baseline.inspectionIncomplete || artifacts.inspectionIncomplete;
+  const retirements = [
+    ...readers.map((reader) => reader.settlement),
+    ...baseline.retirements.map((item) => item.retirement),
+    ...artifacts.retirements.map((item) => item.retirement),
+  ];
+  const ownerLifetime = mutation === null ? null : new MessageChannel();
+  ownerLifetime?.port1.ref();
+  if (mutation !== null) {
+    console.error('Waiting for the native operation to settle. Do not start another installation command.');
+    retirements.push(
+      mutation.catch((cause: unknown) => {
+        console.error('Native operation retirement could not be confirmed. Preserve the recovery files and do not force cleanup.');
+        throw cause;
+      }),
+    );
+  }
+  if (retirements.length === 0 && !inspectionIncomplete) {
     process.exit(1);
+    return;
+  }
+  // Preserve the original lock owner while its reader or native mutation is
+  // awaiting retirement. Normal repeated signals cannot bypass settlement.
+  const retainOwner = (): void => undefined;
+  process.on('SIGINT', retainOwner);
+  process.on('SIGTERM', retainOwner);
+  process.exitCode = 1;
+  if (baseline.inspectionIncomplete) console.error('BASELINE_RETIREMENT_ERROR_INSPECTION_INCOMPLETE');
+  if (artifacts.inspectionIncomplete) console.error('ARTIFACT_RETIREMENT_ERROR_INSPECTION_INCOMPLETE');
+  void Promise.allSettled(retirements).then((outcomes) => {
+    ownerLifetime?.port1.close();
+    ownerLifetime?.port2.close();
+    for (const outcome of outcomes) if (outcome.status === 'rejected') console.error(outcome.reason);
+    if (!inspectionIncomplete) {
+      process.off('SIGINT', retainOwner);
+      process.off('SIGTERM', retainOwner);
+    }
   });
+}
+
+if (isInvokedAsScript(import.meta.url, process.argv[1])) {
+  main().catch(handleCliFailure);
 }

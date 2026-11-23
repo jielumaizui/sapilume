@@ -44,7 +44,7 @@ interface EffectDefinition {
     readonly observe: () => { readonly definition: unknown; readonly state?: unknown } | Promise<{ readonly definition: unknown; readonly state?: unknown }>;
     readonly apply: (snapshot: { readonly definition: unknown; readonly state?: unknown }) => void | Promise<void>;
   };
-  readonly remove: () => void | Promise<void>;
+  readonly remove: (onRemovalSettled?: () => void) => void | Promise<void>;
   readonly removeWithNativeIntent?: (intent: NativeUnlinkIntent) => void;
   readonly removeRetired?: (() => void | Promise<void>) | undefined;
 }
@@ -100,8 +100,8 @@ function owner(
       if (objectRef !== definition.effect.objectRef) throw invalid(`${kind} object ref differs`);
       return definition.queryCleanupState === undefined ? cleanupState(await definition.query()) : definition.queryCleanupState();
     },
-    remove: async (expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext) => {
-      await exact(expected, context).remove();
+    remove: async (expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext, onRemovalSettled?: () => void) => {
+      await exact(expected, context).remove(onRemovalSettled);
     },
     prepareRemovalWithNativeIntent: (expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext) =>
       exact(expected, context).removeWithNativeIntent ?? null,
@@ -254,7 +254,7 @@ export function createProductionLifecycleExternalEffects(input: {
                 restoreState: (beforeState: string) => adapter.restoreMarketplaceState(input.layout.codexHome, codexMarketplace, beforeState),
               }
             : {}),
-          remove: () => adapter.removeMarketplace(input.layout.codexHome, codexMarketplace),
+          remove: (onRemovalSettled) => adapter.removeMarketplace(input.layout.codexHome, codexMarketplace, onRemovalSettled),
           removeRetired: () => adapter.removeRetiredMarketplace(input.layout.codexHome, codexMarketplace),
         };
       },
@@ -314,6 +314,9 @@ export function createProductionLifecycleExternalEffects(input: {
         apply: () => adapter.applyInstallationIdentity(context.installationId),
         query: () => adapter.queryInstallationIdentity(context.installationId),
         remove: () => adapter.removeInstallationIdentity(context.installationId),
+        ...(process.platform === 'darwin'
+          ? { removeWithNativeIntent: (intent: NativeUnlinkIntent) => adapter.removeInstallationIdentity(context.installationId, intent) }
+          : {}),
       };
     }),
     ...(process.platform === 'darwin' || process.platform === 'win32'
@@ -344,6 +347,9 @@ export function createProductionLifecycleExternalEffects(input: {
               apply: () => adapter.applyInstallationIdentity(context.installationId),
               query: () => adapter.queryInstallationIdentity(context.installationId),
               remove: () => adapter.removeInstallationIdentity(context.installationId),
+              ...(process.platform === 'darwin'
+                ? { removeWithNativeIntent: (intent: NativeUnlinkIntent) => adapter.removeInstallationIdentity(context.installationId, intent) }
+                : {}),
             };
           }),
           owner(
@@ -430,6 +436,7 @@ export function createProductionLifecycleExternalEffects(input: {
         apply: () => adapter.applyInstallationIdentity(),
         query: () => adapter.queryInstallationIdentity(),
         remove: () => adapter.removeInstallationIdentity(),
+        ...(process.platform === 'darwin' ? { removeWithNativeIntent: (intent: NativeUnlinkIntent) => adapter.removeInstallationIdentity(intent) } : {}),
       };
     }),
     owner('cline-plugin', (context) => {

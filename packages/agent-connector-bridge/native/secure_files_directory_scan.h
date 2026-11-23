@@ -2,6 +2,7 @@
 
 #include "secure_files_posix_internal.h"
 #include "secure_files_windows_internal.h"
+#include <memory>
 
 namespace sapilume::secure_files {
 
@@ -9,11 +10,18 @@ namespace sapilume::secure_files {
 bool directory_scan_windows_leaf(napi_env env, napi_value argument, std::wstring* output);
 #endif
 
+#ifdef __APPLE__
+struct DirectoryScanEvents;
+#endif
+
 // Internal native state. JavaScript receives only a type-tagged, wrapped object.
 struct DirectoryScanHandle {
   std::string path;
   bool closed = false;
   bool started = false;
+#ifdef __APPLE__
+  std::shared_ptr<DirectoryScanEvents> events;
+#endif
   bool complete = false;
 #ifdef _WIN32
   WindowsHandle directory;

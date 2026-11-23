@@ -71,7 +71,7 @@ describe('verified SAPKG01 candidate', () => {
     const files = readSapkgTestFiles(executableSource);
     if (process.platform === 'darwin') expect(files.find(({ path }) => path === 'core/database-checkpoint')?.modeClass).toBe('EXECUTABLE_0755');
     const migrationPlan = JSON.parse(files.find(({ path }) => path === 'candidate/migration-plan.scj1')!.content.toString('utf8'));
-    expect(migrationPlan).toMatchObject({ family: 'sapilume-global-v1', inputMin: 73, inputMax: 73, output: 73, steps: [] });
+    expect(migrationPlan).toMatchObject({ family: 'sapilume-global-v1', inputMin: 74, inputMax: 74, output: 74, steps: [] });
     const descriptors = files.map(({ path, content, modeClass }) => ({
       path,
       bytes: content.length,
@@ -91,7 +91,7 @@ describe('verified SAPKG01 candidate', () => {
         arch: process.arch,
         buildIdentity: contract.buildIdentity,
         uiRootRelative: 'control-center',
-        databaseSchema: { family: 'sapilume-global-v1', inputMin: 73, inputMax: 73, output: 73 },
+        databaseSchema: { family: 'sapilume-global-v1', inputMin: 74, inputMax: 74, output: 74 },
         migrationPlan,
       },
     });
@@ -181,7 +181,7 @@ describe('verified SAPKG01 candidate', () => {
       challenge: randomBytes(32).toString('base64url'),
     });
 
-    expect(migrated).toMatchObject({ phase: 'MIGRATE', migration: { fromSchema: 73, toSchema: 73 }, uiSmoke: null });
+    expect(migrated).toMatchObject({ phase: 'MIGRATE', migration: { fromSchema: 74, toSchema: 74 }, uiSmoke: null });
     expect(migrated.restoreEpoch).toBe(5);
     expect(attested).toMatchObject({ phase: 'ATTEST', restoreEpoch: 5, migration: null, uiSmoke: { health: 'PASSED', ui: 'PASSED' } });
     await expect(

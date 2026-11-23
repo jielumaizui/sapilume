@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { type BigIntStats, closeSync, existsSync, fstatSync, lstatSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
+import type { NativeLocalUnlinkWitness } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { openRegularFileNoFollowSync } from '../platform/open-regular-file-no-follow.js';
 import type { InstallationCredentialStore } from '../platform/platform-adapter.js';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
@@ -27,7 +28,7 @@ import {
   target,
   writePlan,
 } from './installation-reset-files.js';
-import { completeResetMutation } from './installation-reset-native-action.js';
+import { completeResetMutation, retryResetUnlink } from './installation-reset-native-action.js';
 import { InstallationResetProgress, type InstallationResetProgressValue } from './installation-reset-progress.js';
 import { type InstallationResetService, retiredServiceDescriptor, servicePlan } from './installation-reset-service.js';
 import { inventoryLegacyCredentialRefs } from './legacy-credential-census.js';
@@ -73,18 +74,30 @@ export interface InstallationResetPlan {
   readonly stagingDirectory: string;
 }
 
+type ResetMutationRecovery = NativeLocalUnlinkWitness | 'EFFECT_SETTLED' | null;
+
 /** Qualification is necessary; the caller must also hold the original archived Core lock. */
-function assertResetMutationRecoveryQualified(pending: InstallationResetProgressValue['pending'] | undefined, plan: InstallationResetPlan): void {
+function qualifyResetMutation(pending: InstallationResetProgressValue['pending'] | undefined, plan: InstallationResetPlan): ResetMutationRecovery {
+  if (pending == null) return null;
+  if (pending.kind === 'EFFECT_SETTLED' && canRecordRemovalSettlement(plan, pending.index)) return 'EFFECT_SETTLED';
   if (
-    pending != null &&
-    (process.platform !== 'darwin' ||
-      pending.kind !== 'EFFECT' ||
-      pending.retirement === undefined ||
-      plan.sourceFamily !== 'sapilume-global-v1' ||
-      pending.retirement.path !== [...plan.externalEffects].reverse()[pending.index]?.objectRef ||
-      pending.retirement.parentDev !== pending.retirement.fileDev)
+    process.platform !== 'darwin' ||
+    pending.kind !== 'EFFECT' ||
+    pending.retirement === undefined ||
+    plan.sourceFamily !== 'sapilume-global-v1' ||
+    pending.retirement.path !== plan.externalEffects[plan.externalEffects.length - 1 - pending.index]?.objectRef ||
+    pending.retirement.parentDev !== pending.retirement.fileDev
   )
     throw new InstallationResetRefused('INSTALLATION_RESET_TARGET_REFUSED', 'native mutation retirement is unconfirmed; no further reset writes are allowed');
+  return pending.retirement;
+}
+
+function canRecordRemovalSettlement(plan: InstallationResetPlan, index: number): boolean {
+  return (
+    process.platform === 'darwin' &&
+    plan.sourceFamily === 'sapilume-global-v1' &&
+    plan.externalEffects[plan.externalEffects.length - 1 - index]?.kind === 'codex-marketplace'
+  );
 }
 
 const invalid = (detail: string): InstallationResetRefused => new InstallationResetRefused('INSTALLATION_RESET_TARGET_REFUSED', detail);
@@ -331,8 +344,9 @@ async function finishResetNativeCleanup(
   owners: InstallationResetOwners,
   published: ResetDirectoryIdentity,
   progress: InstallationResetProgress,
+  recovery: ResetMutationRecovery = null,
 ): Promise<void> {
-  if (progress.value.pending !== null) throw invalid('native mutation retirement is unconfirmed; no further reset writes are allowed');
+  if (progress.value.pending !== null && recovery === null) throw invalid('native mutation retirement is unconfirmed; no further reset writes are allowed');
   const effects = effectsFor(plan, owners);
   const context = { installationId: plan.installationId };
   const ordered = [...plan.externalEffects].reverse();
@@ -353,6 +367,16 @@ async function finishResetNativeCleanup(
   };
   await assertStoppedService();
   await assertCompletedEffectsAbsent();
+  if (recovery !== null) {
+    const index = progress.value.effectsRemoved;
+    const effect = ordered[index]!;
+    if (recovery === 'EFFECT_SETTLED') {
+      if (!(await effects.queryAbsent([effect], context))) throw invalid('settled native registration reappeared during reset cleanup');
+    } else {
+      retryResetUnlink(recovery, effects.prepareRemovalWithNativeIntent(effect, context));
+    }
+    progress.write({ effectsRemoved: index + 1, pending: null });
+  }
   for (let index = progress.value.effectsRemoved; index < ordered.length; index++) {
     const effect = ordered[index]!;
     await assertStoppedService();
@@ -367,14 +391,17 @@ async function finishResetNativeCleanup(
               if (retirement !== null && retirement.path !== effect.objectRef) throw invalid('native unlink target differs from reset plan');
               progress.write({ forwardOnly: true, pending: { kind: 'EFFECT', index, ...(retirement === null ? {} : { retirement }) } });
             }),
-          true,
+          'NATIVE_UNLINK',
         );
       } else {
         progress.write({ forwardOnly: true, pending: { kind: 'EFFECT', index } });
-        await completeResetMutation(progress, async () => {
+        const recordSettlement = canRecordRemovalSettlement(plan, index);
+        const remove = async () => {
           if (plan.sourceFamily === 'retired-project-family') await effects.removeRetired([effect], context);
+          else if (recordSettlement) await effects.remove([effect], context, () => progress.write({ pending: { kind: 'EFFECT_SETTLED', index } }));
           else await effects.remove([effect], context);
-        });
+        };
+        await completeResetMutation(progress, remove, recordSettlement ? 'RETAIN_ON_FAILURE' : 'PUBLISHED');
       }
       if (!(await effects.queryAbsent([effect], context))) throw invalid('native registration remained after reset removal');
     }
@@ -460,8 +487,7 @@ async function resumeInstallationResetCleanup(
         ? undefined
         : InstallationResetProgress.read(recoveryDirectory, planDigest, plan.externalEffects.length, plan.credentialRefs.length);
     if (progress === undefined) assertFilesystemOnlyRecovery(plan);
-    const pending = progress?.value.pending;
-    assertResetMutationRecoveryQualified(pending, plan);
+    const recovery = qualifyResetMutation(progress?.value.pending, plan);
     if (progress !== undefined) {
       if (published === undefined && !progress.value.forwardOnly) {
         const stage = nativeLockDurability.describeDirectory(plan.stagingDirectory, true);
@@ -478,12 +504,10 @@ async function resumeInstallationResetCleanup(
     }
     published ??= recoverArchivedFilesystemOnlyRoot(plan);
     assertEmptyPublishedRoot(dataDir, published);
-    if (pending != null) {
-      // Only the native pinned APFS unlink can publish this qualification.
-      // Reacquiring the original archived Core lock excludes the prior caller
-      // and its in-process syscall. It says nothing about CLI/RPC operations.
+    if (recovery !== null) {
+      // The archived Core lock excludes the prior reset caller. A CLI needs a
+      // separate owner-published settlement before it can qualify.
       archivedLock.arbitration.assertHeld();
-      progress!.write({ pending: null });
     }
     if (
       progress !== undefined &&
@@ -522,7 +546,7 @@ async function resumeInstallationResetCleanup(
       restartPlan = plan;
     } else {
       try {
-        await finishResetNativeCleanup(plan, owners, published, progress ?? createResetProgress(plan, published));
+        await finishResetNativeCleanup(plan, owners, published, progress ?? createResetProgress(plan, published), recovery);
       } catch (error) {
         throw new InstallationResetRefused('INSTALLATION_RESET_CLEANUP_INCOMPLETE', `reset cleanup retry remains incomplete: ${failureDetail(error)}`, error);
       }

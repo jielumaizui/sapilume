@@ -26,7 +26,7 @@ export const mutations = [
   {
     name: 'directory move publication retains the ancestor identity fence',
     target: 'apps/core/src/modules/source-evidence/source-directory-scan-reconcile.ts',
-    search: 'if (!stableFile(move.file)) {',
+    search: 'if (!stableFile(anchor, move.file)) {',
     replacement: 'if (false) {',
     suite: 'src/adapters/sqlite/global-source-directory.test.ts',
     testNamePattern: 'does not publish a move through a replaced ancestor even when the file inode is unchanged',

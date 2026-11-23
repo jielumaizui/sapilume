@@ -159,6 +159,7 @@ bool identifier(napi_env env, napi_value value, const char* name, std::string* o
 }
 
 bool status_error(napi_env env, const char* code, const char* operation, OSStatus status);
+constexpr char kDeleteOutcomeUnconfirmed[] = "MACOS_KEYCHAIN_DELETE_OUTCOME_UNCONFIRMED";
 
 // File Keychain deletion removes both the password record and its storage key.
 // Keep those FileDL writes in one transaction; a killed caller must not publish
@@ -217,19 +218,22 @@ public:
     if (!settled_ && commit) {
       const CSSM_RETURN rollback = CSSM_DL_PassThrough(handle_, CSSM_APPLEFILEDL_ROLLBACK, nullptr, nullptr);
       if (rollback != CSSM_OK)
-        return failure(env, "rollback failed credential delete commit", rollback);
+        return status_error(env, kDeleteOutcomeUnconfirmed, "rollback failed credential delete commit", rollback);
       settled_ = true;
     }
     if (!settled_)
-      return failure(env, "rollback credential delete", result);
+      return status_error(env, kDeleteOutcomeUnconfirmed, "rollback credential delete", result);
     const CSSM_RETURN restored =
         CSSM_DL_PassThrough(handle_, CSSM_APPLEFILEDL_TOGGLE_AUTOCOMMIT,
                             reinterpret_cast<const void*>(static_cast<uintptr_t>(CSSM_TRUE)), nullptr);
     if (restored != CSSM_OK)
-      return failure(env, "restore credential autocommit", restored);
+      return status_error(env, commit ? kDeleteOutcomeUnconfirmed : "MACOS_KEYCHAIN_DELETE_FAILED",
+                          "restore credential autocommit", restored);
     active_ = false;
-    return result == CSSM_OK || failure(env, "commit credential delete", result);
+    return result == CSSM_OK || status_error(env, kDeleteOutcomeUnconfirmed, "commit credential delete", result);
   }
+
+  bool active() const { return active_; }
 
 private:
   static bool failure(napi_env env, const char* operation, CSSM_RETURN status) {
@@ -738,22 +742,39 @@ napi_value macos_delete_credential(napi_env env, napi_callback_info info) {
   }
   if (status != errSecSuccess)
     return status_error(env, "MACOS_KEYCHAIN_DELETE_FAILED", "credential lookup before delete", status), nullptr;
+  // The default search list can change between lookups. Verify the database of
+  // the selected item as well as the caller's original absence condition.
+  KeychainReference item_keychain;
+  if (keychain == nullptr) {
+    const OSStatus owner_status = SecKeychainItemCopyKeychain(item.get(), item_keychain.out());
+    if (owner_status != errSecSuccess || item_keychain.get() == nullptr)
+      return status_error(env, "MACOS_KEYCHAIN_DELETE_FAILED", "credential database before delete",
+                          owner_status == errSecSuccess ? errSecNoSuchKeychain : owner_status),
+             nullptr;
+  }
   FileKeychainDeleteTransaction transaction;
   if (!transaction.begin(env, item.get()))
     return nullptr;
+  const bool transactional = transaction.active();
   const OSStatus delete_status = SecKeychainItemDelete(item.get());
   if (!transaction.finish(env, delete_status == errSecSuccess))
     return nullptr;
   if (delete_status != errSecSuccess)
-    return status_error(env, "MACOS_KEYCHAIN_DELETE_FAILED", "SecKeychainItemDelete", delete_status), nullptr;
-  ItemReference remaining;
-  const OSStatus verify_status = find_item(keychain, service, account, &remaining);
-  if (verify_status == errSecSuccess) {
-    throw_error(env, "MACOS_KEYCHAIN_DELETE_FAILED", "credential remained after delete");
+    return status_error(env, transactional ? "MACOS_KEYCHAIN_DELETE_FAILED" : kDeleteOutcomeUnconfirmed,
+                        "SecKeychainItemDelete", delete_status),
+           nullptr;
+  const auto verified_absent = [&](SecKeychainRef selected) {
+    ItemReference remaining;
+    const OSStatus verified = find_item(selected, service, account, &remaining);
+    if (verified == errSecSuccess) {
+      throw_error(env, kDeleteOutcomeUnconfirmed, "credential remained after delete");
+      return false;
+    }
+    return verified == errSecItemNotFound ||
+           status_error(env, kDeleteOutcomeUnconfirmed, "credential lookup after delete", verified);
+  };
+  if ((item_keychain.get() != nullptr && !verified_absent(item_keychain.get())) || !verified_absent(keychain))
     return nullptr;
-  }
-  if (verify_status != errSecItemNotFound)
-    return status_error(env, "MACOS_KEYCHAIN_DELETE_FAILED", "credential lookup after delete", verify_status), nullptr;
   napi_value result;
   napi_get_undefined(env, &result);
   return result;

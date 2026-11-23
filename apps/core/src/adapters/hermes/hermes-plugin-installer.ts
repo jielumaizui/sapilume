@@ -5,6 +5,7 @@ import {
   readUtf8RegularFileNoFollow,
   removeUtf8RegularFileIfExact,
 } from '@sapilume/agent-connector-bridge/safe-files';
+import type { NativeUnlinkIntent } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { HERMES_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/hermes-connector-extension-contract';
 import { type HermesCliRunner, ProcessHermesCliRunner } from './hermes-cli.js';
 import { HERMES_SAPILUME_PLUGIN_NAME } from './hermes-paths.js';
@@ -224,10 +225,10 @@ export class HermesPluginInstaller {
     }
   }
 
-  removeInstallationIdentity(): void {
+  removeInstallationIdentity(intent?: NativeUnlinkIntent): void {
     const definition = this.installationIdentityDefinition();
     const current = optionalRegularFile(definition.path, 4 * 1024);
-    if (current !== null) removeUtf8RegularFileIfExact(definition.path, definition.content);
+    if (current !== null) removeUtf8RegularFileIfExact(definition.path, definition.content, intent);
   }
 
   async installOrRepair(): Promise<string> {

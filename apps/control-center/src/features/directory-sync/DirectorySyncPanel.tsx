@@ -132,6 +132,9 @@ function DirectoryBindingSummary({ binding, locale }: { binding: DirectoryBindin
       <p className={styles.muted} data-testid="directory-scan-summary">
         {scanSummary(binding, locale)}
       </p>
+      {binding.latestScan?.state === 'COMPLETED_WITH_GAPS' && binding.latestScan.lastErrorCode === 'DIRECTORY_ENTRY_CHANGED_MID_SCAN' && (
+        <p className={styles.muted}>{t('directoryScanEntryDrift', locale)}</p>
+      )}
     </>
   );
 }
