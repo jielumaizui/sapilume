@@ -2581,3 +2581,9 @@ B956 对本批独立 SQLite 合成进程尝试 DTrace，实际退出 1：SIP 开
 官方 node-forge 1.4.4 原 owner 矩阵 68 PASS（含同候选 JKS 消费者）；并非完整 89 项依赖矩阵或编译 Cline 原生资格。官方 OpenClaw 2026.11.7 原八重定向场景为 6 PASS/2 FAIL，根因是资源 fetch 显式选择跨源 replay；同一实际 owner 的隔离 reject 策略候选 8 PASS。原官方文件、下载完整性和失败日志保留，未将补丁伪装成官方安装产物；8 项依赖 HOLD 尚未整体闭合。
 
 证据：`/Users/zhuwei/Documents/Codex/sapilume-optimization-repair-2026-10-26/evidence/batch-957-source-and-dependency-roots.0rxn0h6s/REPORT.md`。仅本批隔离合成数据/profile；未触及实际 reset、真实 profile、Keychain、launchd、remote CI、物理 Windows 或发布，未推送。
+
+### B959：完整门发现的当前迁移列表补齐
+
+B957 冻结候选的完整根测试记录 Core 5163 PASS/3 FAIL/350 SKIP。三个失败来自两处最新迁移列表仍止于 73，实际已经应用新增 74；外部搜索的 COMPLETED/FAILED 结算和 legacy grant 迁移的后续语义断言未删除。修正为完整列举至 74 后，关联两文件 48 PASS，构建与源码质量 PASS。原红项和因其结束的聚合运行保留，后续在新的精确候选、隔离 profile 上从头执行完整 17 门。生产逻辑保持 B957 的覆盖索引候选，B958 原生写入原型未采用。
+
+SE-01、IL-02 仍按用户范围暂缓，依赖的源代码候选验证不替代安装、编译消费者或原生平台资格；未推送。详细日志见外部施工目录 `evidence/batch-959-source-index-qualification.7l6s18y7/`。
