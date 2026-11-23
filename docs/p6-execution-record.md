@@ -2593,3 +2593,9 @@ SE-01、IL-02 仍按用户范围暂缓，依赖的源代码候选验证不替代
 B959 同候选根功能6582 PASS/394 SKIP、E2E236 PASS/10 SKIP；覆盖率测试通过，但替代覆盖owner仍绑定package-candidate-attestation.test.ts的旧摘要，正确拒绝采用。该测试只更新三处schema73→74的完整断言，本批只同步其审查SHA；所有owner、testNamePatterns、支持源码摘要和门槛保留。全表静态摘要复核及原覆盖率owner检查通过，新的完整门仍须从头执行，旧运行不改签。
 
 B959 原Source性能分母完成：quote lag p99=6.285695 ms，级联confirm p95/p99=642.222875/660.025750 ms，原阈值和安全断言保持；其coverage绑定RED及停止后的未运行阶段独立记录。Source测量不拼接到本批验收。B958原生写入原型仍未采用，SE-01/IL-02保持暂缓，8项依赖按父链、编译消费者、安装与平台缺口继续HOLD。主工作树尚未采用；未推送。证据见外部施工目录 `evidence/batch-960-coverage-binding.zgjewy46/`。
+
+### B961：恢复 schema 对象计数与完整门重启
+
+B960 原16个性能叶子全部通过：300000 Source、32并发引用 lag p99=4.385151 ms，原33组级联确认 p95/p99=592.332959/597.213917 ms；根测试6582 PASS/394 SKIP、E2E236 PASS/10 SKIP、31个关键覆盖owner通过。完整门恢复阶段发现独立分类测试仍期待325个归属对象，新增0074索引后实际为326。原RED及完整回执保留于外部施工目录 `evidence/batch-960-coverage-binding.zgjewy46/`，不以局部通过改签。
+
+本批仅将该结构断言更新为326；分类表数215、精确deepEqual、缺失/重复/错误归属/新增对象及权限seed漂移的拒绝断言全部保留。构建、完整关联恢复门和源码质量通过后冻结此候选，在全新隔离profile从头执行原17门。生产代码、性能入口、测试规模和阈值均不改变；SE-01/IL-02暂缓、8项依赖HOLD和平台授权边界保持。主工作树尚未采用，未推送。证据位于外部 `evidence/batch-961-schema-count.p8u04ixn/`。
