@@ -5,8 +5,7 @@ const LOCAL_AGGREGATE_COMMAND_DEADLINES_MS = Object.freeze({
   test: (15 + 15 + 15 + 35 + 15) * 60_000,
   // Build, Core coverage, remaining packages, critical-coverage checks.
   'test:coverage': (15 + 35 + 15 + 15) * 60_000,
-  // Two builds, serial browser cases (127 currently total 89.5 minutes at
-  // their unchanged deadlines), plus browser setup and teardown.
+  // Two builds, serial browser execution, and browser setup and teardown.
   'test:e2e': (15 + 15 + 90 + 15) * 60_000,
 });
 
