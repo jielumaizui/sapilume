@@ -29,7 +29,7 @@
 - 不以 managed/headless/ACP、其他产品、万能 wrapper、私有聊天 DB、猜日志、UI automation、skill 或其他 Agent fallback 代替原生适配。
 - 历史内容按 Agent、native session、exact range 查原文；只有确实找不到时才提出压缩候选，并先说明具体范围与保真度、取得用户确认。
 - LLM/Embedding/Reranker 只走用户分别配置的远程服务，合成 smoke 后激活；真实内容要求 exact remote DataUse grant。不引入 Transformers.js、本地模型/cache/runtime；officeParser 与 sqlite-vec 是本地非模型组件。
-- P5 判断标准、反馈、复盘和外部证据修改前读取对应设计：exact USER 来源、Workshop-only proposal、受控 render 与 handoff 区分、同 Run 不扩独立 episode、公开 query 确认、SE 发送与 CG 独立 gap 结算，以及 USER 包络/独立留出/干预预算都必须保留。便携导入仍只形成 proposal。
+- P5 判断标准、反馈、复盘和外部证据修改前读取对应设计。保留 exact USER 来源、Workshop-only proposal、render 与 handoff 区分、同 Run 的 episode 边界、逐条公开查询确认与 P6 预授权公开证据入口、SE 发送与 CG 独立 gap 结算，以及用户包络、独立留出和干预预算。便携导入仍只形成 proposal。
 - Mnemos 只作限次参考，不修改 `/Users/zhuwei/mnemos` 或读取其真实生产数据。
 
 ## 授权与证据
