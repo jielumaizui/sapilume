@@ -1,6 +1,6 @@
 # WorkBuddy 原生适配器实施边界
 
-当前本地实现包含 Mac 与 Windows 的原生 Hook/MCP、Core provider、公开转录历史 reader，以及安装、修复和卸载 owner。目录证据仍为 `IMPLEMENTED_VERIFICATION_PENDING`；Windows 原生验证延后。默认关闭接入；启用 Agent 与授予 DataUsePermission 是不同动作。正式桌面和各平台验收以绑定本候选的独立回执为准。
+当前本地实现包含 macOS 和 Windows x64 的原生 Hook/MCP、Core provider、公开转录历史 reader，以及安装、修复和卸载。目录证据为 `IMPLEMENTED_VERIFICATION_PENDING`。默认关闭接入，启用后按用途授权。桌面和各平台的验收范围见文末记录。[Agent 目录](../apps/core/src/modules/user-control/agent-catalog.ts) · [WorkBuddy Core 适配](../apps/core/src/adapters/workbuddy) · [WorkBuddy 连接器](../apps/workbuddy-connector)
 
 ## 原文与落盘时序
 
@@ -30,7 +30,7 @@ Mac 使用 bundle identity 与 POSIX Hook；Windows 使用应用元数据探测�
 
 ## 安装、升级、修复和卸载
 
-三个生命周期效果由现有生产 registry 管理：Hook、安装身份和 MCP 声明。重复安装幂等；缺失 Hook 事件、MCP 声明或身份可由原 owner 修复。部分 Hook 或声明丢失但原生信任仍在的 MCP，其修复前状态可持久化并精确回滚；回滚发现文件并发变化时拒绝覆盖。升级依据旧 receipt 校验原定义，按当前定义刷新 Hook/MCP，支持中断后幂等接续；不接管同名外来 MCP，不猜测旧版本配置。
+三个生命周期效果由现有生产 registry 管理：Hook、安装身份和 MCP 声明。重复安装幂等；缺失 Hook 事件、MCP 声明或身份可由原 owner 修复。部分 Hook 或声明丢失但原生信任仍在的 MCP，其修复前状态可持久化并精确回滚；回滚发现文件并发变化时拒绝覆盖。刷新已有定义或桥接资产走已安装 active pair 的 `repair` 入口，核对旧回执后使用该 active pair 的资产，中断后仍从同一入口接续。产品 `upgrade --plan` 只读预览。修复保持同名外来 MCP 和无法证明归属的配置。
 
 卸载仅删除本适配器命令、身份和保留名称下的 MCP/信任项，保留其他 Hook、MCP 和未知设置。原生信任仍需 WorkBuddy 自己完成。适配器效果验收与整个 Sapilume 的签名安装包、launchd/Windows 服务、发布及实机平台验收分别结算。
 
@@ -52,4 +52,4 @@ Mac 使用 bundle identity 与 POSIX Hook；Windows 使用应用元数据探测�
 
 按[开发指南](development.md)先构建，再验证全部 Connector、WorkBuddy Hook/MCP、Core WorkBuddy 联调、0072 升级/回滚/高水位、Source 历史与对话 cut、目录/安装生命周期，以及受影响共享契约。普通测试只用临时 profile、内存凭据和显式 absent probes。真实 Keychain、桌面和平台证据分别报告；与性能采样协调独占窗口。
 
-WorkBuddy 源码已归并至本地 main。B783、0072 恢复链路修复及后续归并见 [执行记录](p6-execution-record.md)。Mac 原生回执绑定对应的隔离验收候选。正式发布和 Windows x64 实机验收待办。
+WorkBuddy 源码已归并至本地 main。既有 macOS 九单元和 Windows x64 八单元验证入口覆盖先前六个 Agent，WorkBuddy 的原生验收单独结算。macOS 桌面、Context 和适配器生命周期的回执各自绑定原隔离候选，Windows x64 实机验证仍待完成。[macOS 施工记录](p6-execution-record.md#2026-11-13-workbuddy-mac-剩余验收施工) · [本地归并记录](p6-execution-record.md#2026-11-15-workbuddy-本地分支归并)
