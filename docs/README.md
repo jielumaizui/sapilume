@@ -9,10 +9,10 @@
 | 准备环境、构建、测试、平台验证 | [开发指南](development.md) |
 | 参与开发、提交与 PR | [贡献指南](../CONTRIBUTING.md) |
 | AI 编码规则、授权边界 | [AGENTS.md](../AGENTS.md) |
-| 模块位置、设计/计划真值 | [架构与设计导航](architecture.md) |
+| 模块位置、现行功能的代码入口、设计与计划 | [架构与设计导航](architecture.md) · [v2.2 设计基线图](assets/sapilume-architecture-v2.2.svg) |
 | 一般帮助 / 安全报告 | [SUPPORT.md](../SUPPORT.md) / [SECURITY.md](../SECURITY.md) |
 | 蓝图与真实代码对齐问题、修复及验证 | [2026-10-13 设计/代码审查](audits/20261013-design-code/README.md) |
-| 本轮文档盘点与修改依据 | [2026-10-13 文档审计](documentation-audit-20261013.md) |
+| 2026-10-13 文档盘点与修改依据 | [当日文档审计](documentation-audit-20261013.md) |
 
 测试局部说明：[HTTPS 测试证书](../apps/core/test-fixtures/loopback-https/README.txt)，由相邻夹具维护，不作为生产证书配置指南。
 
@@ -23,7 +23,8 @@
 | 记录 | 内容与定位 |
 | --- | --- |
 | [P6](p6-execution-record.md) | 持续能力学习、自适应与自主运行的施工与验证 |
-| [WorkBuddy Mac 适配器](workbuddy-macos-adapter.md) | 原生接线、落盘时序、保真与当前平台证据边界 |
+| [WorkBuddy 原生适配器](workbuddy-macos-adapter.md) | macOS 与 Windows x64 的代码入口、原文保真和各平台的独立验收范围 |
+| [P6 依赖与安装维护](p6-execution-record.md#b964-四项依赖修复与锁定安装采用) | B964 起的依赖采用、锁定安装与实际消费者证据 |
 | [依赖安全整改](dependency-security-remediation-20261013.md) / [结构化证据](dependency-security-remediation-20261013-evidence.json) | 2026-10-13 依赖整改、上游阻塞及精确候选 Mac 验证 |
 | [P5](p5-execution-record.md) | 判断标准、主动复盘、外部证据与 P5-09 各独立验证轨 |
 | [P4](p4-execution-record.md) | Evolution 与产品成熟度历史事实 |
