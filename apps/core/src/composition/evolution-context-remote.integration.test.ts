@@ -100,6 +100,23 @@ it('drains a foreground EV MODEL claim over real loopback TLS before Core closes
 
 it('replays exact and controlled native Source input and accounts for shared remote embedding attempts', async () => {
   const { core, userId, connection, captureGrant, contextGrant, taskText, embeddingCalls, recordNativeUnit, holdEmbedding } = await startRemoteContextCore();
+  const modelWork = core.stack.durableWorkRunner;
+  // Pause periodic claims so each MODEL pass is driven by this test.
+  await modelWork.stop();
+  const driveModelUntil = async <T>(read: () => T, expected: T): Promise<void> => {
+    let actual = read();
+    for (let pass = 0; pass < 120 && actual !== expected; pass += 1) {
+      const claims = await modelWork.runDueNow({ lanes: ['MODEL'] });
+      actual = read();
+      if (claims === 0) break;
+    }
+    expect(actual).toBe(expected);
+  };
+  const driveEvaluation = (evaluationId: string) =>
+    driveModelUntil(
+      () => core.stack.db.get<{ state: string }>('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', evaluationId)?.state,
+      'AWAITING_JUDGMENT',
+    );
   const modelOwners = core.stack.ownerWorkRegistry.participantsForLane('MODEL').map((entry) => entry.participantId);
   expect(modelOwners.indexOf('cognition')).toBeGreaterThanOrEqual(0);
   expect(modelOwners.indexOf('evolution-context-model')).toBeGreaterThan(modelOwners.indexOf('cognition'));
@@ -147,10 +164,7 @@ it('replays exact and controlled native Source input and accounts for shared rem
   expect(evaluation).toMatchObject({ state: 'QUEUED', candidate_id: expect.any(String) });
   expect(evaluation!.evaluation_id).toBe(created.evaluationId);
   expect(core.stack.db.get('SELECT next_step FROM ev_work WHERE evaluation_id = ?', evaluation!.evaluation_id)).toEqual({ next_step: 'SELECT' });
-  await vi.waitFor(async () => {
-    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-    expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', evaluation!.evaluation_id)).toEqual({ state: 'AWAITING_JUDGMENT' });
-  });
+  await driveEvaluation(evaluation!.evaluation_id);
   expect(core.stack.db.get('SELECT COUNT(*) AS count FROM ev_evaluation_units WHERE candidate_result_json IS NOT NULL')).toEqual({ count: 13 });
   expect(core.stack.db.get('SELECT COUNT(*) AS count FROM ev_model_attempts WHERE state = ?', 'COMPLETED')).toEqual({ count: 13 });
   expect(core.stack.db.get('SELECT COUNT(*) AS count FROM ct_model_call_facts WHERE call_kind = ? AND state = ?', 'QUERY_EMBEDDING', 'COMPLETED')).toEqual({
@@ -261,12 +275,14 @@ it('replays exact and controlled native Source input and accounts for shared rem
   );
   expect(embeddingCalls).toHaveLength(beforeShadowCalls + 1);
   expect(core.stack.db.get('SELECT observed_unit_count FROM ev_observations WHERE observation_id = ?', shadow.shadowId)).toEqual({ observed_unit_count: 1 });
-  await vi.waitFor(async () => {
-    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-    expect(
-      core.stack.db.get('SELECT COUNT(*) AS count FROM ev_evaluation_units WHERE evaluation_id = ? AND candidate_result_json IS NOT NULL', shadow.shadowId),
-    ).toEqual({ count: 1 });
-  });
+  await driveModelUntil(
+    () =>
+      core.stack.db.get<{ count: number }>(
+        'SELECT COUNT(*) AS count FROM ev_evaluation_units WHERE evaluation_id = ? AND candidate_result_json IS NOT NULL',
+        shadow.shadowId,
+      )?.count,
+    1,
+  );
   expect(embeddingCalls).toHaveLength(beforeShadowCalls + 2);
   const shadowRevision = core.stack.evolution.overview().shadow?.revision;
   if (shadowRevision === undefined) throw new Error('remote shadow revision missing');
@@ -282,10 +298,7 @@ it('replays exact and controlled native Source input and accounts for shared rem
     holdEmbedding,
   });
   core.stack.cognitionVectorGeneration.requestRebuild();
-  await vi.waitFor(async () => {
-    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-    expect(core.stack.cognitionVectorGeneration.status().readiness).toBe('CURRENT');
-  });
+  await driveModelUntil(() => core.stack.cognitionVectorGeneration.status().readiness, 'CURRENT');
   const evaluationRevision = core.stack.db.get<{ revision: number }>(
     'SELECT revision FROM ev_evaluations WHERE evaluation_id = ?',
     evaluation!.evaluation_id,
@@ -309,10 +322,7 @@ it('replays exact and controlled native Source input and accounts for shared rem
   );
   expect(renewal).toMatchObject({ state: 'QUEUED', intent: 'RENEW_ACTIVE', candidate_id: activated.candidateId });
   expect(core.stack.db.get('SELECT next_step FROM ev_work WHERE evaluation_id = ?', renewal!.evaluation_id)).toEqual({ next_step: 'SELECT' });
-  await vi.waitFor(async () => {
-    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-    expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', renewal!.evaluation_id)).toEqual({ state: 'AWAITING_JUDGMENT' });
-  });
+  await driveEvaluation(renewal!.evaluation_id);
   expect(core.stack.db.get('SELECT COUNT(*) AS count FROM ev_model_attempts WHERE state = ?', 'COMPLETED')).toEqual({ count: 27 });
   const renewalUnits = core.stack.db.all<{ unit_id: string }>(
     'SELECT unit_id FROM ev_evaluation_units WHERE evaluation_id = ? ORDER BY ordinal',
@@ -369,10 +379,7 @@ it('replays exact and controlled native Source input and accounts for shared rem
   }
   expect(deletionView?.status).toBe('completed');
   core.stack.cognitionVectorGeneration.requestRebuild();
-  await vi.waitFor(async () => {
-    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-    expect(core.stack.cognitionVectorGeneration.status().readiness).toBe('CURRENT');
-  });
+  await driveModelUntil(() => core.stack.cognitionVectorGeneration.status().readiness, 'CURRENT');
   const requalificationTime = renewalTime + 86_400_000;
   vi.mocked(Date.now).mockReturnValue(requalificationTime);
   for (let index = 0; index < 12; index += 1) await recordNativeUnit(index, 'requalification');
@@ -385,12 +392,7 @@ it('replays exact and controlled native Source input and accounts for shared rem
     expectedPolicyRevision: suspendedPolicy.revision,
   });
   expect(core.stack.db.get('SELECT next_step FROM ev_work WHERE evaluation_id = ?', requalification.evaluationId)).toEqual({ next_step: 'SELECT' });
-  await vi.waitFor(async () => {
-    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-    expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', requalification.evaluationId)).toEqual({
-      state: 'AWAITING_JUDGMENT',
-    });
-  });
+  await driveEvaluation(requalification.evaluationId);
   expect(
     core.stack.db.get(
       `SELECT COUNT(*) AS count FROM ev_model_attempts AS attempt

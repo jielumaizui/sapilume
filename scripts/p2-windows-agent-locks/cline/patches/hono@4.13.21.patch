@@ -1,0 +1,30 @@
+--- a/dist/cjs/middleware/serve-static/index.js
++++ b/dist/cjs/middleware/serve-static/index.js
+@@ -25,8 +25,10 @@
+ 		let filename;
+ 		if (options.path) filename = options.path;
+ 		else try {
+-			filename = require_utils_url.tryDecodeURI(c.req.path);
+-			if (c.req.path.includes("%") && (!options.allowPercentInPath || filename !== c.req.path.replace(/%25/g, "%"))) throw new Error();
++			const requestPath = c.req.path;
++			const hasPercent = requestPath.includes("%");
++			filename = hasPercent ? require_utils_url.tryDecodeURI(requestPath) : requestPath;
++			if (hasPercent && (!options.allowPercentInPath || filename !== requestPath.replace(/%25/g, "%"))) throw new Error();
+ 			if (/(?:^|[\/\\])\.{1,2}(?:$|[\/\\])|[\/\\]{2,}|\\/.test(filename)) throw new Error();
+ 		} catch {
+ 			await options.onNotFound?.(c.req.path, c);
+--- a/dist/middleware/serve-static/index.js
++++ b/dist/middleware/serve-static/index.js
+@@ -24,8 +24,10 @@
+ 		let filename;
+ 		if (options.path) filename = options.path;
+ 		else try {
+-			filename = tryDecodeURI(c.req.path);
+-			if (c.req.path.includes("%") && (!options.allowPercentInPath || filename !== c.req.path.replace(/%25/g, "%"))) throw new Error();
++			const requestPath = c.req.path;
++			const hasPercent = requestPath.includes("%");
++			filename = hasPercent ? tryDecodeURI(requestPath) : requestPath;
++			if (hasPercent && (!options.allowPercentInPath || filename !== requestPath.replace(/%25/g, "%"))) throw new Error();
+ 			if (/(?:^|[\/\\])\.{1,2}(?:$|[\/\\])|[\/\\]{2,}|\\/.test(filename)) throw new Error();
+ 		} catch {
+ 			await options.onNotFound?.(c.req.path, c);

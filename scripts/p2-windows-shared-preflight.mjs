@@ -83,6 +83,7 @@ const PLATFORM_CLI_TESTS = [
   'scripts/process-platform-contract.test.mjs',
   'scripts/run-locked-pnpm.test.mjs',
   'scripts/install-p2-windows-agent.test.mjs',
+  'scripts/p2-windows-agent-inventory.test.mjs',
   'scripts/p2-windows-ci-contract.test.mjs',
   'scripts/p2-windows-platform-test-denominator.test.mjs',
   'scripts/p2-windows-agent-installation-evidence.test.mjs',

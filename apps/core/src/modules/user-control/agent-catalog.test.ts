@@ -85,7 +85,7 @@ describe('open AgentTypeId and build-time catalog', () => {
       ...(process.platform === 'darwin' || process.platform === 'win32' ? [['workbuddy', 'WorkBuddy', [['desktop', 'DESKTOP', ['5.9.3']]]]] : []),
       ['claude-code', 'Claude Code', [['tui', 'TUI', ['2.1.231']]]],
       ['codex', 'Codex', [['tui', 'TUI', ['0.147.0', '0.146.0']]]],
-      ['openclaw', 'OpenClaw', [['im-gateway', 'IM_GATEWAY', ['2026.9.9']]]],
+      ['openclaw', 'OpenClaw', [['im-gateway', 'IM_GATEWAY', process.platform === 'win32' ? ['2026.11.8', '2026.9.9'] : ['2026.9.9', '2026.11.8']]]],
       ['hermes', 'Hermes', [['tui', 'TUI', ['0.22.0']]]],
       ['opencode', 'OpenCode', [['tui', 'TUI', ['1.18.18']]]],
       ['cline', 'Cline', [['tui', 'TUI', ['3.0.61']]]],
@@ -124,6 +124,14 @@ describe('open AgentTypeId and build-time catalog', () => {
           entry.evidenceGrade === 'IMPLEMENTED_VERIFICATION_PENDING' &&
           entry.limitations.includes('USER_NOTICE_MODEL_MEDIATED') &&
           entry.contractVersion === String(AGENT_CONNECTOR_CONTRACT_VERSION),
+      ),
+    ).toBe(true);
+    expect(
+      evidence('openclaw', 'WINDOWS').every(
+        (entry) =>
+          entry.productVersionRange.minimumInclusive === '2026.11.8' &&
+          entry.productVersionRange.maximumInclusive === '2026.11.8' &&
+          entry.evidenceGrade !== 'NATIVE_FULL_VERIFIED',
       ),
     ).toBe(true);
     expect(evidence('hermes', 'WINDOWS').every((entry) => entry.limitations.includes('WINDOWS_EARLY_BETA'))).toBe(true);

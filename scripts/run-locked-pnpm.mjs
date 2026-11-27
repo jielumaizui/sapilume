@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { NODE_VERSION } from './node-toolchain-contract.mjs';
 import { requirePublishedNodeRuntime } from './node-toolchain-runtime.mjs';
 import { readAgentLockInventory } from './p2-windows-agent-inventory.mjs';
+import { verifyAgentPatchFiles } from './p2-windows-agent-patches.mjs';
 import { nodeGypNpmConfigPath, nodeGypShim, pnpmShim, prependExecutableDirectory } from './process-platform-contract.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -64,6 +65,7 @@ function verifyAgentLockProject(contract, project) {
       fail('Agent lock project differs from its committed inventory');
     }
   }
+  verifyAgentPatchFiles(contract, project);
 }
 
 function parseArguments(argv) {
@@ -236,6 +238,10 @@ function main() {
         npm_config_offline: allowFrozenLockfileFetch || verifiedAgentLock?.phase === 'fetch' ? 'false' : 'true',
         npm_config_prefer_offline: allowFrozenLockfileFetch || verifiedAgentLock?.phase === 'fetch' ? 'false' : 'true',
         ...(verifiedAgentLock !== null || allowFrozenLockfileFetch ? { npm_config_registry: 'https://registry.npmjs.org/' } : {}),
+        // pnpm 10's side-effects snapshot omits some bundled node_modules files.
+        // Agent packages must run their declared lifecycle against the complete
+        // verified artifact, including on a warm download store.
+        ...(verifiedAgentLock === null ? {} : { npm_config_side_effects_cache: 'false', npm_config_side_effects_cache_readonly: 'false' }),
         npm_config_update_notifier: 'false',
         npm_config_audit: 'false',
         npm_config_fund: 'false',

@@ -1,0 +1,11 @@
+--- a/dist/mcp-http-fetch-BUTs6xsJ.mjs
++++ b/dist/mcp-http-fetch-BUTs6xsJ.mjs
+@@ -83,7 +83,7 @@
+ }
+ /** Builds an MCP resource fetch with optional TLS/client-cert dispatcher support. */
+ function buildMcpHttpFetch(e) {
+-	return buildMcpHttpFetchWithRedirectPolicy(e, "replay");
++	return buildMcpHttpFetchWithRedirectPolicy(e, "reject");
+ }
+ /** Builds an OAuth fetch with scoped resource headers and fail-closed redirect replay. */
+ function buildMcpOAuthHttpFetch(e) {

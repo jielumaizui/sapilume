@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import type { DisplayCacheRecord, DisplayCacheKey } from '../../apps/control-center/src/display-cache/display-cache-contract';
+import { expect, type Page, test } from '@playwright/test';
+import type { DisplayCacheKey, DisplayCacheRecord } from '../../apps/control-center/src/display-cache/display-cache-contract';
 import type { IndexedDbDisplayCacheBackend, IndexedDisplayCache } from '../../apps/control-center/src/display-cache/indexed-display-cache';
 import { displayCacheBrowserSource } from './display-cache-browser-fixture';
 
@@ -30,7 +30,9 @@ const key: DisplayCacheKey = {
   queryKey: 'viewport',
 };
 
-test.beforeEach(async ({ context, page }) => {
+const quotaTestTitle = 'native quota abort rolls records and latest back without a committed outcome';
+
+test.beforeEach(async ({ context, page }, testInfo) => {
   await context.route(`${origin}/**`, (route) =>
     route.fulfill(
       route.request().url().endsWith('/cache.js')
@@ -39,6 +41,10 @@ test.beforeEach(async ({ context, page }) => {
     ),
   );
   await page.goto(origin);
+  if (testInfo.title !== quotaTestTitle) await initializeCache(page);
+});
+
+async function initializeCache(page: Page) {
   await page.evaluate(
     async ({ url, key }) => {
       const module = await import(url);
@@ -81,7 +87,7 @@ test.beforeEach(async ({ context, page }) => {
     },
     { url: `${origin}/cache.js`, key },
   );
-});
+}
 
 for (const mode of ['signal', 'native-abort-then-signal', 'commit-then-signal'] as const) {
   test(`native put settles only at its terminal event: ${mode}`, async ({ page }) => {
@@ -385,15 +391,19 @@ test('cancellation after native open does not create a new transaction', async (
   expect(result).toEqual({ transactions: 0, outcome: 'AbortError' });
 });
 
-test('native quota abort rolls records and latest back without a committed outcome', async ({ page }) => {
-  const before = await page.evaluate(() => window.cancellationCache.snapshot());
+test(quotaTestTitle, async ({ page }) => {
   const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: 0 });
   try {
+    // Bound Chromium's initial space reservation before the setup write. A zero
+    // quota means unlimited space in GetBucketSpaceRemaining, so use one byte.
+    await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: 1024 * 1024 });
+    await initializeCache(page);
+    const before = await page.evaluate(() => window.cancellationCache.snapshot());
+    await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: 1 });
     const quota = await cdp.send('Storage.getUsageAndQuota', { origin });
     console.log(JSON.stringify({ nativeQuotaBeforeWrite: quota }));
     expect(quota.overrideActive).toBe(true);
-    expect(quota.quota).toBe(0);
+    expect(quota.quota).toBe(1);
     const result = await page.evaluate(async (url) => {
       const { backend: originalBackend, record, version } = window.cancellationCache;
       // Drop the setup connection before checking a new native writer against
@@ -431,7 +441,7 @@ test('native quota abort rolls records and latest back without a committed outco
     if ('stored' in result && result.stored === true && result.bodyCommitted && result.nativeOutcome.join() === 'complete') {
       test
         .info()
-        .annotations.push({ type: 'NOT_RUN', description: 'Native quota abort was not triggered: the imposed zero quota still allowed a native commit.' });
+        .annotations.push({ type: 'NOT_RUN', description: 'Native quota abort was not triggered: the imposed one-byte quota still allowed a native commit.' });
       test.skip(true, 'NATIVE_QUOTA_TRIGGER_UNAVAILABLE: confirmed native commit despite the imposed quota; quota rollback remains unverified.');
     }
     expect(result).toEqual({ error: 'QuotaExceededError', nativeOutcome: ['abort'] });

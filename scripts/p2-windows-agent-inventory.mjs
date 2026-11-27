@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAgentPatches } from './p2-windows-agent-patches.mjs';
 
 const LOCK_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), 'p2-windows-agent-locks');
 const REGISTRY = 'https://registry.npmjs.org';
@@ -69,8 +70,11 @@ function lockedPackages(lockBytes) {
 }
 
 export function readAgentLockInventory(suite) {
+  return readAgentLockProjectInventory(suite, join(LOCK_ROOT, suite));
+}
+
+export function readAgentLockProjectInventory(suite, root) {
   if (!SUITES.has(suite)) invalid('suite has no npm lock inventory');
-  const root = join(LOCK_ROOT, suite);
   const manifestPath = join(root, 'package.json');
   const lockfilePath = join(root, 'pnpm-lock.yaml');
   const manifestBytes = readRegular(manifestPath);
@@ -92,8 +96,9 @@ export function readAgentLockInventory(suite) {
   const packages = lockedPackages(lockfileBytes);
   const rootPackage = packages.find(({ name, resolved }) => name === rootName && resolved === rootResolved);
   if (rootPackage === undefined) invalid('manifest root artifact is absent from the lock inventory');
+  const { patches, patchFiles } = readAgentPatches(root, manifest, lockfileBytes, packages);
   const inventory = {
-    schema: 'P2_WINDOWS_NPM_AGENT_INVENTORY_V1',
+    schema: 'P2_WINDOWS_NPM_AGENT_INVENTORY_V2',
     suite,
     packageManager: manifest.packageManager,
     registry: REGISTRY,
@@ -101,6 +106,7 @@ export function readAgentLockInventory(suite) {
     lockfileSha256: sha256(lockfileBytes),
     root: rootPackage,
     packages,
+    patches,
   };
   const bytes = Buffer.from(`${JSON.stringify(inventory)}\n`, 'utf8');
   return Object.freeze({
@@ -109,5 +115,6 @@ export function readAgentLockInventory(suite) {
     inventory,
     lockfileBytes,
     manifestBytes,
+    patchFiles,
   });
 }

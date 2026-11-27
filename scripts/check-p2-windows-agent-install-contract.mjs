@@ -26,7 +26,7 @@ export function checkP2WindowsAgentInstallContract(root, fail) {
   if (agentInstaller.includes('npm.cmd') || agentInstaller.includes('Invoke-RestMethod')) {
     fail('Agent installer retains a system npm or download-and-execute path');
   }
-  for (const [suite, expectedVersion] of Object.entries({ cline: '3.0.61', codex: '0.146.0', openclaw: '2026.9.9', opencode: '1.18.18' })) {
+  for (const [suite, expectedVersion] of Object.entries({ cline: '3.0.61', codex: '0.146.0', openclaw: '2026.11.8', opencode: '1.18.18' })) {
     const inventory = readAgentLockInventory(suite);
     if (inventory.inventory.root.version !== expectedVersion) fail(`${suite} root package version drifted`);
     requireText(agentInstaller, inventory.digest, `${suite} complete npm inventory digest is not pinned`, fail);

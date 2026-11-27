@@ -156,7 +156,7 @@ export const SUPPORTED_AGENT_CATALOG = createSupportedAgentCatalog([
     surfaces: [
       surface('im-gateway', 'IM_GATEWAY', [
         ...exactEvidence(
-          '2026.9.9',
+          process.platform === 'win32' ? '2026.11.8' : '2026.9.9',
           'IMPLEMENTED_VERIFICATION_PENDING',
           process.platform === 'win32' ? WINDOWS : [MACOS[0]!],
           ['USER_NOTICE_MODEL_MEDIATED'],
@@ -164,7 +164,7 @@ export const SUPPORTED_AGENT_CATALOG = createSupportedAgentCatalog([
         ),
         ...exactEvidence('2026.9.9', 'IMPLEMENTED_VERIFICATION_PENDING', [MACOS[1]!], ['USER_NOTICE_MODEL_MEDIATED'], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
         ...exactEvidence(
-          '2026.9.9',
+          '2026.11.8',
           'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED',
           WINDOWS,
           ['USER_NOTICE_MODEL_MEDIATED', 'WINDOWS_REAL_VALIDATION_PENDING'],

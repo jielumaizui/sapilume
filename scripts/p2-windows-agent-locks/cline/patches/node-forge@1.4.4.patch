@@ -1,0 +1,254 @@
+--- a/lib/pbe.js
++++ b/lib/pbe.js
+@@ -716,29 +716,33 @@
+       buf = md.digest();
+     }
+ 
+-    /* b) Concatenate copies of Ai to create a string B of length v bytes (the
+-          final copy of Ai may be truncated to create B). */
+-    var B = new forge.util.ByteBuffer();
+-    for(l = 0; l < v; l++) {
+-      B.putByte(buf.at(l % u));
++    // Only another output block consumes the updated diversifier input.
++    if(i < c) {
++      /* b) Concatenate copies of Ai to create a string B of length v bytes (the
++            final copy of Ai may be truncated to create B). */
++      var B = new forge.util.ByteBuffer();
++      for(l = 0; l < v; l++) {
++        B.putByte(buf.at(l % u));
++      }
++
++      /* c) Treating I as a concatenation I0, I1, ..., Ik-1 of v-byte blocks,
++            where k=ceil(s / v) + ceil(p / v), modify I by setting
++            Ij=(Ij+B+1) mod 2v for each j.  */
++      var k = Math.ceil(s / v) + Math.ceil(p / v);
++      var Inew = new forge.util.ByteBuffer();
++      for(j = 0; j < k; j++) {
++        var chunk = new forge.util.ByteBuffer(I.getBytes(v));
++        var x = 0x1ff;
++        for(l = B.length() - 1; l >= 0; l--) {
++          x = x >> 8;
++          x += B.at(l) + chunk.at(l);
++          chunk.setAt(l, x & 0xff);
++        }
++        Inew.putBuffer(chunk);
++      }
++      I = Inew;
++
+     }
+-
+-    /* c) Treating I as a concatenation I0, I1, ..., Ik-1 of v-byte blocks,
+-          where k=ceil(s / v) + ceil(p / v), modify I by setting
+-          Ij=(Ij+B+1) mod 2v for each j.  */
+-    var k = Math.ceil(s / v) + Math.ceil(p / v);
+-    var Inew = new forge.util.ByteBuffer();
+-    for(j = 0; j < k; j++) {
+-      var chunk = new forge.util.ByteBuffer(I.getBytes(v));
+-      var x = 0x1ff;
+-      for(l = B.length() - 1; l >= 0; l--) {
+-        x = x >> 8;
+-        x += B.at(l) + chunk.at(l);
+-        chunk.setAt(l, x & 0xff);
+-      }
+-      Inew.putBuffer(chunk);
+-    }
+-    I = Inew;
+ 
+     /* Add Ai to A. */
+     result.putBuffer(buf);
+--- a/lib/pem.js
++++ b/lib/pem.js
+@@ -265,68 +265,30 @@
+  * @param str the string to scan.
+  *
+  * @return an object whose next() returns the next match as
+- *   [match, label, headers, body] (headers may be undefined), or null.
++ *   [null, label, headers, body] (headers may be undefined), or null.
++ * The full matched substring is never consumed by the decoder.
+  */
+ function _pemMessageScanner(str) {
+-  var rBody = /[:A-Za-z0-9+\/=\s]/;
+-  var rNotBody = /[^:A-Za-z0-9+\/=\s]/g;
+-  var rNotHeader = /[^\x21-\x7e\s]/g;
+-  var rLabel = /[A-Z0-9- ]/;
+-
+-  // index of the first char at or after i matched by a global regex
+-  function indexOfRegex(regex, i) {
+-    regex.lastIndex = i;
+-    var match = regex.exec(str);
+-    return match ? match.index : str.length;
+-  }
+-
+-  // shortest label at i followed by '-----', or null
+-  function labelAt(i) {
+-    for(var j = i; j < str.length && rLabel.test(str.charAt(j)); ++j) {
+-      if(j > i && str.substr(j, 5) === '-----') {
+-        return str.substring(i, j);
+-      }
+-    }
+-    return null;
+-  }
+-
+-  // end of a blank line (\r?\n\r?\n) starting at i, or -1
+-  function blankLineEnd(i) {
+-    if(str.charAt(i) === '\r') {
+-      ++i;
+-    }
+-    if(str.charAt(i) !== '\n') {
+-      return -1;
+-    }
+-    if(str.charAt(++i) === '\r') {
+-      ++i;
+-    }
+-    return str.charAt(i) === '\n' ? i + 1 : -1;
+-  }
+-
+-  // first i in [start, end) where a blank line ends before end, or -1
+-  function firstBlankLine(start, end) {
+-    for(var i = start; i < end; ++i) {
+-      var v = blankLineEnd(i);
+-      if(v !== -1 && v < end) {
+-        return i;
+-      }
+-    }
+-    return -1;
+-  }
++  var rNotBody = /[^:A-Za-z0-9+\/=\s]+/g;
++  var rLabel = /([A-Z0-9- ]+?)-----/y;
++  var hasBlankLine = /\r?\n\r?\n/.test(str);
++  var rNotHeader = hasBlankLine ? /[^\x21-\x7e\s]/g : null;
+ 
+   // the headers group ends at a blank line inside the run of body chars
+   // before an END line; index END lines by label, with the first such
+   // blank line
+   var ends = {};
+-  for(var end = str.indexOf('-----END '); end !== -1;
++  var bodyStart = 0;
++  var nonBodyRun = hasBlankLine ? rNotBody.exec(str) : null;
++  for(var end = hasBlankLine ? str.indexOf('-----END ') : -1; end !== -1;
+     end = str.indexOf('-----END ', end + 1)) {
+-    var endLabel = labelAt(end + 9);
+-    var start = end;
+-    while(start > 0 && rBody.test(str.charAt(start - 1))) {
+-      --start;
+-    }
+-    var blank = firstBlankLine(start, end);
++    var endLabel = _pemLabelAt(str, rLabel, end + 9);
++    while(nonBodyRun !== null && nonBodyRun.index < end) {
++      bodyStart = nonBodyRun.index + nonBodyRun[0].length;
++      nonBodyRun = rNotBody.exec(str);
++    }
++    var start = Math.min(bodyStart, end);
++    var blank = _pemFirstBlankLine(str, hasBlankLine, start, end);
+     if(endLabel !== null && blank !== -1) {
+       var key = '$' + endLabel;
+       (ends[key] = ends[key] || []).push({end: end, blank: blank});
+@@ -340,19 +302,26 @@
+       var begin;
+       while((begin = str.indexOf('-----BEGIN ', pos)) !== -1) {
+         pos = begin + 1;
+-        var label = labelAt(begin + 11);
++        var label = _pemLabelAt(str, rLabel, begin + 11);
+         if(label === null) {
+           continue;
+         }
+         var q = begin + 16 + label.length;
+ 
+         // the body is the run of body chars that ends at a matching END line
+-        var bodyEnd = indexOfRegex(rNotBody, q);
+-        var bodyEndOk = str.substr(bodyEnd, 9) === '-----END ' &&
+-          labelAt(bodyEnd + 9) === label;
+-        // headers chars end here (q never decreases between BEGIN lines)
+-        if(q > headerEnd) {
+-          headerEnd = indexOfRegex(rNotHeader, q);
++        var bodyEnd = _pemIndexOfRegex(str, rNotBody, q);
++        var bodyEndOk = str.startsWith('-----END ' + label + '-----', bodyEnd);
++        // Without a blank line anywhere in the input, the header group cannot
++        // match. Consume the optional opening newline greedily, retaining one
++        // body character when the newline itself is the entire body.
++        if(!hasBlankLine && bodyEndOk && q < bodyEnd) {
++          var body = q;
++          if(str.charAt(body) === '\r') { ++body; }
++          if(str.charAt(body) === '\n') { ++body; }
++          if(body === bodyEnd) { --body; }
++          pos = bodyEnd + 14 + label.length;
++          return [null, label,
++            undefined, str.substring(body, bodyEnd)];
+         }
+         // first later matching END line with a blank line before it
+         var later = null;
+@@ -387,22 +356,27 @@
+           var t = starts[i];
+           // optional headers: up to the first blank line that a non-empty
+           // body and the END line follow
+-          var blank = bodyEndOk ? firstBlankLine(t + 1, bodyEnd) : -1;
++          var blank = bodyEndOk ? _pemFirstBlankLine(str, hasBlankLine, t + 1, bodyEnd) : -1;
+           var end = bodyEnd;
+           if(blank === -1 && later) {
+             blank = later.blank;
+             end = later.end;
+           }
++          // Only a possible header group needs the header character scan.
++          // q never decreases, so a previously scanned run remains reusable.
++          if(blank !== -1 && q > headerEnd) {
++            headerEnd = _pemIndexOfRegex(str, rNotHeader, q);
++          }
+           if(blank !== -1 && blank <= headerEnd) {
+-            var v = blankLineEnd(blank);
++            var v = _pemBlankLineEnd(str, blank);
+             pos = end + 14 + label.length;
+-            return [str.substring(begin, pos), label,
++            return [null, label,
+               str.substring(t, v), str.substring(v, end)];
+           }
+           // no headers
+           if(bodyEndOk && t < bodyEnd) {
+             pos = bodyEnd + 14 + label.length;
+-            return [str.substring(begin, pos), label,
++            return [null, label,
+               undefined, str.substring(t, bodyEnd)];
+           }
+         }
+@@ -411,3 +385,42 @@
+     }
+   };
+ }
++
++// index of the first char at or after i matched by a global regex
++function _pemIndexOfRegex(str, regex, i) {
++  regex.lastIndex = i;
++  var match = regex.exec(str);
++  return match ? match.index : str.length;
++}
++
++// shortest label at i followed by '-----', or null
++function _pemLabelAt(str, rLabel, i) {
++  rLabel.lastIndex = i;
++  var match = rLabel.exec(str);
++  return match ? match[1] : null;
++}
++
++// end of a blank line (\r?\n\r?\n) starting at i, or -1
++function _pemBlankLineEnd(str, i) {
++  if(str.charAt(i) === '\r') {
++    ++i;
++  }
++  if(str.charAt(i) !== '\n') {
++    return -1;
++  }
++  if(str.charAt(++i) === '\r') {
++    ++i;
++  }
++  return str.charAt(i) === '\n' ? i + 1 : -1;
++}
++
++// first i in [start, end) where a blank line ends before end, or -1
++function _pemFirstBlankLine(str, hasBlankLine, start, end) {
++  if(!hasBlankLine) {
++    return -1;
++  }
++  var match = /\r?\n\r?\n/.exec(str.slice(start, end));
++  return match && start + match.index + match[0].length < end ?
++    start + match.index : -1;
++}
++

@@ -1,0 +1,123 @@
+--- a/index.js
++++ b/index.js
+@@ -203,14 +203,21 @@
+ 
+ // Sets a header value on the current native request
+ RedirectableRequest.prototype.setHeader = function (name, value) {
+-  this._options.headers[name] = value;
+   this._currentRequest.setHeader(name, value);
++  var headers = this._options.headers;
++  removeMatchingHeaders({ test: function (header) {
++    return header.toLowerCase() === name.toLowerCase();
++  } }, headers);
++  if (Array.isArray(headers)) headers.push(name, value);
++  else headers[name] = value;
+ };
+ 
+ // Clears a header value on the current native request
+ RedirectableRequest.prototype.removeHeader = function (name) {
+-  delete this._options.headers[name];
+   this._currentRequest.removeHeader(name);
++  removeMatchingHeaders({ test: function (header) {
++    return header.toLowerCase() === name.toLowerCase();
++  } }, this._options.headers);
+ };
+ 
+ // Global timeout for all underlying requests
+@@ -302,13 +309,9 @@
+   if (!options.headers) {
+     options.headers = {};
+   }
+-  // Convert [header1, value1, header2, value2, …] to object
++  // Retain Node's ordered raw-header representation, including duplicates.
+   else if (Array.isArray(options.headers)) {
+-    var headerList = options.headers;
+-    options.headers = {};
+-    for (var i = 0; i < headerList.length; i += 2) {
+-      options.headers[headerList[i]] = headerList[i + 1];
+-    }
++    options.headers = options.headers.slice();
+   }
+   // Ensure sensitive headers are always present
+   if (!Array.isArray(options.sensitiveHeaders)) {
+@@ -452,10 +455,17 @@
+   var requestHeaders;
+   var beforeRedirect = this._options.beforeRedirect;
+   if (beforeRedirect) {
+-    requestHeaders = Object.assign({
++    requestHeaders = {
+       // The Host header was set by nativeProtocol.request
+       Host: response.req.getHeader("host"),
+-    }, this._options.headers);
++    };
++    var recordedHeaders = headerSnapshot(this._options.headers);
++    Object.keys(recordedHeaders).forEach(function (name) {
++      Object.defineProperty(requestHeaders, name, {
++        value: recordedHeaders[name], enumerable: true,
++        writable: true, configurable: true,
++      });
++    });
+   }
+ 
+   // RFC7231§6.4: Automatic redirection needs to done with
+@@ -499,6 +509,11 @@
+     removeMatchingHeaders(this._headerFilter, this._options.headers);
+   }
+ 
++  // Native raw-header arrays do not synthesize Host after a redirect.
++  if (Array.isArray(this._options.headers)) {
++    this._options.headers.push("Host", redirectUrl.host);
++  }
++
+   // Evaluate the beforeRedirect callback
+   if (isFunction(beforeRedirect)) {
+     var responseDetails = {
+@@ -636,12 +651,44 @@
+   return spread;
+ }
+ 
++function headerSnapshot(headers) {
++  if (!Array.isArray(headers)) return headers;
++  var result = Object.create(null);
++  var names = Object.create(null);
++  for (var i = 0; i < headers.length; i += 2) {
++    var name = headers[i], lower = name.toLowerCase();
++    if (Object.prototype.hasOwnProperty.call(names, lower)) {
++      var key = names[lower];
++      if (!Array.isArray(result[key])) result[key] = [result[key]];
++      result[key].push(headers[i + 1]);
++    }
++    else {
++      names[lower] = name;
++      result[name] = headers[i + 1];
++    }
++  }
++  return result;
++}
++
+ function removeMatchingHeaders(regex, headers) {
+   var lastValue;
+-  for (var header in headers) {
+-    if (regex.test(header)) {
+-      lastValue = headers[header];
+-      delete headers[header];
++  if (Array.isArray(headers)) {
++    for (var i = 0; i < headers.length;) {
++      if (regex.test(headers[i])) {
++        lastValue = headers[i + 1];
++        headers.splice(i, 2);
++      }
++      else {
++        i += 2;
++      }
++    }
++  }
++  else {
++    for (var header in headers) {
++      if (regex.test(header)) {
++        lastValue = headers[header];
++        delete headers[header];
++      }
+     }
+   }
+   return (lastValue === null || typeof lastValue === "undefined") ?

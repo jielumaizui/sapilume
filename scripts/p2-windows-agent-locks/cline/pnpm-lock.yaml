@@ -4,6 +4,29 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  '@ai-sdk/provider-utils@3.0.37>undici': 6.28.1
+
+patchedDependencies:
+  '@ai-sdk/provider-utils@5.0.0':
+    hash: c8fb5be8e6fb6d5d09b1564bda35ab5b950087a6f39a9c40fdbf90e8d8e31b46
+    path: patches/ai-sdk-provider-utils@5.0.0.patch
+  '@opentelemetry/core@2.6.1':
+    hash: ad0f6966802789c4f4bba01cbd98f3c6d133eec44782e2a824a2fe0c8dae8285
+    path: patches/opentelemetry-core@2.6.1.patch
+  '@simple-git/argv-parser@1.1.1':
+    hash: 28d02d4e67ff678b9c13a38dc0a9f4449f1896b8c43c15969c3bea70480222e5
+    path: patches/simple-git-argv-parser@1.1.1.patch
+  follow-redirects@1.16.3:
+    hash: 885ef096d96009243254a999c87b271588ba2bc1695d6993e66ca156b803c9b5
+    path: patches/follow-redirects@1.16.3.patch
+  hono@4.13.21:
+    hash: c7e32df2ae9e34f1f9323b6219cac192e4f385a9047e46e97d6638600b89c6b2
+    path: patches/hono@4.13.21.patch
+  node-forge@1.4.4:
+    hash: bb411bdac19abac8fd66d2ec1aba6c009cc374eff403e376f22dc8b1cd18e8fa
+    path: patches/node-forge@1.4.4.patch
+
 importers:
 
   .:
@@ -267,10 +290,6 @@ packages:
   '@dabh/diagnostics@2.0.9':
     resolution: {integrity: sha512-R6siwR65Hm+3yfgP7o8DKhNvputQAwfoz9zTc3kyDudnomj2/BcLmD+uGQQPICjuFUp8ounPBU+jmKsocwVVAg==}
 
-  '@fastify/busboy@2.1.1':
-    resolution: {integrity: sha512-vBZP4NlzfOlerQTnba4aqZoMhE/a9HY7HRqoOPaETQcSQuWEIyZMHGfVu6w9wGtGK5fED5qRs2DteVCjOH60sA==}
-    engines: {node: '>=14'}
-
   '@hono/node-server@2.1.1':
     resolution: {integrity: sha512-ELuehkj5VCBdgEw9zs+ivkKwyzzUCSQuE96YmiPvn1ECBoZCczbFXJLeEGMTYjphP6gydh4pHMqEYPVMYUVgQg==}
     engines: {node: '>=20'}
@@ -425,18 +444,21 @@ packages:
   '@opentelemetry/sdk-trace-base@2.11.0':
     resolution: {integrity: sha512-H19x/TX/LZdqiYOjM7fqtSxwlplC5pgelavqbQdHbhdq0q/AI/TGkM2dfGuuynTXmJPeF2HoZVoPDu+TGoW78A==}
     engines: {node: ^18.19.0 || >=20.6.0}
+    deprecated: Use @opentelemetry/sdk-trace package
     peerDependencies:
       '@opentelemetry/api': '>=1.3.0 <1.10.0'
 
   '@opentelemetry/sdk-trace-base@2.6.1':
     resolution: {integrity: sha512-r86ut4T1e8vNwB35CqCcKd45yzqH6/6Wzvpk2/cZB8PsPLlZFTvrh8yfOS3CYZYcUmAx4hHTZJ8AO8Dj8nrdhw==}
     engines: {node: ^18.19.0 || >=20.6.0}
+    deprecated: Use @opentelemetry/sdk-trace package
     peerDependencies:
       '@opentelemetry/api': '>=1.3.0 <1.10.0'
 
   '@opentelemetry/sdk-trace-node@2.11.0':
     resolution: {integrity: sha512-CuvCMJmZxswhNLlM2LfuLOW3h3fZujA4hsG4B+Sz4dX2zvaXO8Ng74cnDHWD64gLszTlhiG3c0iNUjj4g+0/sA==}
     engines: {node: ^18.19.0 || >=20.6.0}
+    deprecated: Use @opentelemetry/sdk-trace package
     peerDependencies:
       '@opentelemetry/api': '>=1.0.0 <1.10.0'
 
@@ -524,6 +546,9 @@ packages:
   '@smithy/core@3.34.1':
     resolution: {integrity: sha512-dLcOUxz8YCv1RZUMKq6GbyUf95pLbrqh34bPvpCZ1+CByFF31BEAFewZjsGCnVsZTKdThNENfGyAgk2TJqVwSw==}
     engines: {node: '>=18.0.0'}
+    deprecated: |-
+      Deprecated due to a bug in custom logger data redaction. Upgrade to the latest version. If you used a custom logger with this
+        version, review your logs and rotate any credentials or other secrets. See https://github.com/aws/aws-sdk-js-v3/issues/8393.
 
   '@smithy/credential-provider-imds@4.5.2':
     resolution: {integrity: sha512-A9uSdn72ozbRUSit0eib0TW7nXuNPlaeM0zcGkJ+nE6tFcSDbnmtwoxbTCFBukVQcszDAyvsd7+rTduPTXpygg==}
@@ -834,8 +859,8 @@ packages:
   fn.name@1.1.0:
     resolution: {integrity: sha512-GRnmB5gPyJpAhTQdSZTSp9uaPSvl09KoYcMQtsB9rQoOmzs9dH6ffeccH+Z+cv6P68Hu5bC6JjRh4Ah/mHSNRw==}
 
-  follow-redirects@1.16.0:
-    resolution: {integrity: sha512-y5rN/uOsadFT/JfYwhxRS5R7Qce+g3zG97+JrtFZlC9klX/W5hD7iiLzScI4nZqUS7DNUdhPgw4xI8W2LuXlUw==}
+  follow-redirects@1.16.3:
+    resolution: {integrity: sha512-toOSoqN6d51Wjf1aOFJYcoVv1aND9rj/CwjLU0Vz40oDuSpWDayCeKe4JpL5NL0WdFvoOOCI3BRo69HahjbR1A==}
     engines: {node: '>=4.0'}
     peerDependencies:
       debug: '*'
@@ -902,8 +927,8 @@ packages:
     resolution: {integrity: sha512-T2UbfbBEF32wiepXIsMlTW9+dDYC6wMh/t/vYA4tuOMKqWz/n3vr1NFSxQiyP+zk2mXsoMA/i/7qV6LKut1t1A==}
     engines: {node: '>= 0.4'}
 
-  hono@4.13.14:
-    resolution: {integrity: sha512-yhRLQ21U6qa9Hsu2N7Qcbh8tE+WKEcoErjIo56LeSGiGXGp9sA7UpE86Ui9uexb61KakiGwuHMn2QdV7w6i6kQ==}
+  hono@4.13.21:
+    resolution: {integrity: sha512-h9UsguqfVk4kjUwLvQpHOmOaJpW10jz9lp8bvKUUa04wJG/fabKFBqXZ06D6LFaeKQZtUZRVeg0gfkTTEsX7Mw==}
     engines: {node: '>=16.9.0'}
 
   http-errors@2.0.1:
@@ -1067,8 +1092,8 @@ packages:
     resolution: {integrity: sha512-dRB78srN/l6gqWulah9SrxeYnxeddIG30+GOqK/9OlLVyLg3HPnr6SqOWTWOXKRwC2eGYCkZ59NNuSgvSrpgOA==}
     engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
 
-  node-forge@1.4.2:
-    resolution: {integrity: sha512-rRtAR5XLJ8gCKd9du4qrKAsgCG1ObGP4gLeNJMa4vYSeq4bmBMOJk5IHkrviBV0q7uoAJlVd8HEQYQSVUb4FGQ==}
+  node-forge@1.4.4:
+    resolution: {integrity: sha512-T6VRRpF3+czIGcXW/LOeoD7Ej28d8CF1UMEAbJyJRUtYMvyXAgxUPW2kbUibumvV9LiUQAznJOFyeYclzSJMMg==}
     engines: {node: '>= 6.13.0'}
 
   node-int64@0.4.0:
@@ -1248,10 +1273,6 @@ packages:
   undici-types@8.9.0:
     resolution: {integrity: sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg==}
 
-  undici@5.29.0:
-    resolution: {integrity: sha512-raqeBD6NQK4SkWhQzeYKd1KmIG6dllBOTt55Rmkt4HtI9mwdWtJljnrXjAFUBLTSN67HWrOIZ3EPF4kjUw80Bg==}
-    engines: {node: '>=14.0'}
-
   undici@6.28.1:
     resolution: {integrity: sha512-zWpdTVD54H48CIybL0rWQ3ukpb9d23wM7eH5RtfdmeP70cWHNjtfo7P4vZX+5CoDcO53J4Pu5uXp7lNfjc6DRA==}
     engines: {node: '>=18.17'}
@@ -1348,7 +1369,7 @@ snapshots:
   '@ai-sdk/gateway@4.0.2(zod@4.6.4)':
     dependencies:
       '@ai-sdk/provider': 4.0.0
-      '@ai-sdk/provider-utils': 5.0.0(zod@4.6.4)
+      '@ai-sdk/provider-utils': 5.0.0(patch_hash=c8fb5be8e6fb6d5d09b1564bda35ab5b950087a6f39a9c40fdbf90e8d8e31b46)(zod@4.6.4)
       '@vercel/oidc': 3.2.0
       zod: 4.6.4
 
@@ -1416,7 +1437,7 @@ snapshots:
       '@ai-sdk/provider': 2.0.4
       '@standard-schema/spec': 1.1.0
       eventsource-parser: 3.1.1
-      undici: 5.29.0
+      undici: 6.28.1
       zod: 3.25.76
 
   '@ai-sdk/provider-utils@4.0.51(zod@4.6.4)':
@@ -1427,7 +1448,7 @@ snapshots:
       undici: 6.28.1
       zod: 4.6.4
 
-  '@ai-sdk/provider-utils@5.0.0(zod@4.6.4)':
+  '@ai-sdk/provider-utils@5.0.0(patch_hash=c8fb5be8e6fb6d5d09b1564bda35ab5b950087a6f39a9c40fdbf90e8d8e31b46)(zod@4.6.4)':
     dependencies:
       '@ai-sdk/provider': 4.0.0
       '@standard-schema/spec': 1.1.0
@@ -1757,11 +1778,9 @@ snapshots:
       enabled: 2.0.0
       kuler: 2.0.0
 
-  '@fastify/busboy@2.1.1': {}
-
-  '@hono/node-server@2.1.1(hono@4.13.14)':
+  '@hono/node-server@2.1.1(hono@4.13.21(patch_hash=c7e32df2ae9e34f1f9323b6219cac192e4f385a9047e46e97d6638600b89c6b2))':
     dependencies:
-      hono: 4.13.14
+      hono: 4.13.21(patch_hash=c7e32df2ae9e34f1f9323b6219cac192e4f385a9047e46e97d6638600b89c6b2)
 
   '@jerome-benoit/sap-ai-provider@4.8.0(ai@7.0.99(zod@4.6.4))':
     dependencies:
@@ -1811,7 +1830,7 @@ snapshots:
 
   '@modelcontextprotocol/sdk@1.32.1(zod@4.6.4)':
     dependencies:
-      '@hono/node-server': 2.1.1(hono@4.13.14)
+      '@hono/node-server': 2.1.1(hono@4.13.21(patch_hash=c7e32df2ae9e34f1f9323b6219cac192e4f385a9047e46e97d6638600b89c6b2))
       ajv: 8.20.0
       ajv-formats: 3.0.1(ajv@8.20.0)
       content-type: 1.0.5
@@ -1821,7 +1840,7 @@ snapshots:
       eventsource-parser: 3.1.1
       express: 5.3.0
       express-rate-limit: 8.7.1(express@5.3.0)
-      hono: 4.13.14
+      hono: 4.13.21(patch_hash=c7e32df2ae9e34f1f9323b6219cac192e4f385a9047e46e97d6638600b89c6b2)
       jose: 6.2.12
       json-schema-typed: 8.0.2
       pkce-challenge: 5.0.1
@@ -1855,7 +1874,7 @@ snapshots:
       '@opentelemetry/api': 1.9.1
       '@opentelemetry/semantic-conventions': 1.43.0
 
-  '@opentelemetry/core@2.6.1(@opentelemetry/api@1.9.1)':
+  '@opentelemetry/core@2.6.1(patch_hash=ad0f6966802789c4f4bba01cbd98f3c6d133eec44782e2a824a2fe0c8dae8285)(@opentelemetry/api@1.9.1)':
     dependencies:
       '@opentelemetry/api': 1.9.1
       '@opentelemetry/semantic-conventions': 1.43.0
@@ -1864,7 +1883,7 @@ snapshots:
     dependencies:
       '@opentelemetry/api': 1.9.1
       '@opentelemetry/api-logs': 0.214.0
-      '@opentelemetry/core': 2.6.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/core': 2.6.1(patch_hash=ad0f6966802789c4f4bba01cbd98f3c6d133eec44782e2a824a2fe0c8dae8285)(@opentelemetry/api@1.9.1)
       '@opentelemetry/otlp-exporter-base': 0.214.0(@opentelemetry/api@1.9.1)
       '@opentelemetry/otlp-transformer': 0.214.0(@opentelemetry/api@1.9.1)
       '@opentelemetry/sdk-logs': 0.214.0(@opentelemetry/api@1.9.1)
@@ -1872,7 +1891,7 @@ snapshots:
   '@opentelemetry/exporter-metrics-otlp-http@0.214.0(@opentelemetry/api@1.9.1)':
     dependencies:
       '@opentelemetry/api': 1.9.1
-      '@opentelemetry/core': 2.6.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/core': 2.6.1(patch_hash=ad0f6966802789c4f4bba01cbd98f3c6d133eec44782e2a824a2fe0c8dae8285)(@opentelemetry/api@1.9.1)
       '@opentelemetry/otlp-exporter-base': 0.214.0(@opentelemetry/api@1.9.1)
       '@opentelemetry/otlp-transformer': 0.214.0(@opentelemetry/api@1.9.1)
       '@opentelemetry/resources': 2.6.1(@opentelemetry/api@1.9.1)
@@ -1881,7 +1900,7 @@ snapshots:
   '@opentelemetry/exporter-trace-otlp-http@0.214.0(@opentelemetry/api@1.9.1)':
     dependencies:
       '@opentelemetry/api': 1.9.1
-      '@opentelemetry/core': 2.6.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/core': 2.6.1(patch_hash=ad0f6966802789c4f4bba01cbd98f3c6d133eec44782e2a824a2fe0c8dae8285)(@opentelemetry/api@1.9.1)
       '@opentelemetry/otlp-exporter-base': 0.214.0(@opentelemetry/api@1.9.1)
       '@opentelemetry/otlp-transformer': 0.214.0(@opentelemetry/api@1.9.1)
       '@opentelemetry/resources': 2.6.1(@opentelemetry/api@1.9.1)
@@ -1890,14 +1909,14 @@ snapshots:
   '@opentelemetry/otlp-exporter-base@0.214.0(@opentelemetry/api@1.9.1)':
     dependencies:
       '@opentelemetry/api': 1.9.1
-      '@opentelemetry/core': 2.6.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/core': 2.6.1(patch_hash=ad0f6966802789c4f4bba01cbd98f3c6d133eec44782e2a824a2fe0c8dae8285)(@opentelemetry/api@1.9.1)
       '@opentelemetry/otlp-transformer': 0.214.0(@opentelemetry/api@1.9.1)
 
   '@opentelemetry/otlp-transformer@0.214.0(@opentelemetry/api@1.9.1)':
     dependencies:
       '@opentelemetry/api': 1.9.1
       '@opentelemetry/api-logs': 0.214.0
-      '@opentelemetry/core': 2.6.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/core': 2.6.1(patch_hash=ad0f6966802789c4f4bba01cbd98f3c6d133eec44782e2a824a2fe0c8dae8285)(@opentelemetry/api@1.9.1)
       '@opentelemetry/resources': 2.6.1(@opentelemetry/api@1.9.1)
       '@opentelemetry/sdk-logs': 0.214.0(@opentelemetry/api@1.9.1)
       '@opentelemetry/sdk-metrics': 2.6.1(@opentelemetry/api@1.9.1)
@@ -1913,14 +1932,14 @@ snapshots:
   '@opentelemetry/resources@2.6.1(@opentelemetry/api@1.9.1)':
     dependencies:
       '@opentelemetry/api': 1.9.1
-      '@opentelemetry/core': 2.6.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/core': 2.6.1(patch_hash=ad0f6966802789c4f4bba01cbd98f3c6d133eec44782e2a824a2fe0c8dae8285)(@opentelemetry/api@1.9.1)
       '@opentelemetry/semantic-conventions': 1.43.0
 
   '@opentelemetry/sdk-logs@0.214.0(@opentelemetry/api@1.9.1)':
     dependencies:
       '@opentelemetry/api': 1.9.1
       '@opentelemetry/api-logs': 0.214.0
-      '@opentelemetry/core': 2.6.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/core': 2.6.1(patch_hash=ad0f6966802789c4f4bba01cbd98f3c6d133eec44782e2a824a2fe0c8dae8285)(@opentelemetry/api@1.9.1)
       '@opentelemetry/resources': 2.6.1(@opentelemetry/api@1.9.1)
       '@opentelemetry/semantic-conventions': 1.43.0
 
@@ -1933,7 +1952,7 @@ snapshots:
   '@opentelemetry/sdk-metrics@2.6.1(@opentelemetry/api@1.9.1)':
     dependencies:
       '@opentelemetry/api': 1.9.1
-      '@opentelemetry/core': 2.6.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/core': 2.6.1(patch_hash=ad0f6966802789c4f4bba01cbd98f3c6d133eec44782e2a824a2fe0c8dae8285)(@opentelemetry/api@1.9.1)
       '@opentelemetry/resources': 2.6.1(@opentelemetry/api@1.9.1)
 
   '@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1)':
@@ -1947,7 +1966,7 @@ snapshots:
   '@opentelemetry/sdk-trace-base@2.6.1(@opentelemetry/api@1.9.1)':
     dependencies:
       '@opentelemetry/api': 1.9.1
-      '@opentelemetry/core': 2.6.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/core': 2.6.1(patch_hash=ad0f6966802789c4f4bba01cbd98f3c6d133eec44782e2a824a2fe0c8dae8285)(@opentelemetry/api@1.9.1)
       '@opentelemetry/resources': 2.6.1(@opentelemetry/api@1.9.1)
       '@opentelemetry/semantic-conventions': 1.43.0
 
@@ -2110,7 +2129,7 @@ snapshots:
 
   '@simple-git/args-pathspec@1.0.3': {}
 
-  '@simple-git/argv-parser@1.1.1':
+  '@simple-git/argv-parser@1.1.1(patch_hash=28d02d4e67ff678b9c13a38dc0a9f4449f1896b8c43c15969c3bea70480222e5)':
     dependencies:
       '@simple-git/args-pathspec': 1.0.3
 
@@ -2200,7 +2219,7 @@ snapshots:
     dependencies:
       '@ai-sdk/gateway': 4.0.2(zod@4.6.4)
       '@ai-sdk/provider': 4.0.0
-      '@ai-sdk/provider-utils': 5.0.0(zod@4.6.4)
+      '@ai-sdk/provider-utils': 5.0.0(patch_hash=c8fb5be8e6fb6d5d09b1564bda35ab5b950087a6f39a9c40fdbf90e8d8e31b46)(zod@4.6.4)
       zod: 4.6.4
 
   ai@7.0.99(zod@4.6.4):
@@ -2239,7 +2258,7 @@ snapshots:
 
   axios@1.20.0:
     dependencies:
-      follow-redirects: 1.16.0
+      follow-redirects: 1.16.3(patch_hash=885ef096d96009243254a999c87b271588ba2bc1695d6993e66ca156b803c9b5)
       form-data: 4.0.6
       https-proxy-agent: 5.0.1
       proxy-from-env: 2.1.0
@@ -2479,7 +2498,7 @@ snapshots:
 
   fn.name@1.1.0: {}
 
-  follow-redirects@1.16.0: {}
+  follow-redirects@1.16.3(patch_hash=885ef096d96009243254a999c87b271588ba2bc1695d6993e66ca156b803c9b5): {}
 
   form-data@4.0.6:
     dependencies:
@@ -2558,7 +2577,7 @@ snapshots:
     dependencies:
       function-bind: 1.1.2
 
-  hono@4.13.14: {}
+  hono@4.13.21(patch_hash=c7e32df2ae9e34f1f9323b6219cac192e4f385a9047e46e97d6638600b89c6b2): {}
 
   http-errors@2.0.1:
     dependencies:
@@ -2602,7 +2621,7 @@ snapshots:
 
   jks-js@1.1.7:
     dependencies:
-      node-forge: 1.4.2
+      node-forge: 1.4.4(patch_hash=bb411bdac19abac8fd66d2ec1aba6c009cc374eff403e376f22dc8b1cd18e8fa)
       node-int64: 0.4.0
       node-rsa: 1.1.1
 
@@ -2711,7 +2730,7 @@ snapshots:
       fetch-blob: 3.2.0
       formdata-polyfill: 4.0.10
 
-  node-forge@1.4.2: {}
+  node-forge@1.4.4(patch_hash=bb411bdac19abac8fd66d2ec1aba6c009cc374eff403e376f22dc8b1cd18e8fa): {}
 
   node-int64@0.4.0: {}
 
@@ -2883,7 +2902,7 @@ snapshots:
       '@kwsites/file-exists': 1.1.1
       '@kwsites/promise-deferred': 1.1.1
       '@simple-git/args-pathspec': 1.0.3
-      '@simple-git/argv-parser': 1.1.1
+      '@simple-git/argv-parser': 1.1.1(patch_hash=28d02d4e67ff678b9c13a38dc0a9f4449f1896b8c43c15969c3bea70480222e5)
       debug: 4.4.3
     transitivePeerDependencies:
       - supports-color
@@ -2911,10 +2930,6 @@ snapshots:
       mime-types: 3.0.2
 
   undici-types@8.9.0: {}
-
-  undici@5.29.0:
-    dependencies:
-      '@fastify/busboy': 2.1.1
 
   undici@6.28.1: {}
 

@@ -2572,30 +2572,133 @@ B956 对本批独立 SQLite 合成进程尝试 DTrace，实际退出 1：SIP 开
 
 当前 SE-01、IL-02 按用户指令暂缓；其余事项中仍有 PERF-01 的实际性能红项及八项依赖采用 HOLD，不能宣称全部闭合。B948–B951 及其他在途代码保留；未提交、未推送。后续文档整理独立核验，不把文档后的工作树冒充上述完整门受测 tree。
 
-### B957：Source 覆盖索引候选与依赖实际 owner 根因复验（执行中）
+### B957—B959：Source 根因、候选淘汰与完整门（执行中）
 
-保留 B948–B956 和入口工作树；SE-01、IL-02 继续按本轮范围暂缓。有效 ABBA 对照已确认完整 Cognition 头扫描的覆盖索引消除逐行回表：两次候选级联 confirm p95 为 740.664/748.444 ms，基线为 1016.099/1072.111 ms；所有原规模、断言和阈值保持。初轮配置实际四次均为基线，证据保留且不计覆盖索引资格。
+保留 B948–B956 和入口工作树；SE-01、IL-02 按本轮指令暂缓。B957 覆盖索引消除完整 Cognition 头扫描的逐行回表；有效 ABBA 中候选级联 confirm p95 为 740.664/748.444 ms，基线为 1016.099/1072.111 ms。初轮配置实际四次均为基线，不计覆盖索引资格。forward-only 0074 迁移保留原摘要编码、完整头集合和 watermark，补齐实际恢复消费者及 schema 投影。原完整 Source 分母 35 PASS，quote lag p99 为 5.466495 ms，级联 confirm p95/p99 为 892.300167/1041.205542 ms。该结果不代签 B954 红项。
 
-隔离正式迁移候选 tree `139bea844445bb597bc902e966a7239117ebe353` 增加 forward-only 0074 索引迁移，原摘要和 watermark 算法不变。迁移回滚/重开及原完整头摘要、损坏计数拒绝共 3 PASS，构建 PASS；完整 Source 性能分母正在执行。当前主工作树未采用该迁移，schema 投影更新、quote 延迟根因和稳定候选完整 17 门仍待完成。B954 的 16/17 RED 保持原判。
+隔离正式候选冻结为提交 `3482eaaf4d7505b6fcc82ca5ea5e4d637e384cff`、tree `977794c87f4b551a444e5f57b62b4250cb5e1d2f`，父提交为主工作树 HEAD；包含入口在途改动并保留原证据。只在私有工作树提交，主工作树尚未采用。schema 扩展复验首轮 415 PASS/10 FAIL/12 SKIP、次轮 477 PASS/1 FAIL/12 SKIP，当前版本断言修正后的受影响复验 PASS；源码质量和 standing PASS。完整 17 门首轮因隔离 PATH 缺 Codex CLI 阻断根测试，已结束该次运行并保留日志；补齐已安装 CLI 路径、核验 0.147.0 和先决条件后，新隔离 profile 上重新执行原完整入口。
 
-官方 node-forge 1.4.4 原 owner 矩阵 68 PASS（含同候选 JKS 消费者）；并非完整 89 项依赖矩阵或编译 Cline 原生资格。官方 OpenClaw 2026.11.7 原八重定向场景为 6 PASS/2 FAIL，根因是资源 fetch 显式选择跨源 replay；同一实际 owner 的隔离 reject 策略候选 8 PASS。原官方文件、下载完整性和失败日志保留，未将补丁伪装成官方安装产物；8 项依赖 HOLD 尚未整体闭合。
+引用专项另出现 plain 窗口 lag p99=54.978943 ms 和原生观察窗口 51.210623 ms。早期 SQL 观察器调用数为零，明确标记无效；后续校准到实际 CheckpointSqliteDatabase，原生采样无丢弃，以事务 ID 关联 WAL pwrite/fsync 等待与事务提交。失败窗口两笔 WAL EOF 扩展写入分别等待 29.728/29.528 ms，线程 CPU 仅 0.078/0.097 ms；另捕获 24 字节帧头写入 26.880 ms。物理预分配原型仍超限且曾阻塞 107.498 ms，否决。发现本轮保留的合成数据库使卷可用空间降至 7.7 GiB；39 个本批已结束窗口的数据库按清单逐个压缩、解压字节数与 SHA256 校验后去除冗余未压缩副本，保留原始日志、采样、WAL 和基线，恢复约 29 GiB 空间。不能据此倒推 B954 的磁盘条件。
 
-证据：`/Users/zhuwei/Documents/Codex/sapilume-optimization-repair-2026-10-26/evidence/batch-957-source-and-dependency-roots.0rxn0h6s/REPORT.md`。仅本批隔离合成数据/profile；未触及实际 reset、真实 profile、Keychain、launchd、remote CI、物理 Windows 或发布，未推送。
+B958 在另一私有工作树尝试合并 WAL 单帧头与页内容，保留 FULL 和原同步、错误及发布 owner。构建、关联 53 PASS/7 平台 SKIP、9 项实际短写/写入/提交帧/fsync 故障注入及五种页大小恢复通过。原 quote ABBA 四窗口均过门槛，但未呈现稳定收益，因此不采用原生补丁；B957 完整门不拼接该候选证据。
 
-### B959：完整门发现的当前迁移列表补齐
+依赖原 89 项 Forge/JKS/Hono 功能矩阵通过。Forge 1.4.4 三个不同扫描候选逐步缩小普通 PEM 回退，但原 99,660 操作的 PEM p95 比值仍为 1.482608、1.205754、1.074812，均未取得采用资格；第四个候选原功能及 5,024 组 string/Buffer 差分通过，原性能 PEM p95 比值 1.070149，仍否决。Hono 4.13.21 原 38,400 请求中静态路径 p95 比值 1.058275，仍未合格；去除无百分号路径冗余解码的独立候选通过原 14 项及 CJS/ESM 共 24,048 次输入差分；原 38,400 请求静态/拒绝/POST p95 比值为 0.915396/0.904102/0.963833，只构成这些库级场景不退步证据。follow-redirects 的原数组转对象丢值反例保留；保留有序数组并同步敏感 header 清理的候选通过 22 项隔离 loopback 验证，尚非原完整采用分母。官方 OpenClaw 2026.11.7 资源入口仍有跨源 POST 重放，原八场景 6 PASS/2 FAIL；同一实际 owner 的 reject 策略候选 8 PASS。Cline 编译消费者、官方父链/安装完整性及原生平台资格仍单列，8 项 HOLD 未整体闭合。
 
-B957 冻结候选的完整根测试记录 Core 5163 PASS/3 FAIL/350 SKIP。三个失败来自两处最新迁移列表仍止于 73，实际已经应用新增 74；外部搜索的 COMPLETED/FAILED 结算和 legacy grant 迁移的后续语义断言未删除。修正为完整列举至 74 后，关联两文件 48 PASS，构建与源码质量 PASS。原红项和因其结束的聚合运行保留，后续在新的精确候选、隔离 profile 上从头执行完整 17 门。生产逻辑保持 B957 的覆盖索引候选，B958 原生写入原型未采用。
+完整证据分别位于外部施工目录 `evidence/batch-957-source-and-dependency-roots.0rxn0h6s/` 和 `evidence/batch-958-wal-frame-write.yznnlpk2/`。当前完整门执行中；主工作树和真实 profile、实际 reset、Keychain、launchd、remote CI、物理 Windows、发布边界保持，未推送。
 
-SE-01、IL-02 仍按用户范围暂缓，依赖的源代码候选验证不替代安装、编译消费者或原生平台资格；未推送。详细日志见外部施工目录 `evidence/batch-959-source-index-qualification.7l6s18y7/`。
+B957 第二次完整门 Core 根测试为 5163 PASS/3 FAIL/350 SKIP，失败为两个测试文件的三项完整迁移列表仍止于 73；已结束本轮进程并保留失败，不拼接后续阶段。B959 在相同生产候选上为这三项列表追加 74，保留原断言；关联 48 项、构建、源码质量及 standing 通过。私有分支候选提交 `eaf5ee4f5383c60d6223aded51abc1153d44832d`、tree `377b4a36aca6526f1a90f49458742e915a028f02`，用本轮新建隔离 profile 从头执行完整 17 门，主工作树未采用。原日志、精确身份及本轮回执位于外部 `evidence/batch-959-source-index-qualification.7l6s18y7/`。standing 中 Git 历史读取较慢但最终正常退出，未出现新的平台权限拦截。
 
-### B960：覆盖率测试身份同步与完整门重启
+B959 覆盖率测试执行通过，但替代覆盖owner的审查SHA仍绑定schema更新前的测试文件，正式覆盖率门RED；原Source分母随后通过：quote lag p99=6.285695 ms，级联confirm p95/p99=642.222875/660.025750 ms。该轮已结束，后续未运行阶段不拼接。B960仅同步这一个测试身份，保留全部owner与断言；关联13项、构建、源码质量和standing通过。私有候选 `77a31f4e5575211cfd3cf363ea5b0317eeb19746`、tree `86872704d6b706a033903035fae3693726758641` 在本轮新profile上从头执行完整17门，主工作树仍未采用。证据位于外部 `evidence/batch-960-coverage-binding.zgjewy46/`。
 
-B959 同候选根功能6582 PASS/394 SKIP、E2E236 PASS/10 SKIP；覆盖率测试通过，但替代覆盖owner仍绑定package-candidate-attestation.test.ts的旧摘要，正确拒绝采用。该测试只更新三处schema73→74的完整断言，本批只同步其审查SHA；所有owner、testNamePatterns、支持源码摘要和门槛保留。全表静态摘要复核及原覆盖率owner检查通过，新的完整门仍须从头执行，旧运行不改签。
+B960 原完整17门最终16 PASS/1 RED/0 BLOCKED；原16性能入口全部通过，quote lag p99=4.385151 ms，级联confirm p95/p99=592.332959/597.213917 ms。根6582 PASS/394 SKIP、E2E236 PASS/10 SKIP、31覆盖owner通过。唯一RED为恢复分类测试仍期待325个归属对象，而0074新增索引后为326。该阶段7 PASS/1 FAIL，后续恢复行为及15项变异未执行；实际707项变异为704 KILLED/3 COVERAGE_REJECTED，目标全恢复。工作树干净，进程已结束。原722分母保持，B961仅修正精确计数后先复验完整恢复专项，再从头跑原完整17门。主工作树产品代码尚未采用，历史回执保留，未推送。
 
-B959 原Source性能分母完成：quote lag p99=6.285695 ms，级联confirm p95/p99=642.222875/660.025750 ms，原阈值和安全断言保持；其coverage绑定RED及停止后的未运行阶段独立记录。Source测量不拼接到本批验收。B958原生写入原型仍未采用，SE-01/IL-02保持暂缓，8项依赖按父链、编译消费者、安装与平台缺口继续HOLD。主工作树尚未采用；未推送。证据见外部施工目录 `evidence/batch-960-coverage-binding.zgjewy46/`。
+B961 私有候选 `59286d9cffa0026564c2f434063ff88f5580f59a`、tree `b37edb37d901ecbe70f416a9eb592fc4e6504153` 仅更新恢复对象精确计数。完整恢复专项分类8 PASS、Core200 PASS/6 SKIP、UI34 PASS、Chromium1 PASS、15项变异全部KILLED；源码质量和standing通过。首次专项浏览器未启动即因隔离HOME缺二进制路径失败，保留原日志；显式指定已安装浏览器缓存、使用全新隔离profile后从头通过该门。原17阶段现从头执行，73个原性能文件未改。Forge第五扫描候选功能通过，原330观测/99660操作PEM p95比值1.060721仍FAIL，未采用。8项依赖HOLD及各自实际消费者/安装/原生平台缺口见外部 `evidence/batch-961-schema-count.p8u04ixn/dependency-current-disposition.json`；主工作树产品代码尚未采用，未推送。
 
-### B961：恢复 schema 对象计数与完整门重启
+## B961：Source 覆盖索引与同候选完整本地门（2026-11-23）
 
-B960 原16个性能叶子全部通过：300000 Source、32并发引用 lag p99=4.385151 ms，原33组级联确认 p95/p99=592.332959/597.213917 ms；根测试6582 PASS/394 SKIP、E2E236 PASS/10 SKIP、31个关键覆盖owner通过。完整门恢复阶段发现独立分类测试仍期待325个归属对象，新增0074索引后实际为326。原RED及完整回执保留于外部施工目录 `evidence/batch-960-coverage-binding.zgjewy46/`，不以局部通过改签。
+B961 隔离候选 `59286d9cffa0026564c2f434063ff88f5580f59a` / tree `b37edb37d901ecbe70f416a9eb592fc4e6504153` 在 macOS arm64、Node 24.19.0 / pnpm 10.30.3 上完成原 17 项本地门：**17 PASS / 0 RED / 0 BLOCKED**。原 722 项变异结果为 719 KILLED、3 COVERAGE_REJECTED，目标全部恢复，候选保持干净，运行进程组已收回。未拼接 B960 或任何旧候选的结果。
 
-本批仅将该结构断言更新为326；分类表数215、精确deepEqual、缺失/重复/错误归属/新增对象及权限seed漂移的拒绝断言全部保留。构建、完整关联恢复门和源码质量通过后冻结此候选，在全新隔离profile从头执行原17门。生产代码、性能入口、测试规模和阈值均不改变；SE-01/IL-02暂缓、8项依赖HOLD和平台授权边界保持。主工作树尚未采用，未推送。证据位于外部 `evidence/batch-961-schema-count.p8u04ixn/`。
+生产修复通过 forward-only 迁移 0074，为 ACTIVE cognition 的完整当前 head 身份扫描增加覆盖索引，消除逐行回表。完整排序、head digest、水位与 FULL 耐久语义保持；现役恢复读取、schema 分类与 standing 同步至 74，历史迁移测试仍核对各自历史截面。新增一个索引后，schema ownership 精确计数由 325 更新为 326，原深比较和负向断言保留。73 个原性能文件与本轮入口逐字节一致。
+
+原功能、体验及性能分母：root 6582 PASS / 394 SKIP；E2E 236 PASS / 10 SKIP；31 个替代覆盖 owner PASS；原 16 项性能全部 PASS。Source quote lag p99 为 **5.745023 ms / 上限 30 ms**；cascade p95 为 **614.258208 ms / 上限 1300 ms**，p99 为 618.634959 ms。恢复门的 classification 8、Core 200（另 6 SKIP）、UI 34、browser 1 及 15 项变异均通过。跳过没有改写为通过，完整明细保存于下列证据目录。
+
+quote 诊断曾实测 WAL 文件末尾写入的内核停顿。本轮隔离数据库造成的磁盘压力，经过逐项 manifest、无损压缩回读 hash 和文件身份核对后解除；不能倒推 B954 当时的磁盘状态，也不声明所有 OS 停顿已消除。预分配和额外单帧合并候选均未采用。本轮完整性能结果仅绑定上述精确候选及运行条件。
+
+已验证源码先以补丁落回工作树，保留了原文件与索引；首次工作树核对发现旧 HEAD/schema 73 与现役 schema 74 不一致，standing 正确返回三项投影/候选绑定错误，失败日志完整保留。随后启用已经完成原全量门的现有提交 `59286d9cffa0026564c2f434063ff88f5580f59a` 为本地 `codex/b961-verified-repair` 分支，main 引用仍为 `4befdae623418a82a48f16d9f986a4215b182875`。没有新建提交、推送或改写 main；分支切换前后全部 2963 个受检文件 hash 相同，原有改动由该已验证候选及独立备份完整保留。更新本执行记录的当前 schema 投影后，工作树相对合格候选仅此文档不同。新鲜隔离 profile 的工作树构建、16 个产物闭包/输入 digest、source quality 与蓝图 standing 结果保存于证据目录 `workspace-validation-r2-result.json`、`workspace-build-correspondence-r2.json`，不替代原全量回执。
+
+依赖仍有 8 项 HOLD：DEP-01～04 缺少满足原条件的已验收官方兼容父链；DEP-05 第六个库候选通过原功能门，但原 330 次观察 / 99660 次操作中 JKS/3DES p95 比基线慢 2.54%，未采用。实际 JKS owner 探针证明该转换不调用 PEM decode，不能继续改 PEM 扫描器来冒充修复此失败。DEP-06 的库 owner 修复通过原局部分母；DEP-07 的有序 header 修复通过 34 项边界；DEP-08 官方 resource consumer 仍复现两个跨源正文重放失败，隔离 owner 修复通过 8 项，完整 HTTP consumer 的依赖图准备仍不足。这些局部结果均不是官方编译 CLI、实际安装图或原生平台接受回执，没有强制更新依赖锁或私自重编官方 Agent。
+
+Windows x64 原生同候选 8 cells 及物理实机证据仍 NOT_RUN，所需精确授权与环境未提供。SE-01、IL-02 按本轮指令继续搁置。真实用户数据/profile、实际 reset、Keychain、launchd、远程 CI、生产签名和发布边界未扩大；未推送。B949/B950、B954/B960 的历史失败和本轮全部被否决候选保持原记录。
+
+本批证据目录：`/Users/zhuwei/Documents/Codex/sapilume-optimization-repair-2026-10-26/evidence/batch-961-schema-count.p8u04ixn`；原始完整回执为 `full17/result.json`，汇总为 `completion.json`，逐项依赖状态为 `dependency-current-disposition.json`。
+
+
+## B962：Forge 第七候选与受控库安装链（2026-11-24）
+
+在保留 B961 的基础上，第七候选仅跳过 PKCS#12 派生最后一块输出后不再消费的 B/I 更新；密码编码、盐、全部哈希迭代、输出长度及非法轮数拒绝保持。沿用第六候选的 PEM owner，官方原包为 Forge 1.4.4。原 75 项功能与额外 KDF/PEM 差分共 79 项通过；原 330 观测、99660 操作的一次性能对照全部满足 p95 比值 <=1：RSA e65537 0.664722、e3 0.733528、PEM 0.934781、JKS/3DES 0.976629、AES256 0.977826。用户允许的第六候选 JKS/3DES 慢 2.54% 例外未使用；第六候选原失败记录保留。额外 KDF 为 5940 组及 9 组完整 2048 轮比较；2178 个 PEM 边界复建，5024 个确定性输入生成器为本批新证据，不重签已消失临时目录中的旧生成器结果。
+
+受控补丁已接入 Cline 原官方 3.0.61 安装图。Forge 在原兼容范围内升级至 1.4.4，两个 lib 文件应用补丁；四个 npm Agent inventory 原子升级 V2，未打补丁者保留空集合，不保留 V1 fallback。清单校验执行 map、patch bytes/hash、官方原包 SHA512、生成的 snapshot/consumer hash；安装前两阶段核对精确补丁集合，安装后沿 Cline/SAP/JKS 的实际父上下文核对完整 Forge 后像。生成锁时曾因缺少可选平台包元数据得到不完整候选，未采用；补齐官方元数据后离线重新生成，仅 Forge 版本及补丁相关锁条目变化，其他依赖与原平台条目保持。
+
+macOS arm64 新隔离目录的 frozen fetch、offline install 和实际外部 JKS 后像均通过；该安装中的原 75 项测试通过。第一遍安装后测试因外部 fixture 选择器字段写错而启动失败，修正 fixture 后原测试源码未改，失败日志保留。构建和源码质量通过；安装链四文件关联测试 53 项通过，另五个既有平台分母控制通过；新增 selector 缺失用例初次误改 top-level patch 声明，修正 fixture 目标后保持精确拒绝断言。完整本地 17 门尚待在稳定候选从头执行，不拼接 B961 的 17 PASS。Windows 真实 installer/失败清理/CLI/native 8 cells 与物理 x64 仍未运行；库补丁不改变官方编译体，DEP-05 总体及另外七项依赖 HOLD 不因此自动关闭。
+
+证据目录：`/Users/zhuwei/Documents/Codex/sapilume-optimization-repair-2026-10-26/evidence/batch-962-dependency-continuation.twy8drae`。本批只使用新隔离数据和 profile；SE-01、IL-02 继续搁置，授权边界保持，未提交或推送。
+
+B962 安装链复审实测发现整个项目根目录被替换为符号链接时仍可通过原补丁校验。已在补丁读取/复制及安装后验证的实际 owner 拒绝该替换，新增三个反例；构建、61 项安装/平台分母关联检查、源码质量通过（质量自测 13 PASS/1 平台 SKIP）。第一轮完整门于根测试期间主动中止，之前 install/source-quality/build/typecheck 通过，后续均未完成；保留原日志及 interruption.json，不计为通过。修正后候选在新隔离 profile 从头重跑原完整 17 门。
+
+DEP-08 官方 OpenClaw 2026.11.7 的真实 HTTP listener 17 项边界通过，但真实 SDK transport 四项重定向中两个跨源正文重放仍失败，原八项为 6 PASS/2 FAIL。隔离副本仅将 resource owner 的 replay 改为 reject 后，同一副本的 HTTP 17、原八项及真实 transport 四项均通过；20352 个官方文件中仅该文件变化。这是实际消费者的局部修复证据，不冒充已采用的官方 CLI 或 Windows 实装证明。
+
+B962 修正候选的完整本地验收完成：基准 HEAD `59286d9cffa0026564c2f434063ff88f5580f59a`，受测未提交 working tree `9136fa6e173777ce6386aadfbb9bf6387fc6015c`（不是该 HEAD 的提交 tree），macOS arm64 / Node 24.19.0 / pnpm 10.30.3，原 17 门 **17 PASS/0 RED/0 BLOCKED**。root 6582 PASS/394 SKIP，E2E 236 PASS/10 SKIP，覆盖率 31 个实际替代 owner 通过；原 16 个性能入口全部 PASS。Source quote lag p99 **5.933439 ms≤30 ms**，cascade p95 **590.523167 ms≤1300 ms**、p99 596.684583 ms。原 722 项变异为 719 KILLED/3 COVERAGE_REJECTED，406 个基线组无失败，目标全部恢复，门禁进程组已回收。73 个原性能文件逐字节不变。原始回执为本批 `full17-r2/result.json`，总表为 `verification-register.json`，不覆盖第一轮中止记录。
+
+最后另补充官方 OpenClaw 的实际 HTTP 初始化、工具列表、参数拒绝及两个合成 session 的 task 方法不可用检查：10 PASS。先决运行配置未准备的首轮 10 FAIL，以及下一轮缺 jiti 导致插件加载失败的部分图结果单独保留；按官方声明补齐 jiti 2.7.0 并走真实配置准备入口后再次通过，无插件加载错误。仅证明该 loopback 入口的行为，没有执行工具，不代替公开 OAuth audience、SDK element limit 或全包 task 不可达证明。最新 OTel Core 2.12.1 虽已发布，但兼容 ^0.214.0 范围内六个父包仍精确锁定 Core 2.6.1；Dify provider-utils 3.0.46 仍要求 undici ^5.29.0，Axios 1.21.1 仍引用 follow-redirects ^1.16.2，不能仅凭新版名称解除 HOLD。
+
+Forge 第七候选的受控外部库修复及安装校验在本地完成，原性能例外未使用。DEP-01～08 整体接受状态仍为 HOLD：官方兼容链、编译体实际消费者或原生 Windows 接受证据尚缺，具体区别见本批 `dependency-current-disposition.json`。Windows x64 的原 8 cells 与物理 x64、macOS Keychain/launchd 等精确对象实测仍 NOT_RUN/授权与环境边界，不能用本地 17 PASS 代签。未遇到新的平台安全机制拦截；没有新建提交、推送或发布。受测源码与主工作树对应核验通过，本段为验收后文档记录，受测 snapshot 保持不变；仅 B962 的可回退补丁已在精确受测 snapshot 反向检查通过，保留入口已有 B961 文档改动。
+
+
+## B963 四项依赖的本机消费者核验
+
+2026-11-24，macOS ARM64，保留 B962 和现有工作。本轮只用新建隔离数据与 profile，未改产品运行代码、测试、锁图或门槛。DEP-03 实际父链 Langfuse5.9.1 → otel1.0.2 → ai7.0.2 仍精确保留 provider-utils5.0.0；三个旧响应处理器的大小限制反例3FAIL，安全并存5.0.40的三个处理器共30PASS，实际telemetry与合成provider3PASS。并存安全版本没有替换旧父链，采用仍HOLD。
+
+DEP-06 当前真实安装实例已为Hono4.13.14。实际Cline MCP工厂8PASS、原Hono功能14PASS；原38400请求仅跑一次，静态/拒绝/POST的p95比值0.822218/0.980308/1.007827，2PASS/1FAIL，原比值≤1门槛未变。四个独立进程补充了原单臂19200操作的峰值RSS，不用于抵消POST失败或代签编译CLI。
+
+DEP-07 当前1.16.0、官方1.16.3及隔离有序头候选各通过8项真实SAP/Axios消费者和TLS降级断言。Axios把输入数组转成数字键对象，该观察不计兼容接受。官方1.16.3的补充原始头矩阵5PASS/19FAIL；canonical-owner补丁24PASS。原34项历史分母保留、本轮未重跑，补充24不替代34；没有修改产品锁或把隔离后像冒充官方产物。
+
+DEP-08 官方OpenClaw2026.11.7的完整隔离锁图436包记录、本机安装361包，冻结安装前后锁摘要一致；官方20352个文件逐个比对相同。完整图上真实HTTP17PASS、含内置工具调用的特性11PASS、真实stdio7PASS。实际两个工具分派owner的元素限制矩阵7PASS/2FAIL：100001元素合成输入仍执行。resource/OAuth原8项保护裁决6PASS/2FAIL，实际SDK transport2PASS/2FAIL，均复现跨源正文重放。完整图的单文件reject候选通过相同HTTP17、resource/OAuth8和transport4共29项，但不修复元素限制、不构成官方采用。opaque bearer端点与stdio的audience/taskStore不适用结论只限实际受测配置，不外推全产品。
+
+四项指定本机核验已做完，依赖采用并未全部闭合。所有准备失败、保护反例、跳过及未运行范围分别归档。B963未重新执行未受影响的产品17阶段完整门；B962受测tree `9136fa6e173777ce6386aadfbb9bf6387fc6015c` 的17PASS保持原候选，不拼接第三方实验为PASS。文档更新另跑source-quality及standing。SE-01/IL-02继续按用户指令暂缓；原生Windows、真实profile/reset、Keychain、launchd、远程CI、签名与发布均未执行，无新增平台安全拦截，未提交、未推送。详细回执位于外部施工目录 `evidence/batch-963-local-consumers.sumrmo4l/REPORT.md` 与 `verification-register.json`。
+
+## B964 四项依赖修复与锁定安装采用
+
+2026-11-24，保留 B962/B963 及主工作树已有修改，SE-01/IL-02 继续暂缓。所有实验在新建隔离数据/profile 中执行；以下为本地受控修复，不代签官方 Cline 内嵌编译体、Windows x64 原 8 cells 或物理平台证据。没有新建提交或推送。
+
+DEP-03 在实际 Langfuse5.9.1 → otel1.0.2 → ai7.0.2 → provider-utils5.0.0 owner 回移官方5.0.1的三个响应处理器共同大小限制，保留原版本、peer和API；由 pnpm 精确 patch 及原包/后像绑定安装。旧实例反例3FAIL保留，新安装实例30项处理器检查和3项telemetry检查通过。不能写成官方父版本已升级或静态版本告警已消失。
+
+DEP-06 采用兼容锁图中的 Hono4.13.21，并对其 serveStatic 原 owner 做路径缓存与必要时解码，CJS/ESM同步。实际 Cline MCP 8项、原功能14项、原24048项差分均通过；原38400请求的静态/拒绝/POST p95比值0.918552/0.881534/0.994283，全部满足≤1。首次性能记录因输出路径拼接错误未能保存结果，单独记录为无有效回执，修正记录路径后执行原分母；没有按性能结果筛选重跑。
+
+DEP-07 在 Axios允许范围内锁定 follow-redirects1.16.3，修复其原 owner 的有序原始请求头、原生set/remove语义、字面敏感字段名及安全回调快照。真实 SAP/Axios 与TLS降级8项断言、补充24项通过。原34项源码从原执行记录恢复，其中原22项与B959保存的SHA256一致；只改候选和合成证书路径，原34项在本次实际安装上全部通过。
+
+DEP-08 升级官方 OpenClaw2026.11.8完整锁图，并只在原resource fetch owner 将跨源不安全正文重放策略从replay改为reject。原resource/OAuth8项、真实SDK transport4项、HTTP17项、实际工具特性11项及stdio7项通过。SDK实际安装为1.32.1及拆分包2.3.1。B963的100001元素可执行观察保留，但此前7PASS/2FAIL的漏洞解释需更正：GHSA-46jr-4wx8-v453明确stdio不受影响；本次HTTP入口使用自有JSON-RPC分派器，SDK schema仅校验输出，不走受影响的McpServer输入校验。原1MiB正文边界、合法工具调用、两个session的未启用task方法均实测，未添加公告没有要求的任意100000元素阈值。公开OAuth audience及SDK taskStore不适用结论仅限这些确切入口，不外推整个上游产品。
+
+安装合同扩展到实际peer实例、不同包入口及根Agent补丁，继续核对全部原包文件。OpenClaw官方postinstall删除生命周期标记，pnpm生成21个包内启动脚本；审查额外绑定精确删除项、binary owner/目标字节和固定pnpm完整模板，其他多余、缺失和篡改文件仍拒绝。冷安装通过后的暖缓存复验又检出705个随包依赖文件缺失：pnpm side-effects记录将这些文件列为deleted。已在原locked runner的Agent安装环境禁用该缓存读写，保留下载缓存和官方生命周期执行；同一缓存再次安装通过全部包后像及启动脚本校验，没有删缓存掩盖问题。所有初次失败日志保留。
+
+本地关联检查及完整17门正在当前稳定候选验收，未把B962的17PASS拼接为本批结果。证据：`/Users/zhuwei/Documents/Codex/sapilume-optimization-repair-2026-10-26/evidence/batch-964-dependency-remediation.mwjrlg79`。真实profile/reset、Keychain、launchd、远程CI、物理Windows、生产签名、发布均未执行。
+
+B964 首轮完整门在复审中主动停止：新增生命周期测试 fixture 只生成 POSIX shim，而 Windows 合同还要求 cmd/PowerShell 两个文件。已补全按平台生成的合成 fixture，并增加跨平台模板完整性反例；原断言保持，70项安装/runner关联检查通过。没有执行或声称通过原生 Windows。首轮日志和中断原因保留；修正后的候选从头重跑完整17门。
+
+B964后续根门暴露原有Darwin published-leaf测试的首次加载问题：桥接根测试300PASS/1FAIL/37SKIP，唯一失败是注入新dylib后700ms内未观察到ENTER。原日志与AMFI针对该合成dylib的加载日志保留；不能仅凭AMFI文字断言系统永久拒绝。隔离诊断中新编译同语义dylib冷加载到JavaScript约589ms、热加载约27ms，32次实际FIFO操作约32ms，支持首次加载消耗watchdog预算的归因。已在原测试库构建owner加入真实进程已加载该image的就绪核验，失败则阻止发布构建产物；没有改签名、安全设置、原700ms watchdog或32次断言。首次用dyld全量日志确认image因64KiB日志缓冲失败，改为读取子进程自身已加载image列表，未扩大缓冲。修正后的构建、源码质量及原129项文件准入测试通过。第三轮完整门已停止并回收所属进程组；最终候选再次从完整入口验收，不拼接先前结果。
+
+B964第四轮完整门取得16PASS/1RED/0BLOCKED：根测试6582PASS/394SKIP、E2E236PASS/10SKIP、31个替代覆盖owner及原16项性能均通过；最后平台合同仍固定OpenClaw2026.9.9，与已采用的2026.11.8锁图不一致而拒绝。没有把这轮记为17PASS。沿同一版本绑定核对发现两个原生Windows用例及Windows目录证据也仍固定旧版本；现将安装合同、Windows待验证版本投影、两个用例及对应合成探针原子同步到2026.11.8，保留精确等值断言。Mac历史版本、最低兼容版本和历史格式用例继续保留2026.9.9；Windows证据仍为待验证/上游平台未验证，未提升为原生通过。修正后先执行真实平台本地合同门及关联测试，再冻结候选从头执行完整17门。
+
+B964第五轮稳定候选完成原完整本地验收：HEAD `59286d9cffa0026564c2f434063ff88f5580f59a`，未提交受测tree `3d72965f6817d16d6a0d3556f4ae047683b64d3a`，macOS arm64 / Node24.19.0 / pnpm10.30.3，**17PASS/0RED/0BLOCKED**。根测试6582PASS/394SKIP，E2E236PASS/10SKIP且无重试；31个替代覆盖owner通过，原16个性能入口全部通过。Source quote lag p99为4.360575ms（上限30ms），cascade p95为634.069666ms（上限1300ms）。原722项变异为719KILLED/3COVERAGE_REJECTED，406个基线组全部通过，目标全部恢复，门禁进程组已回收。73个原性能源码及辅助文件hash不变；此结果只取本轮第五次完整入口，不拼接第四轮16PASS或B962结果。
+
+四项受控依赖修复已通过独立补丁落回主工作树，采用后tree与受测tree完全相同；入口14项已有改动在采用前逐一核对未变，实际Git索引、HEAD及main引用保持。此前外部库消费者和性能证据对应的锁图、补丁和安装owner与最终候选逐字节一致，绑定证据为本批`final-dependency-artifact-binding.json`。本批独立补丁反向检查通过，未实际回退。随后仅追加本执行记录，文档检查另留回执；完整门受测snapshot保持不变。
+
+DEP-03/06/07/08的本地修复与受控安装采用已完成，不再沿用“仅实验未采用”的旧状态。DEP-03保留5.0.0版本的受控回移，版本扫描告警并未凭空消失；官方Cline内嵌编译体仍未修改、未由外部库测试代签。Windows x64原8cells及物理实机、OpenClaw新版本原生history/lifecycle等证据仍待精确授权和环境。DEP-01/02/04的既有官方兼容父链限制未由本批四项修复解除，DEP-05原外部Forge修复继续保留。SE-01/IL-02仍按指令暂缓。全量本地PASS不等于这些独立边界已通过；真实profile/reset、Keychain、launchd、远程CI、生产签名和发布均未执行，未新建提交、未推送。完整明细见本批`REPORT.md`、`verification-register.json`与`full17-r5/result.json`；此前全部失败和平台跳过记录保留。
+
+
+### B965：隔离候选两轮本机验收
+
+保留 B964 已采用工作树 `3cdd7767589c2efd17a663bccfc4162b75fc391e`，继续暂缓 SE-01/IL-02。只使用本轮创建的隔离目录、合成内容和 profile；未授权真实 profile/reset、Keychain、launchd、远程 CI、物理 Windows、生产签名和发布，未提交或推送。
+
+- DEP-04：原 Core 2.6.1 入站路径没有出站已有的 8192/180/4096 边界，基线 11 项中 5 FAIL。向原 CJS/ESM/esnext owner 回移官方 2.8.0 的解析逻辑、声明及 source map；候选 11/11 PASS，三种产物各 1000 合法差分及边界 PASS，实际六条父链及 trace/log/metric 回环导出 9 PASS。保留原版本及父链；这是受控库修复，不是官方父包升级或内嵌 CLI 修复。
+- DEP-01：原 argv-parser 1.1.1 漏掉 VISUAL、include/trailer 配置和 Git 接受的传输命令缩写。原 17 项中 8 FAIL，危险输入由测试在 spawn 边界拦截，没有执行载荷。原解析 owner 增补检查并保持 simple-git 3.36.0 API/依赖；候选扩展 29 PASS，真实无害编辑器优先级/交互式 rebase 7 PASS，6505 合法输入的 CJS/ESM 差分保持一致。
+- 两个库补丁沿用现役 pnpm patch、完整原包/后像和 inventory owner；精确冻结的全新安装及六个补丁包完整后像 PASS，关联安装合同 68 PASS。没有强制跨 major 覆盖或第二安全 wrapper。
+- 原生配额：Chromium GetBucketSpaceRemaining 将 0 当作无限空间，先前的零配额测试且复用了已有空间预约，所以没有触发真实失败。先在原测试 setup 前限制初始预约，再将配额降到正数 1 byte；原约 2 MiB 合成写入、原 records/latest 完整回滚及终态断言不变。原 17 项全部 PASS，实际 QuotaExceededError/onabort 已执行；覆盖率 owner 新增该原测试为必需执行证据。
+- DEP-02：真实 Dify 的 JSON/SSE/附件上传/取消/错误/重定向路径使用 Node 原生 fetch，外部 Undici/busboy 加载为零；独立公开下载入口的正向对照能触发外部 Undici。真实消费者 10 PASS 仅限定此调用面，未删除受影响实例或将原 15 条公告改为 PASS。最新兼容父链仍声明 Undici 5；不直接跨 major 替换或删除 SSRF/DNS 检查。
+- OpenClaw 2026.11.8 在隔离 profile 上通过真实 CLI 插件安装、重复修复和卸载无残留。Cline 官方内嵌程序通过本地生成插件安装与卸载，保留合成无关文件。这些是独立 CLI 生命周期证据，不代替 Core Keychain、完整会话/history/Context 或内嵌依赖修复。
+
+B965 的两轮原完整本机门各为 16 PASS / 1 RED。首轮失败为 Source 级联确认尾延迟，次轮失败为 Hive 等待 Workshop 就绪时的 checkpoint 恢复错误。两个原候选回执保留，B966 重新验收。证据：`/Users/zhuwei/Documents/Codex/sapilume-optimization-repair-2026-10-26/evidence/batch-965-local-closeout.8m4skxh6`。
+
+
+## B966 Dify 传输依赖与本机验收
+
+Cline 外部 npm 冻结锁图将 provider-utils 3.0.37 的单条 Undici 边绑定到官方 6.28.1，并移除旧 5.29.0 和其独立 Busboy 2.1.1。双端 HTTP 和 HTTPS 各 10 项通过，实际下载器的 DNS 保护、普通 Agent、Cookie、multipart、重试与 WebSocket 检查通过。原 15 项版本条件全部在实际离线安装图核验，官方内嵌编译体和原生 Windows 是单独资格。
+
+受测 tree `5a4f85a9860b63214206fb77ebf058e093c750ad` 的原 17 阶段本机门全部通过。E2E 237 PASS / 9 SKIP，Chromium 原生配额真实中止并回滚，原性能 16 项和 31 个覆盖 owner 均通过，原 722 项变异及 406 个基线组保留证据。全部原性能阈值及 73 个相关输入保持绑定。
+
+真实 macOS checkpoint 对照表明，较早读取快照会造成两次 PASSIVE 部分发布并进入恢复保护，释放后恢复通过。B965 次轮原始 checkpoint 子错误未捕获，当前 Hive 通过用于验收 B966，B965 的错误根因仍待确认。SE-01、IL-02 暂缓。
+
+## 2026-11-27 Windows 启动脚本校验的合成夹具复核
+
+产品基线 `8c2b5051bf3f93cb06b1df05ce858fc7fc36e605`，在当前未提交工作树用 darwin-arm64 / Node 24.19.0 复核 Windows Agent 安装清单、安装器与全局静态门的三个 Node 测试文件。首轮 92 PASS / 1 FAIL。Windows shim 用例直接传入 macOS 临时目录别名，未遵循生产调用已解析的包根，导致 exact direct-file 检查先于模板字节断言失败。
+
+改用实际规范路径作为合成包根。修后测试文件 SHA-256 `562d13d83e920c5b3bebde8d87fa7f7ff1b33e5b24cb4c20b79a9978eb7f33af`。原三文件复验 93 PASS / 0 FAIL。POSIX、CMD、PowerShell 的精确模板和修改后拒绝的断言保留，生产校验代码无变动。构建输入与生产行为无变更的这次夹具修正不代签本机完整门或 Windows 实机。既有隔离候选仍保留受测快照。

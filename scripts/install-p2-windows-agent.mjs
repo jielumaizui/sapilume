@@ -20,6 +20,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { requirePublishedNodeRuntime } from './node-toolchain-runtime.mjs';
 import { writeWindowsAgentCellDescriptor } from './p2-windows-agent-installation-evidence.mjs';
 import { readAgentLockInventory } from './p2-windows-agent-inventory.mjs';
+import { copyAgentPatchFiles, verifyInstalledAgentPatches } from './p2-windows-agent-patches.mjs';
 import { WINDOWS_CI_SUITES } from './p2-windows-ci-contract.mjs';
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -27,19 +28,19 @@ const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const PACKAGE_PINS = Object.freeze({
   cline: Object.freeze({
     executable: 'cline.cmd',
-    inventorySha256: '855ba75b9007e3d91378cedc74c6421fb110f1a0225564e309b725dfba1a7c26',
+    inventorySha256: '7ac773c760753e25194ceda5945bfe29e5db3d8dbdc3f57f0f3264ce967c411b',
   }),
   codex: Object.freeze({
     executable: 'codex.cmd',
-    inventorySha256: 'bcb7ccb97d355e3f31a044451e575596ce0cde0f07ddad0f31216207119053cb',
+    inventorySha256: '5a081bc320d1b22bdc2300b5b087dc300e8d46ca329e9ba8878a111689b77bf8',
   }),
   openclaw: Object.freeze({
     executable: 'openclaw.cmd',
-    inventorySha256: 'ad2c6b3223049b5e7dc4961a5c58058a58ff19578f5d78045980323f5bb7f49b',
+    inventorySha256: '8b22b03fc21858ef9f72941e341b7b926ce1b792c7aaeb60964f9e83163c5cc0',
   }),
   opencode: Object.freeze({
     executable: 'opencode.cmd',
-    inventorySha256: '0f8b4e08c87aa5e1b94a445902fb8158d67051bc83ba66d753bfc4f34145e850',
+    inventorySha256: '083e2cd5f6d9e7ef1481906d8fe1410e99315ca11ad27719ba3e5b7ffe30be6c',
   }),
 });
 
@@ -378,6 +379,7 @@ async function installPackage(suite, pin, prefix, nodeArchive, nodeHeadersArchiv
   mkdirSync(project, { mode: 0o700 });
   writeFileSync(join(project, 'package.json'), contract.manifestBytes, { flag: 'wx', mode: 0o600 });
   writeFileSync(join(project, 'pnpm-lock.yaml'), contract.lockfileBytes, { flag: 'wx', mode: 0o600 });
+  copyAgentPatchFiles(contract, project);
   writeFileSync(join(prefix, 'agent-inventory.json'), contract.bytes, { flag: 'wx', mode: 0o600 });
   const childEnvironment = { ...process.env };
   const pathKey = Object.keys(childEnvironment).find((key) => key.toLowerCase() === 'path') ?? 'Path';
@@ -404,6 +406,7 @@ async function installPackage(suite, pin, prefix, nodeArchive, nodeHeadersArchiv
     [...common, 'install', 'install', '--prod', '--frozen-lockfile', '--ignore-workspace', '--dir', project, '--store-dir', store, '--offline'],
     childEnvironment,
   );
+  verifyInstalledAgentPatches(contract, project);
   const bin = join(project, 'node_modules', '.bin');
   const executable = checkedFile(join(bin, pin.executable));
   const powerShell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');

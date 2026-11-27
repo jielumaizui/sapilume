@@ -519,7 +519,7 @@
     "evidence": [
       {
         "path": "tests/e2e/display-cache-cancellation.spec.ts",
-        "testSourceSha256": "9bf2c4b801a03892a50640d400e50453df302c96cc8f1dcd77353522939f7def",
+        "testSourceSha256": "333c07b5ef6f7c3d8ca86019eff4ea4b58ce32d649b9078f4cf3c12d06ba54f8",
         "testNamePatterns": [
           "(?:^| > )native put settles only at its terminal event: signal$",
           "(?:^| > )native put settles only at its terminal event: native-abort-then-signal$",
@@ -536,7 +536,8 @@
           "(?:^| > )native queued maintenance callback stops after cancellation: reconcile-pointer$",
           "(?:^| > )native queued maintenance callback stops after cancellation: evict-pointer$",
           "(?:^| > )native queued maintenance callback stops after cancellation: evict-condition$",
-          "(?:^| > )cancellation after native open does not create a new transaction$"
+          "(?:^| > )cancellation after native open does not create a new transaction$",
+          "(?:^| > )native quota abort rolls records and latest back without a committed outcome$"
         ],
         "supportingSources": [
           {

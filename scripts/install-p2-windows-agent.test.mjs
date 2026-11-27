@@ -31,7 +31,7 @@ test('freezes every synthetic npm Agent CLI to one canonical artifact identity',
   assert.equal(agentPackagePin('core-lifecycle'), null);
   assert.deepEqual(agentPackagePin('codex'), {
     executable: 'codex.cmd',
-    inventorySha256: 'bcb7ccb97d355e3f31a044451e575596ce0cde0f07ddad0f31216207119053cb',
+    inventorySha256: '5a081bc320d1b22bdc2300b5b087dc300e8d46ca329e9ba8878a111689b77bf8',
   });
   assert.deepEqual(readAgentLockInventory('codex').inventory.root, {
     integrity: 'sha512-yG3sPWNda/2YAIQIDq9MrrjoCTIQ7rxYM5IasrG3VBcuhCLTkgeg/JzqmJq1V98RE4MJ5jCxDXXQlOjrditFRw==',
@@ -47,10 +47,10 @@ test('locks the Cline JKS library to the official Forge fix and retains supporte
     inventory.packages.filter(({ name }) => name === 'node-forge'),
     [
       {
-        integrity: 'sha512-rRtAR5XLJ8gCKd9du4qrKAsgCG1ObGP4gLeNJMa4vYSeq4bmBMOJk5IHkrviBV0q7uoAJlVd8HEQYQSVUb4FGQ==',
+        integrity: 'sha512-T6VRRpF3+czIGcXW/LOeoD7Ej28d8CF1UMEAbJyJRUtYMvyXAgxUPW2kbUibumvV9LiUQAznJOFyeYclzSJMMg==',
         name: 'node-forge',
-        resolved: 'https://registry.npmjs.org/node-forge/-/node-forge-1.4.2.tgz',
-        version: '1.4.2',
+        resolved: 'https://registry.npmjs.org/node-forge/-/node-forge-1.4.4.tgz',
+        version: '1.4.4',
       },
     ],
   );
@@ -67,10 +67,10 @@ test('locks the Cline MCP Hono dependency to the official static-path fix', () =
     inventory.packages.filter(({ name }) => name === 'hono'),
     [
       {
-        integrity: 'sha512-yhRLQ21U6qa9Hsu2N7Qcbh8tE+WKEcoErjIo56LeSGiGXGp9sA7UpE86Ui9uexb61KakiGwuHMn2QdV7w6i6kQ==',
+        integrity: 'sha512-h9UsguqfVk4kjUwLvQpHOmOaJpW10jz9lp8bvKUUa04wJG/fabKFBqXZ06D6LFaeKQZtUZRVeg0gfkTTEsX7Mw==',
         name: 'hono',
-        resolved: 'https://registry.npmjs.org/hono/-/hono-4.13.14.tgz',
-        version: '4.13.14',
+        resolved: 'https://registry.npmjs.org/hono/-/hono-4.13.21.tgz',
+        version: '4.13.21',
       },
     ],
   );
