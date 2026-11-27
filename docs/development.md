@@ -4,7 +4,7 @@
 
 ## 环境准备
 
-- 普通构建/运行接受正式 Node 24.15+（24.x）或 Node 26+；最新版依赖和 Agent 的本轮验证边界见[兼容性审查](audits/20261014-runtime-dependencies/README.md)。版本准入不等于所有未来版本已经验证。
+- 普通构建和运行接受正式 Node 24.15+（24.x）或 Node 26+。项目依赖以[锁文件](../pnpm-lock.yaml)为准，原生 Agent 的验收版本以对应平台的验证入口为准。[2026-10-14 兼容性审查](audits/20261014-runtime-dependencies/README.md)记录当时的候选和结果。
 - 正式可复现门保留 Node 24.19.0、pnpm 10.30.3 基线；版本与归档身份由 [node-toolchain-contract.mjs](../scripts/node-toolchain-contract.mjs)、[.node-version](../.node-version)和 [package.json](../package.json)维护。
 - 使用 Git 克隆后，准备本克隆自己的工具链和依赖；不要借用其他 checkout 的 `.sapilume-toolchains`。
 - 原生依赖构建还需对应系统的 C/C++ 编译工具；Windows 构建环境见 [Windows shared preflight](../.github/workflows/p2-windows-shared-preflight.yml)。
@@ -125,15 +125,30 @@ Windows 用上文 PowerShell 调用形式，保留 `--node-import-library`。根
 
 普通测试采用隔离数据/profile，不等于真实平台验收。不要直接执行当前用户的安装、Keychain/launchd、远端 CI 或物理 Windows 操作；先遵循 [AGENTS.md](../AGENTS.md) 的精确对象授权。
 
-macOS ARM64 正式九单元入口为 `pnpm test:macos-real`，默认拒绝执行。在干净精确候选的隔离 worktree 中设置：
+macOS ARM64 的九单元原生验证使用 `test:macos-real`。产品和蓝图都须使用干净的检出，产品候选的 commit 和 tree 须在蓝图中登记。准备以下环境变量：
 
 - `SAPILUME_MACOS_REAL_BLUEPRINT_ROOT`
 - `SAPILUME_MACOS_REAL_PRODUCT_COMMIT`
 - `SAPILUME_MACOS_REAL_TEMP_ROOT`
 - `SAPILUME_MACOS_REAL_AGENT_ROOT`
 - `SAPILUME_MACOS_REAL_LAUNCHD_LABEL`
+- `SAPILUME_MACOS_REAL_PLAYWRIGHT_BROWSERS_PATH`
 
-先执行 `pnpm test:macos-real plan`，报告候选/蓝图 SHA、隔离 Agent、临时 Keychain/launchd 对象及 plan digest。取得该范围授权后，才执行 `SAPILUME_ALLOW_MACOS_REAL_TESTS=1 pnpm test:macos-real execute --plan-digest <digest>`。正常退出、失败和 SIGINT/SIGTERM 均由 runner 清理专用对象；文档结果提交不混入受测 checkout。
+在隔离的产品检出中沿用上文的锁定 Node、pnpm 和已校验的 runtime/headers 归档。锁定 runner 会传入 `SAPILUME_VERIFIED_NODE_ARCHIVE`，headers 归档路径需另外传给原生验证入口。
+
+```sh
+SAPILUME_VERIFIED_HEADERS_ARCHIVE="$HEADERS_ARCHIVE" \
+  "$LOCKED_NODE" scripts/run-locked-pnpm.mjs --node-archive "$NODE_ARCHIVE" --node-headers-archive "$HEADERS_ARCHIVE" -- run test:macos-real plan
+```
+
+记录 plan 输出的产品和蓝图 SHA、隔离 Agent、临时 Keychain/launchd 对象及 plan digest。取得该范围的授权后，将原样摘要设为 `PLAN_DIGEST`，再执行：
+
+```sh
+SAPILUME_ALLOW_MACOS_REAL_TESTS=1 SAPILUME_VERIFIED_HEADERS_ARCHIVE="$HEADERS_ARCHIVE" \
+  "$LOCKED_NODE" scripts/run-locked-pnpm.mjs --node-archive "$NODE_ARCHIVE" --node-headers-archive "$HEADERS_ARCHIVE" -- run test:macos-real execute --plan-digest "$PLAN_DIGEST"
+```
+
+正常退出、失败和 SIGINT/SIGTERM 均由 runner 清理专用对象。验收文档提交放在独立于受测检出的工作树。
 
 ### macOS 原生门禁依赖
 
@@ -148,6 +163,8 @@ macOS ARM64 正式九单元入口为 `pnpm test:macos-real`，默认拒绝执行
 Hermes 0.22 的隔离安装须完成官方 PM 与 source completion。全新 `HERMES_HOME` 的 metadata 命令不会初始化依赖环境，因此 Mac 计划先在同一隔离 profile 执行官方 `plugins list --enabled --user --json`，再检查精确版本；冷依赖准备最多 120 秒，版本查询仍为 15 秒；runner 在超时或中断后先终止并等待所属进程组退出，再删除隔离 profile。准备失败即停止，原始错误与清理错误分别保留；后续仍须完成原生插件与 Context 交接测试。
 
 Windows x64 的 remote orchestrator 是 [p2-windows-validation.yml](../.github/workflows/p2-windows-validation.yml)：同 commit 的一个 shared preflight 通过后展开六 Agent 与 Core lifecycle 七个 suite，共八 cells；至少一个 x64 实机证据另行结算。Windows ARM64 不受支持，不创建本地 Windows VM。
+
+macOS 九单元和 Windows x64 八单元均覆盖 Codex、Claude Code、OpenClaw、Hermes、OpenCode、Cline。macOS 的六个版本在 [macOS 计划](../scripts/macos-real-scope.mjs)中固定。Windows 上的 Codex、OpenClaw、OpenCode、Cline 由 [npm 安装清单](../scripts/p2-windows-agent-inventory.mjs)绑定各自的锁图，Claude Code 和 Hermes 由 [Windows 安装器](../scripts/install-p2-windows-agent.mjs#L47)固定官方产物和源码身份。第七个原生接入 WorkBuddy 按自己的验收范围记录。[WorkBuddy 原生验证](workbuddy-macos-adapter.md#验证入口)
 
 ## 本地手动运行
 
