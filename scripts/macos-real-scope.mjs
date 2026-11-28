@@ -175,6 +175,7 @@ export function buildMacosRealPlan(input) {
           `src/platform/macos-native-${cell}.integration.test.ts`,
           nativeTest,
           installerTest,
+          ...(cell === 'openclaw' ? ['src/adapters/openclaw/openclaw-public-config-plugin-observation.test.ts'] : []),
           'src/adapters/agent-connector/agent-connector-binding.integration.test.ts',
           'src/adapters/sqlite/judgment-feedback.integration.test.ts',
           ...(cell === 'codex' ? ['src/adapters/agent-connector/agent-connector-capability-exchange.test.ts'] : []),

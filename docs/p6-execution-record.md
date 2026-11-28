@@ -2891,3 +2891,10 @@ OpenClaw 关联 148 项通过，Sapilume macOS Core 回归 340 项通过。Linux
 **SE-01 的受管 Samba/Btrfs macOS 路径通过。** 服务端证据绑定原 SMB 账号及共享、Btrfs 子卷和原对象句柄。Core 在现有目录授权与扫描代次下验签，持久化原共享和相应对象的证据。真删除沿现有 Source 删除 owner 提交。权限隐藏仍形成缺口。改名和仍有硬链接的原件保持原 Source。
 
 原生 macOS arm64 验收实际切断 SMB TCP 会话，由服务端普通写入者在离线期间隐藏目录、删除文件、删除原硬链接名称并替换同名文件。重连并重新打开 Core 的隔离数据库后，错误公钥产生零墓碑。正确配置下，一次扫描保留隐藏文件、幸存硬链接和同名替换，只清理真删除的原 Source 并生成一条墓碑。重复扫描零新增墓碑。其他 SMB 账号不可读取该共享，授权读取账号无权更改数据文件或证据回复。Core 关联 368 通过、2 条件跳过，原生目录扫描 6 通过、1 条件跳过，schema 0075 分类校验通过。其它 SMB 服务端和 Windows 本轮未验收，三个草稿留在本地。回执见外部施工目录 `evidence/se-01-samba-macos-cleanup-20261128.9GBragKG/REPORT.md`。
+
+
+## 2026-11-28 Samba/Btrfs 变更合入本地主线及 OpenClaw 测试拆分
+
+受测候选 `7b1407d1` 已快进合入本地 `main`。原工作树中独立的开发指南改动按原字节保留。将 OpenClaw 的公开配置观察与路径选择测试移入已有观察测试文件，保留原断言和 macOS OpenClaw 单元的测试分母。安装器测试文件为 1178 行，低于 1300 行上限。只调整 SMB C++ 文件的格式，未改变其运行逻辑。
+
+macOS 实际 SMB TCP 断线及重挂复验通过，只清理真删除的原 Source 并写入一条墓碑。错误公钥、权限隐藏、同名替换和幸存硬链接均通过对照。全仓源码质量、类型、恢复 schema 分类、macOS 验收计划和 P2 lifecycle 门通过。Windows 未运行，三个草稿保留在本地。回执见外部施工目录 `evidence/se-01-main-openclaw-gates-20261128.CtxOSoTg/REPORT.md`。

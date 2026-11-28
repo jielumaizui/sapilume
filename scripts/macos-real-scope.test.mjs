@@ -238,6 +238,7 @@ test('binds the exact product SHA, every macOS-real object and child executable 
     assert.ok(command.arguments.some((argument) => argument.endsWith(`${command.cell}-native-history-source.test.ts`)));
     assert.ok(command.arguments.includes(`src/platform/macos-native-${command.cell}.integration.test.ts`));
     assert.ok(command.arguments.some((argument) => argument.endsWith(installerByAgent[command.cell])));
+    assert.equal(command.arguments.includes('src/adapters/openclaw/openclaw-public-config-plugin-observation.test.ts'), command.cell === 'openclaw');
     assert.ok(command.arguments.includes('src/adapters/agent-connector/agent-connector-binding.integration.test.ts'));
     assert.equal(command.arguments.includes('src/adapters/agent-connector/agent-connector-capability-exchange.test.ts'), command.cell === 'codex');
     assert.ok(command.arguments.includes('src/adapters/sqlite/judgment-feedback.integration.test.ts'));

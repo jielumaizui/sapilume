@@ -599,7 +599,8 @@ napi_value directory_scan_smb_mount(napi_env env, napi_callback_info info) {
     return nullptr;
   }
   auto* handle = directory_scan_handle(env, args[0]);
-  if (handle == nullptr) return nullptr;
+  if (handle == nullptr)
+    return nullptr;
   struct statfs mounted{};
   if (fstatfs(handle->directory.get(), &mounted) != 0) {
     throw_errno(env, "CONNECTOR_PATH_INVALID", handle->path);
@@ -691,7 +692,9 @@ napi_value stat_directory_scan_entry(napi_env env, napi_callback_info info) {
   napi_create_bigint_uint64(env, change, &value);
   napi_set_named_property(env, result, "ctimeNs", value);
 #ifdef __APPLE__
-  napi_create_bigint_uint64(env, static_cast<uint64_t>(snapshot.st_birthtimespec.tv_sec) * 1000000000ULL + snapshot.st_birthtimespec.tv_nsec, &value);
+  napi_create_bigint_uint64(
+      env, static_cast<uint64_t>(snapshot.st_birthtimespec.tv_sec) * 1000000000ULL + snapshot.st_birthtimespec.tv_nsec,
+      &value);
   napi_set_named_property(env, result, "birthtimeNs", value);
 #endif
   return result;
