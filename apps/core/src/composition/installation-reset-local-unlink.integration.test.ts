@@ -47,9 +47,11 @@ const scenarios = [
   'PARENT_BEFORE',
   'PARENT_AFTER',
   'OLD_INTENT',
+  'ERROR_BEFORE',
+  'IDENTICAL_ERROR_BEFORE',
 ] as const;
 it.runIf(process.platform === 'darwin').each(effectKinds.flatMap((kind) => scenarios.map((scenario) => [kind, scenario] as const)))(
-  'recovers only qualified production unlink operations after executor death: %s %s',
+  'recovers only qualified production unlink operations after interruption: %s %s',
   { timeout: 30_000 },
   async (kind, scenario) => {
     const temporary = realpathSync.native(mkdtempSync(join(tmpdir(), 'sapilume-reset-local-unlink-')));
@@ -93,6 +95,7 @@ it.runIf(process.platform === 'darwin').each(effectKinds.flatMap((kind) => scena
       const dylib = join(temporary, 'cut.dylib');
       const compile = spawnSync('/usr/bin/clang', ['-dynamiclib', '-Wall', '-Wextra', '-Werror', cutSource, '-o', dylib], { encoding: 'utf8' });
       expect(compile.status, compile.stderr).toBe(0);
+      const unlinkError = scenario.endsWith('ERROR_BEFORE');
       let output = '';
       let errors = '';
       child = spawn(process.execPath, [childPath, dataDir, '', kind], {
@@ -100,7 +103,7 @@ it.runIf(process.platform === 'darwin').each(effectKinds.flatMap((kind) => scena
           ...env,
           DYLD_INSERT_LIBRARIES: dylib,
           SAPILUME_TEST_UNLINK_LEAF: basename(target),
-          SAPILUME_TEST_UNLINK_WHEN: scenario.endsWith('AFTER') ? 'AFTER' : 'BEFORE',
+          SAPILUME_TEST_UNLINK_WHEN: unlinkError ? 'ERROR_BEFORE' : scenario.endsWith('AFTER') ? 'AFTER' : 'BEFORE',
         },
         stdio: ['ignore', 'pipe', 'pipe'],
       });
@@ -108,35 +111,45 @@ it.runIf(process.platform === 'darwin').each(effectKinds.flatMap((kind) => scena
       child.stdout!.on('data', (bytes) => {
         output += bytes;
       });
-      await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`native cut timeout: ${errors}`)), 8_000);
-        child!.stderr!.on('data', (bytes) => {
-          errors += bytes;
-          if (errors.includes('RESET_NATIVE_UNLINK_CUT')) {
-            clearTimeout(timer);
-            resolve();
-          }
-        });
-        child!.once('error', (error) => {
-          clearTimeout(timer);
-          reject(error);
-        });
-        child!.once('close', () => {
-          clearTimeout(timer);
-          reject(new Error(`child closed before native cut: ${errors}`));
-        });
+      child.stderr!.on('data', (bytes) => {
+        errors += bytes;
       });
+      if (unlinkError) {
+        await closed;
+        expect(child.exitCode, errors).not.toBe(0);
+        expect(errors).toContain('CONNECTOR_PATH_DELETE_FAILED');
+      } else {
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error(`native cut timeout: ${errors}`)), 8_000);
+          child!.stderr!.on('data', () => {
+            if (errors.includes('RESET_NATIVE_UNLINK_CUT')) {
+              clearTimeout(timer);
+              resolve();
+            }
+          });
+          child!.once('error', (error) => {
+            clearTimeout(timer);
+            reject(error);
+          });
+          child!.once('close', () => {
+            clearTimeout(timer);
+            reject(new Error(`child closed before native cut: ${errors}`));
+          });
+        });
+      }
       const plan: InstallationResetPlan = JSON.parse(output);
       const progressPath = join(plan.recoveryDirectory, 'reset-progress.json');
       const intent = readFileSync(progressPath, 'utf8');
       const resume = () =>
         spawnSync(process.execPath, [childPath, dataDir, plan.planDigest, kind], { env, encoding: 'utf8', timeout: 8_000, killSignal: 'SIGKILL' });
-      const concurrent = resume();
-      expect(concurrent.status, concurrent.stderr).not.toBe(0);
-      expect(concurrent.stderr).toMatch(/lock|LOCK/u);
-      expect(readFileSync(progressPath, 'utf8')).toBe(intent);
-      child.kill('SIGKILL');
-      await closed;
+      if (!unlinkError) {
+        const concurrent = resume();
+        expect(concurrent.status, concurrent.stderr).not.toBe(0);
+        expect(concurrent.stderr).toMatch(/lock|LOCK/u);
+        expect(readFileSync(progressPath, 'utf8')).toBe(intent);
+        child.kill('SIGKILL');
+        await closed;
+      }
       expect(existsSync(target)).toBe(!scenario.endsWith('AFTER'));
       if (scenario.startsWith('FOREIGN')) writeFileSync(target, 'foreign replacement', { mode: 0o600 });
       if (scenario.startsWith('IDENTICAL')) {

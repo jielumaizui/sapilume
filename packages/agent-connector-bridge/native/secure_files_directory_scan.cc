@@ -2,8 +2,17 @@
 
 #include <memory>
 #ifdef __APPLE__
+#include <optional>
+#include <string_view>
 #include <sys/attr.h>
 #include <sys/event.h>
+#include <sys/mount.h>
+#endif
+#ifdef __linux__
+#include <linux/magic.h>
+#include <poll.h>
+#include <sys/inotify.h>
+#include <sys/vfs.h>
 #endif
 
 namespace sapilume::secure_files {
@@ -139,12 +148,83 @@ bool open_scan_directory(napi_env env, napi_value* args, DirectoryScanHandle* pa
 } // namespace
 
 #ifdef __APPLE__
+namespace {
+
+struct HfsCatalogCut {
+  struct FileIdAttribute {
+    uint32_t length;
+    uint64_t file_id;
+  } __attribute__((packed));
+
+  std::string directory;
+  uint64_t file_id = 0;
+  struct searchstate position{};
+  bool started = false;
+
+  static std::optional<HfsCatalogCut> begin(const DirectoryScanHandle& root) {
+    struct statfs volume{};
+    struct stat identity{};
+    const int fd = root.directory.get();
+    if (fstatfs(fd, &volume) != 0)
+      return HfsCatalogCut{};
+    if (std::string_view(volume.f_fstypename) != "hfs" || !(volume.f_flags & MNT_LOCAL))
+      return std::nullopt;
+    if (fstat(fd, &identity) != 0)
+      return HfsCatalogCut{};
+
+    // Bind to the open directory's volume and ID. Ask the filesystem for
+    // that directory only; no other catalog entries leave the kernel.
+    const uint64_t id = identity.st_ino;
+    HfsCatalogCut cut{"/.vol/" + std::to_string(static_cast<uint32_t>(identity.st_dev)) + "/" + std::to_string(id), id};
+    unsigned long matches = 0;
+    cut.started = cut.search(SRCHFS_START, &cut.position, &matches) == EAGAIN;
+    return cut;
+  }
+
+  bool changed() const {
+    // An incomplete start leaves the entire absence cut unqualified.
+    if (!started)
+      return true;
+    // Each check compares to the beginning of the scan, never to a previous
+    // continuation. HFS returns EBUSY when the catalog write count differs.
+    auto checkpoint = position;
+    unsigned long matches = 0;
+    const int result = search(0, &checkpoint, &matches);
+    return result != 0 && result != EAGAIN;
+  }
+
+  int search(unsigned options, struct searchstate* checkpoint, unsigned long* matches) const {
+    FileIdAttribute search_key{sizeof(FileIdAttribute), file_id}, output{};
+    struct attrlist attributes{};
+    attributes.bitmapcount = ATTR_BIT_MAP_COUNT;
+    attributes.commonattr = ATTR_CMN_FILEID;
+    struct fssearchblock request{};
+    request.returnattrs = &attributes;
+    request.returnbuffer = &output;
+    request.returnbuffersize = sizeof(output);
+    request.maxmatches = 1;
+    request.timelimit.tv_usec = 1000;
+    request.searchparams1 = &search_key;
+    request.sizeofsearchparams1 = sizeof(search_key);
+    request.searchparams2 = &search_key;
+    request.sizeofsearchparams2 = sizeof(search_key);
+    request.searchattrs = attributes;
+    const int status = searchfs(directory.c_str(), &request, matches, 0, SRCHFS_MATCHDIRS | options, checkpoint);
+    if (*matches != 0 && (*matches != 1 || output.length != sizeof(output) || output.file_id != file_id))
+      return EINVAL;
+    return status == -1 ? errno : status;
+  }
+};
+
+} // namespace
+
 // All borrowed directory descriptors of a scan share one queue. A positive
 // event survives closing its descriptor; silence is never an absence proof.
 struct DirectoryScanEvents {
   FileDescriptor queue{kqueue()};
+  std::optional<HfsCatalogCut> catalog;
   bool dirty = false;
-  DirectoryScanEvents() {
+  explicit DirectoryScanEvents(const DirectoryScanHandle& root) : catalog(HfsCatalogCut::begin(root)) {
     if (queue.get() >= 0 && fcntl(queue.get(), F_SETFD, FD_CLOEXEC) < 0)
       queue = FileDescriptor();
   }
@@ -156,6 +236,66 @@ struct DirectoryScanEvents {
       int result;
       do {
         result = kevent(queue.get(), nullptr, 0, &event, 1, &now);
+      } while (result < 0 && errno == EINTR);
+      dirty = result != 0;
+    }
+    return dirty;
+  }
+};
+#endif
+
+#ifdef __linux__
+bool supports_inode_watches(const struct statfs& filesystem) {
+  return filesystem.f_type == EXT4_SUPER_MAGIC || filesystem.f_type == XFS_SUPER_MAGIC ||
+         filesystem.f_type == BTRFS_SUPER_MAGIC;
+}
+
+struct DirectoryScanEvents {
+  FileDescriptor queue;
+  bool qualified = false;
+  bool dirty = false;
+
+  explicit DirectoryScanEvents(const DirectoryScanHandle& root) {
+    struct statfs filesystem{};
+    if (fstatfs(root.directory.get(), &filesystem) != 0) {
+      dirty = true;
+      return;
+    }
+    qualified = supports_inode_watches(filesystem);
+    if (qualified) {
+      queue = FileDescriptor(inotify_init1(IN_CLOEXEC | IN_NONBLOCK));
+      dirty = queue.get() < 0;
+    }
+  }
+
+  void watch(const DirectoryScanHandle& directory) {
+    if (!qualified || dirty)
+      return;
+    struct statfs filesystem{};
+    const int fd = directory.directory.get();
+    if (fstatfs(fd, &filesystem) != 0 || !supports_inode_watches(filesystem)) {
+      dirty = true;
+      return;
+    }
+    // Anchor the mark to the open inode before enumerating it. The queue owns
+    // marks for visited directories even after the traversal closes their fds.
+    const std::string pinned = "/proc/self/fd/" + std::to_string(fd);
+    constexpr uint32_t mask =
+        IN_ONLYDIR | IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_MOVE_SELF | IN_DELETE_SELF | IN_ATTRIB;
+    int result;
+    do {
+      result = inotify_add_watch(queue.get(), pinned.c_str(), mask);
+    } while (result < 0 && errno == EINTR);
+    dirty = result < 0;
+  }
+
+  bool saw_change() {
+    if (qualified && !dirty) {
+      // Overflow, mark invalidation and filesystem events all invalidate the scan.
+      struct pollfd ready{queue.get(), POLLIN, 0};
+      int result;
+      do {
+        result = poll(&ready, 1, 0);
       } while (result < 0 && errno == EINTR);
       dirty = result != 0;
     }
@@ -180,7 +320,7 @@ napi_value watch_directory_scan(napi_env env, napi_callback_info info) {
     return nullptr;
 #ifdef __APPLE__
   if (!root->events)
-    root->events = std::make_shared<DirectoryScanEvents>();
+    root->events = std::make_shared<DirectoryScanEvents>(*root);
   auto& events = *root->events;
   if (current->events && current->events != root->events) {
     throw_error(env, "CONNECTOR_DIRECTORY_SCAN_INVALID", "directory belongs to another scan");
@@ -202,6 +342,10 @@ napi_value watch_directory_scan(napi_env env, napi_callback_info info) {
     return nullptr;
   }
   // Unsupported filters contribute no observations; the link checks still run.
+#elif defined(__linux__)
+  if (!root->events)
+    root->events = std::make_shared<DirectoryScanEvents>(*root);
+  root->events->watch(*current);
 #endif
   napi_value result;
   napi_get_undefined(env, &result);
@@ -221,7 +365,14 @@ napi_value directory_scan_saw_change(napi_env env, napi_callback_info info) {
     return nullptr;
   bool changed = false;
 #ifdef __APPLE__
-  changed = root->events && root->events->saw_change();
+  if (root->events) {
+    auto& events = *root->events;
+    events.dirty = events.saw_change() || (events.catalog && events.catalog->changed());
+    changed = events.dirty;
+  }
+#elif defined(__linux__)
+  if (root->events)
+    changed = root->events->saw_change();
 #endif
   napi_value result;
   napi_get_boolean(env, changed, &result);
@@ -239,6 +390,8 @@ void DirectoryScanHandle::close() {
     events->saw_change();
     events.reset();
   }
+#elif defined(__linux__)
+  events.reset();
 #endif
 #ifdef _WIN32
   directory = WindowsHandle();
@@ -435,6 +588,39 @@ napi_value read_directory_scan_page(napi_env env, napi_callback_info info) {
   return result;
 }
 
+napi_value directory_scan_smb_mount(napi_env env, napi_callback_info info) {
+  napi_value result;
+#ifdef __APPLE__
+  size_t count = 1;
+  napi_value args[1];
+  napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+  if (count != 1) {
+    throw_error(env, "CONNECTOR_PATH_INVALID", "expected a directory scan handle");
+    return nullptr;
+  }
+  auto* handle = directory_scan_handle(env, args[0]);
+  if (handle == nullptr) return nullptr;
+  struct statfs mounted{};
+  if (fstatfs(handle->directory.get(), &mounted) != 0) {
+    throw_errno(env, "CONNECTOR_PATH_INVALID", handle->path);
+    return nullptr;
+  }
+  if (std::string_view(mounted.f_fstypename) == "smbfs") {
+    napi_value value;
+    napi_create_object(env, &result);
+    napi_create_string_utf8(env, mounted.f_mntfromname, NAPI_AUTO_LENGTH, &value);
+    napi_set_named_property(env, result, "source", value);
+    napi_create_string_utf8(env, mounted.f_mntonname, NAPI_AUTO_LENGTH, &value);
+    napi_set_named_property(env, result, "path", value);
+    return result;
+  }
+#else
+  (void)info;
+#endif
+  napi_get_null(env, &result);
+  return result;
+}
+
 napi_value stat_directory_scan_entry(napi_env env, napi_callback_info info) {
   napi_value args[2];
   size_t count = 2;
@@ -504,6 +690,10 @@ napi_value stat_directory_scan_entry(napi_env env, napi_callback_info info) {
   napi_set_named_property(env, result, "mtimeNs", value);
   napi_create_bigint_uint64(env, change, &value);
   napi_set_named_property(env, result, "ctimeNs", value);
+#ifdef __APPLE__
+  napi_create_bigint_uint64(env, static_cast<uint64_t>(snapshot.st_birthtimespec.tv_sec) * 1000000000ULL + snapshot.st_birthtimespec.tv_nsec, &value);
+  napi_set_named_property(env, result, "birthtimeNs", value);
+#endif
   return result;
 }
 

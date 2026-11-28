@@ -25,6 +25,7 @@ export interface DirectoryBindingRecord {
   readonly rootPath: string;
   readonly rootDev: string | null;
   readonly rootIno: string | null;
+  readonly smbRootIdentity?: string;
   readonly state: 'ACTIVE' | 'SUSPENDED' | 'RETIRED';
   readonly scanGeneration: number;
   readonly createdAtMs: number;
@@ -50,6 +51,7 @@ export interface DirectoryEntryRecord {
   readonly identityQuality: DirectoryEntryIdentityQuality;
   readonly entryDev: string | null;
   readonly entryIno: string | null;
+  readonly smbObjectWitness?: string | null;
   readonly byteLength: number | null;
   readonly mtimeNs: string | null;
   readonly contentSha256: string | null;

@@ -1,13 +1,16 @@
+import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   createUtf8RegularFileIfMissingOrExact,
   ensureNonSymlinkDirectory,
   readUtf8RegularFileNoFollow,
   removeUtf8RegularFileIfExact,
+  removeUtf8RegularFileIfMissingOrExact,
 } from '@sapilume/agent-connector-bridge/safe-files';
-import type { NativeUnlinkIntent } from '@sapilume/agent-connector-bridge/secure-native-files';
+import { type NativeUnlinkIntent, secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { HERMES_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/hermes-connector-extension-contract';
-import { type HermesCliRunner, ProcessHermesCliRunner } from './hermes-cli.js';
+import { runAllCleanups } from '../../support/resource-cleanup.js';
+import { type HermesCliRunner, type HermesResetInstance, HermesResetInstanceSchema, ProcessHermesCliRunner } from './hermes-cli.js';
 import { HERMES_SAPILUME_PLUGIN_NAME } from './hermes-paths.js';
 import {
   HERMES_PLUGIN_ENTRY_FILENAME,
@@ -18,7 +21,6 @@ import {
   isHermesPluginExpectationAbsolute,
 } from './hermes-plugin-definition.js';
 import { enabledPluginNames } from './hermes-plugin-probe.js';
-import { runAllCleanups } from '../../support/resource-cleanup.js';
 
 export class HermesPluginInstallFailed extends Error {
   readonly code = 'HERMES_PLUGIN_INSTALL_FAILED';
@@ -189,6 +191,75 @@ export class HermesPluginInstaller {
     const current = optionalRegularFile(definition.path, 4 * 1024);
     if (current !== null && current !== definition.content) throw new HermesPluginInstallFailed(`installation identity differs: ${definition.path}`);
     return current !== null;
+  }
+
+  async captureResetInstance(): Promise<HermesResetInstance | null> {
+    const filesAbsent = this.observePluginFiles().every(({ present }) => !present);
+    if (filesAbsent && lstatSync(this.pluginDir(), { throwIfNoEntry: false }) === undefined) return null;
+    const row = await this.registrationReply(['plugins', 'instance', HERMES_SAPILUME_PLUGIN_NAME]);
+    if (row['name'] === HERMES_SAPILUME_PLUGIN_NAME) {
+      if (filesAbsent && row['status'] === 'ABSENT' && row['instance'] === null) return null;
+      if (row['status'] === 'PUBLICATION_PENDING') throw new HermesPluginInstallFailed('native plugin instance is provisional');
+    }
+    const parsed = HermesResetInstanceSchema.safeParse({ instance: row['instance'], dev: row['dev'], ino: row['ino'] });
+    if (filesAbsent || row['name'] !== HERMES_SAPILUME_PLUGIN_NAME || (row['status'] !== 'MANAGED' && row['status'] !== 'LOCAL') || !parsed.success) {
+      throw new HermesPluginInstallFailed('native plugin instance could not be bound for reset');
+    }
+    const instance = parsed.data;
+    // Native selection owns the registration. Local cleanup is authorized
+    // only for the same directory containing our exact plugin files.
+    this.observePluginFiles();
+    const parent = secureNativeFiles.describeDirectory(this.pluginDir(), false);
+    if (String(parent.dev) !== instance.dev || String(parent.ino) !== instance.ino) {
+      throw new HermesPluginInstallFailed('native plugin directory changed while planning reset');
+    }
+    return instance;
+  }
+
+  async retireResetInstance(instance: HermesResetInstance, operationKey: string): Promise<void> {
+    let status = await this.resetDisableStatus(instance, operationKey);
+    if (status === 'NOT_FOUND' || status === 'PUBLICATION_PENDING') {
+      await this.registrationReply([
+        'plugins',
+        'disable',
+        HERMES_SAPILUME_PLUGIN_NAME,
+        '--expected-instance',
+        instance.instance,
+        '--operation-key',
+        operationKey,
+      ]);
+      status = await this.resetDisableStatus(instance, operationKey);
+    }
+    if (status !== 'APPLIED') throw new HermesPluginInstallFailed(`native disable did not apply to the planned instance (${status})`);
+    const parent = { dev: BigInt(instance.dev), ino: BigInt(instance.ino) };
+    // The saved native outcome authorizes finishing the local cleanup. Each
+    // unlink is bound to the original directory and to the owned file bytes.
+    for (const { path, content } of [...this.pluginDefinition().files].reverse()) {
+      removeUtf8RegularFileIfMissingOrExact(path, content, parent);
+    }
+  }
+
+  private async resetDisableStatus(instance: HermesResetInstance, operationKey: string): Promise<string> {
+    const row = await this.registrationReply(['plugins', 'disable-result', operationKey]);
+    if (row['operation_key'] !== operationKey) throw new HermesPluginInstallFailed('native disable result belongs to a different operation');
+    const status = row['status'];
+    if (status === 'NOT_FOUND' || status === 'PUBLICATION_PENDING') return status;
+    if (
+      row['expected_instance'] !== instance.instance ||
+      row['name'] !== HERMES_SAPILUME_PLUGIN_NAME ||
+      (status !== 'APPLIED' && status !== 'INSTANCE_MISMATCH')
+    ) {
+      throw new HermesPluginInstallFailed('native disable result differs from the reset intent');
+    }
+    return status;
+  }
+
+  private async registrationReply(args: readonly string[]): Promise<Record<string, unknown>> {
+    const result = await this.run(args);
+    if (result.error !== null || result.output === null) throw new HermesPluginInstallFailed(result.error ?? 'Hermes CLI was not found');
+    const row: unknown = JSON.parse(result.output.trim());
+    if (row === null || typeof row !== 'object' || Array.isArray(row)) throw new HermesPluginInstallFailed('invalid native registration reply');
+    return row as Record<string, unknown>;
   }
 
   async removePluginDefinition(): Promise<void> {

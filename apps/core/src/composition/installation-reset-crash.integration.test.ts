@@ -10,11 +10,13 @@ import { resolveInstallLayout, stableCoreServiceDescriptor } from './install-lay
 import { installationLifecycleStoreCodec } from './installation-lifecycle-store.js';
 import type { InstallationResetPlan } from './installation-reset.js';
 
+type ExternalRegistration = 'codex-marketplace' | 'codex-plugin' | 'openclaw-plugin-registration';
+
 const child = fileURLToPath(new URL('../test-support/installation-reset-crash-child.mjs', import.meta.url));
 
 function withInstallation(
   test: (dataDir: string, run: (...args: string[]) => ReturnType<typeof runChild>, bytes: string) => void,
-  nativeFixture: boolean | 'SERVICE_ONLY' | 'MARKETPLACE' = false,
+  nativeFixture: boolean | 'SERVICE_ONLY' | ExternalRegistration = false,
 ): void {
   const temporary = realpathSync.native(mkdtempSync(join(tmpdir(), 'sapilume-reset-crash-')));
   try {
@@ -26,11 +28,12 @@ function withInstallation(
       arch: process.arch === 'x64' ? 'x64' : 'arm64',
     });
     const runtime = payload.launcherControl.stableRuntime;
+    const registrationKind = typeof nativeFixture === 'string' && nativeFixture !== 'SERVICE_ONLY' ? nativeFixture : 'codex-plugin';
     if (nativeFixture) {
       if (nativeFixture !== 'SERVICE_ONLY') {
         const objectRef = join(temporary, 'synthetic-registration');
         payload.coordinatorPayload.externalEffects.push({
-          kind: nativeFixture === 'MARKETPLACE' ? 'codex-marketplace' : 'codex-plugin',
+          kind: registrationKind,
           objectRef,
           definitionDigest: `sha256:${createHash('sha256').update('synthetic registration').digest('hex')}`,
         });
@@ -62,19 +65,19 @@ function withInstallation(
       },
     });
     writeFileSync(join(control, 'installation-lifecycle.json'), bytes, { mode: 0o600 });
-    test(dataDir, (...args) => runChild(temporary, dataDir, args, nativeFixture === 'MARKETPLACE'), bytes);
+    test(dataDir, (...args) => runChild(temporary, dataDir, args, registrationKind), bytes);
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }
 }
 
-function runChild(temporary: string, dataDir: string, args: string[], marketplace: boolean) {
+function runChild(temporary: string, dataDir: string, args: string[], registrationKind: ExternalRegistration) {
   return spawnSync(process.execPath, [child, dataDir, ...args], {
     encoding: 'utf8',
     timeout: 8_000,
     killSignal: 'SIGKILL',
     maxBuffer: 64 * 1024,
-    env: { HOME: join(temporary, 'home'), TMPDIR: temporary, ...(marketplace ? { SAPILUME_TEST_RESET_MARKETPLACE: '1' } : {}) },
+    env: { HOME: join(temporary, 'home'), TMPDIR: temporary, SAPILUME_TEST_RESET_REGISTRATION_KIND: registrationKind },
   });
 }
 
@@ -282,45 +285,51 @@ it.runIf(process.platform === 'darwin')('preserves a credential in a second stor
   }, true);
 });
 
-it.runIf(process.platform === 'darwin').each(['UNCONFIRMED', 'SETTLED', 'RECREATED', 'FAILED_AFTER_REMOVE'] as const)(
-  'reenters marketplace cleanup with %s state and an unpublished completion cursor',
-  (state) => {
-    withInstallation((_dataDir, run) => {
-      const failedAfterRemove = state === 'FAILED_AFTER_REMOVE';
-      const cut = failedAfterRemove ? 'MARKETPLACE_BEFORE_SETTLEMENT_ERROR' : state === 'UNCONFIRMED' ? 'EFFECT_REMOVED' : 'MARKETPLACE_SETTLED';
-      const interrupted = run(cut);
-      if (failedAfterRemove) {
-        expect(interrupted.status).toBe(1);
-        expect(interrupted.stderr).toContain('marketplace removal failed before publishing settlement');
-      } else expect(interrupted.signal, interrupted.stderr).toBe('SIGKILL');
-      const plan: InstallationResetPlan = JSON.parse(interrupted.stdout);
-      const effect = plan.externalEffects[0]!;
-      const progressPath = join(plan.recoveryDirectory, 'reset-progress.json');
-      const before = readFileSync(progressPath, 'utf8');
-      expect(JSON.parse(before)).toMatchObject({
-        pending: { kind: state === 'UNCONFIRMED' || failedAfterRemove ? 'EFFECT' : 'EFFECT_SETTLED', index: 0 },
-        effectsRemoved: 0,
-        complete: false,
-      });
-      const replacement = 'synthetic registration';
-      const sameNameReplacement = state === 'RECREATED' || failedAfterRemove;
-      if (sameNameReplacement) writeFileSync(effect.objectRef, replacement, { flag: 'wx', mode: 0o600 });
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const resumed = run('resume', plan.planDigest);
-        if (state === 'SETTLED') {
-          expect(resumed.status, resumed.stderr).toBe(0);
-          expect(JSON.parse(resumed.stdout).state).toBe('READY_FOR_FRESH_INSTALL');
-          expect(JSON.parse(readFileSync(progressPath, 'utf8'))).toMatchObject({ pending: null, effectsRemoved: 1, complete: true });
-        } else {
-          expect(resumed.status).toBe(1);
-          expect(resumed.stderr).toContain(state === 'RECREATED' ? 'settled native registration reappeared' : 'native mutation retirement is unconfirmed');
-          expect(readFileSync(progressPath, 'utf8')).toBe(before);
-        }
-        if (sameNameReplacement) expect(readFileSync(effect.objectRef, 'utf8')).toBe(replacement);
+it.runIf(process.platform === 'darwin').each([
+  ['codex-marketplace', 'UNCONFIRMED'],
+  ['codex-marketplace', 'SETTLED'],
+  ['codex-marketplace', 'RECREATED'],
+  ['codex-marketplace', 'FAILED_AFTER_REMOVE'],
+  ['codex-plugin', 'SETTLED'],
+  ['codex-plugin', 'RECREATED'],
+  ['openclaw-plugin-registration', 'SETTLED'],
+  ['openclaw-plugin-registration', 'RECREATED'],
+] as const)('reenters %s cleanup with %s state and an unpublished completion cursor', (kind, state) => {
+  withInstallation((_dataDir, run) => {
+    const failedAfterRemove = state === 'FAILED_AFTER_REMOVE';
+    const cut = failedAfterRemove ? 'EFFECT_BEFORE_SETTLEMENT_ERROR' : state === 'UNCONFIRMED' ? 'EFFECT_REMOVED' : 'EFFECT_SETTLED';
+    const interrupted = run(cut);
+    if (failedAfterRemove) {
+      expect(interrupted.status).toBe(1);
+      expect(interrupted.stderr).toContain('registration removal failed before publishing settlement');
+    } else expect(interrupted.signal, interrupted.stderr).toBe('SIGKILL');
+    const plan: InstallationResetPlan = JSON.parse(interrupted.stdout);
+    const effect = plan.externalEffects[0]!;
+    const progressPath = join(plan.recoveryDirectory, 'reset-progress.json');
+    const before = readFileSync(progressPath, 'utf8');
+    expect(JSON.parse(before)).toMatchObject({
+      pending: { kind: state === 'UNCONFIRMED' || failedAfterRemove ? 'EFFECT' : 'EFFECT_SETTLED', index: 0 },
+      effectsRemoved: 0,
+      complete: false,
+    });
+    const replacement = 'synthetic registration';
+    const sameNameReplacement = state === 'RECREATED' || failedAfterRemove;
+    if (sameNameReplacement) writeFileSync(effect.objectRef, replacement, { flag: 'wx', mode: 0o600 });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const resumed = run('resume', plan.planDigest);
+      if (state === 'SETTLED') {
+        expect(resumed.status, resumed.stderr).toBe(0);
+        expect(JSON.parse(resumed.stdout).state).toBe('READY_FOR_FRESH_INSTALL');
+        expect(JSON.parse(readFileSync(progressPath, 'utf8'))).toMatchObject({ pending: null, effectsRemoved: 1, complete: true });
+      } else {
+        expect(resumed.status).toBe(1);
+        expect(resumed.stderr).toContain(state === 'RECREATED' ? 'settled native registration reappeared' : 'native mutation retirement is unconfirmed');
+        expect(readFileSync(progressPath, 'utf8')).toBe(before);
       }
-    }, 'MARKETPLACE');
-  },
-);
+      if (sameNameReplacement) expect(readFileSync(effect.objectRef, 'utf8')).toBe(replacement);
+    }
+  }, kind);
+});
 
 it.runIf(process.platform === 'darwin')('resumes after the execution process dies during the read-only credential absence check', () => {
   withInstallation((dataDir, run) => {

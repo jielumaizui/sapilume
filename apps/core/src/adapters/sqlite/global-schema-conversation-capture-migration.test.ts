@@ -153,7 +153,7 @@ describe('DS-01 real historical migrations and immutable acceptance binding', ()
         );
     });
     const before = db.all('SELECT source_id, stable_origin_key FROM se_sources ORDER BY source_id');
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual(Array.from({ length: 74 - version }, (_, i) => i + version + 1));
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual(Array.from({ length: 75 - version }, (_, i) => i + version + 1));
     expect(db.all('SELECT source_id,stable_origin_key FROM se_sources ORDER BY source_id')).toEqual(before);
     expect(db.get('SELECT count(*) AS n FROM se_conversation_heads')).toEqual({ n: 4 });
     expect(db.get('SELECT count(*) AS n FROM se_connector_turns')).toEqual({ n: 0 });
@@ -171,7 +171,7 @@ describe('DS-01 real historical migrations and immutable acceptance binding', ()
       turn(db, 'purged', 'session', { seq: 11, status: 'purged' });
     });
     const before = db.all('SELECT * FROM se_connector_inbox ORDER BY inbox_id');
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75]);
     expect(db.get('SELECT count(*) AS n FROM se_sources')).toEqual({ n: 1 });
     expect(db.get('SELECT count(DISTINCT capture_source_id) AS n FROM se_connector_turns')).toEqual({ n: 1 });
     expect(db.all('SELECT * FROM se_connector_inbox ORDER BY inbox_id')).toEqual(before);
@@ -189,7 +189,7 @@ describe('DS-01 real historical migrations and immutable acceptance binding', ()
     const statuses = ['accepted', 'running', 'retry_wait', 'failed', 'discarded', 'committed', 'purged'];
     db.transaction(() => statuses.forEach((status, index) => turn(db, status, 'session', { seq: index + 1, status })));
     const terminal = db.all("SELECT * FROM se_connector_inbox WHERE status IN ('failed','discarded','committed') ORDER BY inbox_id");
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75]);
     expect(db.get('SELECT generation,active_source_id FROM se_conversation_heads')).toEqual({ generation: 1, active_source_id: null });
     expect(db.all('SELECT DISTINCT capture_source_id FROM se_connector_turns')).toEqual([{ capture_source_id: 'deleted' }]);
     for (const id of statuses.slice(0, 3))
@@ -208,7 +208,7 @@ describe('DS-01 real historical migrations and immutable acceptance binding', ()
       turn(db, 'unknown', 'session', { seq: -7, status: 'purged' });
       turn(db, 'known', 'session', { seq: 7, status: 'purged' });
       db.run("UPDATE sqlite_sequence SET seq=CAST(? AS INTEGER) WHERE name='se_connector_turns'", highwater);
-      expect(runMigrations(db, defaultMigrationsDir)).toEqual([64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74]);
+      expect(runMigrations(db, defaultMigrationsDir)).toEqual([64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75]);
       expect(db.get("SELECT CAST(seq AS TEXT) AS seq FROM sqlite_sequence WHERE name='se_connector_turns'")).toEqual({ seq: highwater });
       expect(db.all('SELECT acceptance_seq,acceptance_order_known FROM se_connector_turns ORDER BY acceptance_seq')).toEqual([
         { acceptance_seq: -7, acceptance_order_known: 0 },
@@ -232,7 +232,7 @@ describe('DS-01 real historical migrations and immutable acceptance binding', ()
       for (let index = 0; index < 601; index++) turn(db, `turn-${String(index).padStart(4, '0')}`, `session-${index}`, { seq: index + 1 });
       turn(db, 'z-assistant', 'session-0', { seq: 602, nativeTurn: 'turn-0000', assistant: true, origin: 'HISTORY_BACKFILL' });
     });
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75]);
     expect(db.get('SELECT count(*) AS n FROM se_sources')).toEqual({ n: 601 });
     expect(db.get('SELECT count(*) AS n FROM se_connector_turns')).toEqual({ n: 602 });
     expect(db.get("SELECT count(DISTINCT capture_source_id) AS n FROM se_connector_turns WHERE native_turn_id='turn-0000'")).toEqual({ n: 1 });
@@ -272,7 +272,7 @@ describe('DS-01 real historical migrations and immutable acceptance binding', ()
       expect(db.all("SELECT name FROM sqlite_schema WHERE name='se_capture_binding_v64' OR name='se_conversation_heads' OR name LIKE 'se_%_next'")).toEqual([]);
       if (failure === 'sql-publication') {
         db.exec('DROP TRIGGER temp.reject_schema_64');
-        expect(runMigrations(db, defaultMigrationsDir)).toEqual([64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74]);
+        expect(runMigrations(db, defaultMigrationsDir)).toEqual([64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75]);
         healthy(db);
       }
     },

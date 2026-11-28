@@ -205,15 +205,15 @@ try {
     ['cline-connector', 'plugin.ts', 'plugin.js'],
     ['openclaw-connector', 'plugin.ts', 'plugin.js'],
   ];
+  const agentAssetsRoot = join(stagingRoot, 'agent-assets');
   for (const [application, source, output] of connectorEntries) {
-    await bundle(
-      join(repoRoot, 'apps', application, 'src', source),
-      join(stagingRoot, 'agent-assets', application, output),
-      '../../native',
-      [],
-      false,
-      join(stagingRoot, 'agent-assets'),
-    );
+    const connectorRoot = join(agentAssetsRoot, application);
+    // OpenClaw captures its linked dependency as a package. The native binding
+    // must be inside that package for the Gateway to capture and verify it.
+    const capturePackage = application === 'openclaw-connector';
+    const secureFilesRoot = capturePackage ? connectorRoot : agentAssetsRoot;
+    await bundle(join(repoRoot, 'apps', application, 'src', source), join(connectorRoot, output), '../../native', [], false, secureFilesRoot);
+    if (capturePackage) copyRegular(secureFilesAddon, join(connectorRoot, 'build', 'Release', 'secure_files.node'));
   }
   copyRegular(secureFilesAddon, join(stagingRoot, 'build', 'Release', 'secure_files.node'));
   if (platform === 'win32') {

@@ -1,12 +1,14 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, resolve, sep, toNamespacedPath } from 'node:path';
-import { openDiagnosticReadonlyDatabase } from '../sqlite/diagnostic-readonly-database.js';
+import { z } from 'zod';
 import { cleanupAndRethrow } from '../../support/resource-cleanup.js';
+import { openDiagnosticReadonlyDatabase } from '../sqlite/diagnostic-readonly-database.js';
 import { isOpenClawConfigPathAbsent, type OpenClawCommandResult, type OpenClawCommandRunner, processOpenClawCommandRunner } from './openclaw-cli.js';
 import { OPENCLAW_HOOKS_PATH, OPENCLAW_PLUGIN_ID } from './openclaw-plugin-definition.js';
 
 export const OPENCLAW_PUBLIC_CONFIG_HOOKS_PATH = OPENCLAW_HOOKS_PATH;
+export const OpenClawRegistrationInstanceSchema = z.uuidv4();
 
 export class OpenClawRegistryStorageSchemaUnsupported extends Error {}
 
@@ -247,9 +249,19 @@ function registryInstallRecord(result: OpenClawCommandResult, root: string, envi
       const reader = openDiagnosticReadonlyDatabase(toNamespacedPath(database), 1_000);
       try {
         const version = reader.get<{ user_version: number }>('PRAGMA user_version');
-        if (version?.user_version !== 1) throw new OpenClawRegistryStorageSchemaUnsupported('OpenClaw registry storage schema version is unsupported');
-        if (reader.get("SELECT 1 AS present FROM installed_plugin_index WHERE index_key = 'installed-plugin-index' LIMIT 1") !== undefined)
-          throw new Error('OpenClaw missing registry cannot prove absence while its index row exists');
+        let presenceQuery: string;
+        switch (version?.user_version) {
+          case 1:
+            presenceQuery = "SELECT 1 AS present FROM installed_plugin_index WHERE index_key = 'installed-plugin-index' LIMIT 1";
+            break;
+          case 36:
+            // OpenClaw 2026.11.8 stores its installed index in machine state.
+            presenceQuery = "SELECT 1 AS present FROM config_machine_state WHERE state_key = 'plugins.installedIndex' LIMIT 1";
+            break;
+          default:
+            throw new OpenClawRegistryStorageSchemaUnsupported('OpenClaw registry storage schema version is unsupported');
+        }
+        if (reader.get(presenceQuery) !== undefined) throw new Error('OpenClaw missing registry cannot prove absence while its index row exists');
       } catch (error) {
         cleanupAndRethrow(error, 'OpenClaw registry observation and reader cleanup failed', [() => reader.close()]);
       }
@@ -271,6 +283,7 @@ function registryInstallRecord(result: OpenClawCommandResult, root: string, envi
     fields['source'] !== 'path' ||
     !exactPath(fields['sourcePath'], root) ||
     !exactPath(fields['installPath'], root) ||
+    (fields['registrationId'] !== undefined && !OpenClawRegistrationInstanceSchema.safeParse(fields['registrationId']).success) ||
     (consentFieldCount !== 0 &&
       (consentFieldCount !== consentFields.length ||
         !exactEmptyAcceptedSurface(fields['acceptedSurface']) ||
@@ -278,7 +291,7 @@ function registryInstallRecord(result: OpenClawCommandResult, root: string, envi
         typeof fields['acceptedSurfaceAt'] !== 'string')) ||
     Object.entries(fields).some(
       ([key, field]) =>
-        !['source', 'sourcePath', 'installPath', 'version', 'installedAt', ...consentFields].includes(key) ||
+        !['source', 'sourcePath', 'installPath', 'version', 'installedAt', 'registrationId', ...consentFields].includes(key) ||
         (key !== 'acceptedSurface' && typeof field !== 'string'),
     )
   )

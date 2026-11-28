@@ -61,7 +61,7 @@ it('upgrades populated v62 decisions atomically without changing identities, loo
   expect(db.get("SELECT name FROM sqlite_schema WHERE name='ct_context_decisions_cognition'")).toBeDefined();
   expect(db.get("SELECT name FROM sqlite_schema WHERE name='ct_context_decisions_pack_cognition'")).toBeUndefined();
   expect(rows()).toEqual(before);
-  expect(runMigrations(db, defaultMigrationsDir)).toEqual([63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74]);
+  expect(runMigrations(db, defaultMigrationsDir)).toEqual([63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75]);
   expect(rows()).toEqual(before);
   expect(repository.findLatestPackForCognition('cognition-1')).toBe('pack-3');
   expect(db.get("SELECT name FROM sqlite_schema WHERE name='ct_context_decisions_cognition'")).toBeUndefined();

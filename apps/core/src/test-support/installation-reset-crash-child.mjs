@@ -64,7 +64,7 @@ if (fs.existsSync(servicePath)) {
 // They exercise durable control flow, not native CLI process retirement.
 const registration = join(dirname(dataDir), 'synthetic-registration');
 const syntheticEffect = {
-  kind: process.env.SAPILUME_TEST_RESET_MARKETPLACE === '1' ? 'codex-marketplace' : 'codex-plugin',
+  kind: process.env.SAPILUME_TEST_RESET_REGISTRATION_KIND,
   objectRef: registration,
   definitionDigest: `sha256:${createHash('sha256').update('synthetic registration').digest('hex')}`,
 };
@@ -77,9 +77,9 @@ owners.managedExternalEffects = new LifecycleExternalEffectRegistry([
     remove: async (_effect, _context, onRemovalSettled) => {
       fs.unlinkSync(registration);
       if (cut === 'EFFECT_REMOVED') process.kill(process.pid, 'SIGKILL');
-      if (cut === 'MARKETPLACE_BEFORE_SETTLEMENT_ERROR') throw new Error('marketplace removal failed before publishing settlement');
+      if (cut === 'EFFECT_BEFORE_SETTLEMENT_ERROR') throw new Error('registration removal failed before publishing settlement');
       onRemovalSettled?.();
-      if (cut === 'MARKETPLACE_SETTLED') process.kill(process.pid, 'SIGKILL');
+      if (cut === 'EFFECT_SETTLED') process.kill(process.pid, 'SIGKILL');
     },
   },
 ]);
@@ -104,7 +104,8 @@ owners.credentials.isPresent = (service, account) => {
 };
 const writeProgress = InstallationResetProgress.prototype.write;
 InstallationResetProgress.prototype.write = function (change) {
-  const pendingKind = this.value.pending?.kind;
+  const pending = this.value.pending;
+  const pendingKind = pending?.kind === 'EFFECT_SETTLED' ? 'EFFECT' : pending?.kind;
   writeProgress.call(this, change);
   if (
     (pendingKind !== undefined && change.pending === null && cut === pendingKind + '_RESULT_PUBLISHED') ||

@@ -29,9 +29,9 @@ describe('migration 0047 P5 judgment review', () => {
   it('keeps existing shared budget facts and adds only the review owner tables', () => {
     const database = databaseAtVersion46();
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
-      47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74,
+      47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75,
     ]);
-    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 74 });
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 75 });
     expect(database.get('SELECT subject_id, target FROM uc_p5_intervention_reservations WHERE reservation_id = ?', 'reservation-old')).toEqual({
       subject_id: 'pack-old',
       target: 'DECISION_SUPPORT_DELIVERY_V1',

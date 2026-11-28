@@ -271,6 +271,7 @@ export interface SourceDirectoryRepository {
   countDirectoryEntries(bindingId: string): number;
   countDirectoryActiveSources(bindingId: string): number;
   insertDirectoryBinding(record: DirectoryBindingRecord): void;
+  bindDirectorySmbIdentity(bindingId: string, identity: string): boolean;
   updateDirectoryBindingState(bindingId: string, state: DirectoryBindingRecord['state'], nowMs: number): void;
   bumpDirectoryScanGeneration(bindingId: string, scanGeneration: number, nowMs: number): boolean;
   listDirectoryEntries(bindingId: string): DirectoryEntryRecord[];

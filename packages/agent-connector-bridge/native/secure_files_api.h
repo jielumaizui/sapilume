@@ -121,6 +121,7 @@ napi_value read_directory_scan_page(napi_env, napi_callback_info);
 napi_value directory_scan_generation(napi_env, napi_callback_info);
 napi_value watch_directory_scan(napi_env, napi_callback_info);
 napi_value directory_scan_saw_change(napi_env, napi_callback_info);
+napi_value directory_scan_smb_mount(napi_env, napi_callback_info);
 napi_value directory_scan_change_time(napi_env, napi_callback_info);
 napi_value stat_directory_scan_entry(napi_env, napi_callback_info);
 

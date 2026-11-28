@@ -6,6 +6,7 @@ import {
   replaceUtf8RegularFileIfExact,
 } from '@sapilume/agent-connector-bridge/safe-files';
 import { z } from 'zod';
+import { HERMES_NATIVE_UUID } from '../adapters/hermes/hermes-cli.js';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
 import { fsyncDirectory } from './fs-target-discipline.js';
 
@@ -35,6 +36,9 @@ const ProgressSchema = z
     pending: z
       .discriminatedUnion('kind', [
         z.object({ kind: z.literal('EFFECT'), index: Index, retirement: NativeLocalUnlink.optional() }).strict(),
+        z
+          .object({ kind: z.enum(['HERMES_DISABLE', 'CODEX_RETIRE', 'OPENCLAW_RETIRE']), index: Index, operationKey: z.string().regex(HERMES_NATIVE_UUID) })
+          .strict(),
         z.object({ kind: z.literal('EFFECT_SETTLED'), index: Index }).strict(),
         z.object({ kind: z.literal('SERVICE') }).strict(),
         z.object({ kind: z.literal('CREDENTIAL'), index: Index }).strict(),
@@ -45,6 +49,12 @@ const ProgressSchema = z
   .strict();
 
 export type InstallationResetProgressValue = z.infer<typeof ProgressSchema>;
+type PendingResetMutation = InstallationResetProgressValue['pending'];
+export type KeyedRetirementIntent = Extract<PendingResetMutation, { operationKey: string }>;
+export function isKeyedRetirementIntent(pending: PendingResetMutation): pending is KeyedRetirementIntent {
+  return pending !== null && 'operationKey' in pending;
+}
+
 const invalid = (detail: string): Error => new Error(`INSTALLATION_RESET_PROGRESS_INVALID: ${detail}`);
 
 /** The reset owner's bounded, non-secret intent/result record. No runtime or install consumer. */
@@ -83,7 +93,7 @@ export class InstallationResetProgress {
     ProgressSchema.parse(value);
     if (value.effectsRemoved > this.effectCount || value.credentialsRemoved > this.credentialCount) throw invalid('completed denominator exceeds plan');
     if (
-      (value.pending?.kind === 'EFFECT' || value.pending?.kind === 'EFFECT_SETTLED') &&
+      (value.pending?.kind === 'EFFECT' || value.pending?.kind === 'EFFECT_SETTLED' || isKeyedRetirementIntent(value.pending)) &&
       (value.pending.index !== value.effectsRemoved || value.pending.index >= this.effectCount || !value.forwardOnly)
     )
       throw invalid('effect intent differs from next authorized target');
@@ -107,6 +117,10 @@ export class InstallationResetProgress {
     const next = { ...this.current, ...change };
     this.validate(next);
     if (
+      (isKeyedRetirementIntent(this.current.pending) &&
+        (next.pending === null
+          ? next.effectsRemoved !== this.current.effectsRemoved + 1
+          : next.pending.kind !== this.current.pending.kind || next.pending.operationKey !== this.current.pending.operationKey)) ||
       (next.pending?.kind === 'EFFECT_SETTLED' &&
         this.current.pending?.kind !== 'EFFECT_SETTLED' &&
         (this.current.pending?.kind !== 'EFFECT' || this.current.pending.retirement !== undefined)) ||

@@ -2,3 +2,4 @@
 .node-version text eol=lf
 *.sql text eol=lf
 scripts/p2-windows-agent-locks/*/patches/*.patch text eol=lf
+scripts/p2-windows-agent-locks/openclaw/patches/openclaw@2026.11.8.patch whitespace=-space-before-tab,-blank-at-eol

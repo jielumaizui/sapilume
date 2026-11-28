@@ -2,9 +2,9 @@ import { renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { SourceDeletionCommandCoordinator } from '../../application/source-deletion-command.js';
-import { directoryScan } from '../../platform/directory-scan.js';
 import { readDirectoryFileAtCut } from '../../modules/source-evidence/source-directory-scan-fs.js';
 import { SourceFileParseTimeout, sourceDigest } from '../../modules/source-evidence/source-evidence-values.js';
+import { directoryScan } from '../../platform/directory-scan.js';
 import { driveScans, harness, temporaryDirectory, write } from '../../test-support/source-directory-test-harness.js';
 
 it.each(['UNREADABLE', 'ENTRY_DRIFT', 'PARSER_TIMEOUT'] as const)(
@@ -93,8 +93,10 @@ it.each([false, true])('recovers an already persisted failed rename receipt with
   renameSync(join(root, 'a.md'), join(root, 'b.md'));
   // Persist the duplicate association written by the pre-repair gap owner.
   first.database.run(
-    `INSERT INTO se_directory_entries
-      SELECT binding_id, 'b.md', identity_quality, entry_dev, entry_ino, byte_length, mtime_ns,
+    `INSERT INTO se_directory_entries (
+        binding_id, relative_path, identity_quality, entry_dev, entry_ino, byte_length, mtime_ns,
+        content_sha256, source_id, last_outcome, last_scan_generation, updated_at_ms
+      ) SELECT binding_id, 'b.md', identity_quality, entry_dev, entry_ino, byte_length, mtime_ns,
              NULL, source_id, 'BLOCKING_GAP', last_scan_generation, updated_at_ms
       FROM se_directory_entries WHERE binding_id = ? AND relative_path = 'a.md'`,
     binding.bindingId,
@@ -219,4 +221,36 @@ it('preserves missing-entry history when deletion fails and retries the original
   await driveScans(test.sourceEvidence.directorySync);
   expect(test.sourceEvidence.directorySync.scanOperation(retry.operationId)).toMatchObject({ state: 'COMPLETED', counts: { missing: 1, gap: 0 } });
   expect(test.sourceEvidence.inspectSource(prior.sourceId!)?.source.lifecycleState).toBe('CONTENT_REMOVED');
+});
+
+it('retires a recovered directory gap and observes a later true deletion', async () => {
+  const test = harness();
+  const root = temporaryDirectory('sapilume-recovered-directory-');
+  write(root, 'nested/item.md', 'synthetic original evidence');
+  const { binding } = test.service.authorizeAndBindDirectory({ userId: 'user-1', rootPath: root });
+  const entries = () => test.sourceEvidence.directorySync.directoryEntries(binding.bindingId);
+  const scan = async () => {
+    const request = test.service.requestDirectoryScan({ bindingId: binding.bindingId });
+    await driveScans(test.sourceEvidence.directorySync);
+    return test.sourceEvidence.directorySync.scanOperation(request.operationId);
+  };
+  expect(await scan()).toMatchObject({ state: 'COMPLETED', counts: { new: 1 } });
+  const sourceId = entries()[0]!.sourceId!;
+  const open = directoryScan.open;
+  const denied = vi.spyOn(directoryScan, 'open').mockImplementation((name, dev, ino, parent) => {
+    if (name === 'nested') throw Object.assign(new Error('directory access denied'), { code: 'EACCES' });
+    return open(name, dev, ino, parent);
+  });
+  try {
+    expect(await scan()).toMatchObject({ state: 'COMPLETED_WITH_GAPS', counts: { missing: 0 } });
+    expect(entries()).toContainEqual(expect.objectContaining({ relativePath: 'nested', sourceId: null, lastOutcome: 'BLOCKING_GAP' }));
+    expect(test.sourceEvidence.inspectSource(sourceId)?.source.lifecycleState).toBe('ACTIVE');
+  } finally {
+    denied.mockRestore();
+  }
+  expect(await scan()).toMatchObject({ state: 'COMPLETED', counts: { gap: 0, missing: 0 } });
+  expect(entries()).toEqual([expect.objectContaining({ relativePath: 'nested/item.md', sourceId })]);
+  rmSync(join(root, 'nested/item.md'));
+  expect(await scan()).toMatchObject({ state: 'COMPLETED', counts: { missing: 1 } });
+  expect(test.sourceEvidence.inspectSource(sourceId)?.source.lifecycleState).toBe('CONTENT_REMOVED');
 });

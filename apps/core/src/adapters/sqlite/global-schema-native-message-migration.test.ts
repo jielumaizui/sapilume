@@ -5,6 +5,7 @@ import { createSourceEvidencePersistenceComposition } from '../../composition/so
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { createGlobalSchemaTestHarness, defaultMigrationsDir, join, runMigrations } from '../../test-support/global-schema-test-support.js';
+
 const harness = createGlobalSchemaTestHarness();
 afterEach(harness.cleanup);
 const scope = {
@@ -47,7 +48,7 @@ it.each(['50000', '9007199254740993', '9223372036854775807'])(
     expect(() => runMigrations(db, defaultMigrationsDir)).toThrow('synthetic migration failure');
     expect(db.all('SELECT * FROM se_connector_turns')).toEqual(old);
     db.exec('DROP TRIGGER synthetic_migration_rejection');
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([72, 73, 74]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([72, 73, 74, 75]);
     const migrated = db.all<Record<string, unknown>>('SELECT * FROM se_connector_turns').map(({ native_event_json, native_event_key, ...row }) => {
       expect(native_event_json).toBeNull();
       expect(native_event_key).toBe('');

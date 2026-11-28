@@ -226,6 +226,7 @@ test('relocated generation starts health and UI with repo reads denied', { timeo
       'agent-assets/hermes-connector/main.js',
       'agent-assets/cline-connector/plugin.js',
       'agent-assets/openclaw-connector/plugin.js',
+      'agent-assets/openclaw-connector/build/Release/secure_files.node',
     ]) {
       assert.equal(Number(lstatSync(join(sourceRoot, ...relativePath.split('/')), { bigint: true }).mode & 0o777n), 0o600);
     }

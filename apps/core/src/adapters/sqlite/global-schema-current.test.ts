@@ -101,6 +101,7 @@ const GLOBAL_MIGRATION_NAMES = [
   'native_message_identity',
   'unfinished_projection_watermark',
   'cognition_active_head_covering_index',
+  'directory_smb_object_witness',
 ] as const;
 
 function databaseAtVersion31() {
@@ -149,14 +150,14 @@ describe('sapilume-global-v1 current schema', () => {
 
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
       1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41,
-      42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74,
+      42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75,
     ]);
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([]);
     expect(database.get('SELECT * FROM sl_schema_metadata')).toMatchObject({
       metadata_id: 1,
       schema_family: GLOBAL_SCHEMA_FAMILY,
       payload_kind: GLOBAL_SCHEMA_PAYLOAD_KIND,
-      schema_version: 74,
+      schema_version: 75,
     });
 
     const ledger = database.all<{
@@ -469,7 +470,7 @@ describe('sapilume-global-v1 current schema', () => {
 
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
       32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69,
-      70, 71, 72, 73, 74,
+      70, 71, 72, 73, 74, 75,
     ]);
     expect(
       database.all(
@@ -503,7 +504,7 @@ describe('sapilume-global-v1 current schema', () => {
 
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
       32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69,
-      70, 71, 72, 73, 74,
+      70, 71, 72, 73, 74, 75,
     ]);
     const repository = new SqliteModelProfileRepository(database);
     expect(repository.listProfiles()[0]).toMatchObject({
@@ -629,7 +630,7 @@ describe('sapilume-global-v1 current schema', () => {
 
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
       5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44,
-      45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74,
+      45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75,
     ]);
     expect(
       database.all(
@@ -840,7 +841,7 @@ describe('sapilume-global-v1 current schema', () => {
     );
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
       14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51,
-      52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74,
+      52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75,
     ]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     const expectedRetainedProfileIds = [
@@ -1077,7 +1078,7 @@ describe('sapilume-global-v1 current schema', () => {
        VALUES ('presentation-1', 'programme-1', 'candidate-1', 1, 'NORMAL', 'command-1', 1)`,
     );
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
-      42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74,
+      42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75,
     ]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(database.all<{ name: string }>("SELECT name FROM sqlite_schema WHERE sql LIKE '%_v41%' AND type IN ('table', 'index', 'trigger')")).toEqual([]);

@@ -1,16 +1,26 @@
 import { z } from 'zod';
 import { isOpenClawConfigPathAbsent, type OpenClawCommandResult, type OpenClawCommandRunner, processOpenClawCommandRunner } from './openclaw-cli.js';
 import { OPENCLAW_PLUGIN_ID, type OpenClawPluginExpectation } from './openclaw-plugin-definition.js';
-import { OpenClawPluginRootInstaller, OpenClawPluginInstallFailed, type OpenClawPluginRootState } from './openclaw-plugin-root-installer.js';
+import { OpenClawPluginInstallFailed, OpenClawPluginRootInstaller, type OpenClawPluginRootState } from './openclaw-plugin-root-installer.js';
 import {
-  queryOpenClawPublicConfigPluginState,
   OPENCLAW_PUBLIC_CONFIG_HOOKS_PATH,
   type OpenClawPublicConfigCommandOptions,
   type OpenClawPublicConfigPluginState,
+  OpenClawRegistrationInstanceSchema,
   OpenClawRegistryStorageSchemaUnsupported,
-  openClawPublicConfigPluginStateError,
   openClawPublicConfigOwnedPathReferences,
+  openClawPublicConfigPluginStateError,
+  queryOpenClawPublicConfigPluginState,
 } from './openclaw-public-config-plugin-observation.js';
+
+const uninstallResultSchema = z
+  .object({
+    operationKey: z.uuidv4(),
+    expectedInstance: OpenClawRegistrationInstanceSchema,
+    pluginId: z.literal(OPENCLAW_PLUGIN_ID),
+    status: z.enum(['PENDING', 'APPLIED', 'INSTANCE_MISMATCH']),
+  })
+  .nullable();
 
 const registrationStateSchema = z
   .object({
@@ -385,7 +395,62 @@ export class OpenClawPublicConfigPluginInstaller {
       throw new OpenClawPluginInstallFailed('OpenClaw publication rollback did not restore its preflight state');
   }
 
-  async removeRegistration(): Promise<void> {
+  private async readNativeJson(args: readonly string[]): Promise<unknown> {
+    const result = await this.command(args);
+    if (result.exitCode !== 0) throw new OpenClawPluginInstallFailed(`${args.join(' ')} failed: ${(result.stderr || result.stdout).trim()}`);
+    return JSON.parse(result.stdout.trim().split('\n').at(-1) ?? '');
+  }
+
+  private async registrationInstance(): Promise<string | null> {
+    return OpenClawRegistrationInstanceSchema.nullable().parse(await this.readNativeJson(['plugins', 'registration', OPENCLAW_PLUGIN_ID]));
+  }
+
+  async captureResetInstance(): Promise<string | undefined> {
+    const help = await this.command(['plugins', '--help']);
+    if (help.exitCode !== 0 || !/^\s+registration\s/mu.test(help.stdout) || !/^\s+uninstall-result\s/mu.test(help.stdout)) return undefined;
+    const state = await this.state();
+    const instance = await this.registrationInstance();
+    if (instance === null && state.installRecord === null) return undefined;
+    if (instance === null || !state.exactRegistration || state.installRecord?.['registrationId'] !== instance) {
+      throw new OpenClawPluginInstallFailed('OpenClaw registration changed during reset planning');
+    }
+    return instance;
+  }
+
+  async retireResetInstance(instance: string, operationKey: string): Promise<void> {
+    const status = async () => {
+      const result = uninstallResultSchema.parse(await this.readNativeJson(['plugins', 'uninstall-result', operationKey]));
+      if (result === null) return null;
+      if (result.operationKey !== operationKey || result.expectedInstance !== instance) {
+        throw new OpenClawPluginInstallFailed('OpenClaw native uninstall result differs from the reset intent');
+      }
+      if (result.status === 'INSTANCE_MISMATCH') throw new OpenClawPluginInstallFailed('OpenClaw native registration instance changed');
+      return result.status;
+    };
+    if ((await status()) !== 'APPLIED') {
+      await this.assertNoForeignChannelConfiguration();
+      const response = await this.command([
+        'plugins',
+        'uninstall',
+        OPENCLAW_PLUGIN_ID,
+        '--keep-files',
+        '--force',
+        '--expected-instance',
+        instance,
+        '--operation-key',
+        operationKey,
+      ]);
+      if ((await status()) !== 'APPLIED') {
+        const diagnostic = (response.stderr || response.stdout).trim();
+        throw new OpenClawPluginInstallFailed(
+          response.exitCode === 0 || diagnostic.length === 0 ? 'OpenClaw native uninstall has no completed result' : diagnostic,
+        );
+      }
+    }
+    if ((await this.registrationInstance()) !== null) throw new OpenClawPluginInstallFailed('OpenClaw registration reappeared after reset removal');
+  }
+
+  async removeRegistration(onRemovalSettled?: () => void): Promise<void> {
     const before = await this.state();
     if (before.registered && !before.exactRegistration) throw new OpenClawPluginInstallFailed('refusing to remove an unverified OpenClaw registration');
     if (before.installRecord !== null) await this.assertNoForeignChannelConfiguration();
@@ -399,6 +464,7 @@ export class OpenClawPublicConfigPluginInstaller {
     }
     if (this.registrationResidue(await this.state()).length > 0)
       throw new OpenClawPluginInstallFailed('OpenClaw retained its Sapilume plugin registration or hooks');
+    onRemovalSettled?.();
   }
 
   async residue(): Promise<readonly string[]> {

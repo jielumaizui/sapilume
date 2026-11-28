@@ -19,7 +19,7 @@
     {
       "selector": "openclaw@2026.11.8",
       "path": "patches/openclaw@2026.11.8.patch",
-      "sha256": "77616361cd8c7940a9718bfd94ff61bc898d92800a8ee4020774ec7274bf0aa4",
+      "sha256": "16df10da2658bb5a6dda3c5532fcd46ddb658905027959d9e2151d03f54619d1",
       "baseIntegrity": "sha512-uSuR2dNwRUFFRWX24aEl0zLYSbUhCS2qmEpfuIXehjbh1rEvuCvah9s+/1WBNJ8NQSbAX7xJxSXu7PW8tzYsdA==",
       "entrypoint": "dist/index.js",
       "consumer": [
@@ -27,10 +27,106 @@
       ],
       "modifiedFiles": [
         {
+          "path": "dist/cli-startup-metadata.json",
+          "beforeSha256": "beb3e8c12bd16037e4be1c4f70e5b12626265af569a6cdef23b792392226b7fe",
+          "afterSha256": "729d8d93a6b63aa092e84323993bcd08c783a32317550bcf4a77cd145310c6f6",
+          "afterBytes": 32837
+        },
+        {
+          "path": "dist/core-method-policy-CcbxxGLc.mjs",
+          "beforeSha256": "14688e6e30c662c0dc283ee6948b202adce7f042f9d8b561c1333c7aae17cdb5",
+          "afterSha256": "ea879b3c0b55549c579bc1e6ec9d2e659e73b275dbc92c4c217889a40dc8bc9e",
+          "afterBytes": 63123
+        },
+        {
+          "path": "dist/installed-plugin-index-records-MNCNSlg8.mjs",
+          "beforeSha256": "6e73f82c71b579765488ef7638613383e972e760c9bc1bc145e3a48c0e921fbf",
+          "afterSha256": "56420188f7934d8dd6e66ae6a4b1f697de932f78c54a8c3fd4d9c3bd362bc8fd",
+          "afterBytes": 4417
+        },
+        {
+          "path": "dist/installed-plugin-index-row-CdwQuK63.mjs",
+          "beforeSha256": "29f0e274516199bc3032c884dddb835d8f2f52d3b27adf518d9b00e3027125b4",
+          "afterSha256": "2be1f38828e05fd88b2f07cacab2aa9396dead4e4ba682810a0c1379dfd51754",
+          "afterBytes": 7831
+        },
+        {
+          "path": "dist/managed-handoff-runtime.mjs",
+          "beforeSha256": "d012430ae260d53d959d01366da95b56ee3d4cd89acf3c5acea86b5c04cf1efc",
+          "afterSha256": "386f70f4cdb5e2a5472935ef7e9a4edd47f738449e30e5d28006eabde9806b36",
+          "afterBytes": 6766906
+        },
+        {
+          "path": "dist/management-uninstall-CXkFgJ-U.mjs",
+          "beforeSha256": "2aefc8d382c1a003ac94b49c6d4e22807fc0155bccd3c60481336dcb0c399881",
+          "afterSha256": "7a3934ae39d4387ae1ac6be71915f69a68f7d586ecacd2e0f44d4e46fe82b252",
+          "afterBytes": 21027
+        },
+        {
+          "path": "dist/management-uninstall-D-5o7t1D.mjs",
+          "beforeSha256": "525439c1e1544de39acd9859210992203b41422b9dc04f3808b84b104f19878e",
+          "afterSha256": "be7d129fbfcd4c5010dca69a3dc0e2c332bba6b52fda072ff6bd069f8860af47",
+          "afterBytes": 398
+        },
+        {
           "path": "dist/mcp-http-fetch-BUTs6xsJ.mjs",
           "beforeSha256": "8e17d2f74810ab84c9523b39bf01d980751d9da974002d1789e394cf92a5373c",
           "afterSha256": "b9a4110d17748f953d64f42b5e6abd88efcdec5adec406c9e857dccfed7e4c65",
           "afterBytes": 4803
+        },
+        {
+          "path": "dist/plugins-Gh4sx_H8.mjs",
+          "beforeSha256": "5f1e2943040846c2023acb166632d57b0928970e44573b1a0e9412af70176641",
+          "afterSha256": "237ccd594b06f5dbef7fb1160e6e6310e6851ab81896e654cd77964c4d2a8647",
+          "afterBytes": 41304
+        },
+        {
+          "path": "dist/plugins-cli-DTftUipa.mjs",
+          "beforeSha256": "5afefd0158cba5aceb55e5b653353c8a658ab0e11b13e9bcf57419ed921dc9fc",
+          "afterSha256": "9ab6c2c7e542fad5d1f1048923a4e706f7bbbab943fdd2c75879e199ad5b2025",
+          "afterBytes": 9999
+        },
+        {
+          "path": "dist/plugins-mutations-BxyRmuUW.mjs",
+          "beforeSha256": "019c02e074d8bc61087fb24114eb544d38a583b394b7de4c70021ff5ea47a099",
+          "afterSha256": "4c8fbef68886f9b778d0e79107f3236c21a728f753646899358f1792e62344ce",
+          "afterBytes": 8190
+        },
+        {
+          "path": "dist/plugins-uninstall-command-GJ5NZK5e.mjs",
+          "beforeSha256": "203e3529b3a21f518c174eea96eed136ef5057e269d6d8d27c94ad58dd7feceb",
+          "afterSha256": "00ae3506adcc3f7a10f42a013eb253da3c12f40a9a3bbc44ebb744097da9aaee",
+          "afterBytes": 5882
+        },
+        {
+          "path": "dist/postinstall-content-inventory.json",
+          "beforeSha256": "b6cb98c7112bc515ec0603cae9f9008f90a2fb4f53639370743976e41593b82c",
+          "afterSha256": "ef612dcea901791a50ceae8058c6a1171ea79133c8046d18f1fe33853a1db081",
+          "afterBytes": 3377157
+        },
+        {
+          "path": "dist/protocol-validator-eSFGFzTX.mjs",
+          "beforeSha256": "c1ec32d45da54bf67d3566ea1a62241d149f111e224ed156773de4bdd79b5045",
+          "afterSha256": "e5463431cefe09be735b72007c25417b1c17301f18a97601cbecc22efed0abd4",
+          "afterBytes": 800228
+        },
+        {
+          "path": "dist/src-BX8OAe1J.mjs",
+          "beforeSha256": "dfebaa1cadb7c82dad73f83e8ab3ef1df77fba5e7fbf454cab7870eee504f304",
+          "afterSha256": "8e4ea16090498fb6596753e4d4a642f933aecd7874c2cdc91c3d116b2b170442",
+          "afterBytes": 426513
+        },
+        {
+          "path": "dist/uninstall-jiiZcP78.mjs",
+          "beforeSha256": "892da7e2449378d30a899b2c98e21c188560b9bc94ce6dc52fdb2bd90090fa2e",
+          "afterSha256": "b4c5b178be9aba550536aff041b39340b1f9d97a4451abf16b42ba47aa8bc774",
+          "afterBytes": 15345
+        },
+        {
+          "path": "dist/zod-schema-C_dxckdb.mjs",
+          "beforeSha256": "387275fb8dc21d1f0397e083a4c257d2fab6a1edcd4d66cb0249c367b3314eaa",
+          "afterSha256": "5882c083f785cbcc224d386af422379720d8324184ed66cb47df8942368e9a9e",
+          "afterBytes": 60319
         }
       ],
       "packageFiles": [

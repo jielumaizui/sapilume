@@ -151,7 +151,11 @@ export class DirectoryScanAnchor {
       }
       if (++checked % 256 === 0) await yieldToEventLoop();
     }
-    return this.links.size > 0 && directoryScan.sawChange(this.held[0]!.handle) ? 'CHANGED' : 'UNCHANGED';
+    return this.witnessChanged() ? 'CHANGED' : 'UNCHANGED';
+  }
+
+  witnessChanged(): boolean {
+    return this.links.size > 0 && directoryScan.sawChange(this.held[0]!.handle);
   }
 
   generationWitnesses(): IterableIterator<ObservedDirectory> {
@@ -172,7 +176,7 @@ export class DirectoryScanAnchor {
 
   /** Positive evidence veto only: ENOENT here is not a complete namespace cut. */
   assertMissingPathNotReappeared(relativePath: string): void {
-    if (this.links.size > 0 && directoryScan.sawChange(this.held[0]!.handle)) throw new Error('DIRECTORY_SCAN_DIRECTORY_CHANGED');
+    if (this.witnessChanged()) throw new Error('DIRECTORY_SCAN_DIRECTORY_CHANGED');
     const parent = this.nearestParent(relativePath);
     const handle = this.parent(parent);
     // If an ancestor was absent from enumeration, its reappearance alone
@@ -186,6 +190,17 @@ export class DirectoryScanAnchor {
       absent = true;
     }
     if (!absent || !this.valid()) throw new Error('DIRECTORY_SCAN_MISSING_OBSERVATION_CHANGED');
+  }
+
+  assertSourceLessReceiptCanBePruned(relativePath: string): void {
+    const directory = this.directories.get(relativePath === '.' ? '' : relativePath);
+    if (directory === undefined) {
+      this.assertMissingPathNotReappeared(relativePath);
+      return;
+    }
+    // A recovered directory has no file receipt once it can be enumerated.
+    if (this.witnessChanged()) throw new Error('DIRECTORY_SCAN_DIRECTORY_CHANGED');
+    this.assertDirectoryWitnessUnchanged(directory);
   }
 
   close(): void {

@@ -2,15 +2,15 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OPENCLAW_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/openclaw-connector-extension-contract';
-import { afterEach, describe, expect, it } from 'vitest';
 import Database from 'better-sqlite3';
+import { afterEach, describe, expect, it } from 'vitest';
+import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 import type { OpenClawCommandRunner } from './openclaw-cli.js';
 import { OPENCLAW_PLUGIN_ENTRY_FILENAME, OPENCLAW_PLUGIN_ID } from './openclaw-plugin-definition.js';
-import { OpenClawPluginRootInstaller, OpenClawPluginInstallFailed } from './openclaw-plugin-root-installer.js';
+import { OpenClawPluginInstallFailed, OpenClawPluginRootInstaller } from './openclaw-plugin-root-installer.js';
 import { OpenClawPublicConfigPluginInstaller } from './openclaw-public-config-plugin-installer.js';
 import { queryOpenClawPublicConfigPluginState } from './openclaw-public-config-plugin-observation.js';
 import { OpenClawPublicConfigPluginProbe } from './openclaw-public-config-plugin-probe.js';
-import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 
 const roots: string[] = [];
 
@@ -221,8 +221,10 @@ function fixture() {
 describe('OpenClaw plugin installer', () => {
   it.each([
     { tools: [] as string[], accepted: true },
+    { tools: [], accepted: true, registrationId: '6599e917-af7f-4758-b61b-bc15cecb85a1' },
+    { tools: [], accepted: false, registrationId: 'invalid-instance' },
     { tools: ['foreign-tool'], accepted: false },
-  ])('accepts only the exact empty OpenClaw capability-consent record ($accepted)', async ({ tools, accepted }) => {
+  ])('accepts only the exact owned OpenClaw install record ($accepted)', async ({ tools, accepted, registrationId }) => {
     const sample = fixture();
     const acceptedSurface = {
       channels: [],
@@ -242,6 +244,7 @@ describe('OpenClaw plugin installer', () => {
       installPath: sample.pluginRoot,
       version: '1.0.0',
       installedAt: '2026-09-15T00:00:00.000Z',
+      ...(registrationId === undefined ? {} : { registrationId }),
       acceptedSurface,
       acceptedSurfaceHash: 'e9ee055fdf3a7d0f5c8f4db342886ceca40fecac78cbd94febb73acd562e45fd',
       acceptedSurfaceAt: '2026-09-15T00:00:00.000Z',
@@ -276,9 +279,46 @@ describe('OpenClaw plugin installer', () => {
     if (accepted)
       await expect(observation).resolves.toMatchObject({
         exactRegistration: true,
-        installRecord: { acceptedSurface: JSON.stringify(acceptedSurface), acceptedSurfaceHash: record.acceptedSurfaceHash },
+        installRecord: {
+          acceptedSurface: JSON.stringify(acceptedSurface),
+          acceptedSurfaceHash: record.acceptedSurfaceHash,
+          ...(registrationId === undefined ? {} : { registrationId }),
+        },
       });
     else await expect(observation).rejects.toThrow('foreign OpenClaw install record');
+  });
+
+  it.each(['APPLIED', 'INSTANCE_MISMATCH'] as const)('uses the original native uninstall result after a failed response (%s)', async (status) => {
+    const sample = fixture();
+    const operationKey = '98ed3a4f-484e-4736-8d07-e0c2a742652a';
+    const expectedInstance = '6599e917-af7f-4758-b61b-bc15cecb85a1';
+    let starts = 0;
+    const runner: OpenClawCommandRunner = {
+      run: async ({ args }) => {
+        const command = args.join(' ');
+        if (command === `config get channels.${OPENCLAW_PLUGIN_ID} --json`) return { exitCode: 1, stdout: '', stderr: 'Config path not found' };
+        if (command === `plugins registration ${OPENCLAW_PLUGIN_ID}`) return { exitCode: 0, stdout: 'null', stderr: '' };
+        if (command === `plugins uninstall-result ${operationKey}`) {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify(starts === 0 ? null : { operationKey, expectedInstance, pluginId: OPENCLAW_PLUGIN_ID, status }),
+            stderr: '',
+          };
+        }
+        if (
+          command === `plugins uninstall ${OPENCLAW_PLUGIN_ID} --keep-files --force --expected-instance ${expectedInstance} --operation-key ${operationKey}`
+        ) {
+          starts += 1;
+          return { exitCode: 1, stdout: '', stderr: 'Gateway connection closed' };
+        }
+        throw new Error(`unexpected command: ${command}`);
+      },
+    };
+    const owner = new OpenClawPublicConfigPluginInstaller(sample.expectation, { ...sample.options, runner });
+    const retirement = owner.retireResetInstance(expectedInstance, operationKey);
+    if (status === 'APPLIED') await expect(retirement).resolves.toBeUndefined();
+    else await expect(retirement).rejects.toThrow('native registration instance changed');
+    expect(starts).toBe(1);
   });
 
   it('retains a new registration when rollback observes foreign channel configuration', async () => {
@@ -479,59 +519,56 @@ describe('OpenClaw plugin installer', () => {
     },
   );
 
-  it.each(['empty-index', 'retained-row', 'missing-table', 'newer-schema'] as const)(
-    'distinguishes an absent index row using the existing readonly SQLite adapter (%s)',
-    async (kind) => {
-      const sample = fixture();
-      const stateRoot = join(sample.root, 'isolated-openclaw');
-      mkdirSync(join(stateRoot, 'state'), { recursive: true });
-      const databasePath = join(stateRoot, 'state', 'openclaw.sqlite');
-      const writer = new Database(databasePath);
-      try {
-        writer.pragma(`user_version = ${kind === 'newer-schema' ? 2 : 1}`);
-        if (kind !== 'missing-table') {
-          writer.exec(`CREATE TABLE installed_plugin_index (
-          index_key TEXT NOT NULL PRIMARY KEY, version INTEGER NOT NULL,
-          host_contract_version TEXT NOT NULL, compat_registry_version TEXT NOT NULL,
-          migration_version INTEGER NOT NULL, policy_hash TEXT NOT NULL,
-          generated_at_ms INTEGER NOT NULL, refresh_reason TEXT,
-          install_records_json TEXT NOT NULL, plugins_json TEXT NOT NULL,
-          diagnostics_json TEXT NOT NULL, warning TEXT, updated_at_ms INTEGER NOT NULL
-        )`);
-          if (kind === 'retained-row')
-            writer
-              .prepare(`INSERT INTO installed_plugin_index VALUES (
-          'installed-plugin-index', 1, 'fixture', 'fixture', 1, 'fixture', 0, NULL,
-          'invalid-json', '[]', '[]', NULL, 0
-        )`)
-              .run();
-        }
-      } finally {
-        writer.close();
+  it.each([
+    [1, 'empty-index'],
+    [1, 'retained-row'],
+    [1, 'missing-table'],
+    [2, 'unknown-schema'],
+    [36, 'empty-index'],
+    [36, 'retained-row'],
+    [36, 'missing-table'],
+  ] as const)('distinguishes an absent OpenClaw schema %i index row (%s)', async (schemaVersion, kind) => {
+    const sample = fixture();
+    const stateRoot = join(sample.root, 'isolated-openclaw');
+    mkdirSync(join(stateRoot, 'state'), { recursive: true });
+    const databasePath = join(stateRoot, 'state', 'openclaw.sqlite');
+    const writer = new Database(databasePath);
+    try {
+      writer.pragma(`user_version = ${schemaVersion}`);
+      if (schemaVersion === 36 && kind !== 'missing-table') {
+        writer.exec('CREATE TABLE config_machine_state (state_key TEXT NOT NULL PRIMARY KEY, value_json TEXT NOT NULL, updated_at_ms INTEGER NOT NULL) STRICT');
+        if (kind === 'retained-row') writer.prepare('INSERT INTO config_machine_state VALUES (?, ?, ?)').run('plugins.installedIndex', 'invalid-json', 0);
+        else writer.prepare('INSERT INTO config_machine_state VALUES (?, ?, ?)').run('unrelated', '{}', 0);
       }
-      const originalBytes = readFileSync(databasePath);
-      const calls: string[] = [];
-      const runner: OpenClawCommandRunner = {
-        run: async ({ args }) => {
-          const command = args.join(' ');
-          calls.push(command);
-          if (command === 'config get plugins --json') return { exitCode: 1, stdout: '', stderr: 'Config path not found' };
-          if (command === 'plugins registry --json') return { exitCode: 0, stderr: '', stdout: JSON.stringify({ state: 'missing', persisted: null }) };
-          throw new Error(`unexpected mutation: ${command}`);
-        },
-      };
-      const owner = new OpenClawPublicConfigPluginInstaller(sample.expectation, { ...sample.options, runner, environment: { OPENCLAW_STATE_DIR: stateRoot } });
-      if (kind === 'empty-index') expect(await owner.queryRegistrationCleanupState()).toBe('ABSENT');
-      else
-        await expect(owner.queryRegistrationCleanupState()).rejects.toThrow(
-          kind === 'retained-row' ? 'index row exists' : kind === 'missing-table' ? 'no such table' : 'schema version is unsupported',
-        );
-      expect(readFileSync(databasePath)).toEqual(originalBytes);
-      expect(calls).toEqual(['config get plugins --json', 'plugins registry --json']);
-      rmSync(databasePath);
-      expect(existsSync(databasePath)).toBe(false);
-    },
-  );
+      if (schemaVersion === 1 && kind !== 'missing-table') {
+        writer.exec('CREATE TABLE installed_plugin_index (index_key TEXT NOT NULL PRIMARY KEY, install_records_json TEXT NOT NULL)');
+        if (kind === 'retained-row') writer.prepare('INSERT INTO installed_plugin_index VALUES (?, ?)').run('installed-plugin-index', 'invalid-json');
+      }
+    } finally {
+      writer.close();
+    }
+    const originalBytes = readFileSync(databasePath);
+    const calls: string[] = [];
+    const runner: OpenClawCommandRunner = {
+      run: async ({ args }) => {
+        const command = args.join(' ');
+        calls.push(command);
+        if (command === 'config get plugins --json') return { exitCode: 1, stdout: '', stderr: 'Config path not found' };
+        if (command === 'plugins registry --json') return { exitCode: 0, stderr: '', stdout: JSON.stringify({ state: 'missing', persisted: null }) };
+        throw new Error(`unexpected mutation: ${command}`);
+      },
+    };
+    const owner = new OpenClawPublicConfigPluginInstaller(sample.expectation, { ...sample.options, runner, environment: { OPENCLAW_STATE_DIR: stateRoot } });
+    if (kind === 'empty-index') expect(await owner.queryRegistrationCleanupState()).toBe('ABSENT');
+    else
+      await expect(owner.queryRegistrationCleanupState()).rejects.toThrow(
+        kind === 'retained-row' ? 'index row exists' : kind === 'missing-table' ? 'no such table' : 'schema version is unsupported',
+      );
+    expect(readFileSync(databasePath)).toEqual(originalBytes);
+    expect(calls).toEqual(['config get plugins --json', 'plugins registry --json']);
+    rmSync(databasePath);
+    expect(existsSync(databasePath)).toBe(false);
+  });
 
   it('initializes a missing registry through the native CLI before installing on a newer host schema', async () => {
     const sample = fixture();

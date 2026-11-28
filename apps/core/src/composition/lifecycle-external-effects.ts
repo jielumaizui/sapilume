@@ -1,4 +1,5 @@
 import type { NativeUnlinkIntent } from '@sapilume/agent-connector-bridge/secure-native-files';
+import type { HermesResetInstance } from '../adapters/hermes/hermes-cli.js';
 import { LIFECYCLE_EXTERNAL_EFFECT_KINDS } from './installation-external-effect-kinds.js';
 
 export { LIFECYCLE_EXTERNAL_EFFECT_KINDS } from './installation-external-effect-kinds.js';
@@ -9,7 +10,7 @@ export type LifecycleExternalEffect = InstallationLifecyclePayload['coordinatorP
 
 export interface LifecycleExternalEffectContext {
   readonly installationId: string;
-  /** Only REPAIR supplies the already attested active executable asset root. */
+  /** Exact asset source when operating on an attested executable or archived installation. */
   readonly nativeAssetsSourceRoot?: string;
 }
 
@@ -38,6 +39,25 @@ export class LifecycleExternalEffectApplyFailed extends Error {
   }
 }
 
+export interface HermesResetRegistration {
+  readonly kind: 'hermes';
+  capture(): Promise<HermesResetInstance | null>;
+  retire(instance: HermesResetInstance, operationKey: string): Promise<void>;
+}
+
+interface KeyedStringResetRegistration {
+  readonly kind: 'codex' | 'openclaw';
+  capture(): Promise<string | undefined>;
+  retire(instance: string, operationKey: string): Promise<void>;
+}
+
+export type NativeResetRegistration = HermesResetRegistration | KeyedStringResetRegistration;
+export type CodexResetEffectKind = 'codex-plugin' | 'codex-marketplace';
+
+export function isCodexResetEffect(kind: LifecycleExternalEffect['kind']): kind is CodexResetEffectKind {
+  return kind === 'codex-plugin' || kind === 'codex-marketplace';
+}
+
 export interface LifecycleExternalEffectNativeOwner {
   readonly kind: LifecycleExternalEffect['kind'];
   /** Computes exact expected bytes/ref without mutating the native profile. */
@@ -54,6 +74,7 @@ export interface LifecycleExternalEffectNativeOwner {
   remove(expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext, onRemovalSettled?: () => void): Promise<void>;
   /** Only a native implementation that publishes intent inside its actual unlink may expose this. */
   prepareRemovalWithNativeIntent?(expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext): ((intent: NativeUnlinkIntent) => void) | null;
+  resetRegistration?(expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext): NativeResetRegistration | null;
   /** Removes one journaled retired effect by its exact native identity without requiring current-version bytes. */
   removeRetired?(expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext): Promise<void>;
 }
@@ -184,6 +205,12 @@ export class LifecycleExternalEffectRegistry {
       validate(effect, owner.kind);
       return { owner, effect };
     });
+  }
+
+  resetRegistration(effect: LifecycleExternalEffect, context: LifecycleExternalEffectContext): NativeResetRegistration | null {
+    this.requireSettledProcess();
+    const { owner } = this.ownersFor([effect], false)[0]!;
+    return owner.resetRegistration?.(effect, context) ?? null;
   }
 
   private async cleanupState(

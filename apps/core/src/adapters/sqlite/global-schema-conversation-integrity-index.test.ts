@@ -97,7 +97,7 @@ describe('native conversation integrity index migration', () => {
     expect(captureSnapshot(db)).toEqual(before);
     db.exec('DROP TRIGGER reject_integrity_index_version');
 
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([70, 71, 72, 73, 74]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([70, 71, 72, 73, 74, 75]);
     expect(captureSnapshot(db)).toEqual(before);
     expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
     const all = vi.spyOn(db, 'all');
@@ -133,7 +133,7 @@ describe('native conversation integrity index migration', () => {
     expect(db.get('SELECT max(version) AS version FROM sl_schema_migrations')).toEqual({ version: 69 });
     expect(db.get('SELECT name FROM sqlite_schema WHERE name=?', indexName)).toBeUndefined();
     db.run("DELETE FROM se_sources WHERE source_id='orphan-file'");
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([70, 71, 72, 73, 74]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([70, 71, 72, 73, 74, 75]);
     expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
   });
 });

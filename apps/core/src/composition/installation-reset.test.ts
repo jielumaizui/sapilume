@@ -343,12 +343,13 @@ describe('installation reset', () => {
     expect(fixture.credentials.deleted).toEqual([]);
   });
 
-  it('persists the irreversible native intent before removal and resumes forward without reinstalling', async () => {
+  it('retains an unacknowledged external effect and preserves an identical replacement on reset retry', async () => {
     const fixture = createRetiredProjectFixture(temporaryParent());
     const plan = await planInstallationReset(fixture.owners);
     const apply = vi.spyOn(fixture.effect, 'apply');
+    const replacement = fixture.effect.current!;
     const remove = fixture.effect.removeRetired.bind(fixture.effect);
-    vi.spyOn(fixture.effect, 'removeRetired').mockImplementationOnce(async () => {
+    const mutation = vi.spyOn(fixture.effect, 'removeRetired').mockImplementationOnce(async () => {
       const progress = JSON.parse(readFileSync(join(plan.recoveryDirectory, 'reset-progress.json'), 'utf8'));
       expect(progress.planDigest).toBe(plan.planDigest);
       expect(progress.pending).toEqual({ kind: 'EFFECT', index: 0 });
@@ -363,9 +364,15 @@ describe('installation reset', () => {
     expect(readdirSync(plan.dataDir)).toEqual([]);
     expect(statSync(join(plan.recoveryDirectory, 'installation-root'), { bigint: true }).ino.toString()).toBe(plan.rootIdentity.ino);
     expect(fixture.credentials.deleted).toEqual([]);
-    await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).resolves.toMatchObject({ state: 'READY_FOR_FRESH_INSTALL' });
+    // Remove succeeded but its caller has no native outcome. The same definition
+    // can now belong to another registration at the original name.
+    fixture.effect.current = { ...replacement };
+    await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).rejects.toThrow('native mutation retirement is unconfirmed');
+    expect(mutation).toHaveBeenCalledTimes(1);
+    expect(fixture.effect.current).toEqual(replacement);
     expect(apply).not.toHaveBeenCalled();
-    expect(fixture.credentials.deleted).toEqual(fixture.refs);
+    expect(fixture.credentials.deleted).toEqual([]);
+    expect(JSON.parse(readFileSync(join(plan.recoveryDirectory, 'reset-progress.json'), 'utf8')).pending).toEqual({ kind: 'EFFECT', index: 0 });
   });
 
   it('keeps forward-only recovery after an intent replacement reports failure after publication', async () => {
@@ -422,7 +429,8 @@ describe('installation reset', () => {
     }
     enter(plan.dataDir);
     enter(archive);
-    await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).resolves.toMatchObject({ state: 'READY_FOR_FRESH_INSTALL' });
+    await expect(executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest })).rejects.toThrow('native mutation retirement is unconfirmed');
+    expect(fixture.credentials.deleted).toEqual([]);
   });
 
   it('refuses a completed native registration that reappears instead of deleting it on reset retry', async () => {
@@ -749,7 +757,14 @@ describe('installation reset', () => {
       await expect(executeInstallationReset({ ...owners, planDigest: plan.planDigest })).resolves.toMatchObject({ state: 'READY_FOR_FRESH_INSTALL' });
       expect(cleanup).toHaveBeenCalledTimes(1);
       expect(observation).toHaveBeenCalled();
-      expect(cleanup).toHaveBeenLastCalledWith(plan.externalEffects, { installationId: plan.installationId });
+      expect(cleanup).toHaveBeenLastCalledWith(
+        plan.externalEffects,
+        {
+          installationId: plan.installationId,
+          ...(family === 'sapilume-global-v1' ? { nativeAssetsSourceRoot: join(archivedRoot, 'control', 'agent-assets') } : {}),
+        },
+        ...(family === 'sapilume-global-v1' && process.platform === 'darwin' ? [expect.any(Function)] : []),
+      );
       expect(wrongCleanup).not.toHaveBeenCalled();
       expect(fixture.credentials.deleted).toEqual([...deleted, ...fixture.refs]);
       expect(fixture.effect.current).toBeNull();

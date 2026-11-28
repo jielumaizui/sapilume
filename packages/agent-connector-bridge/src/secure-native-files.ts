@@ -1,5 +1,4 @@
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
 
 /** Native create owned a profile but could not roll it back; its recovery ledger must be retained. */
 export const WINDOWS_OFFICE_SANDBOX_ROLLBACK_FAILED = 'WINDOWS_OFFICE_SANDBOX_ROLLBACK_FAILED' as const;
@@ -57,6 +56,7 @@ export interface NativeDirectoryEntrySnapshot {
   readonly size: bigint;
   readonly mtimeNs: bigint;
   readonly ctimeNs: bigint;
+  readonly birthtimeNs?: bigint;
 }
 
 /** Issued only inside the pinned, synchronous native unlink on a local APFS mount. */
@@ -82,6 +82,7 @@ interface SecureNativeFiles {
   directoryScanChangeTime(handle: NativeDirectoryScanHandle): bigint;
   /** Native data-change generation; null means unavailable, never proof of no change. */
   directoryScanGeneration(handle: NativeDirectoryScanHandle): number | null;
+  directoryScanSmbMount(handle: NativeDirectoryScanHandle): { readonly source: string; readonly path: string } | null;
   statDirectoryScanEntry(handle: NativeDirectoryScanHandle, leaf: string): NativeDirectoryEntrySnapshot;
   assertDirectory(path: string): void;
   ensureDirectory(path: string): void;
@@ -266,6 +267,5 @@ export interface WindowsProcessRecord {
 }
 
 const require = createRequire(import.meta.url);
-const bindingPath = fileURLToPath(new URL('../build/Release/secure_files.node', import.meta.url));
 
-export const secureNativeFiles = require(bindingPath) as SecureNativeFiles;
+export const secureNativeFiles = require('../build/Release/secure_files.node') as SecureNativeFiles;

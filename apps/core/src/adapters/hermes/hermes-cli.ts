@@ -1,5 +1,17 @@
+import { z } from 'zod';
 import { cliProcessInvocation, windowsCliNotFound } from '../agent-connector/cli-process-invocation.js';
 import { CliProcessRunner } from '../agent-connector/cli-process-runner.js';
+
+export const HERMES_NATIVE_UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u;
+export const HermesResetInstanceSchema = z
+  .object({
+    instance: z.string().regex(HERMES_NATIVE_UUID),
+    dev: z.string().regex(/^\d+$/u),
+    ino: z.string().regex(/^[1-9]\d*$/u),
+  })
+  .strict()
+  .readonly();
+export type HermesResetInstance = z.infer<typeof HermesResetInstanceSchema>;
 
 export interface HermesCliRunInput {
   readonly executable: string;

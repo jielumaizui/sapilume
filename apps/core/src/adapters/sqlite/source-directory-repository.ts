@@ -24,6 +24,7 @@ interface BindingRow {
   root_path: string;
   root_dev: string | null;
   root_ino: string | null;
+  smb_root_identity: string | null;
   state: string;
   scan_generation: number;
   created_at_ms: number;
@@ -36,6 +37,7 @@ interface EntryRow {
   identity_quality: string;
   entry_dev: string | null;
   entry_ino: string | null;
+  smb_object_witness: string | null;
   byte_length: number | null;
   mtime_ns: string | null;
   content_sha256: string | null;
@@ -80,10 +82,10 @@ interface ScanRow {
   updated_at_ms: number;
 }
 
-const BINDING_COLUMNS = `binding_id, user_id, root_path, root_dev, root_ino, state,
+const BINDING_COLUMNS = `binding_id, user_id, root_path, root_dev, root_ino, smb_root_identity, state,
        scan_generation, created_at_ms, updated_at_ms`;
 
-const ENTRY_COLUMNS = `binding_id, relative_path, identity_quality, entry_dev, entry_ino,
+const ENTRY_COLUMNS = `binding_id, relative_path, identity_quality, entry_dev, entry_ino, smb_object_witness,
        byte_length, mtime_ns, content_sha256, source_id, last_outcome,
        last_scan_generation, updated_at_ms`;
 
@@ -104,6 +106,7 @@ function bindingFromRow(row: BindingRow | undefined): DirectoryBindingRecord | n
     rootPath: row.root_path,
     rootDev: row.root_dev,
     rootIno: row.root_ino,
+    ...(row.smb_root_identity == null ? {} : { smbRootIdentity: row.smb_root_identity }),
     state: row.state,
     scanGeneration: row.scan_generation,
     createdAtMs: row.created_at_ms,
@@ -124,6 +127,7 @@ function entryFromRow(row: EntryRow): DirectoryEntryRecord {
     identityQuality: row.identity_quality as DirectoryEntryIdentityQuality,
     entryDev: row.entry_dev,
     entryIno: row.entry_ino,
+    ...(row.smb_object_witness == null ? {} : { smbObjectWitness: row.smb_object_witness }),
     byteLength: row.byte_length,
     mtimeNs: row.mtime_ns,
     contentSha256: row.content_sha256,
@@ -249,6 +253,17 @@ export abstract class SqliteSourceDirectoryRepository extends SqliteSourceOrgani
       throw new SourceEvidenceStateCorrupt();
   }
 
+  bindDirectorySmbIdentity(bindingId: string, identity: string): boolean {
+    return (
+      this.db.run(
+        `UPDATE se_directory_bindings SET smb_root_identity = ?
+       WHERE binding_id = ? AND state = 'ACTIVE' AND smb_root_identity IS NULL`,
+        identity,
+        bindingId,
+      ).changes === 1
+    );
+  }
+
   updateDirectoryBindingState(bindingId: string, state: DirectoryBindingRecord['state'], nowMs: number): void {
     if (this.db.run(`UPDATE se_directory_bindings SET state = ?, updated_at_ms = ? WHERE binding_id = ?`, state, nowMs, bindingId).changes !== 1)
       throw new SourceEvidenceStateCorrupt();
@@ -307,7 +322,7 @@ export abstract class SqliteSourceDirectoryRepository extends SqliteSourceOrgani
     return this.db
       .all<ReconcileEntryRow>(
         `SELECT entry.binding_id, entry.relative_path, entry.identity_quality,
-                entry.entry_dev, entry.entry_ino, entry.byte_length, entry.mtime_ns,
+                entry.entry_dev, entry.entry_ino, entry.smb_object_witness, entry.byte_length, entry.mtime_ns,
                 entry.content_sha256, entry.source_id, entry.last_outcome,
                 entry.last_scan_generation, entry.updated_at_ms,
                 source.source_generation AS active_source_generation
@@ -328,14 +343,15 @@ export abstract class SqliteSourceDirectoryRepository extends SqliteSourceOrgani
     if (
       this.db.run(
         `INSERT INTO se_directory_entries (
-         binding_id, relative_path, identity_quality, entry_dev, entry_ino,
+         binding_id, relative_path, identity_quality, entry_dev, entry_ino, smb_object_witness,
          byte_length, mtime_ns, content_sha256, source_id, last_outcome,
          last_scan_generation, updated_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (binding_id, relative_path) DO UPDATE SET
          identity_quality = excluded.identity_quality,
          entry_dev = excluded.entry_dev,
          entry_ino = excluded.entry_ino,
+         smb_object_witness = excluded.smb_object_witness,
          byte_length = excluded.byte_length,
          mtime_ns = excluded.mtime_ns,
          content_sha256 = excluded.content_sha256,
@@ -348,6 +364,7 @@ export abstract class SqliteSourceDirectoryRepository extends SqliteSourceOrgani
         entry.identityQuality,
         entry.entryDev,
         entry.entryIno,
+        entry.smbObjectWitness ?? null,
         entry.byteLength,
         entry.mtimeNs,
         entry.contentSha256,

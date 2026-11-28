@@ -10,7 +10,7 @@ namespace sapilume::secure_files {
 bool directory_scan_windows_leaf(napi_env env, napi_value argument, std::wstring* output);
 #endif
 
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(__linux__)
 struct DirectoryScanEvents;
 #endif
 
@@ -19,7 +19,7 @@ struct DirectoryScanHandle {
   std::string path;
   bool closed = false;
   bool started = false;
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(__linux__)
   std::shared_ptr<DirectoryScanEvents> events;
 #endif
   bool complete = false;

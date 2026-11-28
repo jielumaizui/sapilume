@@ -6,7 +6,7 @@ settings:
 
 patchedDependencies:
   openclaw@2026.11.8:
-    hash: 77616361cd8c7940a9718bfd94ff61bc898d92800a8ee4020774ec7274bf0aa4
+    hash: 16df10da2658bb5a6dda3c5532fcd46ddb658905027959d9e2151d03f54619d1
     path: patches/openclaw@2026.11.8.patch
 
 importers:
@@ -15,7 +15,7 @@ importers:
     dependencies:
       openclaw:
         specifier: https://registry.npmjs.org/openclaw/-/openclaw-2026.11.8.tgz
-        version: 2026.11.8(patch_hash=77616361cd8c7940a9718bfd94ff61bc898d92800a8ee4020774ec7274bf0aa4)(@opentelemetry/api@1.10.0)
+        version: 2026.11.8(patch_hash=16df10da2658bb5a6dda3c5532fcd46ddb658905027959d9e2151d03f54619d1)(@opentelemetry/api@1.10.0)
 
 packages:
 
@@ -3263,7 +3263,7 @@ snapshots:
       ws: 8.22.0
       zod: 4.6.7
 
-  openclaw@2026.11.8(patch_hash=77616361cd8c7940a9718bfd94ff61bc898d92800a8ee4020774ec7274bf0aa4)(@opentelemetry/api@1.10.0):
+  openclaw@2026.11.8(patch_hash=16df10da2658bb5a6dda3c5532fcd46ddb658905027959d9e2151d03f54619d1)(@opentelemetry/api@1.10.0):
     dependencies:
       '@agentclientprotocol/sdk': 1.9.0(zod@4.6.7)
       '@anthropic-ai/sdk': 0.135.0(zod@4.6.7)

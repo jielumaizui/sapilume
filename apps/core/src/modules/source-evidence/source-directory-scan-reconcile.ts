@@ -1,12 +1,11 @@
 import { join } from 'node:path';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import { type DirectoryScanHandle, directoryScan } from '../../platform/directory-scan.js';
+import { SMB_WITNESS_DIRECTORY } from '../../platform/smb-directory-witness.js';
 import {
   DIRECTORY_SCAN_ERROR_DEADLINE,
   DIRECTORY_SCAN_ERROR_ENTRY_DRIFT,
   DIRECTORY_SCAN_ERROR_ENUMERATION,
-  DIRECTORY_SCAN_ERROR_PARSER_FINGERPRINT,
-  DIRECTORY_SCAN_ERROR_ROOT_UNAVAILABLE,
   type DirectoryEntryIdentityQuality,
   type DirectoryEntryRecord,
   type DirectoryFileCommitPort,
@@ -15,7 +14,8 @@ import {
   type DirectoryScanOperationRecord,
   type DirectorySyncPorts,
 } from './source-directory-contract.js';
-import type { DirectoryScanAnchor, ObservedDirectory } from './source-directory-scan-anchor.js';
+import type { DirectoryScanAnchor } from './source-directory-scan-anchor.js';
+import { checkDirectoryWitnesses, openDirectoryReconcileCut } from './source-directory-scan-cut.js';
 import { enumerateDirectory, type ObservedFile } from './source-directory-scan-fs.js';
 import type { SourceEvidenceRepository } from './source-evidence-persistence-contract.js';
 import {
@@ -29,29 +29,11 @@ import {
   SourceFileRevisionConflict,
   stableOriginKey,
 } from './source-evidence-values.js';
-import { directoryParserFingerprint, SOURCE_IMPORT_FORMATS } from './source-import-formats.js';
+import { SOURCE_IMPORT_FORMATS } from './source-import-formats.js';
 
 type MutableCounts = { -readonly [K in keyof DirectoryScanCounts]: number };
 
 const DIRECTORY_RECONCILE_ENTRY_PAGE_SIZE = 256;
-
-async function checkDirectoryWitnesses(
-  anchor: DirectoryScanAnchor,
-  directories: Iterable<ObservedDirectory>,
-  canContinue: () => boolean,
-): Promise<'UNCHANGED' | 'CHANGED' | 'STOPPED'> {
-  let checked = 0;
-  for (const directory of directories) {
-    if (!canContinue()) return 'STOPPED';
-    try {
-      anchor.assertDirectoryWitnessUnchanged(directory);
-    } catch {
-      return 'CHANGED';
-    }
-    if (++checked % DIRECTORY_RECONCILE_ENTRY_PAGE_SIZE === 0) await yieldToEventLoop();
-  }
-  return canContinue() ? 'UNCHANGED' : 'STOPPED';
-}
 
 function stableFile(anchor: DirectoryScanAnchor, file: ObservedFile): boolean {
   try {
@@ -63,6 +45,7 @@ function stableFile(anchor: DirectoryScanAnchor, file: ObservedFile): boolean {
       String(current.ino) === file.ino &&
       Number(current.size) === file.byteLength &&
       String(current.mtimeNs) === file.mtimeNs &&
+      (file.birthtimeNs === undefined || String(current.birthtimeNs) === file.birthtimeNs) &&
       anchor.valid()
     );
   } catch {
@@ -93,7 +76,12 @@ type DirectoryReceiptInput =
       readonly contentSha256: string | null;
     };
 
-function createDirectoryReceiptRecorder(repository: SourceEvidenceRepository, bindingId: string, scanGeneration: number) {
+function createDirectoryReceiptRecorder(
+  repository: SourceEvidenceRepository,
+  bindingId: string,
+  scanGeneration: number,
+  witnesses: ReadonlyMap<string, string>,
+) {
   return (input: DirectoryReceiptInput): void => {
     // A failed observation updates the attempt outcome, never the last known
     // identity/content or a Source association that has not committed here.
@@ -104,6 +92,7 @@ function createDirectoryReceiptRecorder(repository: SourceEvidenceRepository, bi
             identityQuality: input.quality,
             entryDev: input.file?.dev ?? null,
             entryIno: input.file?.ino ?? null,
+            smbObjectWitness: input.file === null ? null : (witnesses.get(input.relativePath) ?? null),
             byteLength: input.file?.byteLength ?? null,
             mtimeNs: input.file?.mtimeNs ?? null,
             contentSha256: input.contentSha256,
@@ -115,6 +104,7 @@ function createDirectoryReceiptRecorder(repository: SourceEvidenceRepository, bi
       identityQuality: facts?.identityQuality ?? 'UNAVAILABLE',
       entryDev: facts?.entryDev ?? null,
       entryIno: facts?.entryIno ?? null,
+      smbObjectWitness: facts?.smbObjectWitness ?? null,
       byteLength: facts?.byteLength ?? null,
       mtimeNs: facts?.mtimeNs ?? null,
       contentSha256: facts?.contentSha256 ?? null,
@@ -180,6 +170,16 @@ function commitObservedMove(
   });
 }
 
+function observationIdentity(file: ObservedFile, witnesses: ReadonlyMap<string, string>): string {
+  const witness = witnesses.get(file.relativePath);
+  return witness === undefined ? `${file.dev}:${file.ino}` : `smb:${witness}`;
+}
+
+function receiptIdentity(entry: DirectoryEntryRecord, smb: boolean): string | null {
+  if (smb && entry.smbObjectWitness != null) return `smb:${entry.smbObjectWitness}`;
+  return entry.entryDev === null || entry.entryIno === null ? null : `${entry.entryDev}:${entry.entryIno}`;
+}
+
 async function loadDirectoryPriors(input: {
   readonly context: DirectoryReconcileContext;
   readonly bindingId: string;
@@ -188,6 +188,8 @@ async function loadDirectoryPriors(input: {
   readonly observedFileByPath: ReadonlyMap<string, ObservedFile>;
   readonly observedNonFilePaths: ReadonlySet<string>;
   readonly hardlinkWinners: ReadonlyMap<string, ObservedFile>;
+  readonly witnesses: ReadonlyMap<string, string>;
+  readonly smb: boolean;
 }) {
   const { context, signal, observedFileByPath, observedNonFilePaths } = input;
   const { repository } = context;
@@ -196,7 +198,8 @@ async function loadDirectoryPriors(input: {
   const replacements = new Set<string>();
   const displacedByIdentity = new Map<string, DirectoryReconcileEntry>();
   const activeMissingPriors: DirectoryReconcileEntry[] = [];
-  const sourceLessMissingPaths: string[] = [];
+  const sourceLessReceiptPaths: string[] = [];
+  const observedKey = (file: ObservedFile) => observationIdentity(file, input.witnesses);
   let afterRelativePath: string | null = null;
   for (;;) {
     context.checkpoint();
@@ -217,33 +220,26 @@ async function loadDirectoryPriors(input: {
     }
     afterRelativePath = last.relativePath;
     for (const prior of page) {
+      const priorKey = receiptIdentity(prior, input.smb);
       const occupant = observedFileByPath.get(prior.relativePath);
       if (occupant !== undefined || observedNonFilePaths.has(prior.relativePath)) {
-        if (
-          prior.activeSourceGeneration !== null &&
-          prior.entryIno !== null &&
-          prior.entryDev !== null &&
-          occupant !== undefined &&
-          (prior.entryDev !== occupant.dev || prior.entryIno !== occupant.ino)
-        ) {
-          displacedByIdentity.set(`${prior.entryDev}:${prior.entryIno}`, prior);
+        if (prior.activeSourceGeneration !== null && priorKey !== null && occupant !== undefined && priorKey !== observedKey(occupant)) {
+          displacedByIdentity.set(priorKey, prior);
         }
         const winner = input.hardlinkWinners.get(prior.relativePath);
-        if (winner !== undefined && prior.activeSourceGeneration !== null && prior.entryDev === winner.dev && prior.entryIno === winner.ino) {
+        if (winner !== undefined && prior.activeSourceGeneration !== null && priorKey === observedKey(winner)) {
           // A previously leading hardlink now sorts after another link to the same file.
           // Transfer the Source before publishing its old receipt as a source-less tail.
-          displacedByIdentity.set(`${winner.dev}:${winner.ino}`, prior);
+          displacedByIdentity.set(priorKey, prior);
         }
         priorByPath.set(prior.relativePath, prior);
       } else if (prior.sourceId === null) {
         // Loading history is read-only. Even source-less receipts must survive
         // incomplete observations, revoked authorization and expired claims.
-        sourceLessMissingPaths.push(prior.relativePath);
+        sourceLessReceiptPaths.push(prior.relativePath);
       } else if (prior.activeSourceGeneration !== null) {
         activeMissingPriors.push(prior);
-        if (prior.entryDev !== null && prior.entryIno !== null) {
-          priorByInode.set(`${prior.entryDev}:${prior.entryIno}`, prior);
-        }
+        if (priorKey !== null) priorByInode.set(priorKey, prior);
       }
     }
     context.checkpoint();
@@ -254,19 +250,19 @@ async function loadDirectoryPriors(input: {
   // identity was seen at another unclaimed destination in the same scan.
   if (displacedByIdentity.size > 0)
     for (const file of observedFileByPath.values()) {
-      const key = `${file.dev}:${file.ino}`;
+      const key = observedKey(file);
       const original = displacedByIdentity.get(key);
       if (original === undefined || priorByPath.get(file.relativePath)?.sourceId != null) continue;
       if (priorByInode.has(key)) continue;
       const occupant = observedFileByPath.get(original.relativePath);
       if (occupant !== undefined) {
-        const occupantKey = `${occupant.dev}:${occupant.ino}`;
+        const occupantKey = observedKey(occupant);
         if (priorByInode.has(occupantKey) || displacedByIdentity.has(occupantKey)) continue;
       }
       priorByInode.set(key, original);
       replacements.add(original.relativePath);
     }
-  return { priorByPath, priorByInode, activeMissingPriors, sourceLessMissingPaths, replacements };
+  return { priorByPath, priorByInode, activeMissingPriors, sourceLessReceiptPaths, replacements };
 }
 
 /**
@@ -274,7 +270,9 @@ async function loadDirectoryPriors(input: {
  * classifies every observed and prior entry into the seven outcomes and
  * commits them through the two-phase FILE owner seam. Every entry commit
  * (creation, move, deletion) rechecks the frozen authorization generation;
- * any BLOCKING_GAP suppresses the completion cursor and all MISSING deletes.
+ * An unresolved gap suppresses completion and local missing-file inference.
+ * A configured SMB provider can certify the last unlink of one observed object
+ * independently of unrelated gaps in the live namespace.
  * Witness drift still delegates root suspension and revocation to the root owner.
  */
 export async function runDirectoryReconcile(
@@ -321,46 +319,27 @@ export async function runDirectoryReconcile(
     return true;
   };
 
-  const authorizeMissingRoot = async (): Promise<boolean> => {
-    const rootNow = await ports.rootRead.read(binding.rootPath);
-    if (!authorizeNextEffect()) return false;
-    if (
-      rootNow.kind !== 'DIRECTORY' ||
-      (operation.rootDev !== null && rootNow.dev !== operation.rootDev) ||
-      (operation.rootIno !== null && rootNow.ino !== operation.rootIno)
-    ) {
-      repository.updateDirectoryBindingState(binding.bindingId, 'SUSPENDED', Date.now());
-      finishGap(DIRECTORY_SCAN_ERROR_ROOT_UNAVAILABLE);
-      return false;
-    }
-    return true;
-  };
-
-  // A lost or replaced root suspends the binding (owner rule, not a second
-  // permission) and ends the scan as one blocking gap: nothing was observed,
-  // so nothing may be deleted.
-  const rootStats = await ports.rootRead.read(binding.rootPath);
-  context.checkpoint();
-  if (
-    rootStats.kind !== 'DIRECTORY' ||
-    (operation.rootDev !== null && rootStats.dev !== operation.rootDev) ||
-    (operation.rootIno !== null && rootStats.ino !== operation.rootIno)
-  ) {
-    repository.transact(() => {
-      repository.updateDirectoryBindingState(binding.bindingId, 'SUSPENDED', Date.now());
-      finishGap(DIRECTORY_SCAN_ERROR_ROOT_UNAVAILABLE);
-    });
-    return;
-  }
-
-  // The frozen parser fingerprint is a real fence: a format-truth change
-  // between request and execution voids the whole ScanCut, never one entry.
-  if (directoryParserFingerprint() !== operation.parserFingerprint) {
-    finishGap(DIRECTORY_SCAN_ERROR_PARSER_FINGERPRINT);
-    return;
-  }
-
-  const observed = await enumerateDirectory(binding.rootPath, operation.deadlineAtMs, rootStats.dev, rootStats.ino, signal, context.checkpoint);
+  const cut = await openDirectoryReconcileCut({
+    binding,
+    operation,
+    repository,
+    rootRead: ports.rootRead,
+    signal,
+    checkpoint: context.checkpoint,
+    authorizeNextEffect,
+    finishGap,
+  });
+  if (cut === null) return;
+  const { rootStats, mount, smb, authorizeMissingRoot } = cut;
+  const observed = await enumerateDirectory(
+    binding.rootPath,
+    operation.deadlineAtMs,
+    rootStats.dev,
+    rootStats.ino,
+    signal,
+    context.checkpoint,
+    smb === null ? undefined : SMB_WITNESS_DIRECTORY,
+  );
   const anchor = observed.anchor;
   if (anchor === null) {
     finishGap(DIRECTORY_SCAN_ERROR_ENUMERATION);
@@ -374,6 +353,17 @@ export async function runDirectoryReconcile(
     const observedFileByPath = new Map(observed.files.map((file) => [file.relativePath, file] as const));
     // Non-file observations also occupy their receipt key; they are never MISSING.
     const observedNonFilePaths = new Set([...observed.unsupported, ...observed.gaps]);
+    let witnesses: ReadonlyMap<string, string> = new Map();
+    if (smb !== null && observed.files.length > 0) {
+      if (!authorizeNextEffect()) return;
+      try {
+        witnesses = await smb.observe(observed.files, anchor);
+      } catch {
+        signal.throwIfAborted();
+        counts.gap += 1;
+        lastErrorCode = DIRECTORY_SCAN_ERROR_ENTRY_DRIFT;
+      }
+    }
     const priors = await loadDirectoryPriors({
       context,
       bindingId: binding.bindingId,
@@ -382,13 +372,15 @@ export async function runDirectoryReconcile(
       observedFileByPath,
       observedNonFilePaths,
       hardlinkWinners: observed.hardlinkWinners,
+      witnesses,
+      smb: smb !== null,
     });
     context.checkpoint();
     if (priors === null) {
       finishGap(DIRECTORY_SCAN_ERROR_DEADLINE);
       return;
     }
-    const { priorByPath, priorByInode, activeMissingPriors, sourceLessMissingPaths, replacements } = priors;
+    const { priorByPath, priorByInode, activeMissingPriors, sourceLessReceiptPaths, replacements } = priors;
     const consumedPriors = new Set<string>();
     const maxBytes = fileCommits.fileMaxSizeBytes();
     const relocated = new Set<string>();
@@ -407,7 +399,9 @@ export async function runDirectoryReconcile(
     for (const file of observed.files) {
       const prior = replacements.has(file.relativePath) ? undefined : priorByPath.get(file.relativePath);
       const moveSource =
-        prior === undefined || prior.sourceId === null || prior.lastOutcome === 'BLOCKING_GAP' ? priorByInode.get(`${file.dev}:${file.ino}`) : undefined;
+        prior === undefined || prior.sourceId === null || prior.lastOutcome === 'BLOCKING_GAP'
+          ? priorByInode.get(observationIdentity(file, witnesses))
+          : undefined;
       // Older failed rename receipts may already associate both paths with the
       // same Source. Finish that move through its original committed path.
       const recoveringMove = prior?.lastOutcome === 'BLOCKING_GAP' && prior.sourceId !== null && moveSource?.sourceId === prior.sourceId;
@@ -426,11 +420,19 @@ export async function runDirectoryReconcile(
       }
       if (prior !== undefined && prior.sourceId !== null && !recoveringMove) {
         if (prior.activeSourceGeneration !== null) {
-          const identityMatch = prior.entryIno !== null && file.ino === prior.entryIno && file.dev === prior.entryDev;
+          const identityMatch =
+            smb !== null && prior.smbObjectWitness != null
+              ? prior.smbObjectWitness === witnesses.get(file.relativePath)
+              : prior.entryIno !== null && file.ino === prior.entryIno && file.dev === prior.entryDev;
           const metadataSame = prior.byteLength === file.byteLength && prior.mtimeNs === file.mtimeNs;
           if (identityMatch && metadataSame && prior.contentSha256 !== null && prior.lastOutcome !== 'BLOCKING_GAP') {
             // Only committed content with no unresolved gap can reuse an
             // identity/length/mtime_ns match without reading and hashing again.
+            const witness = witnesses.get(file.relativePath);
+            if (witness !== undefined && witness !== prior.smbObjectWitness) {
+              if (!authorizeNextEffect()) return;
+              if (stableFile(anchor, file)) repository.upsertDirectoryEntry({ ...prior, smbObjectWitness: witness });
+            }
           } else {
             creations.push({
               file,
@@ -472,7 +474,7 @@ export async function runDirectoryReconcile(
       if (!consumedPriors.has(prior.relativePath) && !observedNonFilePaths.has(prior.relativePath)) missingCandidates.push(prior);
     }
 
-    const recordReceipt = createDirectoryReceiptRecorder(repository, binding.bindingId, operation.scanGeneration);
+    const recordReceipt = createDirectoryReceiptRecorder(repository, binding.bindingId, operation.scanGeneration, witnesses);
     const retainedPrior = (path: string) => (relocated.has(path) ? undefined : priorByPath.get(path));
     const recordFileGap = (file: ObservedFile, code: string): void => {
       recordReceipt({ relativePath: file.relativePath, outcome: 'BLOCKING_GAP', prior: retainedPrior(file.relativePath) });
@@ -685,32 +687,39 @@ export async function runDirectoryReconcile(
       }
     }
     if (counts.gap === 0) {
-      const destructiveCleanup = missingCandidates.length > 0 || sourceLessMissingPaths.length > 0;
+      const destructiveCleanup = missingCandidates.length > 0 || sourceLessReceiptPaths.length > 0;
       const directories = destructiveCleanup ? anchor.directories.values() : anchor.generationWitnesses();
       const result = await checkDirectoryWitnesses(anchor, directories, authorizeNextEffect);
       if (result === 'CHANGED' && (await authorizeMissingRoot())) finishGap(DIRECTORY_SCAN_ERROR_ENTRY_DRIFT);
       if (result !== 'UNCHANGED') return;
     }
 
-    if (counts.gap === 0 && missingCandidates.length > 0) {
-      for (const missing of missingCandidates) {
-        if (counts.gap > 0) break;
+    let provenMissing = missingCandidates;
+    if (mount !== null && missingCandidates.length > 0) {
+      if (!authorizeNextEffect()) return;
+      let deleted: ReadonlySet<string> = new Set();
+      try {
+        if (smb !== null) deleted = await smb.deleted(missingCandidates);
+      } catch {
         signal.throwIfAborted();
-        if (Date.now() > operation.deadlineAtMs) {
-          finishGap(DIRECTORY_SCAN_ERROR_DEADLINE);
-          return;
-        }
-        // The same frozen authorization gates every deletion commit.
-        if (revoked()) {
-          finish('REVOKED');
-          return;
-        }
+      }
+      provenMissing = missingCandidates.filter(({ relativePath }) => deleted.has(relativePath));
+      if (provenMissing.length !== missingCandidates.length) {
+        counts.gap += missingCandidates.length - provenMissing.length;
+        lastErrorCode ??= DIRECTORY_SCAN_ERROR_ENTRY_DRIFT;
+      }
+    }
+    if (mount !== null || counts.gap === 0) {
+      for (const missing of provenMissing) {
+        if (mount === null && counts.gap > 0) break;
+        if (!authorizeNextEffect()) return;
         // The ScanCut's frozen root identity must hold at every deletion; a
         // mid-scan swapped root invalidates each MISSING observation, so the
         // whole operation degrades without deleting further.
         if (!(await authorizeMissingRoot())) return;
         try {
-          anchor.assertMissingPathNotReappeared(missing.relativePath);
+          if (mount === null) anchor.assertMissingPathNotReappeared(missing.relativePath);
+          else if (!anchor.valid() || directoryScan.smbMount(anchor.parent(anchor.root))?.source !== mount.source) throw new Error('SMB mount root changed');
         } catch {
           finishGap(DIRECTORY_SCAN_ERROR_ENTRY_DRIFT);
           return;
@@ -742,20 +751,20 @@ export async function runDirectoryReconcile(
       }
     }
 
-    // Retire source-less receipts only after positive reconciliation and Source
+    // Retire absent entries and recovered directory gaps only after Source
     // deletion have finished without a gap. Keep checks bounded by the existing
     // page size, and recheck claim/permission/deadline at every synchronous write.
     if (counts.gap === 0) {
-      for (let index = 0; index < sourceLessMissingPaths.length; index++) {
+      for (let index = 0; index < sourceLessReceiptPaths.length; index++) {
         if (!authorizeNextEffect()) return;
         if (index % DIRECTORY_RECONCILE_ENTRY_PAGE_SIZE === 0 && !(await authorizeMissingRoot())) return;
         try {
-          anchor.assertMissingPathNotReappeared(sourceLessMissingPaths[index]!);
+          anchor.assertSourceLessReceiptCanBePruned(sourceLessReceiptPaths[index]!);
         } catch {
           finishGap(DIRECTORY_SCAN_ERROR_ENTRY_DRIFT);
           return;
         }
-        repository.deleteDirectoryEntry(binding.bindingId, sourceLessMissingPaths[index]!);
+        repository.deleteDirectoryEntry(binding.bindingId, sourceLessReceiptPaths[index]!);
         if ((index + 1) % DIRECTORY_RECONCILE_ENTRY_PAGE_SIZE === 0) await yieldToEventLoop();
       }
     }

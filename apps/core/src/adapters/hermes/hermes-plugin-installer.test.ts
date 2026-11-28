@@ -1,11 +1,11 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HERMES_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/hermes-connector-extension-contract';
 import { afterEach, describe, expect, it } from 'vitest';
+import { runAllCleanups } from '../../support/resource-cleanup.js';
 import { hermesPluginEntrySource } from './hermes-plugin-definition.js';
 import { HermesPluginInstaller, HermesPluginInstallFailed } from './hermes-plugin-installer.js';
-import { runAllCleanups } from '../../support/resource-cleanup.js';
 
 const directories: string[] = [];
 const expectation = {
@@ -278,6 +278,62 @@ describe('HermesPluginInstaller', () => {
       expect(calls).toEqual([]);
     },
   );
+
+  it('uses only the native instance observation for a remaining empty plugin directory', async () => {
+    const home = directory();
+    const calls: string[][] = [];
+    let status = 'PUBLICATION_PENDING';
+    const installer = new HermesPluginInstaller(home, expectation, {
+      runner: {
+        run: async ({ args }) => {
+          calls.push([...args]);
+          return { output: JSON.stringify({ name: 'sapilume', instance: null, status }), error: null };
+        },
+      },
+    });
+    mkdirSync(installer.pluginDir(), { recursive: true, mode: 0o700 });
+    await expect(installer.captureResetInstance()).rejects.toThrow('native plugin instance is provisional');
+    status = 'ABSENT';
+    await expect(installer.captureResetInstance()).resolves.toBeNull();
+    expect(calls).toEqual([
+      ['plugins', 'instance', 'sapilume'],
+      ['plugins', 'instance', 'sapilume'],
+    ]);
+  });
+
+  it.runIf(process.platform === 'darwin')('requires a matching native result before unlinking owned plugin files', async () => {
+    const home = directory();
+    const instance = '23f5c182-1866-4be1-84ad-a38ad6f8f6d8';
+    const operationKey = '507c85ce-50ec-4f48-b83a-cf207fd63625';
+    const calls: string[][] = [];
+    let resultInstance = '21cde373-381a-452d-9cf0-50aabc4ef31a';
+    const installer = new HermesPluginInstaller(home, expectation, {
+      runner: {
+        run: async ({ args }) => {
+          calls.push([...args]);
+          return {
+            output: JSON.stringify({ name: 'sapilume', expected_instance: resultInstance, operation_key: operationKey, status: 'APPLIED' }),
+            error: null,
+          };
+        },
+      },
+    });
+    mkdirSync(installer.pluginDir(), { recursive: true, mode: 0o700 });
+    const { files } = installer.pluginDefinition();
+    for (const file of files) writeFileSync(file.path, file.content, { mode: 0o600 });
+    const note = join(installer.pluginDir(), 'unrelated.txt');
+    writeFileSync(note, 'preserve');
+    const parent = statSync(installer.pluginDir(), { bigint: true });
+    const selected = { instance, dev: String(parent.dev), ino: String(parent.ino) };
+    await expect(installer.retireResetInstance(selected, operationKey)).rejects.toThrow('native disable result differs from the reset intent');
+    expect(files.every(({ path, content }) => readFileSync(path, 'utf8') === content)).toBe(true);
+    resultInstance = instance;
+    await installer.retireResetInstance(selected, operationKey);
+    await installer.retireResetInstance(selected, operationKey);
+    expect(files.every(({ path }) => !existsSync(path))).toBe(true);
+    expect(readFileSync(note, 'utf8')).toBe('preserve');
+    expect(calls).toEqual(Array.from({ length: 3 }, () => ['plugins', 'disable-result', operationKey]));
+  });
 
   it('writes, enables, verifies, disables, and removes only the exact native plugin files', async () => {
     const home = directory();

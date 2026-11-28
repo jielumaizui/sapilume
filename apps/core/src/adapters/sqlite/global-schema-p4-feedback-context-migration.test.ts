@@ -130,9 +130,9 @@ describe('P4 Context Evolution migration', () => {
       }),
     );
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
-      38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74,
+      38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75,
     ]);
-    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 74 });
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 75 });
     expect(database.get('SELECT run_id, revision, state FROM ar_run_coordination_records WHERE run_id = ?', 'run-old')).toEqual(oldRun);
     expect(database.get('SELECT policy_candidate_id, policy_evaluation_id FROM ar_run_coordination_records WHERE run_id = ?', 'run-old')).toEqual({
       policy_candidate_id: null,
@@ -236,7 +236,7 @@ describe('P4 Cognition Evolution migration', () => {
   it('preserves linked candidates, evaluations and work while widening their canonical target checks', () => {
     const database = version39WithEvaluation();
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
-      40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74,
+      40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75,
     ]);
     expect(database.get(`SELECT target FROM ev_candidates WHERE candidate_id = 'candidate-1'`)).toEqual({ target: 'CONTEXT_SELECTION_V1' });
     expect(database.get(`SELECT target FROM ev_evaluations WHERE evaluation_id = 'evaluation-1'`)).toEqual({ target: 'CONTEXT_SELECTION_V1' });

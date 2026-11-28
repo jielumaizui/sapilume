@@ -27,6 +27,7 @@ import {
   type LifecycleExternalEffectContext,
   type LifecycleExternalEffectNativeOwner,
   LifecycleExternalEffectRegistry,
+  type NativeResetRegistration,
 } from './lifecycle-external-effects.js';
 import { defaultWorkBuddyBridgeMainPath } from './paths.js';
 
@@ -45,6 +46,7 @@ interface EffectDefinition {
     readonly apply: (snapshot: { readonly definition: unknown; readonly state?: unknown }) => void | Promise<void>;
   };
   readonly remove: (onRemovalSettled?: () => void) => void | Promise<void>;
+  readonly resetRegistration?: NativeResetRegistration;
   readonly removeWithNativeIntent?: (intent: NativeUnlinkIntent) => void;
   readonly removeRetired?: (() => void | Promise<void>) | undefined;
 }
@@ -103,6 +105,7 @@ function owner(
     remove: async (expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext, onRemovalSettled?: () => void) => {
       await exact(expected, context).remove(onRemovalSettled);
     },
+    resetRegistration: (expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext) => exact(expected, context).resetRegistration ?? null,
     prepareRemovalWithNativeIntent: (expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext) =>
       exact(expected, context).removeWithNativeIntent ?? null,
     ...(supportsNativePrestate
@@ -255,6 +258,9 @@ export function createProductionLifecycleExternalEffects(input: {
               }
             : {}),
           remove: (onRemovalSettled) => adapter.removeMarketplace(input.layout.codexHome, codexMarketplace, onRemovalSettled),
+          ...(!legacy && process.platform === 'darwin'
+            ? { resetRegistration: adapter.marketplaceResetRegistration(input.layout.codexHome, codexMarketplace) }
+            : {}),
           removeRetired: () => adapter.removeRetiredMarketplace(input.layout.codexHome, codexMarketplace),
         };
       },
@@ -277,7 +283,8 @@ export function createProductionLifecycleExternalEffects(input: {
                 restoreState: (beforeState: string) => adapter.restorePluginState(input.layout.codexHome, beforeState),
               }
             : {}),
-          remove: () => adapter.removePlugin(input.layout.codexHome),
+          remove: (onRemovalSettled) => adapter.removePlugin(input.layout.codexHome, onRemovalSettled),
+          ...(!legacy && process.platform === 'darwin' ? { resetRegistration: adapter.pluginResetRegistration(input.layout.codexHome) } : {}),
           removeRetired: () => adapter.removePlugin(input.layout.codexHome),
         };
       },
@@ -422,6 +429,15 @@ export function createProductionLifecycleExternalEffects(input: {
                 restoreState: (beforeState: string) => adapter.restorePluginState(beforeState),
               }
             : {}),
+          ...(!legacy && process.platform === 'darwin'
+            ? {
+                resetRegistration: {
+                  kind: 'hermes',
+                  capture: () => adapter.captureResetInstance(),
+                  retire: (instance, operationKey) => adapter.retireResetInstance(instance, operationKey),
+                },
+              }
+            : {}),
           remove: () => adapter.removePluginDefinition(),
         };
       },
@@ -506,7 +522,16 @@ export function createProductionLifecycleExternalEffects(input: {
           effect: effect('openclaw-plugin-registration', definition.objectRef, definition),
           apply: () => adapter.applyRegistration(),
           query: () => adapter.queryRegistrationCleanupState(),
-          remove: () => adapter.removeRegistration(),
+          remove: (onRemovalSettled) => adapter.removeRegistration(onRemovalSettled),
+          ...(!legacy && openClawPublicConfigPlatform()
+            ? {
+                resetRegistration: {
+                  kind: 'openclaw',
+                  capture: () => adapter.captureResetInstance(),
+                  retire: (instance, operationKey) => adapter.retireResetInstance(instance, operationKey),
+                },
+              }
+            : {}),
           ...(openClawPublicConfigPlatform()
             ? {
                 captureState: async () => {

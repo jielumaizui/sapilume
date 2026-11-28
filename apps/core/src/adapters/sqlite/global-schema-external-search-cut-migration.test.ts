@@ -217,7 +217,7 @@ describe('migration 0065 external-search accepted cuts', () => {
       id,
     );
     const before = row(f.database, id);
-    expect(runMigrations(f.database, defaultMigrationsDir)).toEqual([64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74]);
+    expect(runMigrations(f.database, defaultMigrationsDir)).toEqual([64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75]);
     expect(row(f.database, id)).toEqual(before);
     expect(decodeAttempt(row(f.database, id))).toMatchObject({ state: 'SENT_UNKNOWN', sentAtMs: nowMs + 2 });
     const migrated = snapshot(f.database);
@@ -234,7 +234,7 @@ describe('migration 0065 external-search accepted cuts', () => {
       high,
       f.operation.operationId,
     );
-    expect(runMigrations(f.database, defaultMigrationsDir)).toEqual([65, 66, 67, 68, 69, 70, 71, 72, 73, 74]);
+    expect(runMigrations(f.database, defaultMigrationsDir)).toEqual([65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75]);
     expect(f.database.get('SELECT CAST(attempt_seq AS TEXT) AS seq FROM se_external_search_attempts WHERE attempt_id=?', id)).toEqual({ seq: high });
     expect(
       f.database.get('SELECT CAST(budget_settled_attempt_seq AS TEXT) AS seq FROM se_external_search_operations WHERE operation_id=?', f.operation.operationId),
@@ -357,7 +357,7 @@ describe('migration 0065 external-search accepted cuts', () => {
       const staged = await stageRestoredDatabase(dependencies, archivePath);
       try {
         expect(staged.preview).toMatchObject({ schemaVersion: 64, inventory });
-        expect(staged.stagingDb.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 74 });
+        expect(staged.stagingDb.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 75 });
         expect(decodeAttempt(row(staged.stagingDb, id))).toMatchObject({ state: 'SUCCEEDED', actualCredits: 1 });
       } finally {
         staged.stagingDb.close();
@@ -390,7 +390,7 @@ describe('migration 0065 external-search accepted cuts', () => {
     const unrelated = snapshot(f.database).data.filter(
       ([name]) => name !== 'sl_schema_metadata' && name !== 'sl_schema_migrations' && name !== 'se_external_search_attempts',
     );
-    expect(runMigrations(f.database, defaultMigrationsDir)).toEqual([65, 66, 67, 68, 69, 70, 71, 72, 73, 74]);
+    expect(runMigrations(f.database, defaultMigrationsDir)).toEqual([65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75]);
     ids.forEach((id, index) => {
       const old = before[index]!;
       const next = row(f.database, id);
@@ -415,7 +415,7 @@ describe('migration 0065 external-search accepted cuts', () => {
       missing === 'initial' ? f.operation.currentPlanId : randomUUID(),
     );
     const before = ids.map((id) => row(f.database, id));
-    expect(runMigrations(f.database, defaultMigrationsDir)).toEqual([65, 66, 67, 68, 69, 70, 71, 72, 73, 74]);
+    expect(runMigrations(f.database, defaultMigrationsDir)).toEqual([65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75]);
     ids.forEach((id, index) => {
       const old = before[index]!;
       const next = row(f.database, id);
@@ -566,7 +566,7 @@ describe('migration 0065 external-search accepted cuts', () => {
       f.insert('SEARCH', 'RESERVED');
       f.database.run('DELETE FROM se_external_search_attempts');
       f.database.run("UPDATE sqlite_sequence SET seq=CAST(? AS INTEGER) WHERE name='se_external_search_attempts'", high);
-      expect(runMigrations(f.database, defaultMigrationsDir)).toEqual([65, 66, 67, 68, 69, 70, 71, 72, 73, 74]);
+      expect(runMigrations(f.database, defaultMigrationsDir)).toEqual([65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75]);
       expect(f.database.get("SELECT CAST(seq AS TEXT) AS seq FROM sqlite_sequence WHERE name='se_external_search_attempts'")).toEqual({ seq: high });
       if (high === '9223372036854775807') expect(() => f.insert('SEARCH', 'RESERVED')).toThrow();
       else {
@@ -590,7 +590,7 @@ describe('migration 0065 external-search accepted cuts', () => {
     expect(() => runMigrations(f.database, defaultMigrationsDir)).toThrow('synthetic MG failure');
     expect(snapshot(f.database)).toEqual(before);
     f.database.exec('DROP TRIGGER temp.fail_65');
-    expect(runMigrations(f.database, defaultMigrationsDir)).toEqual([65, 66, 67, 68, 69, 70, 71, 72, 73, 74]);
+    expect(runMigrations(f.database, defaultMigrationsDir)).toEqual([65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75]);
     expect(f.database.all('PRAGMA foreign_key_check')).toEqual([]);
   });
 });

@@ -36,7 +36,7 @@ const PACKAGE_PINS = Object.freeze({
   }),
   openclaw: Object.freeze({
     executable: 'openclaw.cmd',
-    inventorySha256: '8b22b03fc21858ef9f72941e341b7b926ce1b792c7aaeb60964f9e83163c5cc0',
+    inventorySha256: 'f54fa8e0275ad80699d5ac663da43bec4eeb228135cdfc826b78f41f0ff38068',
   }),
   opencode: Object.freeze({
     executable: 'opencode.cmd',

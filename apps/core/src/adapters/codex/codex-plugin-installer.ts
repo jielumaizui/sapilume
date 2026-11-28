@@ -17,6 +17,7 @@ import { type NativeFileDefinition, replaceNativeFileDefinition } from '../../su
 import { cleanupAndRethrow, runAllCleanups } from '../../support/resource-cleanup.js';
 import type { CodexCliRunner } from './codex-cli-process.js';
 import { type CodexMarketplaceConfigurationRestorer, codexMarketplaceConfigurationSchema } from './codex-marketplace-configuration.js';
+import { CodexNativeRetirement } from './codex-native-retirement.js';
 import type { CodexPluginStatus } from './codex-observation.js';
 import { CODEX_COMPATIBILITY_POLICY } from './codex-observation.js';
 import { type CodexPlatformPolicy, createCodexPlatformPolicy } from './codex-platform-policy.js';
@@ -593,12 +594,50 @@ export class CodexPluginInstaller {
     throw new CodexPluginInstallFailed('registered plugin differs from the expected Sapilume definition');
   }
 
-  async removePlugin(codexHome: string): Promise<void> {
+  async removePlugin(codexHome: string, onRemovalSettled?: () => void): Promise<void> {
     const before = await this.pluginProbe(codexHome).probeCodexPlugin();
     if (before.error !== null) throw new CodexPluginInstallFailed(before.error);
     if (this.platformPolicy.inspectCompletePluginCache ? this.pluginCleanupState(before) !== 'ABSENT' : before.pluginRegistered) {
       await this.runner.run(['plugin', 'remove', CODEX_PLUGIN_ID], codexHome);
     }
+    onRemovalSettled?.();
+  }
+
+  pluginResetRegistration(codexHome: string) {
+    const retirement = new CodexNativeRetirement(this.runner, codexHome, 'plugin', CODEX_PLUGIN_ID);
+    return {
+      kind: 'codex' as const,
+      capture: async () => {
+        const state = this.pluginCleanupState(await this.pluginProbe(codexHome).probeCodexPlugin());
+        if (state === 'ABSENT' || !(await retirement.supported())) return undefined;
+        if (state !== 'EXACT') throw new CodexPluginInstallFailed('native plugin ownership is incomplete for reset');
+        const instance = await retirement.instance();
+        if (instance === null || !(await this.queryPlugin(codexHome)) || (await retirement.instance()) !== instance) {
+          throw new CodexPluginInstallFailed('native plugin registration changed while planning reset');
+        }
+        return instance;
+      },
+      retire: (instance: string, key: string) => retirement.retire(instance, key),
+    };
+  }
+
+  marketplaceResetRegistration(codexHome: string, marketplaceDir: string) {
+    const retirement = new CodexNativeRetirement(this.runner, codexHome, 'marketplace', CODEX_MARKETPLACE_NAME);
+    return {
+      kind: 'codex' as const,
+      capture: async () => {
+        if (!(await this.queryMarketplace(codexHome, marketplaceDir)) || !(await retirement.supported())) return undefined;
+        const instance = await retirement.instance();
+        if (instance === null || !(await this.queryMarketplace(codexHome, marketplaceDir)) || (await retirement.instance()) !== instance) {
+          throw new CodexPluginInstallFailed('native marketplace registration changed while planning reset');
+        }
+        return instance;
+      },
+      retire: async (instance: string, key: string) => {
+        await retirement.retire(instance, key);
+        this.removeMarketplaceRenders(marketplaceDir);
+      },
+    };
   }
 
   async removeMarketplace(codexHome: string, marketplaceDir: string, onRemovalSettled?: () => void): Promise<void> {
@@ -619,9 +658,13 @@ export class CodexPluginInstaller {
       }
       await this.runner.run(['plugin', 'marketplace', 'remove', CODEX_MARKETPLACE_NAME], codexHome);
     }
-    for (const artifact of marketplaceRenderArtifactPaths(marketplaceDir)) this.removeRenderedMarketplace(artifact);
+    this.removeMarketplaceRenders(marketplaceDir);
     // The CLI runner and the local render cleanup have both finished here.
     onRemovalSettled?.();
+  }
+
+  private removeMarketplaceRenders(marketplaceDir: string): void {
+    for (const artifact of marketplaceRenderArtifactPaths(marketplaceDir)) this.removeRenderedMarketplace(artifact);
   }
 
   async removeRetiredMarketplace(codexHome: string, marketplaceDir: string): Promise<void> {

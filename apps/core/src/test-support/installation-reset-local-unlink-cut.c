@@ -16,6 +16,10 @@ static int intercepted_unlinkat(int fd, const char *path, int flags) {
   const char *when = getenv("SAPILUME_TEST_UNLINK_WHEN");
   int match = leaf && when && strcmp(path, leaf) == 0 && flags == 0;
   if (match && strcmp(when, "BEFORE") == 0) cut();
+  if (match && strcmp(when, "ERROR_BEFORE") == 0) {
+    errno = EIO;
+    return -1;
+  }
   int result = unlinkat(fd, path, flags);
   int saved_errno = errno;
   if (match && result == 0 && strcmp(when, "AFTER") == 0) cut();

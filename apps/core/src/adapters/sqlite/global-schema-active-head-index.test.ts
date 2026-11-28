@@ -39,14 +39,14 @@ it('atomically adds the covering head index without changing canonical rows or o
   expect(heads()).toEqual(beforeHeads);
   expect(owners()).toEqual(beforeOwners);
   db.exec('DROP TRIGGER reject_head_index');
-  expect(runMigrations(db, defaultMigrationsDir)).toEqual([74]);
+  expect(runMigrations(db, defaultMigrationsDir)).toEqual([74, 75]);
   expect(heads()).toEqual(beforeHeads);
   expect(owners()).toEqual(beforeOwners);
   expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
   db.close();
   const reopened = harness.databaseAt(path);
   expect(runMigrations(reopened, defaultMigrationsDir)).toEqual([]);
-  expect(reopened.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 74 });
+  expect(reopened.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 75 });
   expect(
     reopened
       .all<{ detail: string }>(

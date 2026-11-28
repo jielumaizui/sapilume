@@ -71,13 +71,14 @@ export function createCoreRuntimeBundler({ repoRoot, betterSqliteRoot, platform,
         buildApi.onLoad({ filter: /[/\\]secure-native-files\.(?:ts|js)$/ }, (args) => {
           if (!secureFilesModules.has(resolve(args.path))) return undefined;
           const source = readFileSync(args.path, 'utf8');
-          const binding = "new URL('../build/Release/secure_files.node', import.meta.url)";
+          const binding = "require('../build/Release/secure_files.node')";
           const parts = source.split(binding);
           if (parts.length !== 2) throw new Error('DEVELOPMENT_EXECUTABLE_SECURE_FILES_BINDING_CHANGED');
+          const request = bindingRelative.startsWith('.') ? bindingRelative : `./${bindingRelative}`;
           return {
             loader: args.path.endsWith('.ts') ? 'ts' : 'js',
             resolveDir: dirname(args.path),
-            contents: parts.join(`new URL(${JSON.stringify(bindingRelative)}, import.meta.url)`),
+            contents: parts.join(`require(${JSON.stringify(request)})`),
           };
         });
       },

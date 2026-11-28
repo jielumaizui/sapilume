@@ -121,6 +121,7 @@ export interface ObservedFile {
   readonly byteLength: number;
   readonly mtimeNs: string;
   readonly ctimeNs: string;
+  readonly birthtimeNs?: string;
 }
 
 export interface DirectoryEnumeration {
@@ -148,6 +149,7 @@ export async function enumerateDirectory(
   rootIno: string,
   signal: AbortSignal,
   checkpoint: () => void = () => undefined,
+  excludedRootLeaf?: string,
 ): Promise<DirectoryEnumeration> {
   const files: ObservedFile[] = [];
   const gaps: string[] = [];
@@ -252,6 +254,7 @@ export async function enumerateDirectory(
       }
       if (!canContinue(frame.node)) break;
       anchor.observeLink(frame.node, stats);
+      if (frame.node === root && rawName === excludedRootLeaf && stats.kind === 'DIRECTORY') continue;
       if (stats.kind === 'DIRECTORY' || stats.kind === 'FILE') {
         if (seenKeys.has(relativePath)) {
           foldDuplicates += 1;
@@ -287,6 +290,7 @@ export async function enumerateDirectory(
             byteLength: Number(stats.size),
             mtimeNs: String(stats.mtimeNs),
             ctimeNs: String(stats.ctimeNs),
+            ...(stats.birthtimeNs === undefined ? {} : { birthtimeNs: stats.birthtimeNs.toString() }),
           };
           files.push(observed);
           seenInodes.set(inodeKey, observed);

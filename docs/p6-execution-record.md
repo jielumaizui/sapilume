@@ -4,10 +4,10 @@
 >
 > 近期结果入口：[Mac 完整复验](#2026-10-13-macos-complete-revalidation-result)、[依赖整改本地分段证据](#2026-10-13-dependency-security-remediation)、[依赖候选 Mac 原生验证](#2026-10-13-dependency-candidate-macos-native-validation)、[历史 Windows D 盘 R3 补录](#2026-10-13-补录2026-10-11-d-盘-windows-r3-结果)。不同候选与平台分别阅读，不能拼成当前全平台 PASS。
 
-> 当前执行投影：`P6_LOCAL_IMPLEMENTED / P6_EXTERNAL_EVIDENCE_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0074 / CONNECTOR_V17`
+> 当前执行投影：`P6_LOCAL_IMPLEMENTED / P6_EXTERNAL_EVIDENCE_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0075 / CONNECTOR_V17`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_LOCAL_IMPLEMENTED","nextSlice":"P6_EXTERNAL_EVIDENCE_IN_PROGRESS","migrationRange":"0001-0074","connectorContract":"CONNECTOR_V17","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"IMPLEMENTED","02B":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED"}}
+{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_LOCAL_IMPLEMENTED","nextSlice":"P6_EXTERNAL_EVIDENCE_IN_PROGRESS","migrationRange":"0001-0075","connectorContract":"CONNECTOR_V17","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"IMPLEMENTED","02B":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
 状态：`P6_LOCAL_IMPLEMENTED / P6_EXTERNAL_EVIDENCE_IN_PROGRESS`。本文件记录产品施工事实；跨仓当前状态以蓝图 `manifest.json` 为准。P5-09 的各证据轨保持原身份，本记录不继承其平台回执。
@@ -2702,3 +2702,192 @@ Cline 外部 npm 冻结锁图将 provider-utils 3.0.37 的单条 Undici 边绑�
 产品基线 `8c2b5051bf3f93cb06b1df05ce858fc7fc36e605`，在当前未提交工作树用 darwin-arm64 / Node 24.19.0 复核 Windows Agent 安装清单、安装器与全局静态门的三个 Node 测试文件。首轮 92 PASS / 1 FAIL。Windows shim 用例直接传入 macOS 临时目录别名，未遵循生产调用已解析的包根，导致 exact direct-file 检查先于模板字节断言失败。
 
 改用实际规范路径作为合成包根。修后测试文件 SHA-256 `562d13d83e920c5b3bebde8d87fa7f7ff1b33e5b24cb4c20b79a9978eb7f33af`。原三文件复验 93 PASS / 0 FAIL。POSIX、CMD、PowerShell 的精确模板和修改后拒绝的断言保留，生产校验代码无变动。构建输入与生产行为无变更的这次夹具修正不代签本机完整门或 Windows 实机。既有隔离候选仍保留受测快照。
+
+## 2026-11-28 SE-01、IL-02 与 Cline 官方编译体复核
+
+基线 `c4ee7bf7ad1e37944d9aaed2c4a6936ca42fa001`，受测代码 tree `6b1b3409edeea7d7067fbccda521be2a5dc1c750`。macOS 15.7.4 arm64、Node 24.19.0、pnpm 10.30.3。原始证据见外部施工目录 `evidence/se-il-cline-20261128.W8kl7HAi/REPORT.md`。本记录在验证后追加。
+
+**SE-01 开放。** 在 APFS 上禁用有效变化计数并固定粗粒度时间，复现 B949/B950 的两条历史反例。跨目录移动使同一 inode 漏过两轮枚举，导致错误墓碑或清除仍对应存活硬链接的回执并报告扫描完成。真实 APFS 计数对照保留原 Source，稳定复扫识别移动，真正 unlink 后仍完成自动清理。维持全支持面的清理合同需要原生快照或覆盖所有外部写入的变更日志。真实无计数卷和网络卷待验证。
+
+**IL-02 在本地文件解绑路径修复，整项仍开放。** 同步 unlink 返回 EIO 时，通用异步结算器会清除已落盘的原文件身份，重试实测误删同名同字节的替代 inode。同步路径现由原 reset owner 直接执行，删除结算器的 `NATIVE_UNLINK` 模式。错误保留原记录，重试可清理原对象并拒删替代文件。八类生产文件 owner 共 88 个隔离场景通过，其中 16 个为新增错误返回回归。外部 CLI 在结果持久化前中断，以及 Keychain 原实例绑定，仍缺原生证明。
+
+**Cline 官方内嵌依赖待验收。** 3.0.61 与 3.0.76 的 macOS arm64、Windows x64 四个 npm 平台包通过归档完整性、registry 签名和来源核验。两版 macOS 可执行体通过离线版本及 Sapilume 插件安装、卸载，未运行 Windows 可执行体。3.0.76 两个官方平台包的构建通知仍列出 `node-forge@1.4.0`、`follow-redirects@1.16.0` 等本地锁图已处理的依赖，当前 pin 未变。[官方清单生成逻辑](https://github.com/cline/cline/blob/cli-v3.0.76/apps/cli/script/third-party-notices.ts)
+
+锁定构建、类型、源码质量、现役静态架构检查通过。目录扫描和 reset 关联 16 文件共 356 PASS / 1 SKIP。P2 生命周期观察的 1,000 次 CAS 和稳定启动读取 p95 分别为 1.055 ms 和 0.135 ms，原门限为 25 ms 和 5 ms。完整 17 阶段门、真实数据 reset、当前用户 profile、Keychain、launchd 和远程 CI 未执行。
+
+## 2026-11-28 私有快照与原生操作恢复实测
+
+沿用代码 tree `6b1b3409edeea7d7067fbccda521be2a5dc1c750`，实验在产品仓外。原始回执见外部施工目录 `evidence/native-proof-se-il-cline-20261128.L4IGoyFA/REPORT.md`。
+
+**SE-01 私有快照通过，整项开放。** 自建 APFS 与日志式 HFS+ 镜像经内核冻结、克隆和回放，只读视图接入现役 SourceEvidence 隔离夹具。停用原目录变化见证，每目录单次枚举。两个卷分别通过并发移动保留 Source、修订和硬链接回执，真正缺失仍自动清理，续扫识别移动，根换入产生缺口并在下一轮挂起绑定。宽目录原 2,048 子目录、32 文件的只读视图准备加扫描中位数为 APFS 1.077 s、HFS+ 1.136 s。APFS 宽目录在 256 硬描述符限制下也通过。普通用户的 `fs_snapshot_create` 在自建镜像上返回 `EPERM`。私有冻结需要挂载及 backing image 的所有权，尚无适用于现行普通目录授权的生产实现。
+
+**IL-02 外部 CLI 恢复仍开放。** Codex CLI 0.147.0 的标准和实验协议均只有按名称移除，没有原注册实例条件和旧操作结果查询。实际 app-server 完成配置写入后，在调用方消费响应前终止进程，重连只能读取当前登记。SQLite 合成原型让原实例条件、实际变更与可重查结果同事务提交，五组强杀、同名替代和并发检查通过。该原型需要外部注册 owner 提供对应操作，实际 CLI 与 Keychain 尚未满足。
+
+**Cline 官方编译体独立验证。** 已校验 SHA-256 的 3.0.61 和 3.0.76 官方 macOS arm64 文件均通过隔离 Hub 启动、状态确认、停止和重启。官方内嵌依赖仍待整改验收，Windows x64 原生未执行。全部试验挂载和进程已回收。
+
+## 2026-11-28 普通目录日志与原生注册接口核验
+
+仍绑定代码 tree `6b1b3409edeea7d7067fbccda521be2a5dc1c750`。本轮原始证据在外部施工目录 `evidence/native-contracts-se-il-cline-20261128.pi3iE6vo/REPORT.md`。
+
+**SE-01 开放。** 系统 APFS 普通目录的 host、per-device FSEvents 各 160 次外部文件操作在立即 FlushSync 后均未送达，后写标记及历史重开观察到了这些样本。私有 HFS+ 的 host 实时流有记录，但回放和同卷重新挂载后均出现 `HistoryDone` 且无丢失标志，旧删除和标记仍缺席。普通用户访问 `/dev/fsevents` 得 `EPERM`，可读目录内创建标记可以被权限拒绝。未授予 FSEvents 完整缺失证明资格，现行自动清理保留。来源关联 21 项通过，含真删除与无 Source 回执清理。
+
+**IL-02 开放。** Codex 0.146.0、0.147.0、0.172.0 的标准与实验 schema 均缺注册实例条件和旧操作结果查询。0.146.0 与 0.172.0 隔离进程对照均在删除已写入而调用方尚未消费响应时终止，随后只能查询当前登记。OpenClaw 2026.9.9、2026.11.8、2026.11.11 的 Gateway 卸载只收插件 ID 和可选的保留文件选项，运行时 `operationId` 随响应返回，公开方法没有该卸载结果查询。Hermes 0.22.0 发布源码的 disable 按名称入口和内部选择版本也缺调用方的冻结实例及可重查的结果。现役 reset 未接入新路径。
+
+**Cline 官方内嵌依赖仍待验收。** 独立核对两版四个官方归档的已签名摘要。固定版 3.0.61 的两个平台包都无依赖通知，3.0.76 的两个平台通知仍列出四个本地整改涉及的旧依赖。上游 provider-utils 5.0.58 的源码响应限额已核实，内嵌对应和消费者仍待验证。Windows x64 原生执行未运行。产品代码沿用上轮，真实安装与系统服务未操作。
+
+## 2026-11-28 普通权限快照候选与 Cline 签名复核
+
+沿用代码 tree `6b1b3409edeea7d7067fbccda521be2a5dc1c750`。隔离证据见外部施工目录 `evidence/native-snapshot-issues-20261128.7LCdCKup/REPORT.md`。
+
+**SE-01 开放。** 系统 APFS 的普通目录上，Foundation 归档和递归 `copyfile` 均实测成功返回却漏掉始终在绑定树内移动的文件。目录 `clonefile` 的 36 次并发样本未漏掉移动文件，但稳定夹具中的原 inode 未保留，两条原硬链接被拆成两个独立 inode。三条路径均未取得完整切点与原对象身份资格。已有服务端只读快照是可审查的下一候选，macOS 的原生 SMB 客户端可枚举并以独立只读 session 挂载服务端快照。实际共享缺环境，未接入。现役自动清理保留。
+
+**IL-02 上游草稿已准备。** Codex、OpenClaw 与 Hermes 三份本地英文议题各含复现、受检版本和接受条件。已实测的 Codex 路径与另外两家的发布接口发现及拟议回归分列，均未发布。
+
+**Cline 官方字节重新核验。** 全新提取的 macOS arm64 3.0.61 与 3.0.76 均与已验来源的二进制 SHA-256 一致，并能在禁网夹具显示版本。3.0.61 的默认和严格 `codesign` 验证均失败，CodeDirectory 的最后一个代码页摘要不匹配。3.0.76 两种校验通过，全部代码页摘要匹配。两个官方 Windows x64 文件均解析出 Authenticode 证书表，Windows 信任链和原生运行未执行。3.0.76 的内嵌依赖验收仍开放，现役 pin 未改变。
+
+## 2026-11-28 SE-01 真实 SMB 快照和 Cline 签名根因
+
+沿用代码 tree `6b1b3409edeea7d7067fbccda521be2a5dc1c750`。原始回执见外部施工目录 `evidence/smb-real-cline-signature-20261128.JJe38yY7/REPORT.md`。
+
+**SE-01 SMB 候选拒绝接入。** 临时 Linux 来宾的 Samba 4.23.8 发布两个真实 Btrfs 只读快照，macOS 普通用户通过 SMB 3.1.1 枚举及挂载。通过现役 SourceEvidence 隔离夹具，单独的真 unlink 自动清理通过。跨快照改名被视作新建加删除，原 Source 被误写墓碑。另一用例中，权限隐藏与真删除都在挂载层返回 `ENOENT`，夹具误删了权限隐藏的 Source。直接 SMB2 协议查询证实服务端快照间的文件 ID 也变化，并分别返回 `STATUS_ACCESS_DENIED` 与 `STATUS_OBJECT_NAME_NOT_FOUND`。实验接线留在仓外，测试来宾和挂载已回收。
+
+**SE-01 普通本地目录单独开放。** 普通目录权限下仍缺合格的原生快照或覆盖外部写入的完整日志。现行自动清理保留，独立运行 cleanup、generation、gap 三个 suite，24/24 通过。
+
+**IL-02 草稿留存。** Codex、OpenClaw、Hermes 三份草稿未发送。
+
+**Cline 官方编译体。** 3.0.61 的 macOS 签名失败归因于构建所用的 Bun 1.3.13 将最后 2,384 字节补零至 4,096 字节再计算摘要，官方包内的最后一个摘要槽与该错误计算一致。最小构建用同版 Bun 复现，1.4.2 对照通过。新提取的 3.0.76 官方 macOS arm64 原始字节通过严格签名校验和禁网插件装卸。Windows x64 两版官方 PE 的 Authenticode 镜像摘要和离线验证均通过，Windows 原生仍未执行。3.0.76 的内嵌依赖整改仍未验收，现役 pin 继续使用 3.0.61。[Bun 上游修复](https://github.com/oven-sh/bun/pull/39837)
+
+## 2026-11-28 原生能力闭合复核
+
+沿用代码 tree `6b1b3409edeea7d7067fbccda521be2a5dc1c750`。原始回执见外部施工目录 `evidence/closure-native-provider-20261128.xCyrKzJs/REPORT.md`。
+
+**SE-01 普通本地目录仍开放。** 普通权限下，两组 APFS 原生硬链接实验交换被删除和改名保留的链接，两个旧链接 ID 在两组都不可再定位，幸存名称的链接 ID 折叠为文件 ID。HFS+ 对照可区分幸存链接。公开 XNU 还可能把并发移动导致的路径反查重试耗尽投影为 `ENOENT`。按 ID 反查不能提供当前完整缺失合同，现行真删除自动清理保留。[XNU 源码](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/vfs/vfs_syscalls.c)
+
+**SE-01 SMB 仍开放。** 用真实 Samba/Btrfs 验证标准 `QFid`，同一文件跨快照的 DiskFileId 与 VolumeId 都会改变。已收到服务端 `STATUS_PENDING` 的两次递归 `CHANGE_NOTIFY` 只返回后写的根目录标记，均漏掉先发生的外部深层改名。重连也没有重放断线间隙的 unlink。隔离 Samba 实例及 HFS+ 挂载已回收。
+
+**IL-02 仍开放。** 官方 OpenClaw 2026.11.11 Gateway 实际拒绝原实例条件和调用方操作键，普通卸载已提交且调用方未读取输出，重启后没有可用的原结果查询。官方 Hermes v0.23.5 实测在选择写入后、工具集写入前终止，原生重试退出 0 并报告已经禁用，旧工具集记录仍在。两份草稿补充原生证据，连同 Codex 草稿均未发送。
+
+**Cline 官方编译体部分验证。** 两种 3.0.76 官方平台包的 Bun 模块中均确认有 provider-utils 响应限额逻辑，覆盖 CLI 与内嵌插件运行时。其余内嵌整改和 Windows 原生运行未验收。3.0.61 签名根因已确认，现役 pin 未更改。
+
+## 2026-11-28 原生禁用事务修复和 Cline 消费者验证
+
+沿用代码 tree `6b1b3409edeea7d7067fbccda521be2a5dc1c750`。回执见外部施工目录 `evidence/native-owner-implementation-20261128.83t4SofO/REPORT.md`。
+
+**IL-02 Hermes 子切点有实装修复候选，整项仍开放。** 在 Hermes v0.23.5 的原 PM 配置发布中，一次写入禁用选择和已保存工具集，移除 CLI/Dashboard 禁用后的第二次写入。两入口的修前相同强杀用例各一项失败，修后四个前后切点全通过。两个 Hermes 上游关联 suite 91 通过、1 Windows 专属跳过。候选留在本地，三个草稿未发送。实例条件和跨重启的原操作结果查询仍待原生注册方提供。
+
+**SE-01 服务端快照差量已验证，整项仍开放。** Btrfs 卷 owner 的原生差量覆盖外部改名、真删除和权限变化，普通 UID 无生成权限。未经授权的目录名称会出现在卷 owner 的差量。两种相反的硬链接删除历史给出相同的命名变化，不能证明原链接身份。该服务端能力未接入，普通本地目录另有缺口，现役自动清理保留。
+
+**Cline 官方 3.0.76 消费者局部通过。** macOS arm64 原始编译体经合成回环 API 完成流式响应，正常 400 路径传播 API 错误，但官方 Hub 拒绝失败 Hook。发布源码按 #12857 做同一回归，原版 9 PASS / 2 FAIL，修后 11/11。官方包未重建或替换，现役 pin 不变。[上游 Hook 修复](https://github.com/cline/cline/pull/12857)
+
+## 2026-11-28 Hermes 原实例禁用与跨进程结果
+
+沿用代码 tree `6b1b3409edeea7d7067fbccda521be2a5dc1c750`。回执见外部施工目录 `evidence/hermes-native-disable-implementation-20261128.fIfCIHWN/REPORT.md`。
+
+**IL-02 Hermes 原生实现候选已验证。** 在 Hermes v0.23.5 的原生安装和 PM 发布中绑定实例 UUID 和目录身份。条件禁用与操作结果共用原事务。六个真实回归覆盖同名同提交重装、同字节目录替换、提交后丢回包、重放、提交前回滚和提交后日志未移除。提交前强杀后，现有 CLI 启动恢复逐字节还原配置，同键重试成功。提交后，新进程查询返回原 `APPLIED`。同候选的原 CLI/Dashboard 提交前后四个切点全部通过。原生 8 个相关 suite 108 通过、1 Windows 专属跳过。候选是针对官方源码的一份完整差异，适用于候选 PM 发布的顶层托管实例。官方发行和 Sapilume 接线仍开放，三个草稿均未发送。
+
+**SE-01 仍开放。** 普通 macOS 用户在可写目录中调用 EndpointSecurity 返回 `ERR_NOT_PRIVILEGED`，打开 auditpipe 返回 `EACCES`。真实 Linux ext4 来宾的特权 fanotify 能区分外部改名、权限变更和真 unlink，但普通目录读取权无法注册卷级监听，特权流会公开无权遍历名称，关闭重开会漏掉间隙中的删除。当前未接入这条共享端路径。清理、扫描代次及缺口回归 24/24，现役真删除继续自动清理。
+
+**Cline 官方 3.0.76 macOS arm64 部分通过。** 官方原始字节完成 SDK 插件安装、流式成功和 HTTP 400 两条实际路径，插件分别收到 `afterRun completed` 和 `afterRun failed`。后一条的独立 Hub `session.hook` 仍拒绝负载。官方包整体验收仍开放，Windows 原生未运行，现役 3.0.61 pin 未更改。
+
+## 2026-11-28 Sapilume 接入 Hermes 原生条件重置
+
+代码 tree `b2cc2500cf01495c51b24fa0702c569b1b65c025`。原始日志、Sapilume 差异和 Hermes 对发布源码的单一差异见外部施工目录 `evidence/sapilume-hermes-native-reset-20261128.nfDZ5iZR/REPORT.md`。
+
+**IL-02 Hermes 隔离全流程已通过。** Sapilume 现役安装器直接发布的本地插件由 Hermes CLI 提供实例身份。重置计划冻结原实例，执行先保存操作键，重启后按该键重查。回执 `APPLIED` 后，现有本地文件 owner 仅在原目录身份下清理精确内容。实测完整 17 项分母，同名替换分别在授权后、CLI 提交前和提交后被保留。提交后丢回包时，新的 Sapilume 进程查回原结果，未重发禁用，重置到达 `READY_FOR_FRESH_INSTALL`。提交前强杀则先查原键，再以同一实例和操作键执行一次。六个隔离场景通过。Sapilume 关联 232 项通过、41 跳过，Hermes 关联 108 项通过、1 Windows 专属跳过。同片将生命周期 effect 上限与权威注册表对齐，使用归档内的原 Codex 模板继续观察。真实 launchd 与 Keychain 未操作，当前发行版 Hermes 仍需提供这一 CLI 合同，三个草稿未发送。
+
+**SE-01 普通权限仍开放。** macOS APFS 普通目录的 `EVFILT_FS` 未观测到外部跨目录改名和真 unlink，vnode 对照有通知。Linux ext4 普通 UID 使用单队列标记多个目录，已标记目录可观测准确改名和真删除，新增未标记子树内的变更缺失。无合格路径接入，现役真删除自动清理保留。
+
+**Cline 官方 3.0.76 macOS arm64 部分通过。** 官方编译体的 `--json` 成功和 HTTP 400 路径分别产出 9 和 4 个可解析事件，失败事件保留合成上游错误。独立 Hub 的失败 Hook 仍返回 `invalid_hook_payload`。Windows 原生未运行，现役 3.0.61 pin 保持。
+
+## 2026-11-28 Hermes 未提交日志的只读计划和重启恢复
+
+代码 tree `69664072588f49323e8afe7b39cab01bd39b3f73`。修前与修后实测见外部施工目录 `evidence/sapilume-hermes-readonly-pm-20261128.tj92HqiD/REPORT.md`。
+
+**IL-02 Hermes 的计划和恢复边界已实测。** 修前重置计划触发了 Hermes 启动回滚，配置被换回且 PM 日志被删除。修后原生实例和结果查询只观察。真实配置写后提交前强杀，Sapilume 获得与干净状态一致的计划，配置和日志的哈希、inode、mtime、ctime 保持。真实同名目录换入后提交前强杀，计划拒绝采用暂存实例，也保持配置、元数据和日志。完整重置在提交前切点重启时先查原键，再以原身份和同键执行一次。提交后、日志清理前重启时查回原 `APPLIED`，无第二次 native disable，完整重置可结束且已提交日志仍在。正式 Hermes 发行待采用本地合同，三个草稿未发送。
+
+**SE-01 普通目录仍开放。** 真实 Linux 上的普通 UID 可创建自有 Btrfs 专用只读快照，能确认原 inode 的移动存活和独立文件真 unlink，未经授权的目录保持隐藏。普通目录调用同一 ioctl 得 `EINVAL`，父快照不复制嵌套子卷内容。现役真删除自动清理仍运行，候选未接入产品。
+
+**Cline 官方 3.0.76 Hub 失败已抓包。** 同一官方签名二进制作为 CLI 和 Hub。HTTP 400 后 capability 报文的 `snapshot.lastError` 保留错误文本，`result.error` 为 `{}`。CLI 发送的 `agent_error.error` 仍为空对象，Hub 以同一请求 ID 返回 `invalid_hook_payload`。同包成功对照的开始和结束 hook 均被接受。现役 3.0.61 pin 保持，Windows 原生待验。
+
+## 2026-11-28 外部注册回执与 APFS 目录表续查
+
+受测代码 tree `248c7302c65c351422e305458e7b7de4475d6603`。原始证据及可回退代码差异见外部施工目录 `evidence/il-02-se-01-native-20261128.0QIsj9wL/REPORT.md`。
+
+**IL-02 已修复 Sapilume 在回包不明时误删替换注册的路径，整项开放。** 修前复现原对象移除后命令抛错，执行器放弃持久意图。以原计划重试时删除了同定义替换对象。现保留未获回执的意图。Codex 插件、Codex Marketplace 和 OpenClaw 注册的已确认回执用既有进度记录恢复。跨进程通过已确认后完成和已确认后同名替换对照。macOS 官方 Codex 0.147.0 与产品固定的 npm 官方 OpenClaw 2026.11.8 实测正常回执链路。OpenClaw 2026.11.11 独立探针复现插件 hook 配置字段变更，现役 pin 不变。两个原生 Hermes 候选的提交前后切点重跑，均按原操作键返回原结果并完成整套 17 项隔离重置。Codex 和 OpenClaw 的官方原实例条件与旧结果查询、文件型 Keychain 跨进程身份及结果、Hermes 正式发行采用仍待补齐。三份草稿保留在本地。
+
+**SE-01 普通目录开放。** 普通 UID 在真实的隔离 APFS 卷上调用 `searchfs`。原游标暂停后分别发生外部跨目录改名、真 unlink、权限隐藏和删除一条硬链接，四次续查均返回成功且吸收变化，未报告原目录表变化。精确父目录 ID 请求返回其他父目录记录。该接口未接入。现役真删除自动清理保留，SourceEvidence 关联 24/24。
+
+锁定 Core 构建、测试类型、改动文件格式与源码质量通过。13 文件共 402 项通过、129 项条件跳过。standing 49 通过、1 Windows 条件跳过。真实系统服务、真实凭据、远程 CI 和 Windows 原生未执行。
+
+## 2026-11-28 OpenClaw 固定版注册和 APFS 文件 ID 验证
+
+受测代码 tree `4a7e1a33bd2a10fc37b05eadf30e718944ad2284`。证据和本轮代码差异见外部施工目录 `evidence/il-02-openclaw-se-01-volfs-20261128.ORaBpQmK/REPORT.md`。
+
+**IL-02 固定版 OpenClaw 安装与已确认回执的恢复已实测，整项开放。** 官方 2026.11.8 的全新 profile 会在初始化时建立 schema 36 的状态库，Sapilume 的注册观察器原来只认识 schema 1，安装在写入注册前失败。原观察器现能在已知 schema 36 中验证缺失的索引记录，仍拒绝存在但不可读的索引及未知 schema。真实固定版从全新 profile 经现役接线完成登记和 17 项隔离重置。同一候选另起已加载实际连接器的 OpenClaw，原生卸载成功回执落盘后强杀 Core，重启按原计划完成全部 17 项。重新登记同 ID 的已加载插件后，重试原计划拒绝，替换的原生记录保持。回包前的原实例条件和原生结果查询仍缺，文件型 Keychain 及 Hermes 正式发行边界保持开放。三个草稿均留在本地。
+
+**SE-01 普通目录仍开放。** 普通 UID 在真实隔离 APFS 卷上使用 `/.vol`，外部持续改名时 30,000 次按 ID 查询仍返回原 inode。单链接权限隐藏和真删除也可区分。硬链接对照在原对象留在绑定范围和移出绑定范围两种历史下，返回相同的范围外别名、inode 与链接数，缺失不能由此认定。普通 UID 调用 `openbyid_np` 被拒绝。候选未接入，现役真删除自动清理保留，相关回归 24/24。
+
+锁定 Core 构建、测试类型、格式和源码质量通过。7 个关联文件 250 通过、1 条件跳过。未执行真实 Keychain、launchd、Windows 原生或远程 CI。
+
+## 2026-11-28 HFS+ 目录表验证与 Codex 原生配置发布
+
+受测代码 tree `a9ae0e77c4eb56c1fb45054fcba3c9b2d9cd22c1`。证据与产品、上游候选差异见外部施工目录 `evidence/se-01-hfs-il-02-codex-20261128.ddzsVW21/REPORT.md`。
+
+**SE-01 本地 HFS+ 已接入原生目录表失效见证，整项开放。** 普通 UID 外部深层改名在修前的根 watcher 未被观测，修后命中本地 HFS+ 目录表变化。另修复恢复访问权限后仍误把无 Source 的旧目录缺口回执当成缺失文件的应用层错误。真实日志式和非日志式 HFS+ 均通过外部双移位不误删、稳定续扫保留原 Source 与修订、权限隐藏保留、访问恢复后清除旧缺口，以及真删后一次自动清理。其它无有效见证的普通目录继续开放。
+
+**IL-02 Codex 原生配置发布子切点有本地修复候选，整项开放。** 官方 Codex 0.172.0 的 Marketplace add/remove 已实测会在旧配置文件对象上原地写入。隔离发布源码的原 owner 改用 Codex 自有原子写入，add/remove 的 rename 前后四个强杀切点均保留完整配置。Codex 配置库 433/433。独立原生候选未替换产品官方 CLI。原注册对象条件、回包丢失后的原结果查询、配置以外的原生副作用和其它既有外部边界仍待闭合。三个草稿留在本地。
+
+锁定 Core 与原生构建、类型、格式和源码质量通过，关联 195 项通过。两个 HFS+ 格各 2 个真实 Core 场景通过。真实系统服务、真实凭据、远程 CI 和 Windows 原生未运行。
+
+## 2026-11-28 原生重置条件执行与 HFS+ 缺失见证恢复
+
+受测 Sapilume 代码 tree `561052737e1dad4d758143876027fe66ff36327d`。证据见外部施工目录 `evidence/il-02-native-condition-se-01-hfs-20261128.qz93LFPd/REPORT.md`。
+
+**IL-02 整项开放。** Sapilume 通过本地 Hermes v0.23.5 原生实现实测两种同名替换。禁用前的换入被拒绝，提交后的换入仍保持启用。提交前强杀后，重启按原键安全重试并完成 17 项。提交后丢回包，重启查回原 `APPLIED` 并完成 17 项，未重复禁用。Codex 0.172.0 本地原生构建复现了并发写入下已删除 Marketplace 复活。采用共用配置事务后，对链接本地 Marketplace 以相同名称和来源重新登记，旧键仍能查回原结果，重试不会改动新实例。Codex 配置回归 433/433。上述 Codex 本地实现未替换产品交付版，Git 快照和插件卸载仍未具备同等合同。Hermes 正式发行与 OpenClaw 原生合同仍开放。三个草稿均留在本地。
+
+**SE-01 整项开放。** 修复无有效目录代次时 HFS+ 目录表启动失败却继续结算缺失的生产逻辑。真实日志式、非日志式 HFS+ 故障注入后保留 Source，见证恢复后由正常扫描自动清理且只写一次墓碑。两个卷的默认原生代次均可观测外部移动和 unlink，各通过深层交错移动和权限隐藏恢复后真删。真实 FAT32 目录无可用代次的测试中，交错深层移动保留了原 Source 和修订，稳定扫描完成移动，真删自动清理。FAT32 样本及其它弱见证路径尚不构成完整外部变更证明。
+
+相关 Sapilume 回归 493 通过、124 条件跳过。standing 49 通过、1 条件跳过，原生构建、格式和源码质量通过。真实系统服务、真实凭据、Windows x64 原生及远程 CI 未运行。
+
+## 2026-11-28 Codex 原生重置接线、OpenClaw 重启恢复与 ext4 清理
+
+受测代码 tree `28701b4a0d2afba48f1fac59b9c6a378ca06e47e`。本轮回执见 `evidence/il-02-native-reset-se-01-ext4-20261128.UV5uYRan/REPORT.md`。
+
+**IL-02 原生实测覆盖继续扩大，发布边界开放。** 固定 OpenClaw 2026.11.8 本地构建修复卸载入口字段错误及强杀后阻塞重注册的租约。真实 CLI 在卸载配置提交且未回包时强杀，重启按原键查回 `APPLIED`，同名同路径重装保持独立实例。Codex 0.172.0 本地构建的插件卸载和 Git 快照回收均通过原实例条件、隔离后的继续执行以及最终结果发布后强杀重查。Sapilume 生产重置接入原实例和持久操作键，插件场景重启完成 17 项，同名替换场景原件结果可查且 Core 拒绝新实例。Git 隔离授权项经过同一 Core 重置流程查回原键且完成快照回收。生产本地 Marketplace 的授权范围保留。三个草稿均未发送。
+
+**SE-01 ext4 子项通过，文件系统总范围开放。** 原生扫描用 ext4 的 inode 监听覆盖已枚举且描述符已关闭的目录。实际普通 UID 运行 SourceEvidence 全链路，外部移动、权限隐藏均保留原 Source，稳定扫描确认真正 unlink 后自动清理且只记一条墓碑。真实 Linux 关联合计 18 通过、8 条件跳过。没有完整变更见证的其它目录和 SMB 仍开放。
+
+macOS 关联 202 通过、93 条件跳过，原生构建、Core 类型、格式和源码质量通过。Codex 配置 433/433，OpenClaw 关联 35/35。
+
+## 2026-11-28 运行中 OpenClaw Gateway 重置与普通目录真删除
+
+受测 Sapilume 代码 tree `b68affd128e953d8d9d8c5b8f942606667769862`。本轮实测见外部施工目录 `evidence/il-02-gateway-se-01-filesystems-20261128.1Vq3WfQE/REPORT.md`。
+
+**IL-02 OpenClaw 运行中 Gateway 子项本地通过。** 同版本原生构建支持注册实例条件、提交前续跑和提交后按原键重查。固定版本捕获隔离的原生绑定路径和条件卸载的停用登记残留已修复。真实 Gateway 原生矩阵共 9 项。Sapilume 生产重置入口在提交前强杀及回包丢失两个场景中分别重启并完成 17 项。原操作待提交和已提交时分别进行同名换入，两个场景均保留仍活跃的新实例，按原键分别查得 `INSTANCE_MISMATCH` 和 `APPLIED`。正式发行包采用原生合同及其它既有外部范围仍开放。三个草稿留在本地。
+
+**SE-01 ext4、XFS、Btrfs 普通目录通过，SMB 开放。** Linux UID 501 在三个真实文件系统均通过外部移位和权限隐藏保留原 Source、稳定扫描在实际 unlink 后自动清理并只记一条墓碑。真实 SMB 叶目录监听观察到了服务器端更改。实际 Samba 共享能把仍存在的服务端屏蔽文件和真删除文件都返回为 `STATUS_OBJECT_NAME_NOT_FOUND`。在权限隐藏与真删除混合的真实共享试验中，Core 保留了两个 Source 并记录缺口。此观测不足以同时完成 SMB 真删除自动清理和隐藏保护。
+
+OpenClaw 关联 148 项通过，Sapilume macOS Core 回归 340 项通过。Linux 关联 18 项通过、8 项平台条件跳过。
+
+## 2026-11-28 OpenClaw 固定包交付与 SMB 服务端证据
+
+受测 Sapilume 代码 tree `17d660d8d19ffe86003bb00fc09bd1cda474491e`。原始回执见外部施工目录 `evidence/il-02-openclaw-package-se-01-server-20261128.n510FnDP/REPORT.md`。
+
+**IL-02 OpenClaw 固定包已通过本地验收。** 同版本原生修复纳入官方 OpenClaw 2026.11.8 npm 底包的现有锁定补丁。macOS arm64 按锁抓取后离线安装，完整包校验和 47 项交付相关回归通过。实际安装产物的 Gateway 9/9，Sapilume 生产重置入口 4/4。提交前中断和丢回包后均按原操作键重启并完成 17 项。同名替换均保留新实例，仍能查回原实例结果。旧官方包登记没有实例标识，重置计划安全拒绝。实测在原路径通过当前原生 CLI 重新登记后，只读计划可绑定新标识，运行中 Gateway 的重置完成 17 项。Windows x64 原生、发布和其它 Agent 的外部交付边界仍开放。三个草稿留在本地。
+
+**SE-01 SMB 仍开放。** 隔离 Samba 4.23.8/Btrfs 真共享中，Linux Audit 和 Btrfs 原生快照差量区分了服务端权限隐藏、真删除与改名。Samba VFS 审计记录了 SMB unlink，但漏掉服务器本地写入。普通账号不能读取内核审计或 Btrfs 差量。普通 SMB 成功枚举并读取前后快照。后快照把隐藏与真删除都返回为对象不存在，跨代文件 ID 也不稳定。此共享不支持读取 USN。生产 SMB 继续保留缺口中的 Source，普通 Linux 本地 ext4、XFS、Btrfs 的现有自动清理继续生效。
+
+## 2026-11-28 SMB 共享 ACL 与 OpenClaw macOS 交付复验
+
+受测代码 tree `57317295cfd574a34d6755e128f18553a1da21fd`。原始回执见外部施工目录 `evidence/se-01-smb-share-acl-il-02-macos-20261128.iI8qkVwz/REPORT.md`。
+
+**SE-01 SMB 仍开放。** Samba/Btrfs 在线持有原句柄时，真删除将原 inode 的链接数降为 0，隐藏与改名保留原身份。短时断线后，变化过的对象均无法用 durable open 重新定位。服务端 Btrfs 原句柄在重挂同一卷后仍能区分隐藏、改名、幸存硬链接、真删除和同名换入。隔离证据共享按独立 ACL 限定读取，macOS 客户端在 smbd 重启后仍能读到两段记录，系统挂载也能读取最新一段。撤销后需要关闭已失权的 TreeConnect，实测 Samba 的 close-denied-share 生效。生产共享仍缺在原数据授权范围内绑定已观测对象身份并提供连续证据的原生入口。产品未接入试验报告，混合场景的真删除自动清理仍待验收。
+
+**IL-02 OpenClaw macOS 固定包复验通过。** 原生注册与操作恢复的源码路径覆盖 OpenClaw 支持的 Windows 宿主。按同一 2026.11.8 交付包在 macOS arm64 重跑 4/4，回包丢失和提交前强杀均完成 17 项，两个同名替换场景均保留新实例。Core 构建、类型与关联 227 项通过，Windows x64 实跑暂停。三个草稿留在本地。
+
+
+## 2026-11-28 受管 Samba/Btrfs 的 macOS 自动清理
+
+**SE-01 的受管 Samba/Btrfs macOS 路径通过。** 服务端证据绑定原 SMB 账号及共享、Btrfs 子卷和原对象句柄。Core 在现有目录授权与扫描代次下验签，持久化原共享和相应对象的证据。真删除沿现有 Source 删除 owner 提交。权限隐藏仍形成缺口。改名和仍有硬链接的原件保持原 Source。
+
+原生 macOS arm64 验收实际切断 SMB TCP 会话，由服务端普通写入者在离线期间隐藏目录、删除文件、删除原硬链接名称并替换同名文件。重连并重新打开 Core 的隔离数据库后，错误公钥产生零墓碑。正确配置下，一次扫描保留隐藏文件、幸存硬链接和同名替换，只清理真删除的原 Source 并生成一条墓碑。重复扫描零新增墓碑。其他 SMB 账号不可读取该共享，授权读取账号无权更改数据文件或证据回复。Core 关联 368 通过、2 条件跳过，原生目录扫描 6 通过、1 条件跳过，schema 0075 分类校验通过。其它 SMB 服务端和 Windows 本轮未验收，三个草稿留在本地。回执见外部施工目录 `evidence/se-01-samba-macos-cleanup-20261128.9GBragKG/REPORT.md`。

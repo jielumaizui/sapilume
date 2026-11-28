@@ -1,7 +1,7 @@
-import { LIFECYCLE_EXTERNAL_EFFECT_KINDS as EXTERNAL_EFFECT_KINDS } from './installation-external-effect-kinds.js';
 import { isAbsolute, win32 } from 'node:path';
 import { z } from 'zod';
 import { parseArtifactPathV1 } from './artifact-path-v1.js';
+import { LIFECYCLE_EXTERNAL_EFFECT_KINDS as EXTERNAL_EFFECT_KINDS } from './installation-external-effect-kinds.js';
 import { InstallContainerStateSchema, InstallOwnedPreparationSchema } from './installation-owned-preparation-contract.js';
 import { INSTALLATION_PROVENANCES } from './installation-provenance.js';
 import { LegacyDataPreparationSchema } from './legacy-data-preparation-contract.js';
@@ -696,7 +696,7 @@ const InstallationLifecycleCoordinatorV1BaseSchema = z
     externalAssets: ExternalAssetsSchema.nullable(),
     externalEffects: z
       .array(ExternalEffectSchema)
-      .max(14)
+      .max(EXTERNAL_EFFECT_KINDS.length)
       .refine(
         (items) => strictAscending(items, (left, right) => EXTERNAL_EFFECT_KINDS.indexOf(left.kind) - EXTERNAL_EFFECT_KINDS.indexOf(right.kind)),
         'external effects are not in canonical ordinal order',

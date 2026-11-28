@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto';
 import { type BigIntStats, closeSync, existsSync, fstatSync, lstatSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
-import type { NativeLocalUnlinkWitness } from '@sapilume/agent-connector-bridge/secure-native-files';
+import { CodexRegistrationInstanceSchema } from '../adapters/codex/codex-native-retirement.js';
+import { type HermesResetInstance, HermesResetInstanceSchema } from '../adapters/hermes/hermes-cli.js';
+import { OpenClawRegistrationInstanceSchema } from '../adapters/openclaw/openclaw-public-config-plugin-observation.js';
 import { openRegularFileNoFollowSync } from '../platform/open-regular-file-no-follow.js';
 import type { InstallationCredentialStore } from '../platform/platform-adapter.js';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
@@ -28,12 +30,18 @@ import {
   target,
   writePlan,
 } from './installation-reset-files.js';
-import { completeResetMutation, retryResetUnlink } from './installation-reset-native-action.js';
-import { InstallationResetProgress, type InstallationResetProgressValue } from './installation-reset-progress.js';
+import { finishResetNativeCleanup, qualifyResetMutation, resetExternalEffects } from './installation-reset-native-action.js';
+import { InstallationResetProgress } from './installation-reset-progress.js';
 import { type InstallationResetService, retiredServiceDescriptor, servicePlan } from './installation-reset-service.js';
 import { inventoryLegacyCredentialRefs } from './legacy-credential-census.js';
 import { snapshotLegacyExternalEffects } from './legacy-external-effect-snapshot.js';
-import { type LifecycleExternalEffect, type LifecycleExternalEffectRegistry, lifecycleMutationSettlement } from './lifecycle-external-effects.js';
+import {
+  type CodexResetEffectKind,
+  isCodexResetEffect,
+  type LifecycleExternalEffect,
+  type LifecycleExternalEffectRegistry,
+  lifecycleMutationSettlement,
+} from './lifecycle-external-effects.js';
 import { nativeLockDurability } from './native-lock-durability.js';
 import { openReadonlyDatabase } from './readonly-database-platform-policy.js';
 
@@ -67,37 +75,14 @@ export interface InstallationResetPlan {
   readonly service: InstallationResetService;
   readonly externalEffects: readonly LifecycleExternalEffect[];
   readonly credentialRefs: readonly InstallationResetCredentialRef[];
+  readonly hermesPlugin?: HermesResetInstance | null;
+  readonly openClawPlugin?: string;
+  readonly codexInstances?: Partial<Record<CodexResetEffectKind, string>>;
   readonly irreversibleBoundary: 'FIRST_NATIVE_EFFECT_REMOVAL_INTENT_OR_CREDENTIAL_DELETE_INTENT';
   readonly nextState: 'READY_FOR_FRESH_INSTALL';
   readonly planDigest: `sha256:${string}`;
   readonly recoveryDirectory: string;
   readonly stagingDirectory: string;
-}
-
-type ResetMutationRecovery = NativeLocalUnlinkWitness | 'EFFECT_SETTLED' | null;
-
-/** Qualification is necessary; the caller must also hold the original archived Core lock. */
-function qualifyResetMutation(pending: InstallationResetProgressValue['pending'] | undefined, plan: InstallationResetPlan): ResetMutationRecovery {
-  if (pending == null) return null;
-  if (pending.kind === 'EFFECT_SETTLED' && canRecordRemovalSettlement(plan, pending.index)) return 'EFFECT_SETTLED';
-  if (
-    process.platform !== 'darwin' ||
-    pending.kind !== 'EFFECT' ||
-    pending.retirement === undefined ||
-    plan.sourceFamily !== 'sapilume-global-v1' ||
-    pending.retirement.path !== plan.externalEffects[plan.externalEffects.length - 1 - pending.index]?.objectRef ||
-    pending.retirement.parentDev !== pending.retirement.fileDev
-  )
-    throw new InstallationResetRefused('INSTALLATION_RESET_TARGET_REFUSED', 'native mutation retirement is unconfirmed; no further reset writes are allowed');
-  return pending.retirement;
-}
-
-function canRecordRemovalSettlement(plan: InstallationResetPlan, index: number): boolean {
-  return (
-    process.platform === 'darwin' &&
-    plan.sourceFamily === 'sapilume-global-v1' &&
-    plan.externalEffects[plan.externalEffects.length - 1 - index]?.kind === 'codex-marketplace'
-  );
 }
 
 const invalid = (detail: string): InstallationResetRefused => new InstallationResetRefused('INSTALLATION_RESET_TARGET_REFUSED', detail);
@@ -205,6 +190,21 @@ export async function planInstallationReset(owners: InstallationResetOwners): Pr
   const dataDir = target(owners);
   const before = statSync(dataDir, { bigint: true });
   const source = await sourcePlan(owners, dataDir);
+  let hermesPlugin: HermesResetInstance | null | undefined;
+  let openClawPlugin: string | undefined;
+  const codexInstances: Partial<Record<CodexResetEffectKind, string>> = {};
+  if (source.sourceFamily === 'sapilume-global-v1') {
+    for (const effect of source.externalEffects) {
+      if (effect.kind !== 'hermes-plugin' && effect.kind !== 'openclaw-plugin-registration' && !isCodexResetEffect(effect.kind)) continue;
+      const registration = owners.managedExternalEffects.resetRegistration(effect, { installationId: source.installationId });
+      if (registration?.kind === 'hermes' && effect.kind === 'hermes-plugin') hermesPlugin = await registration.capture();
+      if (registration?.kind === 'openclaw' && effect.kind === 'openclaw-plugin-registration') openClawPlugin = await registration.capture();
+      if (registration?.kind === 'codex' && isCodexResetEffect(effect.kind)) {
+        const instance = await registration.capture();
+        if (instance !== undefined) codexInstances[effect.kind] = CodexRegistrationInstanceSchema.parse(instance);
+      }
+    }
+  }
   const firstFiles = inventory(dataDir);
   const secondFiles = inventory(dataDir);
   const after = statSync(dataDir, { bigint: true });
@@ -222,6 +222,9 @@ export async function planInstallationReset(owners: InstallationResetOwners): Pr
     service: source.service,
     externalEffects: source.externalEffects,
     credentialRefs: source.credentialRefs,
+    ...(openClawPlugin === undefined ? {} : { openClawPlugin }),
+    ...(hermesPlugin === undefined ? {} : { hermesPlugin }),
+    ...(Object.keys(codexInstances).length === 0 ? {} : { codexInstances: Object.freeze(codexInstances) }),
     irreversibleBoundary: 'FIRST_NATIVE_EFFECT_REMOVAL_INTENT_OR_CREDENTIAL_DELETE_INTENT' as const,
     nextState: 'READY_FOR_FRESH_INSTALL' as const,
   };
@@ -262,6 +265,35 @@ function readSavedPlan(path: string, expectedDigest: string, dataDir: string): I
   ) {
     throw invalid('saved reset plan identity or shape differs');
   }
+  const { hermesPlugin } = plan;
+  if (
+    hermesPlugin !== undefined &&
+    (plan.sourceFamily !== 'sapilume-global-v1' ||
+      !plan.externalEffects.some(({ kind }) => kind === 'hermes-plugin') ||
+      (hermesPlugin !== null && !HermesResetInstanceSchema.safeParse(hermesPlugin).success))
+  )
+    throw invalid('saved Hermes registration identity differs');
+  if (
+    plan.openClawPlugin !== undefined &&
+    (plan.sourceFamily !== 'sapilume-global-v1' ||
+      !plan.externalEffects.some(({ kind }) => kind === 'openclaw-plugin-registration') ||
+      !OpenClawRegistrationInstanceSchema.safeParse(plan.openClawPlugin).success)
+  ) {
+    throw invalid('saved OpenClaw registration identity differs');
+  }
+  const { codexInstances } = plan;
+  if (
+    codexInstances !== undefined &&
+    (plan.sourceFamily !== 'sapilume-global-v1' ||
+      codexInstances === null ||
+      typeof codexInstances !== 'object' ||
+      Object.entries(codexInstances).some(
+        ([key, instance]) =>
+          !plan.externalEffects.some(({ kind }) => kind === key && isCodexResetEffect(kind)) || !CodexRegistrationInstanceSchema.safeParse(instance).success,
+      ))
+  ) {
+    throw invalid('saved Codex registration identity differs');
+  }
   const { planDigest, recoveryDirectory, stagingDirectory, ...base } = plan;
   if (digest(base) !== planDigest) throw invalid('saved reset plan digest differs');
   const suffix = planDigest.slice('sha256:'.length);
@@ -287,17 +319,13 @@ function descriptorFor(plan: InstallationResetPlan, owners: InstallationResetOwn
   return descriptor;
 }
 
-function effectsFor(plan: InstallationResetPlan, owners: InstallationResetOwners): LifecycleExternalEffectRegistry {
-  return plan.sourceFamily === 'retired-project-family' ? owners.legacyExternalEffects : owners.managedExternalEffects;
-}
-
 function releaseResetAfterFailure(
   error: unknown,
   plan: InstallationResetPlan | undefined,
   owners: InstallationResetOwners,
   cleanups: readonly (() => void)[],
 ): never {
-  const registryPending = plan === undefined ? null : effectsFor(plan, owners).pendingMutationSettlement;
+  const registryPending = plan === undefined ? null : resetExternalEffects(plan, owners).pendingMutationSettlement;
   const errorPending = lifecycleMutationSettlement(error);
   const pending = registryPending === null ? errorPending : errorPending === null ? registryPending : Promise.all([registryPending, errorPending]);
   if (pending === null) cleanupAndRethrow(error, 'reset failure and lock release failed', cleanups);
@@ -337,105 +365,6 @@ function createResetProgress(plan: InstallationResetPlan, published: ResetDirect
     plan.credentialRefs.length,
     true,
   );
-}
-
-async function finishResetNativeCleanup(
-  plan: InstallationResetPlan,
-  owners: InstallationResetOwners,
-  published: ResetDirectoryIdentity,
-  progress: InstallationResetProgress,
-  recovery: ResetMutationRecovery = null,
-): Promise<void> {
-  if (progress.value.pending !== null && recovery === null) throw invalid('native mutation retirement is unconfirmed; no further reset writes are allowed');
-  const effects = effectsFor(plan, owners);
-  const context = { installationId: plan.installationId };
-  const ordered = [...plan.externalEffects].reverse();
-  const descriptor = descriptorFor(plan, owners);
-  const assertStoppedService = async (): Promise<void> => {
-    assertEmptyPublishedRoot(plan.dataDir, published);
-    const definition = owners.launcher.readInstalledDefinition();
-    if (
-      (await owners.launcher.isLoaded()) ||
-      (definition !== null && (progress.value.serviceRemoved || !plan.service.present || definition !== owners.launcher.renderDefinition(descriptor)))
-    )
-      throw invalid('native Core service reappeared or changed during reset cleanup');
-  };
-  const assertCompletedEffectsAbsent = async (): Promise<void> => {
-    for (const effect of ordered.slice(0, progress.value.effectsRemoved)) {
-      if (!(await effects.queryAbsent([effect], context))) throw invalid('completed native registration reappeared during reset cleanup');
-    }
-  };
-  await assertStoppedService();
-  await assertCompletedEffectsAbsent();
-  if (recovery !== null) {
-    const index = progress.value.effectsRemoved;
-    const effect = ordered[index]!;
-    if (recovery === 'EFFECT_SETTLED') {
-      if (!(await effects.queryAbsent([effect], context))) throw invalid('settled native registration reappeared during reset cleanup');
-    } else {
-      retryResetUnlink(recovery, effects.prepareRemovalWithNativeIntent(effect, context));
-    }
-    progress.write({ effectsRemoved: index + 1, pending: null });
-  }
-  for (let index = progress.value.effectsRemoved; index < ordered.length; index++) {
-    const effect = ordered[index]!;
-    await assertStoppedService();
-    await assertCompletedEffectsAbsent();
-    if (!(await effects.queryAbsent([effect], context))) {
-      const nativeRemoval = plan.sourceFamily === 'sapilume-global-v1' ? effects.prepareRemovalWithNativeIntent(effect, context) : null;
-      if (nativeRemoval !== null) {
-        await completeResetMutation(
-          progress,
-          async () =>
-            nativeRemoval((retirement) => {
-              if (retirement !== null && retirement.path !== effect.objectRef) throw invalid('native unlink target differs from reset plan');
-              progress.write({ forwardOnly: true, pending: { kind: 'EFFECT', index, ...(retirement === null ? {} : { retirement }) } });
-            }),
-          'NATIVE_UNLINK',
-        );
-      } else {
-        progress.write({ forwardOnly: true, pending: { kind: 'EFFECT', index } });
-        const recordSettlement = canRecordRemovalSettlement(plan, index);
-        const remove = async () => {
-          if (plan.sourceFamily === 'retired-project-family') await effects.removeRetired([effect], context);
-          else if (recordSettlement) await effects.remove([effect], context, () => progress.write({ pending: { kind: 'EFFECT_SETTLED', index } }));
-          else await effects.remove([effect], context);
-        };
-        await completeResetMutation(progress, remove, recordSettlement ? 'RETAIN_ON_FAILURE' : 'PUBLISHED');
-      }
-      if (!(await effects.queryAbsent([effect], context))) throw invalid('native registration remained after reset removal');
-    }
-    progress.write({ effectsRemoved: index + 1, pending: null });
-  }
-  await assertStoppedService();
-  if (!progress.value.serviceRemoved) {
-    if (owners.launcher.readInstalledDefinition() !== null) {
-      progress.write({ pending: { kind: 'SERVICE' } });
-      await completeResetMutation(progress, () => owners.launcher.uninstall(descriptor));
-    }
-    await assertCleanupTarget(owners, plan.dataDir, published);
-    progress.write({ serviceRemoved: true, pending: null });
-  }
-  for (let index = progress.value.credentialsRemoved; index < plan.credentialRefs.length; index++) {
-    await assertCleanupTarget(owners, plan.dataDir, published);
-    await assertCompletedEffectsAbsent();
-    const ref = plan.credentialRefs[index]!;
-    // Metadata absence is enough to avoid starting a new operation, never to
-    // retire a previously persisted pending operation (rejected above).
-    if (owners.credentials.isPresent(ref.service, ref.account)) {
-      progress.write({ forwardOnly: true, pending: { kind: 'CREDENTIAL', index } });
-      await completeResetMutation(progress, () => owners.credentials.delete(ref.service, ref.account));
-    }
-    progress.write({ forwardOnly: true, credentialsRemoved: index + 1, pending: null });
-  }
-  await assertCleanupTarget(owners, plan.dataDir, published);
-  await assertCompletedEffectsAbsent();
-  progress.write({ complete: true });
-}
-
-async function assertCleanupTarget(owners: InstallationResetOwners, dataDir: string, published: ResetDirectoryIdentity): Promise<void> {
-  if ((await owners.launcher.isLoaded()) || owners.launcher.readInstalledDefinition() !== null) throw invalid('native Core service present during cleanup');
-  assertEmptyPublishedRoot(dataDir, published);
 }
 
 function assertFilesystemOnlyRecovery(plan: InstallationResetPlan): void {
@@ -546,7 +475,7 @@ async function resumeInstallationResetCleanup(
       restartPlan = plan;
     } else {
       try {
-        await finishResetNativeCleanup(plan, owners, published, progress ?? createResetProgress(plan, published), recovery);
+        await finishResetNativeCleanup(plan, owners, descriptorFor(plan, owners), published, progress ?? createResetProgress(plan, published), recovery);
       } catch (error) {
         throw new InstallationResetRefused('INSTALLATION_RESET_CLEANUP_INCOMPLETE', `reset cleanup retry remains incomplete: ${failureDetail(error)}`, error);
       }
@@ -700,7 +629,7 @@ export async function executeInstallationReset(
       lock.relocate(archivedRoot);
 
       assertEmptyPublishedRoot(planned.dataDir, published);
-      await finishResetNativeCleanup(planned, input, published, progress);
+      await finishResetNativeCleanup(planned, input, descriptorFor(planned, input), published, progress);
       runAllCleanups('reset lock release failed', cleanups);
       return { dataDir: planned.dataDir, recoveryDirectory: planned.recoveryDirectory, state: 'READY_FOR_FRESH_INSTALL' };
     } catch (error) {

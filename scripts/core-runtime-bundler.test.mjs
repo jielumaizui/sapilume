@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createCoreRuntimeBundler, createGenerationPathsPlugin, createGenerationWorkerPathsPlugin } from './core-runtime-bundler.mjs';
 
 const repoRoot = resolve(import.meta.dirname, '..');
@@ -154,8 +154,9 @@ test('native binding relocation uses the supplied generation asset root without 
     });
     const result = await bundle(entry, output, '../../dist/generation/native');
     assert.equal(Object.keys(result.metafile.inputs).filter((path) => resolve(path) === nativeSource).length, 1);
-    const target = firstUrl(readFileSync(output, 'utf8'));
-    assert.equal(fileURLToPath(new URL(target, pathToFileURL(output))), join(generation, 'build', 'Release', 'secure_files.node'));
+    const target = readFileSync(output, 'utf8').match(/\brequire\w*\("(.*?\/build\/Release\/secure_files\.node)"\)/u)?.[1];
+    assert(target);
+    assert.equal(resolve(dirname(output), target), join(generation, 'build', 'Release', 'secure_files.node'));
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

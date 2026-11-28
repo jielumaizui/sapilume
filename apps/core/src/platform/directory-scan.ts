@@ -38,4 +38,7 @@ export const directoryScan = {
   generation(handle: DirectoryScanHandle): number | null {
     return secureNativeFiles.directoryScanGeneration(handle.native);
   },
+  smbMount(handle: DirectoryScanHandle) {
+    return secureNativeFiles.directoryScanSmbMount(handle.native);
+  },
 };
