@@ -1,15 +1,15 @@
-import { createServer, type Server } from 'node:http';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { AddressInfo } from 'node:net';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AGENT_CONNECTOR_CONTRACT_VERSION, agentConnectorCapabilityFingerprint } from '@sapilume/contracts/agent-connector-contract';
 import { CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION } from '@sapilume/contracts/codex-connector-extension-contract';
 import { CORE_UNINSTALL_MARKER_FILENAME } from '@sapilume/contracts/runtime-descriptor';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { deferCodexHookContent, parseCodexHookMetadata } from './codex-codec.js';
-import { reportSessionEnd, reportSessionStart, watchSessionEndForObservation, type HookBridgeEnvironment } from './hook-main.js';
+import { type HookBridgeEnvironment, reportSessionEnd, reportSessionStart, watchSessionEndForObservation } from './hook-main.js';
 
 const TEST_CREDENTIAL = 'test-connector-credential-that-is-long-enough';
 
@@ -441,7 +441,7 @@ server.listen(${port}, '127.0.0.1', () => {
       process.env['PATH'] = originalPath;
     }
     // Both managed recovery operations were attempted; no bare core spawned.
-    expect(readFileSync(launchctlLog, 'utf8')).toContain('kickstart -k');
+    expect(readFileSync(launchctlLog, 'utf8')).toContain('kickstart gui/');
     expect(readFileSync(launchctlLog, 'utf8')).toContain('bootstrap');
   });
 });

@@ -3,8 +3,8 @@ import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RUNTIME_DESCRIPTOR_FILENAME } from '@sapilume/contracts/runtime-descriptor';
 import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
+import { RUNTIME_DESCRIPTOR_FILENAME } from '@sapilume/contracts/runtime-descriptor';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AgentConnectorCoreClient,
@@ -13,9 +13,9 @@ import {
   defaultCredentialReader,
   readConnectorRuntimeDescriptor,
   readWindowsCredentialManagerCredential,
+  verifiedLoopbackJson,
   withDesktopCoreAvailability,
   withWindowsCoreStart,
-  verifiedLoopbackJson,
 } from './core-client.js';
 
 interface ReceivedCoreRequest {
@@ -329,7 +329,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
 
   // Exact requests are observed on real loopback sockets on both platforms.
   async function serveCoreResponses(
-    responder: (path: string) => { readonly status: number; readonly body: string },
+    responder: (path: string) => { readonly status: number; readonly body: string } | null,
   ): Promise<{ readonly port: number; readonly calls: () => number; readonly requests: readonly ReceivedCoreRequest[] }> {
     let calls = 0;
     const requests: ReceivedCoreRequest[] = [];
@@ -351,6 +351,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
           body: Buffer.concat(chunks).toString('utf8'),
         });
         const answered = responder((request.url ?? '').split('?')[0] ?? '');
+        if (answered === null) return;
         response.writeHead(answered.status, { 'content-type': 'application/json' });
         response.end(answered.body);
       });
@@ -364,6 +365,22 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
       });
     });
     return { port: (server.address() as AddressInfo).port, calls: () => calls, requests };
+  }
+
+  function publishWakeDescriptor(dataDir: string, runtimeId: string, port: number): void {
+    writeFileSync(
+      join(dataDir, RUNTIME_DESCRIPTOR_FILENAME),
+      JSON.stringify({
+        schemaVersion: 2,
+        runtimeId,
+        installationId: 'test-installation',
+        bootstrapCredentialAccount: 'test-account',
+        pid: process.pid,
+        port,
+        canonicalUrl: `http://127.0.0.1:${port}/`,
+        startedAtMs: 0,
+      }),
+    );
   }
 
   it('rejects a symlinked descriptor before it can contact another runtime', async () => {
@@ -397,21 +414,10 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
   it('starts only the existing Windows task and accepts its fresh runtime descriptor', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-core-client-'));
     directories.push(dataDir);
+    const runtimeId = 'started-by-windows-task';
+    const served = await serveCoreResponses(() => ({ status: 200, body: JSON.stringify({ status: 'ok', runtimeId }) }));
     const activateExisting = vi.fn(async () => {
-      writeFileSync(
-        join(dataDir, RUNTIME_DESCRIPTOR_FILENAME),
-        JSON.stringify({
-          schemaVersion: 2,
-          runtimeId: 'started-by-windows-task',
-          installationId: 'test-installation',
-          bootstrapCredentialAccount: 'test-account',
-          pid: process.pid,
-          parentPid: process.ppid,
-          port: 23_117,
-          canonicalUrl: 'http://sapilume.test:23117/',
-          startedAtMs: 0,
-        }),
-      );
+      publishWakeDescriptor(dataDir, runtimeId, served.port);
       return true;
     });
     let operationCalls = 0;
@@ -421,9 +427,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
         { dataDir },
         async () => {
           operationCalls += 1;
-          if (operationCalls === 1) {
-            throw new CoreClientError('CORE_RUNTIME_DESCRIPTOR_MISSING', 'Core is not running');
-          }
+          await AgentConnectorCoreClient.connect({ dataDir, credentialReader: async () => 'x'.repeat(32) });
           return 'connected-after-task-start';
         },
         { activateExisting },
@@ -434,6 +438,50 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
     expect(operationCalls).toBe(2);
   });
 
+  it('waits for the matching Core HTTP listener when its descriptor has already been published', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-core-client-'));
+    directories.push(dataDir);
+    const runtimeId = 'starting-existing-core';
+    let observations = 0;
+    const served = await serveCoreResponses(() => {
+      observations += 1;
+      return observations <= 2 ? { status: 503, body: '{}' } : { status: 200, body: JSON.stringify({ status: 'ok', runtimeId }) };
+    });
+    publishWakeDescriptor(dataDir, runtimeId, served.port);
+    const activateExisting = vi.fn(async () => true);
+    const business = vi.fn();
+    await expect(
+      withWindowsCoreStart(
+        { dataDir },
+        async () => {
+          await AgentConnectorCoreClient.connect({ dataDir, credentialReader: async () => 'x'.repeat(32) });
+          business();
+          return 'ready';
+        },
+        { activateExisting },
+      ),
+    ).resolves.toBe('ready');
+    expect(activateExisting).toHaveBeenCalledTimes(1);
+    expect(business).toHaveBeenCalledTimes(1);
+  }, 10_000);
+
+  it('does not wake or replay a business operation that lost its transport after discovery', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-core-client-'));
+    directories.push(dataDir);
+    const runtimeId = 'running-core';
+    const served = await serveCoreResponses((path) => (path === '/health/live' ? { status: 200, body: JSON.stringify({ status: 'ok', runtimeId }) } : null));
+    publishWakeDescriptor(dataDir, runtimeId, served.port);
+    const operation = vi.fn(async () => {
+      const client = await AgentConnectorCoreClient.connect({ dataDir, credentialReader: async () => 'x'.repeat(32) });
+      return client.extensionPost('/internal/v2/fixture-write', { observationId: 'test' }, { kind: 'bootstrap' }, { name: 'x-test-extension', version: 1 });
+    });
+    const activateExisting = vi.fn(async () => false);
+    await expect(withWindowsCoreStart({ dataDir }, operation, { activateExisting })).rejects.toMatchObject({ code: 'CORE_UNREACHABLE' });
+    expect(activateExisting).not.toHaveBeenCalled();
+    expect(operation).toHaveBeenCalledTimes(1);
+    expect(served.requests.filter(({ method }) => method === 'POST')).toHaveLength(1);
+  });
+
   it.each([
     ['credential', 'CONNECTOR_BOOTSTRAP_CREDENTIAL_MISSING'],
     ['403 business', 'TEST_CORE_REJECTED'],
@@ -441,21 +489,10 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
   ])('calls the business operation once after a fresh runtime and preserves a stable %s error', async (_kind, code) => {
     const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-core-client-'));
     directories.push(dataDir);
+    const runtimeId = 'fresh-runtime';
+    const served = await serveCoreResponses(() => ({ status: 200, body: JSON.stringify({ status: 'ok', runtimeId }) }));
     const activateExisting = vi.fn(async () => {
-      writeFileSync(
-        join(dataDir, RUNTIME_DESCRIPTOR_FILENAME),
-        JSON.stringify({
-          schemaVersion: 2,
-          runtimeId: 'fresh-runtime',
-          installationId: 'test-installation',
-          bootstrapCredentialAccount: 'test-account',
-          pid: process.pid,
-          parentPid: process.ppid,
-          port: 23_117,
-          canonicalUrl: 'http://sapilume.test:23117/',
-          startedAtMs: 0,
-        }),
-      );
+      publishWakeDescriptor(dataDir, runtimeId, served.port);
       return true;
     });
     const stableFailure = new CoreClientError(code, `${_kind} failure`);
@@ -467,7 +504,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
         { dataDir },
         async () => {
           availabilityCalls += 1;
-          if (availabilityCalls === 1) throw new CoreClientError('CORE_RUNTIME_DESCRIPTOR_MISSING', 'Core is not running');
+          await AgentConnectorCoreClient.connect({ dataDir, credentialReader: async () => 'x'.repeat(32) });
           businessCalls += 1;
           throw stableFailure;
         },
@@ -484,9 +521,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-core-client-'));
     directories.push(dataDir);
     const activateExisting = vi.fn(async () => false);
-    const operation = vi.fn(async () => {
-      throw new CoreClientError('CORE_UNREACHABLE', 'Core is not reachable');
-    });
+    const operation = vi.fn(() => AgentConnectorCoreClient.connect({ dataDir, credentialReader: async () => null }));
 
     await expect(withWindowsCoreStart({ dataDir }, operation, { activateExisting })).rejects.toMatchObject({
       code: 'CORE_WINDOWS_TASK_MISSING',
@@ -815,32 +850,22 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
 
     rmSync(join(dataDir, RUNTIME_DESCRIPTOR_FILENAME));
     await expect(
-      withWindowsCoreStart(
-        { dataDir },
-        async () => {
-          throw new CoreClientError('CORE_UNREACHABLE', 'offline');
+      withWindowsCoreStart({ dataDir }, () => AgentConnectorCoreClient.connect({ dataDir, credentialReader: async () => null }), {
+        activateExisting: async () => {
+          throw new Error('task scheduler denied activation');
         },
-        {
-          activateExisting: async () => {
-            throw new Error('task scheduler denied activation');
-          },
-        },
-      ),
+      }),
     ).rejects.toMatchObject({ code: 'CORE_WINDOWS_TASK_START_FAILED' });
   });
 
-  it('bounds the Windows task activation wait when no fresh runtime descriptor appears', async () => {
-    vi.useFakeTimers();
+  it('bounds the Windows task activation wait when no matching runtime appears', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
     try {
       const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-core-client-'));
       directories.push(dataDir);
-      const result = withWindowsCoreStart(
-        { dataDir },
-        async () => {
-          throw new CoreClientError('CORE_RUNTIME_DESCRIPTOR_MISSING', 'offline');
-        },
-        { activateExisting: async () => true },
-      );
+      const result = withWindowsCoreStart({ dataDir }, () => AgentConnectorCoreClient.connect({ dataDir, credentialReader: async () => null }), {
+        activateExisting: async () => true,
+      });
       const rejection = expect(result).rejects.toMatchObject({ code: 'CORE_UNREACHABLE' });
       await vi.advanceTimersByTimeAsync(6_200);
       await rejection;
@@ -856,13 +881,9 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
     directories.push(dataDir);
     writeFileSync(join(dataDir, 'uninstall.in-progress'), '1');
     await expect(
-      withWindowsCoreStart(
-        { dataDir },
-        async () => {
-          throw new CoreClientError('CORE_UNREACHABLE', 'offline');
-        },
-        { activateExisting: vi.fn(async () => true) },
-      ),
+      withWindowsCoreStart({ dataDir }, () => AgentConnectorCoreClient.connect({ dataDir, credentialReader: async () => null }), {
+        activateExisting: vi.fn(async () => true),
+      }),
     ).rejects.toMatchObject({ code: 'CORE_UNINSTALL_IN_PROGRESS' });
     await expect(withDesktopCoreAvailability({ dataDir }, async () => 'unchanged')).resolves.toBe('unchanged');
   });

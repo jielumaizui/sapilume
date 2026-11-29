@@ -1,4 +1,4 @@
-import { execFile, type ExecFileException } from 'node:child_process';
+import { type ExecFileException, execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { CORE_LAUNCH_AGENT_LABEL } from '@sapilume/contracts/runtime-descriptor';
@@ -166,7 +166,7 @@ ${environment}
   async activateExisting(): Promise<boolean> {
     if (this.readInstalledDefinition() === null) return false;
     try {
-      await this.kickstart();
+      await this.runner.run(['kickstart', this.serviceTarget]);
     } catch (error) {
       if (!(error instanceof LaunchctlFailed) || error.interrupted) throw error;
       await this.runner.run(['bootstrap', this.domainTarget, this.definitionPath]);

@@ -7,14 +7,14 @@ import { join, posix, win32 } from 'node:path';
 import {
   AGENT_CONNECTOR_CONTRACT_VERSION,
   AGENT_CONNECTOR_WIRE_MAX_BYTES,
-  AgentConnectorCapabilityResponseSchema,
-  type AgentConnectorCapabilityRequest,
-  type AgentConnectorCapabilityResponse,
   type AgentConnectorAcceptance,
   AgentConnectorAcceptanceSchema,
   type AgentConnectorBootstrapRequest,
   type AgentConnectorBootstrapResponse,
   AgentConnectorBootstrapResponseSchema,
+  type AgentConnectorCapabilityRequest,
+  type AgentConnectorCapabilityResponse,
+  AgentConnectorCapabilityResponseSchema,
   type AgentConnectorContextDeliveryRequest,
   type AgentConnectorContextDeliveryResponse,
   AgentConnectorContextDeliveryResponseSchema,
@@ -46,12 +46,12 @@ import {
   type RuntimeDescriptor,
   RuntimeDescriptorSchema,
 } from '@sapilume/contracts/runtime-descriptor';
+import { requestOnLoopbackSocket } from './loopback-connection.js';
 import { defaultMacosCoreServiceLocation, MacosCoreService, ProcessLaunchctlRunner } from './macos-core-service.js';
 import { MacosKeychain } from './macos-keychain.js';
 import { assertNonSymlinkDirectory, readUtf8RegularFileNoFollow } from './safe-files.js';
 import { defaultWindowsCoreServiceLocation, WindowsCoreService } from './windows-core-service.js';
 import { WindowsCredentialManager } from './windows-desktop.js';
-import { requestOnLoopbackSocket } from './loopback-connection.js';
 
 export class CoreClientError extends Error {
   constructor(
@@ -62,6 +62,8 @@ export class CoreClientError extends Error {
     this.name = 'CoreClientError';
   }
 }
+
+class CoreDiscoveryUnavailable extends CoreClientError {}
 
 function observationId(kind: string, parts: readonly string[]): string {
   const hash = createHash('sha256');
@@ -99,8 +101,8 @@ const STATUS_REQUEST_TIMEOUT_MS = 2_000;
 const MAX_CORE_RESPONSE_BYTES = 256 * 1024;
 
 /** Content-free discovery only; the public epoch does not authenticate a server. */
-async function verifyRuntimeIdentity(descriptor: RuntimeDescriptor): Promise<void> {
-  const response = await loopbackJson({ port: descriptor.port, method: 'GET', path: '/health/live', headers: {} });
+async function verifyRuntimeIdentity(descriptor: RuntimeDescriptor, timeoutMs?: number): Promise<void> {
+  const response = await loopbackJson({ port: descriptor.port, method: 'GET', path: '/health/live', headers: {}, timeoutMs });
   const parsed = CoreLivenessPayloadSchema.safeParse(response.body);
   if (!response.ok || !parsed.success || parsed.data.runtimeId !== descriptor.runtimeId) {
     throw new CoreClientError('CORE_RUNTIME_IDENTITY_MISMATCH', 'The loopback listener does not match the active Sapilume runtime descriptor');
@@ -367,8 +369,16 @@ export class AgentConnectorCoreClient {
   }): Promise<AgentConnectorCoreClient> {
     const platform = options.platform ?? process.platform;
     const dataDir = options.dataDir ?? defaultConnectorDataDir({ platform });
-    const descriptor = readConnectorRuntimeDescriptor(dataDir);
-    await verifyRuntimeIdentity(descriptor);
+    let descriptor: RuntimeDescriptor;
+    try {
+      descriptor = readConnectorRuntimeDescriptor(dataDir);
+      await verifyRuntimeIdentity(descriptor);
+    } catch (error) {
+      if (error instanceof CoreClientError && ['CORE_UNREACHABLE', 'CORE_RUNTIME_DESCRIPTOR_MISSING', 'CORE_RUNTIME_IDENTITY_MISMATCH'].includes(error.code)) {
+        throw new CoreDiscoveryUnavailable(error.code, error.message);
+      }
+      throw error;
+    }
     const credential = await options.credentialReader(CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE, descriptor.bootstrapCredentialAccount);
     if (credential === null || credential.length < 32) {
       throw new CoreClientError(
@@ -597,17 +607,8 @@ async function withExistingCoreActivation<T>(
   try {
     return await operation();
   } catch (error) {
-    if (!(error instanceof CoreClientError) || !['CORE_UNREACHABLE', 'CORE_RUNTIME_DESCRIPTOR_MISSING', 'CORE_RUNTIME_IDENTITY_MISMATCH'].includes(error.code))
-      throw error;
+    if (!(error instanceof CoreDiscoveryUnavailable)) throw error;
   }
-  const previousRuntimeId = (() => {
-    try {
-      return readConnectorRuntimeDescriptor(options.dataDir).runtimeId;
-    } catch (error) {
-      if (error instanceof CoreClientError && error.code === 'CORE_RUNTIME_DESCRIPTOR_MISSING') return undefined;
-      throw error;
-    }
-  })();
   if (existsSync(join(options.dataDir, CORE_UNINSTALL_MARKER_FILENAME))) {
     throw new CoreClientError('CORE_UNINSTALL_IN_PROGRESS', 'Sapilume uninstall owns core shutdown');
   }
@@ -622,25 +623,24 @@ async function withExistingCoreActivation<T>(
       `the managed Core ${serviceDescription} could not start: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
-  const deadline = Date.now() + KICKSTART_WAIT_TIMEOUT_MS;
-  let freshRuntimeAvailable = false;
-  while (Date.now() < deadline) {
-    await sleep(KICKSTART_POLL_INTERVAL_MS);
+  const deadline = performance.now() + KICKSTART_WAIT_TIMEOUT_MS;
+  for (;;) {
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) break;
     try {
-      if (readConnectorRuntimeDescriptor(options.dataDir).runtimeId !== previousRuntimeId) {
-        freshRuntimeAvailable = true;
-        break;
-      }
+      await verifyRuntimeIdentity(readConnectorRuntimeDescriptor(options.dataDir), Math.min(STATUS_REQUEST_TIMEOUT_MS, Math.ceil(remaining)));
     } catch (error) {
       if (!(error instanceof CoreClientError)) throw error;
+      await sleep(Math.min(KICKSTART_POLL_INTERVAL_MS, Math.max(0, deadline - performance.now())));
+      continue;
     }
+    return operation();
   }
-  if (freshRuntimeAvailable) return operation();
   throw new CoreClientError('CORE_UNREACHABLE', 'Sapilume core did not come up after one bounded service activation');
 }
 
 /**
- * A macOS bridge may restart the already-managed Core exactly once. Windows
+ * A macOS bridge may wake the already-managed Core exactly once. Windows
  * supplies its own lifecycle controller instead of emulating launchd.
  */
 export async function withMacosCoreKickstart<T>(

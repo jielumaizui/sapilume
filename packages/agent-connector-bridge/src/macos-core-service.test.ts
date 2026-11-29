@@ -139,13 +139,31 @@ describe('MacosCoreService ownership boundary', () => {
     writeFileSync(definitionPath, 'Sapilume service definition\n');
     const runner = new FakeRunner();
     runner.failKickstart = true;
-    const service = new MacosCoreService({ definitionPath, serviceId: 'com.sapilume.core' }, runner);
+    const service = new MacosCoreService({ definitionPath, serviceId: 'com.sapilume.core' }, runner, 777);
 
     await expect(service.activateExisting()).resolves.toBe(true);
     expect(runner.calls.map((args) => args[0])).toEqual(['kickstart', 'bootstrap']);
+    expect(runner.calls[0]).toEqual(['kickstart', 'gui/777/com.sapilume.core']);
 
     const absent = new MacosCoreService({ definitionPath: join(root, 'absent.plist'), serviceId: 'com.sapilume.core' }, runner);
     await expect(absent.activateExisting()).resolves.toBe(false);
+  });
+
+  it('wakes a managed service without killing the process and reserves forced restart for an explicit kickstart', async () => {
+    const root = directory();
+    const definitionPath = join(root, 'com.sapilume.core.plist');
+    writeFileSync(definitionPath, 'Sapilume service definition\n');
+    const runner = new FakeRunner();
+    const service = new MacosCoreService({ definitionPath, serviceId: 'com.sapilume.core' }, runner, 777);
+
+    await Promise.all([service.activateExisting(), service.activateExisting()]);
+    await service.kickstart();
+
+    expect(runner.calls).toEqual([
+      ['kickstart', 'gui/777/com.sapilume.core'],
+      ['kickstart', 'gui/777/com.sapilume.core'],
+      ['kickstart', '-k', 'gui/777/com.sapilume.core'],
+    ]);
   });
 
   it('renders one escaped canonical LaunchAgent at the current-user location', () => {
