@@ -13,7 +13,8 @@ import { pendingBaselineMaterializationRetirements } from './composition/install
 import type { ActivePair, InstallationLifecyclePayload } from './composition/installation-lifecycle-contract.js';
 import { InstallationLifecycleInProgress, type InstallationLifecycleLockBaton } from './composition/installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './composition/installation-lifecycle-store.js';
-import { executeInstallationReset, type InstallationResetOwners, planInstallationReset } from './composition/installation-reset.js';
+import { executeInstallationReset, planInstallationReset } from './composition/installation-reset.js';
+import type { InstallationResetOwners } from './composition/installation-reset-contract.js';
 import { attestStableCoreActivation } from './composition/lifecycle-activation.js';
 import { lifecycleMutationSettlement } from './composition/lifecycle-external-effects.js';
 import { type OfflineRestoreResult, restoreOfflineBackup } from './composition/offline-restore.js';

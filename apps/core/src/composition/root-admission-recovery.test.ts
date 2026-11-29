@@ -7,7 +7,7 @@ import { AGENT_CONNECTOR_WIRE_MAX_BYTES } from '@sapilume/contracts/agent-connec
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RunningCore, StartCoreOptions } from '../../dist/composition/root.js';
 import { FakePlatformAdapter } from '../platform/platform-adapter.js';
-import { freePort, loopbackHttp, urlHttp } from '../test-support/core-start-fixture.js';
+import { freePort, loopbackHttp, loopbackUrlHttp } from '../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
 import { openControlCenter } from './control-center-launcher.js';
 
@@ -577,7 +577,7 @@ describe('compiled Core admission and restore observation', () => {
         `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="capacity.txt"\r\nContent-Type: text/plain\r\n\r\n`;
       const body = Buffer.concat([Buffer.from(prefix), Buffer.alloc(bytes, 0x61), Buffer.from(`\r\n--${boundary}--\r\n`)]);
       expect(body.length).toBeGreaterThan(bytes);
-      return urlHttp(
+      return loopbackUrlHttp(
         'POST',
         new URL('/api/v1/sources/files', f.core.url).href,
         { ...f.headers, 'content-type': `multipart/form-data; boundary=${boundary}`, 'content-length': String(body.length) },

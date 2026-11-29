@@ -326,7 +326,10 @@ describe('shared local Agent gateway boundary', () => {
     expect(agentStack).toContain('createOpenClawPlatformComposition({');
     expect(agentStack).toContain('requireSupportedVersionForDefaultPreference: openClawPlatform.requireSupportedVersionForDefaultPreference');
     expect(effects).toContain('createOpenClawPlatformComposition({');
-    expect(effects.match(/openClawPublicConfigPlatform\(\)/gu)).toHaveLength(4);
+    expect(effects).toContain('const usesOpenClawPublicConfig = openClawPublicConfigPlatform();');
+    expect(effects).toMatch(/usesOpenClawPublicConfig[\s\S]*?capturePluginRootState\(\)/u);
+    expect(effects).toMatch(/!legacy && usesOpenClawPublicConfig[\s\S]*?retireResetInstance\(instance, operationKey\)/u);
+    expect(effects).toMatch(/usesOpenClawPublicConfig[\s\S]*?captureRegistrationState\(\)/u);
   });
 
   it('keeps Codex platform capabilities behind one policy and only transport-local host readers', () => {

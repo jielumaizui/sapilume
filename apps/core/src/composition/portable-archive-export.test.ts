@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 import { describe, expect, it, vi } from 'vitest';
+import { highestAvailableMigrationVersion } from '../adapters/sqlite/migrations.js';
 import { SqlitePortableArchiveOperationRepository } from '../adapters/sqlite/portable-archive-operation-repository.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { ApplicationAdmissionGate } from '../support/request-quiescence.js';
@@ -190,7 +191,7 @@ describe('portable archive export coordinator', () => {
         pinCount: 0,
         totalItems: 2,
         restoreEpoch: 0,
-        databaseSchemaVersion: 74,
+        databaseSchemaVersion: highestAvailableMigrationVersion(defaultMigrationsDir),
       });
       expect(preview.snapshotSha256).toMatch(/^[a-f0-9]{64}$/u);
       expect(operationStore.find(preview.operationId)).toMatchObject({

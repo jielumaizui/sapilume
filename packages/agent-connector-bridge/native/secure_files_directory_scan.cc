@@ -537,6 +537,57 @@ napi_value directory_scan_generation(napi_env env, napi_callback_info info) {
   return result;
 }
 
+napi_value directory_scan_recursive_generation(napi_env env, napi_callback_info info) {
+  napi_value argument;
+  size_t count = 1;
+  napi_get_cb_info(env, info, &count, &argument, nullptr, nullptr);
+  if (count != 1) {
+    throw_error(env, "CONNECTOR_DIRECTORY_SCAN_INVALID", "expected one directory scan handle");
+    return nullptr;
+  }
+  DirectoryScanHandle* handle = directory_scan_handle(env, argument);
+  if (handle == nullptr)
+    return nullptr;
+  napi_value result;
+#ifdef __APPLE__
+  const int fd = handle->directory.get();
+  struct statfs volume{};
+  if (fstatfs(fd, &volume) != 0) {
+    throw_errno(env, "CONNECTOR_PATH_CHANGED", handle->path);
+    return nullptr;
+  }
+  if ((volume.f_flags & MNT_LOCAL) && std::string_view(volume.f_fstypename) == "apfs") {
+    struct attrlist attributes{};
+    attributes.bitmapcount = ATTR_BIT_MAP_COUNT;
+    attributes.commonattr = ATTR_CMN_RETURNED_ATTRS;
+    attributes.forkattr = ATTR_CMNEXT_RECURSIVE_GENCOUNT;
+    struct Generation {
+      uint32_t length;
+      attribute_set_t returned;
+      uint64_t value;
+    } __attribute__((packed, aligned(4)));
+    Generation generation{};
+    if (fgetattrlist(fd, &attributes, &generation, sizeof(generation), FSOPT_ATTR_CMN_EXTENDED) != 0) {
+      if (errno != ENOTSUP && errno != EINVAL) {
+        throw_errno(env, "CONNECTOR_PATH_CHANGED", handle->path);
+        return nullptr;
+      }
+    } else if ((generation.returned.forkattr & ATTR_CMNEXT_RECURSIVE_GENCOUNT) != 0) {
+      if (generation.length < sizeof(generation)) {
+        throw_error(env, "CONNECTOR_PATH_CHANGED", "truncated recursive directory generation: " + handle->path);
+        return nullptr;
+      }
+      if (generation.value != 0) {
+        napi_create_bigint_uint64(env, generation.value, &result);
+        return result;
+      }
+    }
+  }
+#endif
+  napi_get_null(env, &result);
+  return result;
+}
+
 napi_value read_directory_scan_page(napi_env env, napi_callback_info info) {
   napi_value argument;
   size_t count = 1;

@@ -8,14 +8,14 @@ import { SqliteWebSessionRepository } from '../adapters/sqlite/web-session-repos
 import { CODEX_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter } from '../platform/platform-adapter.js';
 import { ApplicationAdmissionGate } from '../support/request-quiescence.js';
-import { freePort, urlHttp as http, PLUGIN_NOT_INSTALLED_PROBE } from '../test-support/core-start-fixture.js';
+import { freePort, loopbackUrlHttp as http, PLUGIN_NOT_INSTALLED_PROBE } from '../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
 import { openControlCenter } from './control-center-launcher.js';
-import { type CoreRuntimePlatformPolicy, baselineCoreRuntimePlatformPolicy, windowsCoreRuntimePlatformPolicy } from './core-runtime-platform-policy.js';
-import { type RunningCore, type StartCoreOptions, startCore as startProductionCore } from './root.js';
-import { CoreStackStartupFailure } from './core-stack-contract.js';
-import { BaselineCoreRuntimeComposition } from './running-core-lifecycle.js';
+import { baselineCoreRuntimePlatformPolicy, type CoreRuntimePlatformPolicy, windowsCoreRuntimePlatformPolicy } from './core-runtime-platform-policy.js';
 import type { CoreStack } from './core-stack.js';
+import { CoreStackStartupFailure } from './core-stack-contract.js';
+import { type RunningCore, type StartCoreOptions, startCore as startProductionCore } from './root.js';
+import { BaselineCoreRuntimeComposition } from './running-core-lifecycle.js';
 import { requireWindowsRunningCoreShutdown } from './windows-core-runtime-composition.js';
 
 const tempDirs: string[] = [];

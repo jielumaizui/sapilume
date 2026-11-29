@@ -40,10 +40,18 @@ export class DirectoryScanAnchor {
   readonly directories = new Map<string, ObservedDirectory>();
   private readonly links = new Map<ObservedDirectory, { changeTime: bigint; counts: Map<string, number> }>();
   private readonly generations = new Map<ObservedDirectory, number>();
+  private readonly recursiveGeneration: bigint | null;
   private readonly held: Array<{ node: ObservedDirectory; handle: DirectoryScanHandle }>;
 
   constructor(readonly root: ObservedDirectory) {
-    this.held = [{ node: root, handle: directoryScan.open(root.name, root.dev, root.ino) }];
+    const handle = directoryScan.open(root.name, root.dev, root.ino);
+    try {
+      this.recursiveGeneration = directoryScan.recursiveGeneration(handle);
+    } catch (error) {
+      directoryScan.close(handle);
+      throw error;
+    }
+    this.held = [{ node: root, handle }];
     this.directories.set('', root);
   }
 
@@ -91,6 +99,7 @@ export class DirectoryScanAnchor {
   }
 
   recordGeneration(node: ObservedDirectory): void {
+    if (this.recursiveGeneration !== null && node.dev === this.root.dev) return;
     const handle = this.parent(node);
     const generation = directoryScan.generation(handle);
     if (generation === null) {
@@ -155,7 +164,15 @@ export class DirectoryScanAnchor {
   }
 
   witnessChanged(): boolean {
-    return this.links.size > 0 && directoryScan.sawChange(this.held[0]!.handle);
+    const root = this.held[0]!.handle;
+    try {
+      return (
+        (this.recursiveGeneration !== null && directoryScan.recursiveGeneration(root) !== this.recursiveGeneration) ||
+        (this.links.size > 0 && directoryScan.sawChange(root))
+      );
+    } catch {
+      return true;
+    }
   }
 
   generationWitnesses(): IterableIterator<ObservedDirectory> {

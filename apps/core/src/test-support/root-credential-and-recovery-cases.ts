@@ -12,7 +12,7 @@ import { type RunningCore, type StartCoreOptions, startCore as startProductionCo
 import type { AgentListEntry } from '../gateway/local-agent-gateway/agent-connection-contract.js';
 import { SUPPORTED_AGENT_CATALOG } from '../modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter, InMemorySecureCredentialStore, type SecureCredentialStore } from '../platform/platform-adapter.js';
-import { freePort, urlHttp as http, NOT_DETECTED_PROBE, PLUGIN_NOT_INSTALLED_PROBE, requireAgentProvider } from './core-start-fixture.js';
+import { freePort, loopbackUrlHttp as http, NOT_DETECTED_PROBE, PLUGIN_NOT_INSTALLED_PROBE, requireAgentProvider } from './core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from './isolated-agent-probes.mjs';
 
 function startCore(options: StartCoreOptions = {}): Promise<RunningCore> {

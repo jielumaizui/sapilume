@@ -11,7 +11,7 @@ import { type RunningCore, startCore } from '../../apps/core/dist/composition/ro
 import { applyStableLauncherTransition } from '../../apps/core/dist/composition/stable-launcher-store.js';
 import { FakePlatformAdapter, InMemorySecureCredentialStore } from '../../apps/core/dist/platform/platform-adapter.js';
 import { ReadModelStore } from '../../apps/core/dist/support/read-models/read-model-store.js';
-import { urlHttp } from '../../apps/core/src/test-support/core-start-fixture.js';
+import { loopbackUrlHttp } from '../../apps/core/src/test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../../apps/core/src/test-support/isolated-agent-probes.mjs';
 import { commitReadableWebFixture } from '../../apps/core/src/test-support/readable-web-source-fixture.js';
 import { acquireE2EInstalledCore } from './installed-core-lifecycle.mjs';
@@ -270,7 +270,7 @@ test('restores a real fresh installation through session UI and lifecycle activa
     const canonicalSessionUrl = new URL('/api/v1/session', newCore.url);
     const sessionTransportUrl = new URL(canonicalSessionUrl);
     if (process.platform === 'win32') sessionTransportUrl.hostname = '127.0.0.1';
-    const staleSession = await urlHttp('GET', sessionTransportUrl.href, {
+    const staleSession = await loopbackUrlHttp('GET', sessionTransportUrl.href, {
       host: canonicalSessionUrl.host,
       origin: canonicalSessionUrl.origin,
       'x-sapilume-web-session': oldSessionToken!,

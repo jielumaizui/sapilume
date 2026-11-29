@@ -10,6 +10,8 @@ napi_value init(napi_env env, napi_value exports) {
       {"watchDirectoryScan", nullptr, watch_directory_scan, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"directoryScanSawChange", nullptr, directory_scan_saw_change, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"directoryScanGeneration", nullptr, directory_scan_generation, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"directoryScanRecursiveGeneration", nullptr, directory_scan_recursive_generation, nullptr, nullptr, nullptr,
+       napi_default, nullptr},
       {"directoryScanSmbMount", nullptr, directory_scan_smb_mount, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"directoryScanChangeTime", nullptr, directory_scan_change_time, nullptr, nullptr, nullptr, napi_default,
        nullptr},

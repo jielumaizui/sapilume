@@ -8,7 +8,7 @@ import { expect, it } from 'vitest';
 import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
 import { resolveInstallLayout, stableCoreServiceDescriptor } from './install-layout.js';
 import { installationLifecycleStoreCodec } from './installation-lifecycle-store.js';
-import type { InstallationResetPlan } from './installation-reset.js';
+import type { InstallationResetPlan } from './installation-reset-contract.js';
 
 type ExternalRegistration = 'codex-marketplace' | 'codex-plugin' | 'openclaw-plugin-registration';
 

@@ -121,8 +121,17 @@ export function checkPlatformCompositionContract(context) {
   }
   requireText(agentAdapterStack, 'createOpenClawPlatformComposition({', 'OpenClaw probe composition bypasses the canonical platform owner');
   requireText(productionLifecycleEffects, 'createOpenClawPlatformComposition({', 'OpenClaw lifecycle composition bypasses the canonical platform owner');
-  if ((productionLifecycleEffects.match(/openClawPublicConfigPlatform\(\)/gu) ?? []).length !== 4) {
-    fail('OpenClaw native prestate is not bound to both supported public-config platforms');
+  requireText(
+    productionLifecycleEffects,
+    'const usesOpenClawPublicConfig = openClawPublicConfigPlatform();',
+    'OpenClaw lifecycle effects bypass the canonical platform owner',
+  );
+  if (
+    !/\.\.\.\(usesOpenClawPublicConfig\s*\?\s*\{\s*queryCleanupState:[\s\S]*?capturePluginRootState\(\)/u.test(productionLifecycleEffects) ||
+    !/\.\.\.\(usesOpenClawPublicConfig\s*\?\s*\{\s*captureState:[\s\S]*?captureRegistrationState\(\)/u.test(productionLifecycleEffects) ||
+    !/\.\.\.\(!legacy && usesOpenClawPublicConfig\s*\?\s*\{\s*resetRegistration:/u.test(productionLifecycleEffects)
+  ) {
+    fail('OpenClaw native prestate or conditional retirement bypasses its platform or lifecycle scope');
   }
   requireText(
     productionLifecycleEffects,

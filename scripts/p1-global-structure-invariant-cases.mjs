@@ -4,32 +4,33 @@ import { analyzeRepository, failures, fixture, p1r05Fixture, validateAnalysis, v
 
 const RETIRED_RESET_PATH = 'apps/core/src/composition/installation-reset.ts';
 
-function retiredResetClassifierSource(extra = '') {
-  return [
-    "export type SourceFamily = 'retired-project-family' | 'sapilume-global-v1';",
+const RETIRED_RESET_CONTRACT = 'apps/core/src/composition/installation-reset-contract.ts';
+const RETIRED_RESET_NATIVE_ACTION = 'apps/core/src/composition/installation-reset-native-action.ts';
+
+function retiredResetFixture() {
+  const files = p1r05Fixture();
+  files[RETIRED_RESET_PATH] = [
     "if (!objects.has('uc_projects') || objects.has('sl_schema_metadata') || objects.has('sl_schema_migrations')) throw new Error('mixed');",
-    "const source = { sourceFamily: 'retired-project-family', nextState: 'READY_FOR_FRESH_INSTALL' as const };",
+    "const source = { sourceFamily: 'retired-project-family' };",
     "const retired = plan.sourceFamily === 'retired-project-family';",
     'const current = retired ? legacyServiceDescriptor(owners.layout) : stableCoreServiceDescriptor(owners.layout);',
     'const descriptor = retired ? { ...current, programArguments: [plan.service.programExecutable, ...current.programArguments.slice(1)] } : current;',
+    'await finishResetNativeCleanup(plan, owners, descriptorFor(plan, owners), published, progress ?? createResetProgress(plan, published), recovery);',
+    'await finishResetNativeCleanup(planned, input, descriptorFor(planned, input), published, progress);',
+  ].join('\n');
+  files[RETIRED_RESET_CONTRACT] =
+    "export interface InstallationResetPlan { sourceFamily: 'retired-project-family' | 'sapilume-global-v1'; nextState: 'READY_FOR_FRESH_INSTALL'; }";
+  files[RETIRED_RESET_NATIVE_ACTION] = [
     "const effects = plan.sourceFamily === 'retired-project-family' ? owners.legacyExternalEffects : owners.managedExternalEffects;",
-    'const context = { installationId: plan.installationId };',
-    'function canRecordRemovalSettlement(plan: InstallationResetPlan, index: number): boolean {',
-    '  return (',
-    "    process.platform === 'darwin' &&",
-    "    plan.sourceFamily === 'sapilume-global-v1' &&",
-    "    plan.externalEffects[plan.externalEffects.length - 1 - index]?.kind === 'codex-marketplace'",
-    '  );',
-    '}',
+    'const context = { installationId: plan.installationId, };',
+    "if (process.platform !== 'darwin' || plan.sourceFamily !== 'sapilume-global-v1') return false;",
     'const recordSettlement = canRecordRemovalSettlement(plan, index);',
     "if (plan.sourceFamily === 'retired-project-family') await effects.removeRetired([effect], context);",
     "else if (recordSettlement) await effects.remove([effect], context, () => progress.write({ pending: { kind: 'EFFECT_SETTLED', index } }));",
     'else await effects.remove([effect], context);',
     "progress.write({ forwardOnly: true, pending: { kind: 'EFFECT', index } });",
-    'await finishResetNativeCleanup(plan, owners, published, progress ?? createResetProgress(plan, published), recovery);',
-    'await finishResetNativeCleanup(planned, input, published, progress);',
-    extra,
   ].join('\n');
+  return files;
 }
 
 test('accepts a continuous Project baseline without inventing global completion', () => {
@@ -135,42 +136,28 @@ test('distinguishes retired Project authority from projection implementation ter
 });
 
 test('allows only the exact destructive retired-family reset classifier in global production', () => {
-  const valid = p1r05Fixture();
-  valid[RETIRED_RESET_PATH] = retiredResetClassifierSource();
+  const valid = retiredResetFixture();
   assert.deepEqual(failures(valid), []);
 
-  const copied = p1r05Fixture();
-  copied['apps/core/src/composition/retired-runtime.ts'] = retiredResetClassifierSource();
+  const copied = retiredResetFixture();
+  copied['apps/core/src/composition/retired-runtime.ts'] = copied[RETIRED_RESET_NATIVE_ACTION];
   assert.match(failures(copied).join('\n'), /Project|legacy/);
 
-  const expanded = p1r05Fixture();
-  expanded[RETIRED_RESET_PATH] = retiredResetClassifierSource("export const ProjectRuntime = 'enabled';");
-  assert.match(failures(expanded).join('\n'), /Project|destructive classifier/);
-
-  const nonFresh = p1r05Fixture();
-  nonFresh[RETIRED_RESET_PATH] = retiredResetClassifierSource().replace(
-    "nextState: 'READY_FOR_FRESH_INSTALL' as const",
-    "nextState: 'PROJECT_RUNTIME' as const",
-  );
-  assert.match(failures(nonFresh).join('\n'), /Project|destructive classifier/);
-
-  const currentRuntime = p1r05Fixture();
-  currentRuntime[RETIRED_RESET_PATH] = retiredResetClassifierSource().replace(
-    '[plan.service.programExecutable, ...current.programArguments.slice(1)]',
-    'current.programArguments',
-  );
-  assert.match(failures(currentRuntime).join('\n'), /Project|destructive classifier/);
-
-  const currentCleanup = p1r05Fixture();
-  currentCleanup[RETIRED_RESET_PATH] = retiredResetClassifierSource().replace('effects.removeRetired([effect], context)', 'effects.remove([effect], context)');
-  assert.match(failures(currentCleanup).join('\n'), /Project|destructive classifier/);
-  for (const call of [
-    'await finishResetNativeCleanup(plan, owners, published, progress ?? createResetProgress(plan, published), recovery);',
-    'await finishResetNativeCleanup(planned, input, published, progress);',
+  for (const [path, before, after] of [
+    [RETIRED_RESET_PATH, 'const retired = ', "export const ProjectRuntime = 'enabled'; const retired = "],
+    [RETIRED_RESET_CONTRACT, "'READY_FOR_FRESH_INSTALL'", "'PROJECT_RUNTIME'"],
+    [RETIRED_RESET_PATH, '[plan.service.programExecutable, ...current.programArguments.slice(1)]', 'current.programArguments'],
+    [RETIRED_RESET_NATIVE_ACTION, 'effects.removeRetired([effect], context)', 'effects.remove([effect], context)'],
+    [
+      RETIRED_RESET_PATH,
+      'await finishResetNativeCleanup(plan, owners, descriptorFor(plan, owners), published, progress ?? createResetProgress(plan, published), recovery);',
+      '',
+    ],
+    [RETIRED_RESET_PATH, 'await finishResetNativeCleanup(planned, input, descriptorFor(planned, input), published, progress);', ''],
   ]) {
-    const skipped = p1r05Fixture();
-    skipped[RETIRED_RESET_PATH] = retiredResetClassifierSource().replace(call, '');
-    assert.match(failures(skipped).join('\n'), /destructive classifier/);
+    const changed = retiredResetFixture();
+    changed[path] = changed[path].replace(before, after);
+    assert.match(failures(changed).join('\n'), /destructive classifier/);
   }
 });
 

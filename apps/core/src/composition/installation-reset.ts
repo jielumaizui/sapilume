@@ -1,28 +1,26 @@
 import { createHash } from 'node:crypto';
 import { type BigIntStats, closeSync, existsSync, fstatSync, lstatSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
+import type { CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
 import { CodexRegistrationInstanceSchema } from '../adapters/codex/codex-native-retirement.js';
 import { type HermesResetInstance, HermesResetInstanceSchema } from '../adapters/hermes/hermes-cli.js';
 import { OpenClawRegistrationInstanceSchema } from '../adapters/openclaw/openclaw-public-config-plugin-observation.js';
 import { openRegularFileNoFollowSync } from '../platform/open-regular-file-no-follow.js';
-import type { InstallationCredentialStore } from '../platform/platform-adapter.js';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
 import { cleanupAndRethrow, runAllCleanups } from '../support/resource-cleanup.js';
 import { acquireCoreInstanceLock, coreInstanceLockArbitrationPath } from './core-instance-lock.js';
 import { fsyncDirectory } from './fs-target-discipline.js';
-import type { InstallLayout } from './install-layout.js';
 import { stableCoreServiceDescriptor } from './install-layout.js';
 import { legacyServiceDescriptor } from './installation-lifecycle-baseline-support.js';
 import { acquireInstallationRootArbitration } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
+import type { InstallationResetCredentialRef, InstallationResetOwners, InstallationResetPlan } from './installation-reset-contract.js';
 import { InstallationResetRefused } from './installation-reset-errors.js';
 import {
   assertEmptyPublishedRoot,
   assertResetWritersIdle,
   directDirectory,
   directFile,
-  type InstallationResetFile,
   inventory,
   readPlanBytes,
   retireEmptyFilesystemOnlyStage,
@@ -35,55 +33,12 @@ import { InstallationResetProgress } from './installation-reset-progress.js';
 import { type InstallationResetService, retiredServiceDescriptor, servicePlan } from './installation-reset-service.js';
 import { inventoryLegacyCredentialRefs } from './legacy-credential-census.js';
 import { snapshotLegacyExternalEffects } from './legacy-external-effect-snapshot.js';
-import {
-  type CodexResetEffectKind,
-  isCodexResetEffect,
-  type LifecycleExternalEffect,
-  type LifecycleExternalEffectRegistry,
-  lifecycleMutationSettlement,
-} from './lifecycle-external-effects.js';
+import { type CodexResetEffectKind, isCodexResetEffect, type LifecycleExternalEffect, lifecycleMutationSettlement } from './lifecycle-external-effects.js';
 import { nativeLockDurability } from './native-lock-durability.js';
 import { openReadonlyDatabase } from './readonly-database-platform-policy.js';
 
 export { type InstallationResetErrorCode, InstallationResetRefused } from './installation-reset-errors.js';
 export type { InstallationResetFile } from './installation-reset-files.js';
-
-export interface InstallationResetOwners {
-  readonly layout: InstallLayout;
-  readonly defaultDataDir: string;
-  readonly launcher: CoreServiceController & {
-    restoreAfterReset?(descriptor: CoreServiceDescriptor, wasLoaded: boolean): Promise<void>;
-  };
-  readonly credentials: Pick<InstallationCredentialStore, 'isPresent' | 'delete'>;
-  readonly legacyExternalEffects: LifecycleExternalEffectRegistry;
-  readonly managedExternalEffects: LifecycleExternalEffectRegistry;
-}
-
-interface InstallationResetCredentialRef {
-  readonly service: string;
-  readonly account: string;
-}
-
-export interface InstallationResetPlan {
-  readonly schema: 'INSTALLATION_RESET_PLAN_V2';
-  readonly dataDir: string;
-  readonly rootIdentity: { readonly dev: string; readonly ino: string };
-  readonly sourceFamily: 'retired-project-family' | 'sapilume-global-v1';
-  readonly installationId: string;
-  readonly files: readonly InstallationResetFile[];
-  readonly totalBytes: number;
-  readonly service: InstallationResetService;
-  readonly externalEffects: readonly LifecycleExternalEffect[];
-  readonly credentialRefs: readonly InstallationResetCredentialRef[];
-  readonly hermesPlugin?: HermesResetInstance | null;
-  readonly openClawPlugin?: string;
-  readonly codexInstances?: Partial<Record<CodexResetEffectKind, string>>;
-  readonly irreversibleBoundary: 'FIRST_NATIVE_EFFECT_REMOVAL_INTENT_OR_CREDENTIAL_DELETE_INTENT';
-  readonly nextState: 'READY_FOR_FRESH_INSTALL';
-  readonly planDigest: `sha256:${string}`;
-  readonly recoveryDirectory: string;
-  readonly stagingDirectory: string;
-}
 
 const invalid = (detail: string): InstallationResetRefused => new InstallationResetRefused('INSTALLATION_RESET_TARGET_REFUSED', detail);
 const sha256 = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');

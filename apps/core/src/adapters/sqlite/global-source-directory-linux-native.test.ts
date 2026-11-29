@@ -32,6 +32,7 @@ it.skipIf(!localLinux)('preserves an externally moved original in a native Linux
 
   const read = directoryScan.page;
   let moves = 0;
+  const witness = vi.spyOn(directoryScan, 'sawChange');
   const stub = vi.spyOn(directoryScan, 'page').mockImplementation((handle) => {
     const page = read(handle);
     if (page === null && handle.path === join(root, 'a') && moves === 0) {
@@ -42,7 +43,9 @@ it.skipIf(!localLinux)('preserves an externally moved original in a native Linux
   });
   try {
     expect(await scan()).toMatchObject({ state: 'COMPLETED_WITH_GAPS', counts: { missing: 0 } });
+    expect(witness.mock.results.some((result) => result.type === 'return' && result.value === true)).toBe(true);
   } finally {
+    witness.mockRestore();
     stub.mockRestore();
   }
   expect(moves).toBe(1);

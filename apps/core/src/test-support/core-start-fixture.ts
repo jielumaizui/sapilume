@@ -1,8 +1,8 @@
-import { request } from 'node:http';
 import type { ClientRequest, IncomingMessage, RequestOptions } from 'node:http';
-import { createServer } from 'node:net';
+import { request } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { hasAgentProvider, type AgentListEntry } from '../gateway/local-agent-gateway/agent-connection-contract.js';
+import { createServer } from 'node:net';
+import { type AgentListEntry, hasAgentProvider } from '../gateway/local-agent-gateway/agent-connection-contract.js';
 import { ISOLATED_AGENT_PROBES } from './isolated-agent-probes.mjs';
 
 export interface TestHttpResult {
@@ -160,7 +160,7 @@ export function loopbackHttp(input: LoopbackHttpInput): Promise<TestHttpResult> 
   );
 }
 
-export function urlHttp(
+export function loopbackUrlHttp(
   method: string,
   url: string,
   headers: Record<string, string> = {},
@@ -168,13 +168,16 @@ export function urlHttp(
   controls: TestHttpControls = {},
 ): Promise<TestHttpResult> {
   const target = new URL(url);
+  if (target.protocol !== 'http:' || (target.hostname !== '127.0.0.1' && target.hostname !== 'localhost' && !target.hostname.endsWith('.localhost'))) {
+    return Promise.reject(new TestHttpError('TEST_HTTP_REQUEST_FAILED'));
+  }
+  // Exercise the server's canonical Host check on a direct loopback socket.
   return executeHttp(
     {
       method,
-      headers,
+      headers: { host: target.host, ...headers },
       agent: false,
-      protocol: target.protocol,
-      hostname: target.hostname,
+      hostname: '127.0.0.1',
       port: target.port,
       path: `${target.pathname}${target.search}`,
     },

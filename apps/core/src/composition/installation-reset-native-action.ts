@@ -5,7 +5,7 @@ import type { NativeLocalUnlinkWitness, NativeUnlinkIntent } from '@sapilume/age
 import { type DirectoryScanHandle, directoryScan } from '../platform/directory-scan.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { cleanupAndRethrow } from '../support/resource-cleanup.js';
-import type { InstallationResetOwners, InstallationResetPlan } from './installation-reset.js';
+import type { InstallationResetOwners, InstallationResetPlan } from './installation-reset-contract.js';
 import { InstallationResetRefused } from './installation-reset-errors.js';
 import { assertEmptyPublishedRoot } from './installation-reset-files.js';
 import { type InstallationResetProgress, type InstallationResetProgressValue, type KeyedRetirementIntent } from './installation-reset-progress.js';

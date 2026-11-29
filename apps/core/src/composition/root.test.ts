@@ -12,7 +12,7 @@ import { ContextWorkerPool } from '../modules/context/context-worker-pool.js';
 import { FakePlatformAdapter, type SecureCredentialStore } from '../platform/platform-adapter.js';
 import { ActivityLog } from '../support/activity-log.js';
 import { DiagnosticsReadModel } from '../support/diagnostics-read-model.js';
-import { freePort, urlHttp as http, NOT_DETECTED_PROBE, PLUGIN_NOT_INSTALLED_PROBE } from '../test-support/core-start-fixture.js';
+import { freePort, loopbackUrlHttp as http, NOT_DETECTED_PROBE, PLUGIN_NOT_INSTALLED_PROBE } from '../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
 import { CONTROL_CENTER_BOOTSTRAP_SERVICE } from './control-center-credential.js';
 import { ControlCenterPortConflict, ControlCenterPortInvalid } from './control-center-port-selection.js';

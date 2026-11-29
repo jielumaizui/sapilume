@@ -34,7 +34,11 @@ const PROJECT_TOKEN = new RegExp(
 const SOURCE_EXTENSIONS = new Set(['.js', '.jsx', '.mjs', '.mts', '.ts', '.tsx']);
 const LARGE_FILE_EXTENSIONS = new Set([...SOURCE_EXTENSIONS, '.c', '.cc', '.cpp', '.h', '.hpp']);
 const TEXT_EXTENSIONS = new Set([...LARGE_FILE_EXTENSIONS, '.css', '.json']);
-const RETIRED_PROJECT_RESET_PATH = 'apps/core/src/composition/installation-reset.ts';
+const RETIRED_PROJECT_RESET_PATHS = [
+  'apps/core/src/composition/installation-reset.ts',
+  'apps/core/src/composition/installation-reset-contract.ts',
+  'apps/core/src/composition/installation-reset-native-action.ts',
+];
 const TAVILY_ADAPTER_PATH = 'apps/core/src/adapters/external-search/tavily-search-adapter.ts';
 
 function sorted(values) {
@@ -127,59 +131,54 @@ function projectOccurrences(path, source) {
 }
 
 function retiredProjectResetClassifier(files, productionPaths) {
-  const present = productionPaths.includes(RETIRED_PROJECT_RESET_PATH);
-  if (!present) return { path: null, valid: true, projectOccurrences: 0, familyReferences: 0, markerReferences: 0 };
-  const source = files[RETIRED_PROJECT_RESET_PATH];
-  const authorityOccurrences = projectOccurrences(RETIRED_PROJECT_RESET_PATH, source);
-  const familyReferences = source.match(/retired-project-family/gu)?.length ?? 0;
+  const paths = RETIRED_PROJECT_RESET_PATHS.filter((path) => productionPaths.includes(path));
+  if (paths.length === 0) return { paths, valid: true, projectOccurrences: 0, familyReferences: 0, markerReferences: 0 };
+  const [source, contract, nativeAction] = RETIRED_PROJECT_RESET_PATHS.map((path) => files[path] ?? '');
+  const authorityCounts = RETIRED_PROJECT_RESET_PATHS.map((path) => projectOccurrences(path, files[path] ?? ''));
+  const familyCounts = [source, contract, nativeAction].map((part) => part.match(/retired-project-family/gu)?.length ?? 0);
   const markerReferences = source.match(/objects\.has\('uc_projects'\)/gu)?.length ?? 0;
-  const exactFamily = source.includes("'retired-project-family' | 'sapilume-global-v1'");
-  const exactClassifier = /objects\.has\('uc_projects'\)\s*\|\|\s*objects\.has\('sl_schema_metadata'\)\s*\|\|\s*objects\.has\('sl_schema_migrations'\)/u.test(
+  const exactFamily = contract.includes("'retired-project-family' | 'sapilume-global-v1'");
+  const exactClassifier = /!objects\.has\('uc_projects'\)\s*\|\|\s*objects\.has\('sl_schema_metadata'\)\s*\|\|\s*objects\.has\('sl_schema_migrations'\)/u.test(
     source,
   );
-  const freshOnly = source.includes("nextState: 'READY_FOR_FRESH_INSTALL'");
   const exactServiceDispatch =
     source.includes("const retired = plan.sourceFamily === 'retired-project-family'") &&
     source.includes('const current = retired ? legacyServiceDescriptor(owners.layout) : stableCoreServiceDescriptor(owners.layout)') &&
     source.includes('const descriptor = retired ? { ...current, programArguments:') &&
     source.includes('[plan.service.programExecutable, ...current.programArguments.slice(1)] } : current');
-  const exactEffectDispatch = source.includes("plan.sourceFamily === 'retired-project-family' ? owners.legacyExternalEffects : owners.managedExternalEffects");
-  const normalized = source.replace(/\s+/gu, ' ');
-  const settlementQualification = [
-    'function canRecordRemovalSettlement(plan: InstallationResetPlan, index: number): boolean {',
-    'return (',
-    "process.platform === 'darwin' &&",
-    "plan.sourceFamily === 'sapilume-global-v1' &&",
-    "plan.externalEffects[plan.externalEffects.length - 1 - index]?.kind === 'codex-marketplace'",
-    '); }',
-  ].join(' ');
+  const exactEffectDispatch = nativeAction.includes(
+    "plan.sourceFamily === 'retired-project-family' ? owners.legacyExternalEffects : owners.managedExternalEffects",
+  );
   const cleanupDispatch = [
     "if (plan.sourceFamily === 'retired-project-family') await effects.removeRetired([effect], context);",
     "else if (recordSettlement) await effects.remove([effect], context, () => progress.write({ pending: { kind: 'EFFECT_SETTLED', index } }));",
     'else await effects.remove([effect], context);',
   ].join(' ');
   const exactRetiredCleanupDispatch =
-    normalized.includes(cleanupDispatch) &&
-    source.includes('const recordSettlement = canRecordRemovalSettlement(plan, index);') &&
-    normalized.includes(settlementQualification) &&
-    source.includes('const context = { installationId: plan.installationId };') &&
-    source.includes("progress.write({ forwardOnly: true, pending: { kind: 'EFFECT', index } });") &&
-    source.includes('await finishResetNativeCleanup(plan, owners, published, progress ?? createResetProgress(plan, published), recovery);') &&
-    source.includes('await finishResetNativeCleanup(planned, input, published, progress);');
+    nativeAction.replace(/\s+/gu, ' ').includes(cleanupDispatch) &&
+    nativeAction.includes('const recordSettlement = canRecordRemovalSettlement(plan, index);') &&
+    nativeAction.includes("if (process.platform !== 'darwin' || plan.sourceFamily !== 'sapilume-global-v1') return false;") &&
+    nativeAction.includes('installationId: plan.installationId,') &&
+    nativeAction.includes("progress.write({ forwardOnly: true, pending: { kind: 'EFFECT', index } });") &&
+    source.includes(
+      'await finishResetNativeCleanup(plan, owners, descriptorFor(plan, owners), published, progress ?? createResetProgress(plan, published), recovery);',
+    ) &&
+    source.includes('await finishResetNativeCleanup(planned, input, descriptorFor(planned, input), published, progress);');
   return {
-    path: RETIRED_PROJECT_RESET_PATH,
+    paths,
     valid:
-      authorityOccurrences === 5 &&
-      familyReferences === 5 &&
+      paths.length === RETIRED_PROJECT_RESET_PATHS.length &&
+      authorityCounts.join(',') === '2,1,2' &&
+      familyCounts.join(',') === '2,1,2' &&
       markerReferences === 1 &&
       exactFamily &&
       exactClassifier &&
-      freshOnly &&
+      contract.includes("nextState: 'READY_FOR_FRESH_INSTALL'") &&
       exactServiceDispatch &&
       exactEffectDispatch &&
       exactRetiredCleanupDispatch,
-    projectOccurrences: authorityOccurrences,
-    familyReferences,
+    projectOccurrences: authorityCounts.reduce((total, value) => total + value, 0),
+    familyReferences: familyCounts.reduce((total, value) => total + value, 0),
     markerReferences,
   };
 }
@@ -474,9 +473,7 @@ export function analyzeRepository(files) {
   const migrations = migrationInventory(files);
   const retiredProjectReset = retiredProjectResetClassifier(files, productionPaths);
   const authorityPaths =
-    migrations.mode === 'GLOBAL' && retiredProjectReset.valid && retiredProjectReset.path !== null
-      ? productionPaths.filter((path) => path !== retiredProjectReset.path)
-      : productionPaths;
+    migrations.mode === 'GLOBAL' && retiredProjectReset.valid ? productionPaths.filter((path) => !retiredProjectReset.paths.includes(path)) : productionPaths;
   const performance = performanceInventory(files);
   performance.mode = migrations.mode;
   return {

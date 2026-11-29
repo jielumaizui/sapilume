@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../adapters/sqlite/database.js';
-import { runMigrations } from '../adapters/sqlite/migrations.js';
+import { highestAvailableMigrationVersion, runMigrations } from '../adapters/sqlite/migrations.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { readSapkgTestFiles, writeSapkgTestPackage } from '../test-support/sapkg-test-package.js';
@@ -71,7 +71,9 @@ describe('verified SAPKG01 candidate', () => {
     const files = readSapkgTestFiles(executableSource);
     if (process.platform === 'darwin') expect(files.find(({ path }) => path === 'core/database-checkpoint')?.modeClass).toBe('EXECUTABLE_0755');
     const migrationPlan = JSON.parse(files.find(({ path }) => path === 'candidate/migration-plan.scj1')!.content.toString('utf8'));
-    expect(migrationPlan).toMatchObject({ family: 'sapilume-global-v1', inputMin: 74, inputMax: 74, output: 74, steps: [] });
+    const currentSchema = highestAvailableMigrationVersion(defaultMigrationsDir);
+    const databaseSchema = { family: 'sapilume-global-v1' as const, inputMin: currentSchema, inputMax: currentSchema, output: currentSchema };
+    expect(migrationPlan).toMatchObject({ ...databaseSchema, steps: [] });
     const descriptors = files.map(({ path, content, modeClass }) => ({
       path,
       bytes: content.length,
@@ -91,7 +93,7 @@ describe('verified SAPKG01 candidate', () => {
         arch: process.arch,
         buildIdentity: contract.buildIdentity,
         uiRootRelative: 'control-center',
-        databaseSchema: { family: 'sapilume-global-v1', inputMin: 74, inputMax: 74, output: 74 },
+        databaseSchema,
         migrationPlan,
       },
     });
@@ -181,7 +183,7 @@ describe('verified SAPKG01 candidate', () => {
       challenge: randomBytes(32).toString('base64url'),
     });
 
-    expect(migrated).toMatchObject({ phase: 'MIGRATE', migration: { fromSchema: 74, toSchema: 74 }, uiSmoke: null });
+    expect(migrated).toMatchObject({ phase: 'MIGRATE', migration: { fromSchema: currentSchema, toSchema: currentSchema }, uiSmoke: null });
     expect(migrated.restoreEpoch).toBe(5);
     expect(attested).toMatchObject({ phase: 'ATTEST', restoreEpoch: 5, migration: null, uiSmoke: { health: 'PASSED', ui: 'PASSED' } });
     await expect(

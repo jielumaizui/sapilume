@@ -2898,3 +2898,11 @@ OpenClaw 关联 148 项通过，Sapilume macOS Core 回归 340 项通过。Linux
 受测候选 `7b1407d1` 已快进合入本地 `main`。原工作树中独立的开发指南改动按原字节保留。将 OpenClaw 的公开配置观察与路径选择测试移入已有观察测试文件，保留原断言和 macOS OpenClaw 单元的测试分母。安装器测试文件为 1178 行，低于 1300 行上限。只调整 SMB C++ 文件的格式，未改变其运行逻辑。
 
 macOS 实际 SMB TCP 断线及重挂复验通过，只清理真删除的原 Source 并写入一条墓碑。错误公钥、权限隐藏、同名替换和幸存硬链接均通过对照。全仓源码质量、类型、恢复 schema 分类、macOS 验收计划和 P2 lifecycle 门通过。Windows 未运行，三个草稿保留在本地。回执见外部施工目录 `evidence/se-01-main-openclaw-gates-20261128.CtxOSoTg/REPORT.md`。
+
+## 2026-11-28 macOS 门禁修复与 APFS 原生递归代次
+
+根单测和平台检查发现的迁移断言改从现役运行时迁移清单取当前版本。重置计划与 owner 类型搬到共用合同，解除重置编排和 native action 的类型导入回环。OpenClaw 生命周期 owner 共用一次原生平台判断，P1 与 P2 检查追踪现役条件卸载、文件拆分及退役族的精确清理边界。合成 HTTP 夹具走真实回环连接并保留 canonical Host。浏览器仍使用原生 URL。原时限和性能阈值保持。
+
+SourceEvidence 在已开启目录统计的本地 APFS 上绑定原根句柄的 64 位递归代次，同卷子树无需逐路径变化计数或保留每目录 vnode 句柄。普通 UID 501 在真实 APFS 镜像下使用 256 个描述符限制扫描 2048 个并列子目录。外部跨目录改名、权限隐藏、真实 unlink 及重复扫描的 Source、修订和墓碑对照通过。关闭递归代次的对照让同一存活 inode 两次越过已扫描路径，产生错误缺失。生产扫描读取现有能力，目录统计的启用只发生在隔离测试目录。缺少可靠变化见证的普通 APFS 与无证据提供者的 SMB 仍缺完整切点。Linux 平台回调交还原生 addon，去掉了阻止现有 inotify 见证执行的 macOS-only 选择。
+
+首次关联 Core 测试 278 通过、17 条件跳过，源码质量、workspace 类型、P1 静态与自测及 P2 平台静态检查通过。复验按候选精确绑定。证据目录 `evidence/macos-gate-apfs-20261128.yoTtz6tk`。

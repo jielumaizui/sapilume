@@ -82,6 +82,8 @@ interface SecureNativeFiles {
   directoryScanChangeTime(handle: NativeDirectoryScanHandle): bigint;
   /** Native data-change generation; null means unavailable, never proof of no change. */
   directoryScanGeneration(handle: NativeDirectoryScanHandle): number | null;
+  /** Only local APFS directories already maintaining recursive statistics return a generation. */
+  directoryScanRecursiveGeneration(handle: NativeDirectoryScanHandle): bigint | null;
   directoryScanSmbMount(handle: NativeDirectoryScanHandle): { readonly source: string; readonly path: string } | null;
   statDirectoryScanEntry(handle: NativeDirectoryScanHandle, leaf: string): NativeDirectoryEntrySnapshot;
   assertDirectory(path: string): void;

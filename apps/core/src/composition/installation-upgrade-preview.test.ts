@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { previewRuntimeMigrations } from '../adapters/sqlite/migrations.js';
+import { highestAvailableMigrationVersion, previewRuntimeMigrations } from '../adapters/sqlite/migrations.js';
 import { parseCliArguments, planUpgradeCommand } from '../main.js';
 import { MacosPlatformAdapter } from '../platform/macos-platform.js';
 import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
@@ -53,10 +53,11 @@ describe('read-only upgrade preview', () => {
     const files = readdirSync(root, { recursive: true });
     const result = previewInstallationUpgrade(layout, defaultMigrationsDir);
     expect(result).toMatchObject({ status: 'BLOCKED', executable: false, databaseEvidence: 'LIFECYCLE_METADATA_ONLY', lifecycle: { storeVersion: 2 } });
-    expect(result.candidate.migration).toMatchObject({ fromVersion: 31, targetVersion: 74, checksumConvention: 'RUNTIME_LEDGER_NORMALIZED_UTF8_LF' });
-    expect(result.candidate.migration.steps).toHaveLength(43);
+    const targetVersion = highestAvailableMigrationVersion(defaultMigrationsDir);
+    expect(result.candidate.migration).toMatchObject({ fromVersion: 31, targetVersion, checksumConvention: 'RUNTIME_LEDGER_NORMALIZED_UTF8_LF' });
+    expect(result.candidate.migration.steps).toHaveLength(targetVersion - 31);
     expect(result.candidate.migration.steps[0]).toMatchObject({ fromVersion: 31, toVersion: 32 });
-    expect(result.candidate.migration.steps.at(-1)).toMatchObject({ fromVersion: 73, toVersion: 74 });
+    expect(result.candidate.migration.steps.at(-1)).toMatchObject({ fromVersion: targetVersion - 1, toVersion: targetVersion });
     expect(result.blockers).toContain('FORMAL_TRUST_SOURCE_NOT_ESTABLISHED');
     expect(result.blockers).toContain('DATABASE_LEDGER_NOT_INSPECTED');
     expect(previewInstallationUpgrade(layout, defaultMigrationsDir)).toEqual(result);
@@ -140,9 +141,10 @@ describe('read-only upgrade preview', () => {
   });
 
   it('does not call a source-schema downgrade a forward migration', () => {
-    expect(() => previewRuntimeMigrations(defaultMigrationsDir, 75)).toThrow('cannot downgrade');
+    const currentVersion = highestAvailableMigrationVersion(defaultMigrationsDir);
+    expect(() => previewRuntimeMigrations(defaultMigrationsDir, currentVersion + 1)).toThrow('cannot downgrade');
     expect(() => previewRuntimeMigrations(defaultMigrationsDir, -1)).toThrow('invalid source');
-    expect(previewRuntimeMigrations(defaultMigrationsDir, 74).steps).toEqual([]);
+    expect(previewRuntimeMigrations(defaultMigrationsDir, currentVersion).steps).toEqual([]);
   });
 
   it('makes plan explicit and rejects execution and user-provided trust overrides', () => {

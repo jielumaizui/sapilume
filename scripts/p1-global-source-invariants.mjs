@@ -36,7 +36,7 @@ export function analyzeSourceContract(files, isProductionPath) {
   const directoryContract = files['apps/core/src/modules/source-evidence/source-directory-contract.ts'] ?? '';
   const directoryEngine = `${files['apps/core/src/modules/source-evidence/source-directory-bindings.ts'] ?? ''}\n${
     files['apps/core/src/modules/source-evidence/source-directory-scan-reconcile.ts'] ?? ''
-  }`;
+  }\n${files['apps/core/src/modules/source-evidence/source-directory-scan-cut.ts'] ?? ''}`;
   const directoryComposition = files['apps/core/src/composition/source-directory-sync-composition.ts'] ?? '';
   const directoryFs = files['apps/core/src/modules/source-evidence/source-directory-scan-fs.ts'] ?? '';
   const directoryRoutes = files['apps/core/src/adapters/loopback-http/directory-bindings-routes.ts'] ?? '';

@@ -21,7 +21,7 @@ import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
 import { resolveInstallLayout } from './install-layout.js';
 import { installationLifecycleStoreCodec } from './installation-lifecycle-store.js';
-import type { InstallationResetPlan } from './installation-reset.js';
+import type { InstallationResetPlan } from './installation-reset-contract.js';
 import { createProductionLifecycleExternalEffects } from './production-lifecycle-external-effects.js';
 
 const childPath = fileURLToPath(new URL('../test-support/installation-reset-local-unlink-child.mjs', import.meta.url));

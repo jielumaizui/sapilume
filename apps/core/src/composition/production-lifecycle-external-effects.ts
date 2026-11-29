@@ -146,6 +146,7 @@ export function createProductionLifecycleExternalEffects(input: {
   readonly surface?: 'managed' | 'legacy' | undefined;
 }): LifecycleExternalEffectRegistry {
   const legacy = input.surface === 'legacy';
+  const usesOpenClawPublicConfig = openClawPublicConfigPlatform();
   const managed = managedAgentPaths(input.layout);
   const legacyAssets = {
     'codex-marketplace': input.layout.templatesDir,
@@ -497,7 +498,7 @@ export function createProductionLifecycleExternalEffects(input: {
           effect: effect('openclaw-plugin-root', definition.objectRef, definition),
           apply: () => adapter.applyPluginRoot(),
           query: () => adapter.queryPluginRoot(),
-          ...(openClawPublicConfigPlatform()
+          ...(usesOpenClawPublicConfig
             ? {
                 queryCleanupState: (): LifecycleExternalEffectCleanupState => {
                   const count = adapter.capturePluginRootState().presentFiles.length;
@@ -511,7 +512,7 @@ export function createProductionLifecycleExternalEffects(input: {
         };
       },
       false,
-      openClawPublicConfigPlatform(),
+      usesOpenClawPublicConfig,
     ),
     owner(
       'openclaw-plugin-registration',
@@ -523,7 +524,7 @@ export function createProductionLifecycleExternalEffects(input: {
           apply: () => adapter.applyRegistration(),
           query: () => adapter.queryRegistrationCleanupState(),
           remove: (onRemovalSettled) => adapter.removeRegistration(onRemovalSettled),
-          ...(!legacy && openClawPublicConfigPlatform()
+          ...(!legacy && usesOpenClawPublicConfig
             ? {
                 resetRegistration: {
                   kind: 'openclaw',
@@ -532,7 +533,7 @@ export function createProductionLifecycleExternalEffects(input: {
                 },
               }
             : {}),
-          ...(openClawPublicConfigPlatform()
+          ...(usesOpenClawPublicConfig
             ? {
                 captureState: async () => {
                   return canonicalJsonScj1(await adapter.captureRegistrationState(), invalid);
@@ -545,7 +546,7 @@ export function createProductionLifecycleExternalEffects(input: {
         };
       },
       false,
-      openClawPublicConfigPlatform(),
+      usesOpenClawPublicConfig,
     ),
     owner('openclaw-installation-identity', (context) => {
       const adapter = openClaw(context);

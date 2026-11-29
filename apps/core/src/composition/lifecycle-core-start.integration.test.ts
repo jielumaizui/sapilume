@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { FakePlatformAdapter, InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
-import { freePort } from '../test-support/core-start-fixture.js';
+import { freePort, loopbackHttp } from '../test-support/core-start-fixture.js';
 import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
 import { createInstallationFixtureRoot } from '../test-support/temporary-installation-root.js';
@@ -152,14 +152,9 @@ describe('lifecycle-owned Core startup', () => {
       },
     });
     running.push(core);
-    // Liveness is probed over the sanctioned direct-loopback path (the DNS-
-    // rebinding guard admits 127.0.0.1 for /health/live). The canonical
-    // per-installation .localhost origin is still asserted below via
-    // openControlCenter; Windows Server CI resolvers do not resolve arbitrary
-    // *.localhost names, which would make this probe OS-build dependent.
-    const healthUrl = new URL('/health/live', core.url);
-    if (process.platform === 'win32') healthUrl.hostname = '127.0.0.1';
-    expect((await fetch(healthUrl)).status).toBe(200);
+    // The health route accepts the numeric loopback address. Bootstrap below
+    // also verifies the per-installation canonical origin.
+    expect((await loopbackHttp({ port, path: '/health/live' })).status).toBe(200);
     const runtimeRoot = join(controlRoot, 'runtime');
     expect(existsSync(join(runtimeRoot, 'control-center.runtime.json'))).toBe(true);
     expect(existsSync(join(pair.dataDir, 'control-center.runtime.json'))).toBe(false);
