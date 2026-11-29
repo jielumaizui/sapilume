@@ -411,7 +411,11 @@ describe('installation lifecycle repair', () => {
     } finally {
       baton.release();
     }
+    const beforeRejectedRepair = store.read()!;
+    expect(await service.isLoaded()).toBe(true);
     await expect(new InstallationLifecycleRepairEngine(layout, dependencies).execute()).rejects.toThrow(/requires the active executable/u);
+    expect(await service.isLoaded()).toBe(true);
+    expect(store.read()).toEqual(beforeRejectedRepair);
     expect(readFileSync(join(layout.externalAssetsRoot, 'bridge.js'), 'utf8')).toBe('earlier authenticated bridge');
     const engine = new InstallationLifecycleRepairEngine(layout, {
       ...dependencies,
@@ -426,7 +430,10 @@ describe('installation lifecycle repair', () => {
     expect(interrupted.coordinatorPayload.externalAssets?.inventoryDigest).toBe(installed.coordinatorPayload.externalAssets?.inventoryDigest);
     expect(interrupted.launcherControl.installationState).toEqual(installed.launcherControl.installationState);
     expect(existsSync(join(layout.controlRoot, `agent-assets-${operation.operationId}-previous`))).toBe(true);
+    expect(await service.isLoaded()).toBe(true);
     await expect(new InstallationLifecycleRepairEngine(layout, dependencies).execute()).rejects.toThrow(/resume requires the active executable/u);
+    expect(await service.isLoaded()).toBe(true);
+    expect(store.read()).toEqual(interrupted);
     await engine.execute();
     const completed = store.read()!;
     expect(completed.coordinatorPayload.currentOperation).toBeNull();

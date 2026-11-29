@@ -2922,3 +2922,11 @@ IL-02 使用实际安装的优化版 Codex npm 包验证插件卸载和 Git Mark
 SE-01 在真实 Linux tmpfs 上扩大同一个原生扫描见证。普通 UID 实测外部改名会使切点失效，权限隐藏保留原来源，真正 unlink 自动清理一次。macOS 在普通 UID 501 下复验 APFS 逐目录与递归代次，均保留权限隐藏并自动清理真删除。实测 ExFAT 逐目录计数缺失，递归计数未反映变更。ExFAT 和未提供权威删除证据的 SMB 仍开放。
 
 Cline 3.0.76 官方编译体独立通过严格签名校验。HTTP 400 与 422 均使原生 CLI 发出 `agent_error.error={}`，官方 Hub 返回 `invalid_hook_payload`，同包成功请求的 hook 通过。官方编译体失败项保留。锁定构建、110 项构建契约和 124 项 Core 关联回归通过。原 17/17 归属上一个提交。精确候选与安装包摘要见外部施工目录 `evidence/native-retirement-delivery.iQP7kFBG/REPORT.md`。
+
+## 本机 Core 运行排障
+
+现役 macOS 安装保持 schema 31 / Connector V14。管理界面与 Core HTTP 探针均返回 200。现役 Codex 探针按可执行代际目录验证插件，实际 MCP 指向 `control/agent-assets` 下的稳定桥接。两个桥接文件的字节一致，路径比较拒绝已注册插件。用真实 Codex 0.172.0 安装包在隔离目录复验，加载 V17 Core 的默认受管校验后通过插件定义校验，下一步状态为 `CODEX_HOOK_TRUST_REQUIRED`。
+
+修复两处影响运行与恢复的入口。Core 仅导入 SQLite 诊断的 wire 合同，独立子进程保持原入口，避免打包后的 Core 在普通命令启动时读取诊断子进程的 stdin 并污染退出码。原生 `repair` 在停止服务前检查现有操作及调用入口的刷新条件，接管后继续按同一合同重验。初次刷新和中断续跑均覆盖外部调用被拒后 Core 保持运行、安装状态保持原样。
+
+本轮通过真实打包 Core 的 `doctor` 与迁移预览，合成 schema 31 数据经实际 44 条迁移到 75，并通过完整性与幂等复验。隔离快环通过 Workshop 真实 Context worker 与受控传输，以及 Codex 的 stdio MCP；隔离慢环通过反馈、候选、评价、启用和重启后的新任务复用。现役安装仍缺生产升级包信任与启动器转换，模型配置和数据用途授权均为零。现役安装、Codex profile 和凭据未改动。验收见 `evidence/live-core-runtime.mS8Yr1XE/REPORT.md`。

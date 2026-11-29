@@ -14,7 +14,7 @@ import {
   DiagnosticSqliteCheckRequestSchema,
   type DiagnosticSqliteCheckResponse,
   DiagnosticSqliteCheckResponseSchema,
-} from './diagnostic-sqlite-child.js';
+} from './diagnostic-sqlite-contract.js';
 
 function aggregateStatus(checks: readonly DiagnosticCheckReceipt[]): DiagnosticRunReceipt['status'] {
   if (checks.some((check) => check.status === 'FAIL')) return 'FAIL';

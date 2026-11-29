@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { openDiagnosticReadonlyDatabase } from '../../dist/adapters/sqlite/diagnostic-readonly-database.js';
 import { verifyRootIdentityV1 } from '../../dist/composition/root-identity-v1.js';
 import { parseCanonicalJsonScj1 } from '../../dist/support/canonical-json.js';
-import { DiagnosticSqliteCheckRequestSchema } from '../../dist/support/diagnostic-sqlite-child.js';
+import { DiagnosticSqliteCheckRequestSchema } from '../../dist/support/diagnostic-sqlite-contract.js';
 
 const MAX_REQUEST_BYTES = 64 * 1024;
 const HangPointSchema = z.enum(['NATIVE_CALL', 'BEFORE_OUTPUT', 'AFTER_OUTPUT']);

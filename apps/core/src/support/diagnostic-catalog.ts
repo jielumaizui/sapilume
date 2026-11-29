@@ -7,7 +7,7 @@ import {
   DiagnosticOwnerFactsSchema,
   DiagnosticQuickFactsSchema,
   type DiagnosticSqliteCheckId,
-} from './diagnostic-sqlite-child.js';
+} from './diagnostic-sqlite-contract.js';
 
 const lifecycleFactsSchema = z
   .object({

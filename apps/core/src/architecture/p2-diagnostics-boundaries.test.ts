@@ -27,9 +27,13 @@ describe('P2-06G diagnostics owner boundaries', () => {
   it('has no auto-fix, arbitrary SQL input, Agent-profile fallback or second process supervisor', () => {
     const doctor = source('composition/doctor.ts');
     const child = source('support/diagnostic-sqlite-child.ts');
+    const contract = source('support/diagnostic-sqlite-contract.ts');
     const runner = source('support/diagnostic-runner.ts');
     expect(doctor).not.toMatch(/FileCodexPluginProbe|CODEX_HOME|probeCodexPlugin/gu);
-    expect(child).not.toMatch(/request\.sql|sql:\s*z\./gu);
+    expect(`${child}\n${contract}`).not.toMatch(/request\.sql|sql:\s*z\./gu);
+    for (const parent of [runner, source('support/diagnostic-catalog.ts'), source('support/diagnostics-read-model.ts')]) {
+      expect(parent).not.toContain('./diagnostic-sqlite-child.js');
+    }
     expect(child).not.toMatch(/TEST_NATIVE_HANG|SAPILUME_DIAGNOSTIC_TEST/gu);
     const hangFixture = source('test-support/diagnostic-sqlite-hang-child.mjs');
     expect(hangFixture).toContain("z.enum(['NATIVE_CALL', 'BEFORE_OUTPUT', 'AFTER_OUTPUT'])");

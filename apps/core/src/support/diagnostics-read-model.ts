@@ -11,7 +11,7 @@ import { type DiagnosticCatalogContext, diagnosticRegistry } from './diagnostic-
 import { DIAGNOSTIC_REGISTRY_VERSION, type DiagnosticCheckReceipt, type DiagnosticRunReceipt } from './diagnostic-check.js';
 import { type DiagnosticsSummaryFacts, type OnlineSummaryFacts, OnlineSummaryFactsSchema } from './diagnostic-facts.js';
 import { runDiagnosticChecks, runDiagnosticChecksSync, runDiagnosticSqliteChild } from './diagnostic-runner.js';
-import type { DiagnosticSqliteCheckId } from './diagnostic-sqlite-child.js';
+import type { DiagnosticSqliteCheckId } from './diagnostic-sqlite-contract.js';
 import { READ_MODEL_SCHEMA_VERSION } from './read-models/read-model-contract.js';
 import type { ReadModelStatusReader } from './read-models/read-model-status.js';
 

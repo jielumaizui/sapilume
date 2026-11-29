@@ -47,7 +47,7 @@ export const mutations = [
   },
   {
     name: 'diagnostic child fixed database leaf',
-    target: 'apps/core/src/support/diagnostic-sqlite-child.ts',
+    target: 'apps/core/src/support/diagnostic-sqlite-contract.ts',
     search: "  databaseRelative: z.literal('sapilume.db'),",
     replacement: '  databaseRelative: z.string(),',
     suite: 'src/support/diagnostic-sqlite-child.test.ts',
@@ -55,7 +55,7 @@ export const mutations = [
   },
   {
     name: 'diagnostic child fixed check enum',
-    target: 'apps/core/src/support/diagnostic-sqlite-child.ts',
+    target: 'apps/core/src/support/diagnostic-sqlite-contract.ts',
     search: "export const DiagnosticSqliteCheckIdSchema = z.enum(['QUICK_CHECK', 'FOREIGN_KEY_CHECK', 'OWNER_INVARIANTS']);",
     replacement: 'export const DiagnosticSqliteCheckIdSchema = z.string();',
     suite: 'src/support/diagnostic-sqlite-child.test.ts',
@@ -172,7 +172,7 @@ export const mutations = [
   },
   {
     name: 'diagnostic facts bind to exact check id',
-    target: 'apps/core/src/support/diagnostic-sqlite-child.ts',
+    target: 'apps/core/src/support/diagnostic-sqlite-contract.ts',
     search: "z.object({ ...responseBase, checkId: z.literal('QUICK_CHECK'), facts: DiagnosticQuickFactsSchema }).strict(),",
     replacement:
       "z.object({ ...responseBase, checkId: z.literal('QUICK_CHECK'), facts: z.union([DiagnosticQuickFactsSchema, DiagnosticOwnerFactsSchema]) }).strict(),",

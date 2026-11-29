@@ -12,6 +12,24 @@ const sourceRoot = join(repoRoot, 'apps', 'core', 'dist', 'development-executabl
 const smokeChildTimeoutMs = process.platform === 'win32' ? 60_000 : 25_000;
 const smokeTestTimeoutMs = smokeChildTimeoutMs + 10_000;
 
+test('packaged Core doctor does not run the SQLite diagnostic child on its own stdin', () => {
+  const home = mkdtempSync(join(tmpdir(), 'sapilume-packaged-doctor-'));
+  try {
+    const result = spawnSync(process.execPath, [join(sourceRoot, 'core', 'main.mjs'), 'doctor', '--json', '--data-dir', join(home, 'installation')], {
+      env: { HOME: home, USERPROFILE: home, LOCALAPPDATA: home, SystemRoot: process.env.SystemRoot, PATH: process.env.PATH },
+      input: 'not a diagnostic child request\n',
+      encoding: 'utf8',
+      timeout: smokeChildTimeoutMs,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, '');
+    assert.equal(JSON.parse(result.stdout).schema, 'OFFLINE_DIAGNOSTIC_REPORT_V1');
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test('packaged Windows Office worker is the canonical Core bundle', { skip: process.platform !== 'win32' }, () => {
   assert.deepEqual(
     readFileSync(join(sourceRoot, 'core', 'worker', 'office-worker-entry.js')),

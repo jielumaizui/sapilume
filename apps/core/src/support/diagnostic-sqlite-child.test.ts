@@ -1,4 +1,3 @@
-import { runAllCleanups } from './resource-cleanup.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { copyFileSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,12 +9,9 @@ import { SqliteInstallationRepository } from '../adapters/sqlite/installation-re
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { rootIdentityV1 } from '../composition/fs-target-discipline.js';
 import { defaultMigrationsDir } from '../composition/paths.js';
-import {
-  type DiagnosticSqliteCheckRequest,
-  DiagnosticSqliteCheckRequestSchema,
-  DiagnosticSqliteCheckResponseSchema,
-  executeDiagnosticSqliteCheck,
-} from './diagnostic-sqlite-child.js';
+import { executeDiagnosticSqliteCheck } from './diagnostic-sqlite-child.js';
+import { type DiagnosticSqliteCheckRequest, DiagnosticSqliteCheckRequestSchema, DiagnosticSqliteCheckResponseSchema } from './diagnostic-sqlite-contract.js';
+import { runAllCleanups } from './resource-cleanup.js';
 
 const directories: string[] = [];
 const databases: Array<ReturnType<typeof openDatabase>> = [];
