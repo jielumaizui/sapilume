@@ -7,10 +7,10 @@ import { driveScans, harness, write } from '../../test-support/source-directory-
 
 const fixture = process.env['SAPILUME_MACOS_APFS_TEST_ROOT'];
 
-it.runIf(process.platform === 'darwin' && fixture !== undefined)(
-  'uses a native APFS subtree generation across external writes with a bounded descriptor budget',
+it.runIf(process.platform === 'darwin' && fixture !== undefined).each(['per-directory', 'recursive'] as const)(
+  'uses APFS %s generations across external writes with a bounded descriptor budget',
   { timeout: 120_000 },
-  async () => {
+  async (mode) => {
     expect(basename(fixture!)).toMatch(/^sapilume-apfs[.]/u);
     const root = mkdtempSync(join(fixture!, 'source-'));
     const stat = lstatSync(root, { bigint: true });
@@ -26,11 +26,11 @@ it.runIf(process.platform === 'darwin' && fixture !== undefined)(
     for (const dir of ['a', 'between', 'c']) mkdirSync(join(root, dir));
     for (let i = 0; i < 2048; i += 1) mkdirSync(join(root, `wide-${i}`));
     write(root, 'c/original.md', 'original fixture');
-    execFileSync('/System/Library/Filesystems/apfs.fs/Contents/Resources/apfs.util', ['-M', root]);
-    expect(typeof readGeneration()).toBe('bigint');
-
-    // Leave the native subtree generation as the only usable change counter.
-    const generation = vi.spyOn(directoryScan, 'generation').mockReturnValue(null);
+    if (mode === 'recursive') {
+      execFileSync('/System/Library/Filesystems/apfs.fs/Contents/Resources/apfs.util', ['-M', root]);
+      expect(typeof readGeneration()).toBe('bigint');
+    }
+    const generation = mode === 'recursive' ? vi.spyOn(directoryScan, 'generation').mockReturnValue(null) : vi.spyOn(directoryScan, 'generation');
     const time = vi.spyOn(directoryScan, 'changeTime').mockReturnValue(0n);
     const instance = harness();
     try {
@@ -43,6 +43,10 @@ it.runIf(process.platform === 'darwin' && fixture !== undefined)(
       };
       const tombstones = () => instance.database.all('SELECT target_key FROM dl_deletion_tombstones');
       expect(await scan()).toMatchObject({ state: 'COMPLETED', counts: { new: 1 } });
+      if (mode === 'per-directory') {
+        expect(generation.mock.results.length).toBeGreaterThanOrEqual(2052);
+        expect(generation.mock.results.every(({ type, value }) => type === 'return' && Number.isInteger(value))).toBe(true);
+      }
       const original = sync.directoryEntries(binding.bindingId).find(({ relativePath }) => relativePath === 'c/original.md')!;
       const id = original.sourceId!;
       const inspect = () => instance.sourceEvidence.inspectSource(id);
@@ -55,7 +59,7 @@ it.runIf(process.platform === 'darwin' && fixture !== undefined)(
       let moved = false;
       let reversed = false;
       const open = vi.spyOn(directoryScan, 'open').mockImplementation((path, dev, ino, parent) => {
-        if (moved && !reversed && path === 'a' && parent?.path === root) {
+        if (mode === 'recursive' && moved && !reversed && path === 'a' && parent?.path === root) {
           execFileSync('/bin/mv', [to, from]);
           reversed = true;
           moved = false;

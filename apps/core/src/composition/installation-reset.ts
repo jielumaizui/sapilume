@@ -149,14 +149,22 @@ export async function planInstallationReset(owners: InstallationResetOwners): Pr
   let openClawPlugin: string | undefined;
   const codexInstances: Partial<Record<CodexResetEffectKind, string>> = {};
   if (source.sourceFamily === 'sapilume-global-v1') {
+    const effects = owners.managedExternalEffects;
+    const context = { installationId: source.installationId };
     for (const effect of source.externalEffects) {
       if (effect.kind !== 'hermes-plugin' && effect.kind !== 'openclaw-plugin-registration' && !isCodexResetEffect(effect.kind)) continue;
-      const registration = owners.managedExternalEffects.resetRegistration(effect, { installationId: source.installationId });
-      if (registration?.kind === 'hermes' && effect.kind === 'hermes-plugin') hermesPlugin = await registration.capture();
-      if (registration?.kind === 'openclaw' && effect.kind === 'openclaw-plugin-registration') openClawPlugin = await registration.capture();
-      if (registration?.kind === 'codex' && isCodexResetEffect(effect.kind)) {
+      const registration = effects.resetRegistration(effect, context);
+      if (registration?.kind === 'hermes' && effect.kind === 'hermes-plugin') {
+        hermesPlugin = await registration.capture();
+      } else if (registration?.kind === 'openclaw' || registration?.kind === 'codex') {
         const instance = await registration.capture();
-        if (instance !== undefined) codexInstances[effect.kind] = CodexRegistrationInstanceSchema.parse(instance);
+        if (instance === undefined && !(await effects.queryAbsent([effect], context))) {
+          throw invalid(`${effect.kind} requires native instance retirement and operation result lookup`);
+        }
+        if (registration.kind === 'openclaw' && effect.kind === 'openclaw-plugin-registration') openClawPlugin = instance;
+        if (registration.kind === 'codex' && instance !== undefined && isCodexResetEffect(effect.kind)) {
+          codexInstances[effect.kind] = CodexRegistrationInstanceSchema.parse(instance);
+        }
       }
     }
   }

@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -100,6 +100,38 @@ it.runIf(process.platform === 'darwin')('rejects a FIFO replacing an enumerated 
     expect(readdirSync(dataDir).sort()).toEqual(['control', 'swap-target']);
   });
 });
+
+it.runIf(process.platform === 'darwin').each(['codex-plugin', 'codex-marketplace', 'openclaw-plugin-registration'] as const)(
+  'refuses to plan or resume a by-name reset of %s without the native instance',
+  (kind) => {
+    withInstallation((dataDir, run, bytes) => {
+      const registration = join(dirname(dataDir), 'synthetic-registration');
+      const original = statSync(registration, { bigint: true });
+      const service = join(dirname(dataDir), 'synthetic-service.json');
+      const serviceBefore = readFileSync(service);
+      const rejected = run('UNBOUND_REGISTRATION');
+      expect(rejected.status).toBe(1);
+      expect(rejected.stderr).toContain(`${kind} requires native instance retirement and operation result lookup`);
+      expect(readFileSync(join(dataDir, 'control', 'installation-lifecycle.json'), 'utf8')).toBe(bytes);
+      expect(readFileSync(service)).toEqual(serviceBefore);
+      expect(statSync(registration, { bigint: true }).ino).toBe(original.ino);
+
+      const interrupted = run('UNBOUND_PROGRESS');
+      expect(interrupted.signal, interrupted.stderr).toBe('SIGKILL');
+      const plan: InstallationResetPlan = JSON.parse(interrupted.stdout);
+      const replacement = join(dirname(dataDir), 'replacement-registration');
+      writeFileSync(replacement, 'replacement registration');
+      const newInode = statSync(replacement, { bigint: true }).ino;
+      expect(newInode).not.toBe(original.ino);
+      renameSync(replacement, registration);
+      const resumed = run('REFUSE_UNBOUND_RESUME', plan.planDigest);
+      expect(resumed.status).toBe(1);
+      expect(resumed.stderr).toContain(`reset plan did not bind the original ${kind} registration`);
+      expect(statSync(registration, { bigint: true }).ino).toBe(newInode);
+      expect(readFileSync(registration, 'utf8')).toBe('replacement registration');
+    }, kind);
+  },
+);
 
 it.runIf(process.platform === 'darwin').each(['PLAN_WRITTEN', 'OLD_ROOT_MOVED', 'FRESH_ROOT_PUBLISHED'])(
   'finishes the filesystem-only reset in fresh processes after SIGKILL at %s',

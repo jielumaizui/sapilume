@@ -74,6 +74,15 @@ owners.managedExternalEffects = new LifecycleExternalEffectRegistry([
     plan: async () => syntheticEffect,
     query: async () => (fs.existsSync(registration) ? syntheticEffect : null),
     apply: forbidden,
+    ...(cut === 'UNBOUND_REGISTRATION' || cut === 'REFUSE_UNBOUND_RESUME'
+      ? {
+          resetRegistration: () => ({
+            kind: syntheticEffect.kind === 'openclaw-plugin-registration' ? 'openclaw' : 'codex',
+            capture: async () => undefined,
+            retire: forbidden,
+          }),
+        }
+      : {}),
     remove: async (_effect, _context, onRemovalSettled) => {
       fs.unlinkSync(registration);
       if (cut === 'EFFECT_REMOVED') process.kill(process.pid, 'SIGKILL');
@@ -169,7 +178,7 @@ if (cut === 'FIFO_REPLACEMENT') {
     if (retained.ino !== swapped.ino || retained.dev !== swapped.dev || fs.existsSync(join(plan.recoveryDirectory, 'installation-root'))) throw error;
     fs.writeSync(1, 'PLAN_REPLACEMENT_PRESERVED');
   }
-} else if (cut === 'resume') {
+} else if (cut === 'resume' || cut === 'REFUSE_UNBOUND_RESUME') {
   fs.writeSync(1, JSON.stringify(await executeInstallationReset({ ...owners, planDigest: digest })));
 } else {
   const plan = await planInstallationReset(owners);
@@ -180,6 +189,12 @@ if (cut === 'FIFO_REPLACEMENT') {
     const archiveMove = from === dataDir && to === archive;
     if (archiveMove && cut === 'PLAN_WRITTEN') process.kill(process.pid, 'SIGKILL');
     rename(from, to);
+    if (from === plan.stagingDirectory && to === dataDir && cut === 'UNBOUND_PROGRESS') {
+      InstallationResetProgress.read(plan.recoveryDirectory, plan.planDigest, plan.externalEffects.length, plan.credentialRefs.length).write({
+        forwardOnly: true,
+      });
+      process.kill(process.pid, 'SIGKILL');
+    }
     if ((archiveMove && cut === 'OLD_ROOT_MOVED') || (from === plan.stagingDirectory && to === dataDir && cut === 'FRESH_ROOT_PUBLISHED')) {
       process.kill(process.pid, 'SIGKILL');
     }

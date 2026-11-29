@@ -199,6 +199,9 @@ export async function finishResetNativeCleanup(
       await retire('OPENCLAW_RETIRE', (key) => registration.retire(instance, key));
       if (!(await effects.queryAbsent([effect], context))) throw invalid('OpenClaw registration remained after conditional reset');
     } else if (!(await effects.queryAbsent([effect], context))) {
+      if (registration?.kind === 'codex' || registration?.kind === 'openclaw') {
+        throw invalid(`reset plan did not bind the original ${effect.kind} registration`);
+      }
       const nativeRemoval = plan.sourceFamily === 'sapilume-global-v1' ? effects.prepareRemovalWithNativeIntent(effect, context) : null;
       if (nativeRemoval !== null) {
         if (progress.value.pending !== null) throw new Error('INSTALLATION_RESET_MUTATION_ALREADY_PENDING');
