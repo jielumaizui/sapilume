@@ -121,6 +121,8 @@ export class DirectoryScanAnchor {
 
   /** Each page counts links before Source hardlink deduplication. Names are only used for handle-relative stat. */
   async checkLinks(canContinue: () => boolean): Promise<'UNCHANGED' | 'CHANGED' | 'STOPPED'> {
+    if (this.witnessChanged()) return 'CHANGED';
+    if (this.links.size === 0) return 'UNCHANGED';
     let checked = 0;
     for (const [node, witness] of this.links) {
       if (!canContinue()) return 'STOPPED';
