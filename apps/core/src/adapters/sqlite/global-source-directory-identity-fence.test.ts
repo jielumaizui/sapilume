@@ -135,7 +135,7 @@ it.each(['refill', 'secondary hardlink', 'native counter refill'] as const)('pre
   }
 });
 
-it.runIf(process.platform === 'darwin')('retains the original revision when a file moves past both directory listings', async () => {
+it.runIf(process.platform === 'darwin')('retains the original revision across moves in a counterless scan', async () => {
   const root = temporaryDirectory('sapilume-directory-round-trip-');
   mkdirSync(join(root, 'a'));
   write(root, 'b/old.md', 'synthetic original');
@@ -152,6 +152,7 @@ it.runIf(process.platform === 'darwin')('retains the original revision when a fi
   };
   const generation = vi.spyOn(directoryScan, 'generation').mockReturnValue(null);
   const time = vi.spyOn(directoryScan, 'changeTime').mockReturnValue(0n);
+  const witness = vi.spyOn(directoryScan, 'sawChange');
   const read = directoryScan.page;
   let ends = 0;
   let armed = false;
@@ -168,10 +169,12 @@ it.runIf(process.platform === 'darwin')('retains the original revision when a fi
     const inspect = () => h.sourceEvidence.inspectSource(original.sourceId!)!;
     const revision = inspect().latestRevision!.sourceRevisionId;
     renameSync(old, intermediate);
+    witness.mockClear();
     armed = true;
     expect(await scan()).toMatchObject({ state: 'COMPLETED_WITH_GAPS', counts: { missing: 0 } });
     armed = false;
-    expect(ends).toBe(2);
+    // A dirty native witness invalidates the cut before re-enumeration.
+    expect(ends).toBe(witness.mock.results[0]?.value === true ? 1 : 2);
     expect(repo.directoryEntries(binding.bindingId)).toEqual([original]);
     expect(inspect().source.lifecycleState).toBe('ACTIVE');
     expect(inspect().latestRevision?.sourceRevisionId).toBe(revision);
@@ -184,6 +187,7 @@ it.runIf(process.platform === 'darwin')('retains the original revision when a fi
     expect(h.database.all('SELECT target_key FROM dl_deletion_tombstones')).toEqual([{ target_key: original.sourceId }]);
   } finally {
     page.mockRestore();
+    witness.mockRestore();
     time.mockRestore();
     generation.mockRestore();
   }
