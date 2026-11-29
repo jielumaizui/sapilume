@@ -13,6 +13,11 @@ import type { SqliteDatabase } from './database.js';
 import { conversationCaptureLogicalIssue } from './source-conversation-capture-integrity.js';
 import { prepareConversationCaptureBindings } from './source-conversation-capture-migration.js';
 
+export type RuntimeMigrationDatabase = Pick<
+  SqliteDatabase,
+  'all' | 'get' | 'run' | 'exec' | 'transaction' | 'pragmaValue' | 'setForeignKeyEnforcement' | 'enableWriteAheadLog'
+>;
+
 export const GLOBAL_SCHEMA_FAMILY = 'sapilume-global-v1';
 export const GLOBAL_SCHEMA_PAYLOAD_KIND = 'RUNTIME';
 
@@ -119,7 +124,7 @@ function migrationFiles(migrationsDir: string): MigrationFile[] {
   return migrations;
 }
 
-function applicationObjects(db: SqliteDatabase): string[] {
+function applicationObjects(db: RuntimeMigrationDatabase): string[] {
   return db
     .all<{ name: string }>(`
       SELECT name
@@ -131,7 +136,7 @@ function applicationObjects(db: SqliteDatabase): string[] {
     .map((row) => row.name);
 }
 
-function hasRetiredScopeAuthority(db: SqliteDatabase, objects: readonly string[]): boolean {
+function hasRetiredScopeAuthority(db: RuntimeMigrationDatabase, objects: readonly string[]): boolean {
   if (objects.some((name) => /(^|_)projects?($|_)/i.test(name))) return true;
   const tables = db.all<{ name: string }>(`
     SELECT name FROM sqlite_schema
@@ -142,7 +147,7 @@ function hasRetiredScopeAuthority(db: SqliteDatabase, objects: readonly string[]
   );
 }
 
-function readMetadata(db: SqliteDatabase, objects: readonly string[]): SchemaMetadataRow | null {
+function readMetadata(db: RuntimeMigrationDatabase, objects: readonly string[]): SchemaMetadataRow | null {
   const hasMetadata = objects.includes('sl_schema_metadata');
   const hasLedger = objects.includes('sl_schema_migrations');
   if (!hasMetadata && !hasLedger) {
@@ -177,7 +182,7 @@ function readMetadata(db: SqliteDatabase, objects: readonly string[]): SchemaMet
   return metadata;
 }
 
-function validateLedger(db: SqliteDatabase, metadata: SchemaMetadataRow, available: readonly MigrationFile[]): Set<number> {
+function validateLedger(db: RuntimeMigrationDatabase, metadata: SchemaMetadataRow, available: readonly MigrationFile[]): Set<number> {
   const rows = db.all<MigrationLedgerRow>(`
     SELECT version, name, sha256
     FROM sl_schema_migrations
@@ -195,7 +200,7 @@ function validateLedger(db: SqliteDatabase, metadata: SchemaMetadataRow, availab
   return new Set(rows.map((row) => row.version));
 }
 
-function assertGlobalSchema(db: SqliteDatabase, expectedVersion: number): void {
+function assertGlobalSchema(db: RuntimeMigrationDatabase, expectedVersion: number): void {
   const metadata = db.get<SchemaMetadataRow>(`
     SELECT metadata_id, schema_family, payload_kind, schema_version
     FROM sl_schema_metadata
@@ -216,7 +221,7 @@ function assertGlobalSchema(db: SqliteDatabase, expectedVersion: number): void {
   }
 }
 
-function legacyModelProfileTimeout(db: SqliteDatabase): number {
+function legacyModelProfileTimeout(db: RuntimeMigrationDatabase): number {
   const row = db.get<{ value_json: string }>(
     `SELECT value_json FROM app_configuration_values
      WHERE key = 'cognition.model.timeout_ms'`,
@@ -239,7 +244,7 @@ function legacyModelProfileTimeout(db: SqliteDatabase): number {
  * the same migration transaction after the SQL-only subset has run, so a
  * crash can expose neither a deleted profile nor an unledgered intermediate.
  */
-function captureCanonicalLegacyModelProfiles(db: SqliteDatabase): readonly CanonicalLegacyModelProfile[] {
+function captureCanonicalLegacyModelProfiles(db: RuntimeMigrationDatabase): readonly CanonicalLegacyModelProfile[] {
   const timeoutMs = legacyModelProfileTimeout(db);
   const observedAtMs = Date.now();
   return db
@@ -268,7 +273,7 @@ function captureCanonicalLegacyModelProfiles(db: SqliteDatabase): readonly Canon
     });
 }
 
-function publishCanonicalLegacyModelProfiles(db: SqliteDatabase, profiles: readonly CanonicalLegacyModelProfile[]): void {
+function publishCanonicalLegacyModelProfiles(db: RuntimeMigrationDatabase, profiles: readonly CanonicalLegacyModelProfile[]): void {
   for (const profile of profiles) {
     db.run(
       `INSERT INTO uc_cognition_model_profiles (
@@ -320,7 +325,7 @@ function publishCanonicalLegacyModelProfiles(db: SqliteDatabase, profiles: reado
   }
 }
 
-function publishP3NativeRunKeys(db: SqliteDatabase): void {
+function publishP3NativeRunKeys(db: RuntimeMigrationDatabase): void {
   type LegacyRunIdentity = {
     run_id: string;
     restore_epoch: number;
@@ -407,7 +412,7 @@ export function previewRuntimeMigrations(migrationsDir: string, fromVersion: num
 }
 
 /** Read-only family/checksum validation for authenticated pre-migration backup inventory. */
-export function validatedRuntimeSchemaVersion(db: SqliteDatabase, migrationsDir: string): number {
+export function validatedRuntimeSchemaVersion(db: RuntimeMigrationDatabase, migrationsDir: string): number {
   const metadata = readMetadata(db, applicationObjects(db));
   if (metadata === null) throw new SchemaFamilyError('INCOMPATIBLE_SCHEMA_FAMILY', 'runtime backup cannot contain an empty database');
   validateLedger(db, metadata, migrationFiles(migrationsDir));
@@ -419,7 +424,7 @@ export function validatedRuntimeSchemaVersion(db: SqliteDatabase, migrationsDir:
  * Retired schema families are never migrated in place. Each accepted global
  * migration is then applied and recorded in one transaction.
  */
-export function runMigrations(db: SqliteDatabase, migrationsDir: string): number[] {
+export function runMigrations(db: RuntimeMigrationDatabase, migrationsDir: string): number[] {
   const available = migrationFiles(migrationsDir);
   const objects = applicationObjects(db);
   const metadata = readMetadata(db, objects);

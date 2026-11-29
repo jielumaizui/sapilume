@@ -1,12 +1,12 @@
+import { adjacentHookConversationTarget } from '../../modules/source-evidence/source-connector-capture.js';
 import { stableOriginKey } from '../../modules/source-evidence/source-evidence-values.js';
 import { type SourceHookConversationCut, SourceHookConversationCutSchema } from '../../modules/source-evidence/source-hook-conversation-cut-contract.js';
-import { CONNECTOR_LIVE_WINDOW_SQL, CONNECTOR_UNKNOWN_LIVE_QUERY, CONNECTOR_LIVE_FACTS_SELECT, CONNECTOR_LIVE_ORDER } from './source-evidence-sql.js';
-import { type ConnectorLiveTurnRow, connectorLiveTurnFromRow } from './source-evidence-row-codec.js';
-import { adjacentHookConversationTarget } from '../../modules/source-evidence/source-connector-capture.js';
 import type { SqliteDatabase } from './database.js';
+import { type ConnectorLiveTurnRow, connectorLiveTurnFromRow } from './source-evidence-row-codec.js';
+import { CONNECTOR_LIVE_FACTS_SELECT, CONNECTOR_LIVE_ORDER, CONNECTOR_LIVE_WINDOW_SQL, CONNECTOR_UNKNOWN_LIVE_QUERY } from './source-evidence-sql.js';
 
 /** Compare the BLOB in SQLite; page only native tuple metadata into JavaScript. */
-export function nativeConversationOriginIssue(db: SqliteDatabase): string | null {
+export function nativeConversationOriginIssue(db: Pick<SqliteDatabase, 'all' | 'get'>): string | null {
   let after: string | null = null;
   for (;;) {
     const page: { source_id: string; origin_agent_id: string; connector_installation_id: string; native_session_id: string }[] = db.all(
@@ -35,7 +35,7 @@ export function nativeConversationOriginIssue(db: SqliteDatabase): string | null
 }
 
 /** SE-owned relational checks shared by migration and authenticated restore. */
-export function conversationCaptureLogicalIssue(db: SqliteDatabase): string | null {
+export function conversationCaptureLogicalIssue(db: Pick<SqliteDatabase, 'all' | 'get'>): string | null {
   const originIssue = nativeConversationOriginIssue(db);
   if (originIssue !== null) return originIssue;
   if (
@@ -100,7 +100,7 @@ export function conversationCaptureLogicalIssue(db: SqliteDatabase): string | nu
 }
 
 /** Current runtime backups preserve accepted cuts and allocator holes exactly. */
-function hookConversationOrderIssue(db: SqliteDatabase): string | null {
+function hookConversationOrderIssue(db: Pick<SqliteDatabase, 'all' | 'get'>): string | null {
   if (
     db.get(`SELECT 1 WHERE
       (SELECT COUNT(*) FROM sqlite_sequence WHERE name = 'se_connector_turns') > 1

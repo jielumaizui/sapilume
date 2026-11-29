@@ -1,7 +1,7 @@
-import { nativeConversationOriginIssue } from './source-conversation-capture-integrity.js';
 import { randomUUID } from 'node:crypto';
 import { SourceEvidenceStateCorrupt, stableOriginKey } from '../../modules/source-evidence/source-evidence-values.js';
 import type { SqliteDatabase } from './database.js';
+import { nativeConversationOriginIssue } from './source-conversation-capture-integrity.js';
 
 interface NativeIdentity {
   agent_registration_id: string;
@@ -31,7 +31,12 @@ function origin(identity: NativeIdentity): Buffer {
   return stableOriginKey('AGENT_CONVERSATION', fields);
 }
 
-function validateSource(db: SqliteDatabase, source: LegacyNativeSource | undefined, userId: string | null, identity: NativeIdentity): LegacyNativeSource {
+function validateSource(
+  db: Pick<SqliteDatabase, 'all' | 'get' | 'run' | 'exec'>,
+  source: LegacyNativeSource | undefined,
+  userId: string | null,
+  identity: NativeIdentity,
+): LegacyNativeSource {
   if (
     source === undefined ||
     typeof source.source_id !== 'string' ||
@@ -51,7 +56,12 @@ function validateSource(db: SqliteDatabase, source: LegacyNativeSource | undefin
   return source;
 }
 
-function revisionSource(db: SqliteDatabase, revisionId: string, userId: string, identity: NativeIdentity): LegacyNativeSource {
+function revisionSource(
+  db: Pick<SqliteDatabase, 'all' | 'get' | 'run' | 'exec'>,
+  revisionId: string,
+  userId: string,
+  identity: NativeIdentity,
+): LegacyNativeSource {
   const revision = db.get<{ source_id: string }>('SELECT source_id FROM se_source_revisions WHERE source_revision_id = ?', revisionId);
   if (revision === undefined) throw new SourceEvidenceStateCorrupt();
   return validateSource(
@@ -62,7 +72,7 @@ function revisionSource(db: SqliteDatabase, revisionId: string, userId: string, 
   );
 }
 
-function sourceForTurn(db: SqliteDatabase, turn: LegacyTurn, userId: string): string {
+function sourceForTurn(db: Pick<SqliteDatabase, 'all' | 'get' | 'run' | 'exec'>, turn: LegacyTurn, userId: string): string {
   if (turn.source_revision_id !== null) return revisionSource(db, turn.source_revision_id, userId, turn).source_id;
   const key = origin(turn);
   const existing = db.get<LegacyNativeSource>(
@@ -99,7 +109,7 @@ function sourceForTurn(db: SqliteDatabase, turn: LegacyTurn, userId: string): st
   return sourceId;
 }
 
-function validateHistory(db: SqliteDatabase, turn: LegacyTurn, userId: string): void {
+function validateHistory(db: Pick<SqliteDatabase, 'all' | 'get' | 'run' | 'exec'>, turn: LegacyTurn, userId: string): void {
   if (turn.history_range_id === null) return;
   const history = db.get<NativeIdentity & { user_id: string }>(
     `SELECT stream.user_id, stream.agent_registration_id, stream.connector_installation_id, stream.native_session_id
@@ -118,7 +128,7 @@ function validateHistory(db: SqliteDatabase, turn: LegacyTurn, userId: string): 
 }
 
 /** Called only inside the original v64 migration transaction, before its SQL. */
-export function prepareConversationCaptureBindings(db: SqliteDatabase): void {
+export function prepareConversationCaptureBindings(db: Pick<SqliteDatabase, 'all' | 'get' | 'run' | 'exec'>): void {
   const users = db.all<{ user_id: string }>('SELECT user_id FROM uc_users LIMIT 2');
   if (users.length > 1) throw new SourceEvidenceStateCorrupt();
   const userId = users[0]?.user_id ?? null;

@@ -4,14 +4,18 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
 import { afterEach, describe, expect, it } from 'vitest';
+import { openDatabase } from '../adapters/sqlite/database.js';
+import { previewRuntimeMigrations, validatedRuntimeSchemaVersion } from '../adapters/sqlite/migrations.js';
 import { runAllCleanups } from '../support/resource-cleanup.js';
 import { isolatedPackageUpgradeToken, runIsolatedPackageUpgrade } from '../test-support/isolated-package-upgrade-harness.js';
 import { createPackageUpgradeScenario } from '../test-support/package-upgrade-scenario.js';
 import { createInstallationFixtureRoot } from '../test-support/temporary-installation-root.js';
+import { restoreBackupArchiveToFile } from './backup-archive.js';
 import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
 import type { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import { attestStableCoreActivation } from './lifecycle-activation.js';
 import { replaceOwnedStableLauncherBytes } from './package-upgrade-activation.js';
+import { defaultMigrationsDir } from './paths.js';
 import { readStableLauncherStoreFile, writeStableLauncherStoreFile } from './stable-launcher-files.js';
 import { applyStableLauncherTransition } from './stable-launcher-store.js';
 
@@ -147,6 +151,94 @@ describe('package upgrade stable launcher replacement crash recovery', () => {
 });
 
 describe('package upgrade stable launcher replacement', () => {
+  it('recovers the encrypted schema 31 backup and rolls back after a signed schema upgrade fails to start', { timeout: 60_000 }, async () => {
+    const created = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-launcher-upgrade-31-'), roots);
+    const plan = previewRuntimeMigrations(defaultMigrationsDir, 31);
+    const scenario = createPackageUpgradeScenario(created, {
+      initialMigrationVersion: 31,
+      candidateMigrationPlan: {
+        schema: 'SAPKG_MIGRATION_PLAN_V1',
+        family: plan.schemaFamily,
+        inputMin: plan.fromVersion,
+        inputMax: plan.targetVersion - 1,
+        output: plan.targetVersion,
+        steps: plan.steps.map(({ fromVersion, toVersion, name, sha256 }) => ({
+          stepId: name,
+          fromSchema: fromVersion,
+          toSchema: toVersion,
+          scriptRelative: `db/global-migrations/${name}`,
+          scriptSha256: sha256,
+        })),
+      },
+    });
+    scenarios.push(scenario);
+    scenario.liveDatabase.exec("INSERT INTO uc_users VALUES ('migration-user','en','done',1,1)");
+    const prepared = await runIsolatedPackageUpgrade({
+      ...scenario.input,
+      isolationRoot: scenario.installationRoot,
+      isolationToken: isolatedPackageUpgradeToken(scenario.installationRoot),
+    });
+    const operation = scenario.store.readV3()!.coordinatorPayload.currentOperation;
+    if (operation?.kind !== 'PACKAGE_UPGRADE' || operation.phasePayload.backupReceipt === null) throw new Error('upgrade backup receipt is absent');
+    const archive = operation.phasePayload.backupReceipt;
+    const archivePath = join(scenario.input.backupRoot, archive.backupRelative);
+    expect(createHash('sha256').update(readFileSync(archivePath)).digest('hex')).toBe(archive.backupSha256);
+    const restoredPath = join(created, 'restored-schema-31.db');
+    const recovered = await restoreBackupArchiveToFile({
+      key: scenario.input.backupKey,
+      archivePath,
+      databasePath: restoredPath,
+      maxSchemaVersion: plan.fromVersion,
+    });
+    expect(recovered.schemaVersion).toBe(plan.fromVersion);
+    const candidate = openDatabase(join(prepared.targetPair.dataDir, 'sapilume.db'), 5_000);
+    try {
+      expect(validatedRuntimeSchemaVersion(candidate, defaultMigrationsDir)).toBe(plan.targetVersion);
+      expect(candidate.get('SELECT user_id FROM uc_users')).toEqual({ user_id: 'migration-user' });
+      expect(candidate.all('PRAGMA foreign_key_check')).toEqual([]);
+      expect(scenario.liveDatabase.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 31 });
+    } finally {
+      candidate.close();
+    }
+    const restored = openDatabase(restoredPath, 5_000);
+    try {
+      expect(validatedRuntimeSchemaVersion(restored, defaultMigrationsDir)).toBe(plan.fromVersion);
+      expect(restored.get('SELECT user_id FROM uc_users')).toEqual({ user_id: 'migration-user' });
+      expect(restored.get('SELECT active_pair_binding_id FROM app_installations')).toEqual({
+        active_pair_binding_id: scenario.previousPair.activePairBindingId,
+      });
+      expect(restored.all('PRAGMA foreign_key_check')).toEqual([]);
+    } finally {
+      restored.close();
+    }
+    scenario.liveDatabase.close();
+    const launcherPath = join(scenario.installationRoot, 'control', 'launcher', 'sapilume-stable-launcher.cjs');
+    const previousLauncher = readFileSync(launcherPath);
+    launchTransition(scenario.store, scenario.baton, ['ADVANCE_PREPARED', 'ACTIVATE_TARGET', 'WRITE_TARGET_INTENT'], randomUUID());
+    launchTransition(scenario.store, scenario.baton, ['HANDLE_TARGET_HARD_CRASH', 'SWITCH_TO_PREVIOUS']);
+    const previousAttemptId = randomUUID();
+    launchTransition(scenario.store, scenario.baton, ['WRITE_PREVIOUS_INTENT'], previousAttemptId);
+    await attestStableCoreActivation({
+      storePath: scenario.store.path,
+      generationsRoot: join(scenario.installationRoot, 'generations'),
+      backupRoot: scenario.input.backupRoot,
+      baton: scenario.baton,
+      pair: scenario.previousPair,
+      launchAttemptToken: previousAttemptId,
+      uiRoot: join(scenario.previousPair.executableRoot, scenario.previousPair.uiRootRelative),
+      nowMs: Date.now(),
+      service: new OwnedService('stable-package-service', scenario.installationRoot),
+      serviceDescriptor: { programArguments: [], environment: {}, stdoutPath: '', stderrPath: '' } as CoreServiceDescriptor,
+    });
+    const terminal = scenario.store.readV3()!;
+    expect(terminal.launcherControl.installationState).toMatchObject({ mode: 'ACTIVE', activePair: scenario.previousPair });
+    expect(terminal.launcherControl.applicationBarrier.mode).toBe('OPEN');
+    expect(terminal.coordinatorPayload.terminalReceipts.at(-1)).toMatchObject({ kind: 'PACKAGE_UPGRADE', outcome: 'ROLLED_BACK' });
+    expect(readFileSync(launcherPath)).toEqual(previousLauncher);
+    expect(existsSync(prepared.targetPair.dataDir)).toBe(false);
+    expect(existsSync(prepared.targetPair.executableRoot)).toBe(false);
+  });
+
   it('replaces the installation stable launcher with the activated generation artifact on success', { timeout: 30_000 }, async () => {
     const created = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-launcher-swap-success-'), roots);
     const scenario = createPackageUpgradeScenario(created);

@@ -1,17 +1,51 @@
-import { nativeExecutableArtifactPaths } from './composition/native-executable-artifact-paths.js';
 import { createHash } from 'node:crypto';
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { canonicalJsonScj1, parseCanonicalJsonScj1 } from './support/canonical-json.js';
+import { pathToFileURL } from 'node:url';
+import type { SqliteValue } from './adapters/sqlite/database.js';
+import { previewRuntimeMigrations, type RuntimeMigrationDatabase, runMigrations, validatedRuntimeSchemaVersion } from './adapters/sqlite/migrations.js';
 import { parseArtifactPathV1 } from './composition/artifact-path-v1.js';
+import { nativeExecutableArtifactPaths } from './composition/native-executable-artifact-paths.js';
+import { canonicalJsonScj1, parseCanonicalJsonScj1 } from './support/canonical-json.js';
 import { productionResourceCleanupPolicy } from './support/resource-cleanup.js';
 
 const invalid = (detail: string): Error => new Error(`CANDIDATE_ATTESTATION_INVALID: ${detail}`);
 const sha256 = (bytes: string | Buffer): string => createHash('sha256').update(bytes).digest('hex');
 const SHA256 = /^[0-9a-f]{64}$/u;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+
+function migrationDatabase(database: DatabaseSync): RuntimeMigrationDatabase {
+  return {
+    all: <T>(sql: string, ...parameters: SqliteValue[]) => database.prepare(sql).all(...parameters) as T[],
+    get: <T>(sql: string, ...parameters: SqliteValue[]) => database.prepare(sql).get(...parameters) as T | undefined,
+    run(sql, ...parameters) {
+      const result = database.prepare(sql).run(...parameters);
+      return { changes: Number(result.changes), lastInsertRowid: result.lastInsertRowid };
+    },
+    exec: (sql) => database.exec(sql),
+    transaction(operation) {
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const result = operation();
+        database.exec('COMMIT');
+        return result;
+      } catch (error) {
+        return productionResourceCleanupPolicy.rethrow(error, 'candidate migration failed and rollback failed', [() => database.exec('ROLLBACK')]);
+      }
+    },
+    pragmaValue: <T>(name: string) => Object.values(database.prepare(`PRAGMA ${name}`).get() ?? {})[0] as T,
+    setForeignKeyEnforcement(enabled) {
+      database.exec(`PRAGMA foreign_keys = ${enabled ? 'ON' : 'OFF'}`);
+      if (database.prepare('PRAGMA foreign_keys').get()?.['foreign_keys'] !== (enabled ? 1 : 0)) throw invalid('migration foreign key mode');
+    },
+    enableWriteAheadLog() {
+      const mode = database.prepare('PRAGMA journal_mode = WAL').get()?.['journal_mode'];
+      database.exec('PRAGMA synchronous = FULL');
+      if (mode !== 'wal' || database.prepare('PRAGMA synchronous').get()?.['synchronous'] !== 2) throw invalid('migration durability mode');
+    },
+  };
+}
 
 function openCandidateBootstrapRegularFile(path: string): number {
   // The trusted parent has already inventoried the owner-only candidate root
@@ -343,9 +377,23 @@ function run(): void {
     plan['schema'] !== 'SAPKG_MIGRATION_PLAN_V1' ||
     plan['family'] !== input['schema-family'] ||
     plan['output'] !== schemaVersion ||
+    typeof plan['inputMin'] !== 'number' ||
+    typeof plan['inputMax'] !== 'number' ||
     !Array.isArray(plan['steps'])
   )
     throw invalid('migration plan');
+  const migrationsDir = join(executableRoot, 'db', 'global-migrations');
+  const available = previewRuntimeMigrations(migrationsDir, plan['inputMin']);
+  if (available.schemaFamily !== plan['family'] || available.targetVersion !== schemaVersion || available.steps.length !== plan['steps'].length)
+    throw invalid('migration plan differs from the runtime ledger');
+  for (const [index, runtime] of available.steps.entries()) {
+    const step = plan['steps'][index] as Record<string, unknown>;
+    const scriptRelative = `db/global-migrations/${runtime.name}`;
+    if (step['fromSchema'] !== runtime.fromVersion || step['toSchema'] !== runtime.toVersion || step['scriptRelative'] !== scriptRelative)
+      throw invalid('migration step differs from the runtime ledger');
+    const script = readRegularFileExact(join(migrationsDir, runtime.name), 16 * 1024 * 1024);
+    if (sha256(script) !== step['scriptSha256']) throw invalid('migration script digest');
+  }
   const databasePath = join(dataRoot, 'sapilume.db');
   let migration: null | { fromSchema: number; toSchema: number; appliedMigrationDigest: string } = null;
   let uiSmoke: null | { indexSha256: string; health: 'PASSED'; ui: 'PASSED' } = null;
@@ -354,30 +402,12 @@ function run(): void {
     noJournal(dataRoot);
     const database = new DatabaseSync(databasePath, { timeout: 5_000 });
     try {
-      const fromSchema = databaseMetadata(database).schema_version;
-      const steps = plan['steps'] as Array<Record<string, unknown>>;
-      for (const step of steps) {
-        if (
-          step['fromSchema'] !== databaseMetadata(database).schema_version ||
-          typeof step['scriptRelative'] !== 'string' ||
-          typeof step['scriptSha256'] !== 'string'
-        )
-          throw invalid('migration step contract');
-        const script = readRegularFileExact(join(executableRoot, ...artifactPath(step['scriptRelative']).components), 16 * 1024 * 1024);
-        if (sha256(script) !== step['scriptSha256']) throw invalid('migration script digest');
-        database.exec('BEGIN IMMEDIATE');
-        try {
-          database.exec(script.toString('utf8'));
-          database.exec('COMMIT');
-        } catch (error) {
-          try {
-            database.exec('ROLLBACK');
-          } catch (rollbackError) {
-            if (process.platform === 'win32') throw new AggregateError([error, rollbackError], 'candidate migration failed and rollback failed');
-          }
-          throw error;
-        }
-      }
+      const metadata = databaseMetadata(database);
+      if (metadata.schema_family !== input['schema-family'] || metadata.restore_epoch !== restoreEpoch) throw invalid('database schema identity');
+      const fromSchema = metadata.schema_version;
+      if (fromSchema < plan['inputMin'] || fromSchema > plan['inputMax']) throw invalid('database version is outside the signed input range');
+      const applied = runMigrations(migrationDatabase(database), migrationsDir);
+      if (applied.length !== schemaVersion - fromSchema) throw invalid('runtime ledger did not apply the signed migration range');
       bindCandidateData(database, input['data-generation-id'], input['active-pair-binding-id']);
       observedRestoreEpoch = assertDatabase(database, input['schema-family'], schemaVersion, restoreEpoch).restore_epoch;
       database.exec('PRAGMA wal_checkpoint(TRUNCATE)');
@@ -395,6 +425,7 @@ function run(): void {
     try {
       database.exec('PRAGMA query_only=ON');
       observedRestoreEpoch = assertDatabase(database, input['schema-family'], schemaVersion, restoreEpoch).restore_epoch;
+      if (validatedRuntimeSchemaVersion(migrationDatabase(database), migrationsDir) !== schemaVersion) throw invalid('candidate ledger version differs');
       assertCandidateDataBinding(database, input['data-generation-id'], input['active-pair-binding-id']);
     } catch (error) {
       productionResourceCleanupPolicy.rethrow(error, 'candidate attestation failed and its database could not be closed', [() => database.close()]);

@@ -1,4 +1,3 @@
-import { cleanupAndRethrow } from '../support/resource-cleanup.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, copyFileSync, lstatSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -6,18 +5,20 @@ import { fileURLToPath } from 'node:url';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
-import { developmentExecutableContract, developmentExecutablePaths } from '../composition/development-executable-contract.js';
 import { walkArtifactFilesV1 } from '../composition/artifact-tree.js';
+import { developmentExecutableContract, developmentExecutablePaths } from '../composition/development-executable-contract.js';
 import { rootIdentityV1 } from '../composition/fs-target-discipline.js';
+import type { ActivePair } from '../composition/installation-lifecycle-contract.js';
 import { acquireInstallationLifecycleLock, type InstallationLifecycleLockBaton } from '../composition/installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from '../composition/installation-lifecycle-store.js';
 import { nativeLockDurability } from '../composition/native-lock-durability.js';
-import { defaultMigrationsDir } from '../composition/paths.js';
-import type { prepareTrustedPackageUpgrade } from '../composition/package-upgrade.js';
-import type { ActivePair } from '../composition/installation-lifecycle-contract.js';
-import { lifecyclePayloadFixture } from './installation-lifecycle-fixture.js';
-import { readSapkgTestFiles, writeSapkgTestPackage, type SapkgTestFile } from './sapkg-test-package.js';
 import type { SapkgManifestV1 } from '../composition/package-format.js';
+import type { prepareTrustedPackageUpgrade } from '../composition/package-upgrade.js';
+import { defaultMigrationsDir } from '../composition/paths.js';
+import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import { cleanupAndRethrow } from '../support/resource-cleanup.js';
+import { lifecyclePayloadFixture } from './installation-lifecycle-fixture.js';
+import { readSapkgTestFiles, type SapkgTestFile, writeSapkgTestPackage } from './sapkg-test-package.js';
 
 const invalid = (detail: string): Error => new Error(detail);
 
@@ -160,7 +161,13 @@ export function createPackageUpgradeScenario(
     baton = acquireInstallationLifecycleLock(controlRoot, 'INSTALLER', nativeLockDurability);
     store.create(payload, baton);
     const repoRoot = resolve(fileURLToPath(new URL('../../../..', import.meta.url)));
-    const files = options.packageFiles ?? readSapkgTestFiles(join(repoRoot, 'apps', 'core', 'dist', 'development-executable'));
+    const candidateFiles = options.packageFiles ?? readSapkgTestFiles(join(repoRoot, 'apps', 'core', 'dist', 'development-executable'));
+    const files =
+      options.candidateMigrationPlan === undefined
+        ? candidateFiles
+        : candidateFiles.map((file) =>
+            file.path === 'candidate/migration-plan.scj1' ? { ...file, content: Buffer.from(canonicalJsonScj1(options.candidateMigrationPlan)) } : file,
+          );
     const contract = developmentExecutableContract({
       platform,
       arch,
