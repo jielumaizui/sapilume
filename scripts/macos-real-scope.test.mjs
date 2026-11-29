@@ -134,6 +134,7 @@ const input = {
   temporaryParent: '/private/tmp',
   tempRoot: '/private/tmp/sapilume-macos-real-e559a954',
   nativeAgentRoot: '/private/tmp/sapilume-macos-real-agents-e559a954',
+  nativeRetirementArtifacts: { codex: 'b'.repeat(64), hermes: 'c'.repeat(64) },
   launchdLabel: 'com.sapilume.core.test.e559a954',
   openCodeDependenciesLockSha256: 'd'.repeat(64),
 };
@@ -224,13 +225,14 @@ test('binds the exact product SHA, every macOS-real object and child executable 
   };
   const versionByAgent = {
     'claude-code': ['claude', '2.1.299'],
-    codex: ['codex', '0.162.1'],
+    codex: ['codex', '0.172.0'],
     openclaw: ['openclaw', '2026.10.3'],
-    hermes: ['hermes', '0.22.0'],
+    hermes: ['hermes', '0.23.5'],
     opencode: ['opencode', '1.19.0'],
     cline: ['cline', '3.0.71'],
   };
   for (const command of first.childProcesses.slice(3)) {
+    assert.equal(command.nativeArtifactSha256, input.nativeRetirementArtifacts[command.cell]);
     assert.deepEqual(
       [command.nativeExecutable, command.nativeVersion],
       [macosPath.join(input.nativeAgentRoot, command.cell, 'bin', versionByAgent[command.cell][0]), versionByAgent[command.cell][1]],
@@ -244,6 +246,22 @@ test('binds the exact product SHA, every macOS-real object and child executable 
     assert.ok(command.arguments.includes('src/adapters/sqlite/judgment-feedback.integration.test.ts'));
   }
   assert.equal(new Set(first.childProcesses.map(({ arguments: args }) => JSON.stringify(args))).size, first.childProcesses.length);
+});
+
+test('binds both native delivery archives and keeps the existing macOS x64 input', () => {
+  const plan = buildMacosRealPlan(input);
+  assert.notEqual(
+    buildMacosRealPlan({ ...input, nativeRetirementArtifacts: { ...input.nativeRetirementArtifacts, codex: 'e'.repeat(64) } }).planDigest,
+    plan.planDigest,
+  );
+  assert.throws(
+    () => buildMacosRealPlan({ ...input, nativeRetirementArtifacts: { codex: 'b'.repeat(64) } }),
+    /hermes requires a verified macOS delivery artifact/u,
+  );
+  const x64 = buildMacosRealPlan({ ...input, architecture: 'x64', nativeRetirementArtifacts: undefined });
+  assert.equal(x64.childProcesses.find(({ cell }) => cell === 'codex').nativeVersion, '0.162.1');
+  assert.equal(x64.childProcesses.find(({ cell }) => cell === 'hermes').nativeVersion, '0.22.0');
+  assert.ok(x64.childProcesses.every(({ nativeArtifactSha256 }) => nativeArtifactSha256 === undefined));
 });
 
 test('binds P6 platform execution to the completed local candidate and never borrows the historical P5 candidate', () => {
@@ -302,7 +320,7 @@ test('native Agent cell fails closed when its real CLI is absent, wrong, or unpa
   const agent = buildMacosRealPlan(input).childProcesses[3];
   assert.equal(verifyMacosAgentVersion(agent, { status: 0, stdout: 'Claude Code 2.1.299\n', stderr: '' }), '2.1.299');
   const hermes = buildMacosRealPlan(input).childProcesses.find(({ cell }) => cell === 'hermes');
-  assert.equal(verifyMacosAgentVersion(hermes, { status: 0, stdout: 'Hermes Agent v0.22.0 (2026.8.3)\n', stderr: '' }), '0.22.0');
+  assert.equal(verifyMacosAgentVersion(hermes, { status: 0, stdout: 'Hermes Agent v0.23.5\n', stderr: '' }), '0.23.5');
   assert.throws(() => verifyMacosAgentVersion(hermes, { status: 0, stdout: 'Hermes Agent v0.20.6 (2026.8.3)\n', stderr: '' }), /native CLI version differs/u);
   assert.throws(() => verifyMacosAgentVersion(agent, { status: null, stdout: '', stderr: 'ENOENT' }), /native CLI did not run/u);
   assert.throws(() => verifyMacosAgentVersion(agent, { status: 0, stdout: 'Claude Code 2.1.274\n', stderr: '' }), /native CLI version differs/u);
@@ -322,10 +340,10 @@ test('prepares a fresh Hermes profile through its native CLI before requiring th
     assert.deepEqual(args, ['--version']);
     assert.equal(timeout, 15_000);
     return prepared
-      ? { status: 0, stdout: 'Hermes Agent v0.22.0\n', stderr: '' }
+      ? { status: 0, stdout: 'Hermes Agent v0.23.5\n', stderr: '' }
       : { status: 1, stdout: '', stderr: 'no dependency environment is committed for this install' };
   });
-  assert.equal(result, 'Hermes Agent v0.22.0');
+  assert.equal(result, 'Hermes Agent v0.23.5');
 });
 
 test('native preparation failures stop before version probing and do not admit a wrong version', async () => {

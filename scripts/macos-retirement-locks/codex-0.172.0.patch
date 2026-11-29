@@ -1,0 +1,1509 @@
+--- a/codex-rs/app-server/src/config_manager_service.rs
++++ b/codex-rs/app-server/src/config_manager_service.rs
+@@ -14,6 +14,7 @@
+ use codex_app_server_protocol::OverriddenMetadata;
+ use codex_app_server_protocol::WriteStatus;
+ use codex_config::CONFIG_TOML_FILE;
++use codex_config::ConfigEditLock;
+ use codex_config::ConfigLayerEntry;
+ use codex_config::ConfigLayerMetadata;
+ use codex_config::ConfigLayerSource;
+@@ -32,14 +33,13 @@
+ use codex_core::config::edit::ConfigEditsBuilder;
+ use codex_core::config::validate_feature_requirements_for_config_toml;
+ use codex_core::path_utils;
+-use codex_core::path_utils::SymlinkWritePaths;
+-use codex_core::path_utils::resolve_symlink_write_paths;
+ use codex_core::path_utils::write_atomically;
+ use codex_model_provider_info::ModelProviderInfo;
+ use codex_protocol::protocol::AskForApproval;
+ use codex_utils_absolute_path::AbsolutePathBuf;
+ use serde_json::Value as JsonValue;
+ use std::borrow::Cow;
++use std::io::ErrorKind;
+ use std::path::Path;
+ use std::path::PathBuf;
+ use thiserror::Error;
+@@ -578,32 +578,12 @@
+ async fn create_empty_user_layer(
+     config_toml: &AbsolutePathBuf,
+ ) -> Result<ConfigLayerEntry, ConfigManagerError> {
+-    let SymlinkWritePaths {
+-        read_path,
+-        write_path,
+-    } = resolve_symlink_write_paths(config_toml.as_path())
+-        .map_err(|err| ConfigManagerError::io("failed to resolve user config path", err))?;
+-    let toml_value = match read_path {
+-        Some(path) => match tokio::fs::read_to_string(&path).await {
+-            Ok(contents) => toml::from_str(&contents).map_err(|e| {
+-                ConfigManagerError::toml("failed to parse existing user config.toml", e)
+-            })?,
+-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+-                write_empty_user_config(write_path.clone()).await?;
+-                TomlValue::Table(toml::map::Map::new())
+-            }
+-            Err(err) => {
+-                return Err(ConfigManagerError::io(
+-                    "failed to read user config.toml",
+-                    err,
+-                ));
+-            }
+-        },
+-        None => {
+-            write_empty_user_config(write_path).await?;
+-            TomlValue::Table(toml::map::Map::new())
+-        }
+-    };
++    let path = config_toml.to_path_buf();
++    let toml_value = task::spawn_blocking(move || read_or_create_user_config(&path))
++        .await
++        .map_err(|err| {
++            ConfigManagerError::anyhow("config persistence task panicked", err.into())
++        })??;
+     Ok(ConfigLayerEntry::new(
+         ConfigLayerSource::User {
+             file: config_toml.clone(),
+@@ -613,11 +593,29 @@
+     ))
+ }
+ 
+-async fn write_empty_user_config(write_path: PathBuf) -> Result<(), ConfigManagerError> {
+-    task::spawn_blocking(move || write_atomically(&write_path, ""))
+-        .await
+-        .map_err(|err| ConfigManagerError::anyhow("config persistence task panicked", err.into()))?
+-        .map_err(|err| ConfigManagerError::io("failed to create empty user config.toml", err))
++fn read_or_create_user_config(path: &Path) -> Result<TomlValue, ConfigManagerError> {
++    let guard = ConfigEditLock::acquire(path)
++        .map_err(|err| ConfigManagerError::io("failed to lock user config.toml", err))?;
++    let paths = guard.paths();
++    if let Some(path) = &paths.read_path {
++        match std::fs::read_to_string(path) {
++            Ok(contents) => {
++                return toml::from_str(&contents).map_err(|err| {
++                    ConfigManagerError::toml("failed to parse existing user config.toml", err)
++                });
++            }
++            Err(err) if err.kind() == ErrorKind::NotFound => {}
++            Err(err) => {
++                return Err(ConfigManagerError::io(
++                    "failed to read user config.toml",
++                    err,
++                ));
++            }
++        }
++    }
++    write_atomically(&paths.write_path, "")
++        .map_err(|err| ConfigManagerError::io("failed to create empty user config.toml", err))?;
++    Ok(TomlValue::Table(toml::map::Map::new()))
+ }
+ 
+ fn parse_value(value: JsonValue) -> Result<Option<TomlValue>, ConfigManagerError> {
+--- a/codex-rs/cli/src/main.rs
++++ b/codex-rs/cli/src/main.rs
+@@ -1288,6 +1288,12 @@
+                 PluginSubcommand::Marketplace(mut marketplace_cli) => {
+                     prepend_config_flags(&mut marketplace_cli.config_overrides, config_overrides);
+                     marketplace_cli.run().await?;
++                }
++                PluginSubcommand::Registration { plugin } => {
++                    plugin_cmd::run_plugin_registration(plugin)?;
++                }
++                PluginSubcommand::RemoveResult { operation_key } => {
++                    plugin_cmd::run_plugin_remove_result(operation_key)?;
+                 }
+                 PluginSubcommand::Remove(args) => {
+                     let overrides = config_overrides
+--- a/codex-rs/cli/src/marketplace_cmd.rs
++++ b/codex-rs/cli/src/marketplace_cmd.rs
+@@ -2,9 +2,12 @@
+ use anyhow::Result;
+ use anyhow::bail;
+ use clap::Parser;
++use codex_config::linked_marketplace_instance;
++use codex_config::marketplace_removal_result;
+ use codex_core::config::Config;
+ use codex_core::config::ConfigOverrides;
+ use codex_core::config::LoaderOverrides;
++use codex_core::config::find_codex_home;
+ use codex_core::plugins_manager_for_config;
+ use codex_core_plugins::PluginMarketplaceUpgradeOutcome;
+ use codex_core_plugins::PluginsConfigInput;
+@@ -16,6 +19,9 @@
+ use codex_core_plugins::marketplace_add::add_marketplace;
+ use codex_core_plugins::marketplace_remove::MarketplaceRemoveOutcome;
+ use codex_core_plugins::marketplace_remove::MarketplaceRemoveRequest;
++use codex_core_plugins::marketplace_remove::git_marketplace_registration;
++use codex_core_plugins::marketplace_remove::remove_git_marketplace;
++use codex_core_plugins::marketplace_remove::remove_linked_marketplace;
+ use codex_core_plugins::marketplace_remove::remove_marketplace;
+ use codex_utils_cli::CliConfigOverrides;
+ use serde::Serialize;
+@@ -55,6 +61,12 @@
+ 
+     /// Remove a configured marketplace source by name.
+     Remove(RemoveMarketplaceArgs),
++
++    /// Read the instance of a user-owned marketplace as JSON.
++    Registration { marketplace_name: String },
++
++    /// Read the result of a conditional marketplace removal as JSON.
++    RemoveResult { operation_key: String },
+ }
+ 
+ #[derive(Debug, Parser)]
+@@ -117,6 +129,14 @@
+     #[arg(value_name = "MARKETPLACE_NAME")]
+     marketplace_name: String,
+ 
++    /// Only remove the marketplace with this registration instance.
++    #[arg(long, requires = "operation_key")]
++    expected_instance: Option<String>,
++
++    /// Durably identify the conditional removal across process restarts.
++    #[arg(long, requires = "expected_instance")]
++    operation_key: Option<String>,
++
+     /// Output remove result as JSON.
+     #[arg(long = "json")]
+     json: bool,
+@@ -128,6 +148,36 @@
+             config_overrides,
+             subcommand,
+         } = self;
++
++        match &subcommand {
++            MarketplaceSubcommand::Registration { marketplace_name } => {
++                let codex_home = find_codex_home()?;
++                let instance =
++                    match linked_marketplace_instance(codex_home.as_path(), marketplace_name)? {
++                        Some(instance) => Some(instance),
++                        None => {
++                            git_marketplace_registration(codex_home.as_path(), marketplace_name)?
++                        }
++                    };
++                println!("{}", serde_json::to_string(&instance)?);
++                return Ok(());
++            }
++            MarketplaceSubcommand::RemoveResult { operation_key } => {
++                let codex_home = find_codex_home()?;
++                let native = codex_core_plugins::native_removal::result(
++                    codex_home.as_path(),
++                    operation_key,
++                )?;
++                if let Some(result) = native.filter(|row| row.target.starts_with("marketplace:")) {
++                    println!("{}", serde_json::to_string(&result)?);
++                } else {
++                    let result = marketplace_removal_result(codex_home.as_path(), operation_key)?;
++                    println!("{}", serde_json::to_string(&result)?);
++                }
++                return Ok(());
++            }
++            _ => {}
++        }
+ 
+         let builder = cloud_config::config_builder(
+             &config_overrides,
+@@ -142,6 +192,10 @@
+             MarketplaceSubcommand::List(args) => run_list(config, args).await?,
+             MarketplaceSubcommand::Upgrade(args) => run_upgrade(config, args, builder).await?,
+             MarketplaceSubcommand::Remove(args) => run_remove(config, args).await?,
++            MarketplaceSubcommand::Registration { .. }
++            | MarketplaceSubcommand::RemoveResult { .. } => {
++                unreachable!("read-only commands return before loading config")
++            }
+         }
+ 
+         Ok(())
+@@ -401,8 +455,41 @@
+ async fn run_remove(config: Config, args: RemoveMarketplaceArgs) -> Result<()> {
+     let RemoveMarketplaceArgs {
+         marketplace_name,
++        expected_instance,
++        operation_key,
+         json,
+     } = args;
++    if let (Some(instance), Some(key)) = (expected_instance, operation_key) {
++        if instance.starts_with("git:") {
++            let result = remove_git_marketplace(
++                config.codex_home.to_path_buf(),
++                config.config_layer_stack,
++                marketplace_name,
++                instance,
++                key,
++            )
++            .await?;
++            println!("{}", serde_json::to_string(&result)?);
++            return Ok(());
++        }
++        let result = remove_linked_marketplace(
++            config.codex_home.to_path_buf(),
++            config.config_layer_stack,
++            marketplace_name,
++            instance,
++            key,
++        )
++        .await?;
++        if json {
++            println!("{}", serde_json::to_string(&result)?);
++        } else {
++            println!(
++                "Removed the planned marketplace registration `{}`.",
++                result.marketplace_name
++            );
++        }
++        return Ok(());
++    }
+     let outcome = remove_marketplace(
+         config.codex_home.to_path_buf(),
+         config.config_layer_stack,
+--- a/codex-rs/cli/src/plugin_cmd.rs
++++ b/codex-rs/cli/src/plugin_cmd.rs
+@@ -78,6 +78,12 @@
+     /// Pass either `PLUGIN@MARKETPLACE` or pass `PLUGIN` with
+     /// `--marketplace MARKETPLACE`.
+     Remove(RemovePluginArgs),
++
++    /// Read the local cache instance for PLUGIN@MARKETPLACE.
++    Registration { plugin: String },
++
++    /// Read the recorded result of a conditional local removal.
++    RemoveResult { operation_key: String },
+ }
+ 
+ #[derive(Debug, Parser)]
+@@ -131,6 +137,14 @@
+     /// Marketplace name to use when PLUGIN does not include @MARKETPLACE.
+     #[arg(long = "marketplace", short = 'm', value_name = "MARKETPLACE")]
+     marketplace_name: Option<String>,
++
++    /// Require the inspected native cache instance.
++    #[arg(long, requires = "operation_key")]
++    expected_instance: Option<String>,
++
++    /// Identify this removal across process restarts.
++    #[arg(long, requires = "expected_instance")]
++    operation_key: Option<String>,
+ 
+     /// Output remove result as JSON.
+     #[arg(long = "json")]
+@@ -679,6 +693,23 @@
+     }
+ }
+ 
++pub fn run_plugin_registration(plugin: String) -> Result<()> {
++    let plugin_id = PluginId::parse(&plugin)?;
++    let home = find_codex_home()?;
++    let store = codex_core_plugins::store::PluginStore::try_new(home.to_path_buf())?;
++    let instance =
++        codex_core_plugins::native_removal::instance(store.plugin_base_root(&plugin_id).as_path())?;
++    println!("{}", serde_json::to_string(&instance)?);
++    Ok(())
++}
++
++pub fn run_plugin_remove_result(operation_key: String) -> Result<()> {
++    let home = find_codex_home()?;
++    let result = codex_core_plugins::native_removal::result(home.as_path(), &operation_key)?;
++    println!("{}", serde_json::to_string(&result)?);
++    Ok(())
++}
++
+ pub async fn run_plugin_remove(
+     overrides: Vec<(String, toml::Value)>,
+     args: RemovePluginArgs,
+@@ -686,10 +717,24 @@
+     let RemovePluginArgs {
+         plugin,
+         marketplace_name,
++        expected_instance,
++        operation_key,
+         json,
+     } = args;
+     let selection = parse_plugin_selection(plugin, marketplace_name)?;
+     let context = load_plugin_command_context(overrides, Some(&selection.marketplace_name)).await?;
++    if let (Some(instance), Some(key)) = (expected_instance, operation_key) {
++        ensure!(
++            selection.marketplace_name != REMOTE_GLOBAL_MARKETPLACE_NAME,
++            "conditional removal requires a local registry"
++        );
++        let result = context
++            .manager
++            .uninstall_plugin_if_instance(selection.plugin_key, instance, key)
++            .await?;
++        println!("{}", serde_json::to_string(&result)?);
++        return Ok(());
++    }
+ 
+     if selection.marketplace_name == REMOTE_GLOBAL_MARKETPLACE_NAME {
+         ensure!(
+--- a/codex-rs/config/Cargo.toml
++++ b/codex-rs/config/Cargo.toml
+@@ -47,6 +47,7 @@
+ tonic = { workspace = true, features = ["tls-native-roots", "tls-ring"] }
+ tonic-prost = { workspace = true }
+ tracing = { workspace = true }
++uuid = { workspace = true, features = ["v4"] }
+ wildmatch = { workspace = true }
+ 
+ [target.'cfg(unix)'.dependencies]
+--- a/codex-rs/config/src/config_toml.rs
++++ b/codex-rs/config/src/config_toml.rs
+@@ -526,6 +526,10 @@
+     #[serde(default)]
+     pub marketplaces: HashMap<String, MarketplaceConfig>,
+ 
++    /// Durable results of conditional linked marketplace removals, keyed by operation ID.
++    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
++    pub marketplace_removal_results: HashMap<String, crate::MarketplaceRemovalResult>,
++
+     /// Centralized feature flags (new). Prefer this over individual toggles.
+     #[serde(default)]
+     // Injects known feature keys into the schema and forbids unknown keys.
+diff --git a/codex-rs/config/src/edit_lock.rs b/codex-rs/config/src/edit_lock.rs
+new file mode 100644
+--- /dev/null
++++ b/codex-rs/config/src/edit_lock.rs
+@@ -0,0 +1,42 @@
++use std::ffi::OsString;
++use std::fs;
++use std::io;
++use std::path::Path;
++
++use codex_utils_path::SymlinkWritePaths;
++use codex_utils_path::resolve_symlink_write_paths;
++
++/// Serializes native config edits across processes from read through publication.
++/// Lock a stable sibling because replacing the config changes its inode.
++pub struct ConfigEditLock {
++    paths: SymlinkWritePaths,
++    _lock: fs::File,
++}
++
++impl ConfigEditLock {
++    pub fn acquire(config_path: &Path) -> io::Result<Self> {
++        let paths = resolve_symlink_write_paths(config_path)?;
++        let parent = paths.write_path.parent().ok_or_else(|| {
++            io::Error::new(io::ErrorKind::InvalidInput, "config path has no parent")
++        })?;
++        let name = paths.write_path.file_name().ok_or_else(|| {
++            io::Error::new(io::ErrorKind::InvalidInput, "config path has no file name")
++        })?;
++        fs::create_dir_all(parent)?;
++        let mut lock_name = OsString::from(".");
++        lock_name.push(name);
++        lock_name.push(".edit-lock");
++        let lock = fs::OpenOptions::new()
++            .create(true)
++            .truncate(false)
++            .read(true)
++            .write(true)
++            .open(parent.join(lock_name))?;
++        lock.lock()?;
++        Ok(Self { paths, _lock: lock })
++    }
++
++    pub fn paths(&self) -> &SymlinkWritePaths {
++        &self.paths
++    }
++}
+--- a/codex-rs/config/src/lib.rs
++++ b/codex-rs/config/src/lib.rs
+@@ -14,6 +14,7 @@
+ pub mod config_toml;
+ mod constraint;
+ mod diagnostics;
++mod edit_lock;
+ mod filesystem_constraints;
+ mod fingerprint;
+ mod guardian;
+@@ -58,6 +59,8 @@
+ pub mod types;
+ 
+ pub const CONFIG_TOML_FILE: &str = "config.toml";
++
++pub use edit_lock::ConfigEditLock;
+ 
+ pub use application_requirements::ApplicationNetworkRequirementsToml;
+ pub use application_requirements::ApplicationRequirementsToml;
+@@ -183,8 +186,15 @@
+ pub use host_name::os_host_name;
+ pub use in_app_browser_requirements::InAppBrowserRequirementsToml;
+ pub use marketplace_edit::MarketplaceConfigUpdate;
++pub use marketplace_edit::MarketplaceRemovalResult;
+ pub use marketplace_edit::RemoveMarketplaceConfigOutcome;
++pub use marketplace_edit::check_git_marketplace_instance;
++pub use marketplace_edit::git_marketplace_instance;
++pub use marketplace_edit::linked_marketplace_instance;
++pub use marketplace_edit::marketplace_removal_result;
+ pub use marketplace_edit::record_user_marketplace;
++pub use marketplace_edit::remove_linked_marketplace_if_instance;
++pub use marketplace_edit::remove_locked_user_marketplace_config;
+ pub use marketplace_edit::remove_user_marketplace;
+ pub use marketplace_edit::remove_user_marketplace_config;
+ pub use mcp_edit::load_global_mcp_servers;
+@@ -215,6 +225,7 @@
+ pub use permission_config::resolve_permission_config;
+ pub use permission_config::translate_legacy_permissions;
+ pub use plugin_edit::PluginConfigEdit;
++pub use plugin_edit::apply_locked_user_plugin_config_edits;
+ pub use plugin_edit::apply_user_plugin_config_edits;
+ pub use plugin_edit::clear_user_plugin;
+ pub use plugin_edit::set_user_plugin_enabled;
+--- a/codex-rs/config/src/marketplace_edit.rs
++++ b/codex-rs/config/src/marketplace_edit.rs
+@@ -3,13 +3,21 @@
+ use std::path::Path;
+ 
+ use codex_utils_path::paths_match_after_normalization;
++use codex_utils_path::resolve_symlink_write_paths;
++use codex_utils_path::write_atomically;
++use schemars::JsonSchema;
++use serde::Deserialize;
++use serde::Serialize;
+ use toml_edit::DocumentMut;
++use toml_edit::InlineTable;
+ use toml_edit::Item as TomlItem;
+ use toml_edit::Table as TomlTable;
+ use toml_edit::Value as TomlValue;
+ use toml_edit::value;
++use uuid::Uuid;
+ 
+ use crate::CONFIG_TOML_FILE;
++use crate::ConfigEditLock;
+ 
+ pub struct MarketplaceConfigUpdate<'a> {
+     pub source_type: &'a str,
+@@ -25,16 +33,190 @@
+     NameCaseMismatch { configured_name: String },
+ }
+ 
++const REMOVAL_RESULTS: &str = "marketplace_removal_results";
++
++/// The registration and this result were committed together.
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
++#[schemars(deny_unknown_fields)]
++pub struct MarketplaceRemovalResult {
++    pub operation_key: String,
++    pub marketplace_name: String,
++    pub expected_instance: String,
++}
++
++pub fn linked_marketplace_instance(
++    codex_home: &Path,
++    name: &str,
++) -> std::io::Result<Option<String>> {
++    Ok(registration_instance(&read_user_document(codex_home)?, name, "local").map(str::to_owned))
++}
++
++pub fn git_marketplace_instance(codex_home: &Path, name: &str) -> std::io::Result<Option<String>> {
++    Ok(registration_instance(&read_user_document(codex_home)?, name, "git").map(str::to_owned))
++}
++
++pub fn check_git_marketplace_instance(
++    guard: &ConfigEditLock,
++    name: &str,
++    expected: &str,
++    allow_missing: bool,
++) -> std::io::Result<()> {
++    let doc = read_or_create_document(marketplace_config_target(guard.paths())?)?;
++    let exists = doc
++        .get("marketplaces")
++        .and_then(|table| table.get(name))
++        .is_some();
++    if registration_instance(&doc, name, "git") == Some(expected) || (allow_missing && !exists) {
++        return Ok(());
++    }
++    Err(std::io::Error::other(
++        "Git marketplace registration instance changed",
++    ))
++}
++
++pub fn marketplace_removal_result(
++    codex_home: &Path,
++    operation_key: &str,
++) -> std::io::Result<Option<MarketplaceRemovalResult>> {
++    validate_id(operation_key)?;
++    removal_result(&read_user_document(codex_home)?, operation_key)
++}
++
++pub fn remove_linked_marketplace_if_instance(
++    codex_home: &Path,
++    name: &str,
++    expected_instance: &str,
++    operation_key: &str,
++    installed_root: &Path,
++) -> std::io::Result<MarketplaceRemovalResult> {
++    validate_id(expected_instance)?;
++    validate_id(operation_key)?;
++    let guard = ConfigEditLock::acquire(&codex_home.join(CONFIG_TOML_FILE))?;
++    let config_path = marketplace_config_target(guard.paths())?;
++    let mut doc = read_or_create_document(config_path)?;
++    let result = MarketplaceRemovalResult {
++        operation_key: operation_key.to_owned(),
++        marketplace_name: name.to_owned(),
++        expected_instance: expected_instance.to_owned(),
++    };
++    if let Some(saved) = removal_result(&doc, operation_key)? {
++        return if saved == result {
++            Ok(saved)
++        } else {
++            Err(std::io::Error::new(
++                ErrorKind::AlreadyExists,
++                "operation key belongs to another marketplace removal",
++            ))
++        };
++    }
++    if registration_instance(&doc, name, "local") != Some(expected_instance) {
++        return Err(std::io::Error::new(
++            ErrorKind::InvalidInput,
++            "linked marketplace registration instance changed",
++        ));
++    }
++    if codex_utils_path::symlink_metadata_if_exists(installed_root)?.is_some() {
++        return Err(std::io::Error::new(
++            ErrorKind::InvalidInput,
++            "marketplace has an installed snapshot",
++        ));
++    }
++    if remove_marketplace(&mut doc, name) != RemoveMarketplaceConfigOutcome::Removed {
++        return Err(std::io::Error::new(
++            ErrorKind::InvalidData,
++            "linked marketplace registration could not be removed",
++        ));
++    }
++    let mut receipt = InlineTable::new();
++    receipt.insert("operation_key", TomlValue::from(operation_key));
++    receipt.insert("marketplace_name", TomlValue::from(name));
++    receipt.insert("expected_instance", TomlValue::from(expected_instance));
++    doc[REMOVAL_RESULTS][operation_key] = value(receipt);
++    write_atomically(config_path, &doc.to_string())?;
++    Ok(result)
++}
++
++fn validate_id(id: &str) -> std::io::Result<()> {
++    if Uuid::parse_str(id).is_ok_and(|uuid| uuid.get_version_num() == 4 && uuid.to_string() == id) {
++        return Ok(());
++    }
++    Err(std::io::Error::new(
++        ErrorKind::InvalidInput,
++        "expected a canonical UUIDv4",
++    ))
++}
++
++fn registration_instance<'a>(
++    doc: &'a DocumentMut,
++    name: &str,
++    source_type: &str,
++) -> Option<&'a str> {
++    let marketplace = doc.get("marketplaces")?.get(name)?;
++    if marketplace.get("source_type").and_then(TomlItem::as_str) != Some(source_type) {
++        return None;
++    }
++    let id = marketplace.get("registration_instance")?.as_str()?;
++    validate_id(id).ok()?;
++    Some(id)
++}
++
++fn removal_result(
++    doc: &DocumentMut,
++    operation_key: &str,
++) -> std::io::Result<Option<MarketplaceRemovalResult>> {
++    let Some(results) = doc.get(REMOVAL_RESULTS) else {
++        return Ok(None);
++    };
++    let results = results.as_table_like().ok_or_else(|| {
++        std::io::Error::new(
++            ErrorKind::InvalidData,
++            "expected a marketplace removal results table",
++        )
++    })?;
++    let Some(saved) = results.get(operation_key) else {
++        return Ok(None);
++    };
++    let field = |key| {
++        saved
++            .get(key)
++            .and_then(TomlItem::as_str)
++            .filter(|text| !text.is_empty())
++            .map(str::to_owned)
++            .ok_or_else(|| {
++                std::io::Error::new(ErrorKind::InvalidData, "invalid marketplace removal result")
++            })
++    };
++    let receipt = MarketplaceRemovalResult {
++        operation_key: field("operation_key")?,
++        marketplace_name: field("marketplace_name")?,
++        expected_instance: field("expected_instance")?,
++    };
++    if receipt.operation_key != operation_key {
++        return Err(std::io::Error::new(
++            ErrorKind::InvalidData,
++            "marketplace operation result key mismatch",
++        ));
++    }
++    validate_id(&receipt.expected_instance)?;
++    Ok(Some(receipt))
++}
++
++fn read_user_document(codex_home: &Path) -> std::io::Result<DocumentMut> {
++    let path = codex_home.join(CONFIG_TOML_FILE);
++    let paths = resolve_symlink_write_paths(&path)?;
++    read_or_create_document(marketplace_config_target(&paths)?)
++}
++
+ pub fn record_user_marketplace(
+     codex_home: &Path,
+     marketplace_name: &str,
+     update: &MarketplaceConfigUpdate<'_>,
+ ) -> std::io::Result<()> {
+-    let config_path = codex_home.join(CONFIG_TOML_FILE);
+-    let mut doc = read_or_create_document(&config_path)?;
++    let guard = ConfigEditLock::acquire(&codex_home.join(CONFIG_TOML_FILE))?;
++    let config_path = marketplace_config_target(guard.paths())?;
++    let mut doc = read_or_create_document(config_path)?;
+     upsert_marketplace(&mut doc, marketplace_name, update);
+-    fs::create_dir_all(codex_home)?;
+-    fs::write(config_path, doc.to_string())
++    write_atomically(config_path, &doc.to_string())
+ }
+ 
+ pub fn remove_user_marketplace(codex_home: &Path, marketplace_name: &str) -> std::io::Result<bool> {
+@@ -46,8 +228,16 @@
+     codex_home: &Path,
+     marketplace_name: &str,
+ ) -> std::io::Result<RemoveMarketplaceConfigOutcome> {
+-    let config_path = codex_home.join(CONFIG_TOML_FILE);
+-    let mut doc = match fs::read_to_string(&config_path) {
++    let guard = ConfigEditLock::acquire(&codex_home.join(CONFIG_TOML_FILE))?;
++    remove_locked_user_marketplace_config(&guard, marketplace_name)
++}
++
++pub fn remove_locked_user_marketplace_config(
++    guard: &ConfigEditLock,
++    marketplace_name: &str,
++) -> std::io::Result<RemoveMarketplaceConfigOutcome> {
++    let config_path = marketplace_config_target(guard.paths())?;
++    let mut doc = match fs::read_to_string(config_path) {
+         Ok(raw) => raw
+             .parse::<DocumentMut>()
+             .map_err(|err| std::io::Error::new(ErrorKind::InvalidData, err))?,
+@@ -62,9 +252,19 @@
+         return Ok(outcome);
+     }
+ 
+-    fs::create_dir_all(codex_home)?;
+-    fs::write(config_path, doc.to_string())?;
++    write_atomically(config_path, &doc.to_string())?;
+     Ok(RemoveMarketplaceConfigOutcome::Removed)
++}
++
++fn marketplace_config_target(
++    paths: &codex_utils_path::SymlinkWritePaths,
++) -> std::io::Result<&Path> {
++    paths.read_path.as_deref().ok_or_else(|| {
++        std::io::Error::other(format!(
++            "failed to resolve marketplace configuration path {}",
++            paths.write_path.display()
++        ))
++    })
+ }
+ 
+ fn read_or_create_document(config_path: &Path) -> std::io::Result<DocumentMut> {
+@@ -101,21 +301,29 @@
+     };
+     let mut entry = TomlTable::new();
+     entry.set_implicit(false);
+-    if let Some(existing) = marketplaces.get(marketplace_name)
+-        && existing.get("source_type").and_then(TomlItem::as_str) == Some(update.source_type)
+-        && existing
+-            .get("source")
+-            .and_then(TomlItem::as_str)
+-            .is_some_and(|source| match update.source_type {
+-                "local" => paths_match_after_normalization(source, update.source),
+-                _ => source == update.source,
+-            })
+-        && let Some(auto_update) = existing.get("auto_update")
+-    {
++    let existing = marketplaces.get(marketplace_name).filter(|existing| {
++        existing.get("source_type").and_then(TomlItem::as_str) == Some(update.source_type)
++            && existing
++                .get("source")
++                .and_then(TomlItem::as_str)
++                .is_some_and(|source| match update.source_type {
++                    "local" => paths_match_after_normalization(source, update.source),
++                    _ => source == update.source,
++                })
++    });
++    if let Some(auto_update) = existing.and_then(|entry| entry.get("auto_update")) {
+         entry["auto_update"] = auto_update.clone();
+     }
+     entry["source_type"] = value(update.source_type.to_string());
+     entry["source"] = value(update.source.to_string());
++    if matches!(update.source_type, "local" | "git") {
++        let instance = existing
++            .and_then(|entry| entry.get("registration_instance"))
++            .and_then(TomlItem::as_str)
++            .filter(|id| validate_id(id).is_ok())
++            .map_or_else(|| Uuid::new_v4().to_string(), str::to_owned);
++        entry["registration_instance"] = value(instance);
++    }
+     if let Some(ref_name) = update.ref_name {
+         entry["ref"] = value(ref_name.to_string());
+     }
+@@ -197,6 +405,78 @@
+     use tempfile::TempDir;
+ 
+     #[test]
++    fn marketplace_edits_preserve_the_preimage_on_open_config_handles() {
++        use std::io::Read;
++
++        let home = TempDir::new().unwrap();
++        let config = home.path().join(CONFIG_TOML_FILE);
++        let original = "model = \"gpt-5\"\n";
++        fs::write(&config, original).unwrap();
++
++        let read_preimage = |mut opened: fs::File| {
++            let mut contents = String::new();
++            opened.read_to_string(&mut contents).unwrap();
++            contents
++        };
++        let before_add = fs::File::open(&config).unwrap();
++        record_user_marketplace(
++            home.path(),
++            "debug",
++            &MarketplaceConfigUpdate {
++                source_type: "local",
++                source: "/an-isolated-marketplace",
++                ref_name: None,
++                sparse_paths: &[],
++            },
++        )
++        .unwrap();
++        let added = fs::read_to_string(&config).unwrap();
++        assert!(added.contains("[marketplaces.debug]"));
++        let before_remove = fs::File::open(&config).unwrap();
++        assert!(remove_user_marketplace(home.path(), "debug").unwrap());
++        assert!(
++            !fs::read_to_string(&config)
++                .unwrap()
++                .contains("marketplaces")
++        );
++        assert_eq!(read_preimage(before_add), original);
++        assert_eq!(read_preimage(before_remove), added);
++    }
++
++    #[cfg(unix)]
++    #[test]
++    fn marketplace_edits_keep_a_relative_user_config_symlink() {
++        let home = TempDir::new().unwrap();
++        let config = home.path().join(CONFIG_TOML_FILE);
++        let target = home.path().join("managed.toml");
++        fs::write(&target, "model = \"gpt-5\"\n").unwrap();
++        std::os::unix::fs::symlink("managed.toml", &config).unwrap();
++        record_user_marketplace(
++            home.path(),
++            "debug",
++            &MarketplaceConfigUpdate {
++                source_type: "local",
++                source: "/an-isolated-marketplace",
++                ref_name: None,
++                sparse_paths: &[],
++            },
++        )
++        .unwrap();
++        assert!(
++            fs::read_to_string(&target)
++                .unwrap()
++                .contains("[marketplaces.debug]")
++        );
++        assert!(remove_user_marketplace(home.path(), "debug").unwrap());
++        assert_eq!(fs::read_link(&config).unwrap(), Path::new("managed.toml"));
++        assert!(
++            !fs::read_to_string(&target)
++                .unwrap()
++                .contains("marketplaces")
++        );
++    }
++
++    #[test]
+     fn record_user_marketplace_omits_runtime_update_metadata() {
+         let codex_home = TempDir::new().unwrap();
+         let update = MarketplaceConfigUpdate {
+--- a/codex-rs/config/src/plugin_edit.rs
++++ b/codex-rs/config/src/plugin_edit.rs
+@@ -2,7 +2,6 @@
+ use std::io::ErrorKind;
+ use std::path::Path;
+ 
+-use codex_utils_path::resolve_symlink_write_paths;
+ use codex_utils_path::write_atomically;
+ use tokio::task;
+ use toml_edit::DocumentMut;
+@@ -11,6 +10,7 @@
+ use toml_edit::value;
+ 
+ use crate::CONFIG_TOML_FILE;
++use crate::ConfigEditLock;
+ 
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ pub enum PluginConfigEdit {
+@@ -56,7 +56,15 @@
+     }
+ 
+     let config_path = codex_home.join(CONFIG_TOML_FILE);
+-    let write_paths = resolve_symlink_write_paths(&config_path)?;
++    let guard = ConfigEditLock::acquire(&config_path)?;
++    apply_locked_user_plugin_config_edits(&guard, edits)
++}
++
++pub fn apply_locked_user_plugin_config_edits(
++    guard: &ConfigEditLock,
++    edits: Vec<PluginConfigEdit>,
++) -> std::io::Result<()> {
++    let write_paths = guard.paths();
+     let mut doc = read_or_create_document(write_paths.read_path.as_deref())?;
+     let mut mutated = false;
+     for edit in edits {
+--- a/codex-rs/config/src/types.rs
++++ b/codex-rs/config/src/types.rs
+@@ -1291,6 +1291,9 @@
+ #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default, JsonSchema)]
+ #[schemars(deny_unknown_fields)]
+ pub struct MarketplaceConfig {
++    /// Instance assigned by Codex when it registers a linked local marketplace.
++    #[serde(default)]
++    pub registration_instance: Option<String>,
+     /// Check for updates to installed Git plugins from this marketplace when plugins are listed.
+     #[serde(default)]
+     pub auto_update: bool,
+--- a/codex-rs/core-plugins/src/lib.rs
++++ b/codex-rs/core-plugins/src/lib.rs
+@@ -20,6 +20,7 @@
+ pub mod marketplace_remove;
+ mod marketplace_staging;
+ pub mod marketplace_upgrade;
++pub mod native_removal;
+ mod npm_source;
+ mod plugin_bundle_archive;
+ mod plugin_measurement_references;
+--- a/codex-rs/core-plugins/src/manager.rs
++++ b/codex-rs/core-plugins/src/manager.rs
+@@ -2628,6 +2628,42 @@
+         self.uninstall_plugin_id(plugin_id).await
+     }
+ 
++    pub async fn uninstall_plugin_if_instance(
++        &self,
++        plugin_id: String,
++        expected_instance: String,
++        operation_key: String,
++    ) -> Result<crate::native_removal::RemovalResult, PluginUninstallError> {
++        let plugin_id = PluginId::parse(&plugin_id)?;
++        let store = self.store.clone();
++        let home = self.codex_home.clone();
++        tokio::task::spawn_blocking(move || {
++            let lease = crate::native_removal::RemovalLease::acquire(home.as_path())?;
++            let guard = codex_config::ConfigEditLock::acquire(
++                &home.as_path().join(codex_config::CONFIG_TOML_FILE),
++            )?;
++            let key = plugin_id.as_key();
++            let root = store.plugin_base_root(&plugin_id);
++            Ok(lease.remove(
++                &format!("plugin:{key}"),
++                &expected_instance,
++                &operation_key,
++                root.as_path(),
++                &expected_instance,
++                || Ok(()),
++                || {
++                    codex_config::apply_locked_user_plugin_config_edits(
++                        &guard,
++                        vec![codex_config::PluginConfigEdit::Clear { plugin_key: key }],
++                    )
++                },
++            )?)
++        })
++        .await
++        .map_err(PluginUninstallError::join)?
++        .map_err(|err: std::io::Error| anyhow::Error::from(err).into())
++    }
++
+     pub async fn uninstall_plugin_with_remote_sync(
+         &self,
+         config: &PluginsConfigInput,
+--- a/codex-rs/core-plugins/src/store.rs
++++ b/codex-rs/core-plugins/src/store.rs
+@@ -325,6 +325,13 @@
+         }
+         validate_plugin_version_segment(&plugin_version).map_err(PluginStoreError::Invalid)?;
+         let installed_path = self.plugin_root(&plugin_id, &plugin_version);
++        let lease = crate::native_removal::RemovalLease::acquire(self.codex_home.as_path())
++            .map_err(|err| PluginStoreError::io("failed to lock plugin cache", err))?;
++        lease
++            .require_available(&format!("plugin:{}", plugin_id.as_key()))
++            .map_err(|err| {
++                PluginStoreError::io("plugin cache is owned by a pending removal", err)
++            })?;
+         replace_plugin_root_atomically(
+             source_path.as_path(),
+             self.plugin_base_root(&plugin_id).as_path(),
+@@ -341,6 +348,13 @@
+     }
+ 
+     pub fn uninstall(&self, plugin_id: &PluginId) -> Result<(), PluginStoreError> {
++        let lease = crate::native_removal::RemovalLease::acquire(self.codex_home.as_path())
++            .map_err(|err| PluginStoreError::io("failed to lock plugin cache", err))?;
++        lease
++            .require_available(&format!("plugin:{}", plugin_id.as_key()))
++            .map_err(|err| {
++                PluginStoreError::io("plugin cache is owned by a pending removal", err)
++            })?;
+         remove_existing_target(self.plugin_base_root(plugin_id).as_path())
+     }
+ 
+--- a/codex-rs/core-plugins/src/marketplace_remove.rs
++++ b/codex-rs/core-plugins/src/marketplace_remove.rs
+@@ -2,8 +2,10 @@
+ use codex_config::CONFIG_TOML_FILE;
+ use codex_config::ConfigLayerSource;
+ use codex_config::ConfigLayerStack;
++use codex_config::MarketplaceRemovalResult;
+ use codex_config::RemoveMarketplaceConfigOutcome;
+ use codex_config::format_config_layer_source;
++use codex_config::remove_linked_marketplace_if_instance;
+ use codex_config::remove_user_marketplace_config;
+ use codex_plugin::validate_plugin_segment;
+ use codex_utils_absolute_path::AbsolutePathBuf;
+@@ -52,7 +54,137 @@
+     request: MarketplaceRemoveRequest,
+ ) -> Result<MarketplaceRemoveOutcome, MarketplaceRemoveError> {
+     let marketplace_name = request.marketplace_name;
+-    validate_plugin_segment(&marketplace_name, "marketplace name")
++    require_user_marketplace(codex_home, config_layer_stack, &marketplace_name)?;
++
++    let lease =
++        crate::native_removal::RemovalLease::acquire(codex_home).map_err(retirement_error)?;
++    lease
++        .require_available(&format!("marketplace:{marketplace_name}"))
++        .map_err(retirement_error)?;
++    let destination = marketplace_install_root(codex_home).join(&marketplace_name);
++    let config_outcome =
++        remove_user_marketplace_config(codex_home, &marketplace_name).map_err(|err| {
++            MarketplaceRemoveError::Internal(format!(
++                "failed to remove marketplace '{marketplace_name}' from user config.toml: {err}"
++            ))
++        })?;
++    if let RemoveMarketplaceConfigOutcome::NameCaseMismatch { configured_name } = &config_outcome {
++        return Err(MarketplaceRemoveError::InvalidRequest(format!(
++            "marketplace `{marketplace_name}` does not match configured marketplace `{configured_name}` exactly"
++        )));
++    }
++
++    let removed_config = config_outcome == RemoveMarketplaceConfigOutcome::Removed;
++    let removed_installed_root = remove_marketplace_root(&destination)?;
++
++    if removed_installed_root.is_none() && !removed_config {
++        return Err(MarketplaceRemoveError::InvalidRequest(format!(
++            "marketplace `{marketplace_name}` is not configured or installed"
++        )));
++    }
++
++    Ok(MarketplaceRemoveOutcome {
++        marketplace_name,
++        removed_installed_root,
++    })
++}
++
++/// Conditionally retire a linked local marketplace. Its registration and result share the
++/// existing user config transaction; installed Git snapshots have a separate lifetime.
++pub async fn remove_linked_marketplace(
++    codex_home: PathBuf,
++    config_layer_stack: ConfigLayerStack,
++    marketplace_name: String,
++    expected_instance: String,
++    operation_key: String,
++) -> Result<MarketplaceRemovalResult, MarketplaceRemoveError> {
++    tokio::task::spawn_blocking(move || {
++        require_user_marketplace(&codex_home, &config_layer_stack, &marketplace_name)?;
++        let installed_root = marketplace_install_root(&codex_home).join(&marketplace_name);
++        remove_linked_marketplace_if_instance(
++            &codex_home,
++            &marketplace_name,
++            &expected_instance,
++            &operation_key,
++            &installed_root,
++        )
++        .map_err(|err| {
++            MarketplaceRemoveError::Internal(format!(
++                "failed to remove linked marketplace '{marketplace_name}': {err}"
++            ))
++        })
++    })
++    .await
++    .map_err(|err| {
++        MarketplaceRemoveError::Internal(format!("failed to remove linked marketplace: {err}"))
++    })?
++}
++
++pub fn git_marketplace_registration(home: &Path, name: &str) -> std::io::Result<Option<String>> {
++    validate_plugin_segment(name, "marketplace name")
++        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidInput, err))?;
++    let Some(registration) = codex_config::git_marketplace_instance(home, name)? else {
++        return Ok(None);
++    };
++    let root = marketplace_install_root(home).join(name);
++    Ok(crate::native_removal::instance(&root)?.map(|cache| format!("git:{registration}:{cache}")))
++}
++
++pub async fn remove_git_marketplace(
++    home: PathBuf,
++    layers: ConfigLayerStack,
++    name: String,
++    expected: String,
++    key: String,
++) -> Result<crate::native_removal::RemovalResult, MarketplaceRemoveError> {
++    tokio::task::spawn_blocking(move || {
++        require_user_marketplace(&home, &layers, &name)?;
++        let (registration, cache_instance) = expected
++            .strip_prefix("git:")
++            .and_then(|id| id.split_once(':'))
++            .ok_or_else(|| {
++                MarketplaceRemoveError::InvalidRequest("invalid Git marketplace instance".into())
++            })?;
++        let lease =
++            crate::native_removal::RemovalLease::acquire(&home).map_err(retirement_error)?;
++        let guard = codex_config::ConfigEditLock::acquire(&home.join(CONFIG_TOML_FILE))
++            .map_err(retirement_error)?;
++        let root = marketplace_install_root(&home).join(&name);
++        lease
++            .remove(
++                &format!("marketplace:{name}"),
++                &expected,
++                &key,
++                &root,
++                cache_instance,
++                || codex_config::check_git_marketplace_instance(&guard, &name, registration, false),
++                || {
++                    codex_config::check_git_marketplace_instance(
++                        &guard,
++                        &name,
++                        registration,
++                        true,
++                    )?;
++                    codex_config::remove_locked_user_marketplace_config(&guard, &name)?;
++                    Ok(())
++                },
++            )
++            .map_err(retirement_error)
++    })
++    .await
++    .map_err(|err| MarketplaceRemoveError::Internal(err.to_string()))?
++}
++
++fn retirement_error(err: std::io::Error) -> MarketplaceRemoveError {
++    MarketplaceRemoveError::Internal(format!("marketplace removal transaction: {err}"))
++}
++
++fn require_user_marketplace(
++    codex_home: &Path,
++    config_layer_stack: &ConfigLayerStack,
++    marketplace_name: &str,
++) -> Result<(), MarketplaceRemoveError> {
++    validate_plugin_segment(marketplace_name, "marketplace name")
+         .map_err(MarketplaceRemoveError::InvalidRequest)?;
+ 
+     // Removing a user override must not delete a snapshot still referenced by
+@@ -69,7 +201,7 @@
+             .is_some_and(|marketplaces| {
+                 marketplaces
+                     .keys()
+-                    .any(|name| name.eq_ignore_ascii_case(&marketplace_name))
++                    .any(|name| name.eq_ignore_ascii_case(marketplace_name))
+             })
+     }) {
+         let source = format_config_layer_source(&layer.name, CONFIG_TOML_FILE);
+@@ -78,32 +210,7 @@
+         )));
+     }
+ 
+-    let destination = marketplace_install_root(codex_home).join(&marketplace_name);
+-    let config_outcome =
+-        remove_user_marketplace_config(codex_home, &marketplace_name).map_err(|err| {
+-            MarketplaceRemoveError::Internal(format!(
+-                "failed to remove marketplace '{marketplace_name}' from user config.toml: {err}"
+-            ))
+-        })?;
+-    if let RemoveMarketplaceConfigOutcome::NameCaseMismatch { configured_name } = &config_outcome {
+-        return Err(MarketplaceRemoveError::InvalidRequest(format!(
+-            "marketplace `{marketplace_name}` does not match configured marketplace `{configured_name}` exactly"
+-        )));
+-    }
+-
+-    let removed_config = config_outcome == RemoveMarketplaceConfigOutcome::Removed;
+-    let removed_installed_root = remove_marketplace_root(&destination)?;
+-
+-    if removed_installed_root.is_none() && !removed_config {
+-        return Err(MarketplaceRemoveError::InvalidRequest(format!(
+-            "marketplace `{marketplace_name}` is not configured or installed"
+-        )));
+-    }
+-
+-    Ok(MarketplaceRemoveOutcome {
+-        marketplace_name,
+-        removed_installed_root,
+-    })
++    Ok(())
+ }
+ 
+ fn remove_marketplace_root(root: &Path) -> Result<Option<AbsolutePathBuf>, MarketplaceRemoveError> {
+--- a/codex-rs/core-plugins/src/marketplace_add.rs
++++ b/codex-rs/core-plugins/src/marketplace_add.rs
+@@ -103,6 +103,16 @@
+         ));
+     }
+ 
++    let lease = crate::native_removal::RemovalLease::acquire(codex_home).map_err(|err| {
++        MarketplaceAddError::Internal(format!("failed to lock marketplace cache: {err}"))
++    })?;
++    let ensure_available = |name: &str| {
++        lease
++            .require_available(&format!("marketplace:{name}"))
++            .map_err(|err| {
++                MarketplaceAddError::Internal(format!("marketplace is being removed: {err}"))
++            })
++    };
+     let install_root = marketplace_install_root(codex_home);
+     fs::create_dir_all(&install_root).map_err(|err| {
+         MarketplaceAddError::Internal(format!(
+@@ -122,6 +132,7 @@
+         let marketplace_name = validate_marketplace_source_root(&existing_root)?;
+         validate_marketplace_name_for_add(managed_marketplace_name, &marketplace_name)
+             .map_err(MarketplaceAddError::InvalidRequest)?;
++        ensure_available(&marketplace_name)?;
+         record_added_marketplace_entry(codex_home, &marketplace_name, &install_metadata)?;
+         return Ok(MarketplaceAddOutcome {
+             marketplace_name,
+@@ -144,6 +155,7 @@
+                 "marketplace '{marketplace_name}' is already added from a different source; remove it before adding this source"
+             )));
+         }
++        ensure_available(&marketplace_name)?;
+         record_added_marketplace_entry(codex_home, &marketplace_name, &install_metadata)?;
+         return Ok(MarketplaceAddOutcome {
+             marketplace_name,
+@@ -179,6 +191,7 @@
+             "marketplace '{marketplace_name}' is already added from a different source; remove it before adding this source"
+         )));
+     }
++    ensure_available(&marketplace_name)?;
+     replace_marketplace_root(staged_root, &destination).map_err(|err| {
+         MarketplaceAddError::Internal(format!(
+             "failed to install marketplace at {}: {err}",
+--- a/codex-rs/core-plugins/src/marketplace_upgrade.rs
++++ b/codex-rs/core-plugins/src/marketplace_upgrade.rs
+@@ -341,6 +341,11 @@
+         return Err(error);
+     }
+     write_installed_marketplace_metadata(staged_dir.path(), marketplace, &activated_revision)?;
++    let lease = crate::native_removal::RemovalLease::acquire(codex_home)
++        .map_err(|err| format!("failed to lock marketplace cache: {err}"))?;
++    lease
++        .require_available(&format!("marketplace:{}", marketplace.name))
++        .map_err(|err| format!("marketplace is being removed: {err}"))?;
+     activate_marketplace_root(&destination, staged_dir.path(), &previous_snapshot, || {
+         ensure_configured_git_marketplace_unchanged(reload_config, marketplace)
+     })?;
+diff --git a/codex-rs/core-plugins/src/native_removal.rs b/codex-rs/core-plugins/src/native_removal.rs
+new file mode 100644
+--- /dev/null
++++ b/codex-rs/core-plugins/src/native_removal.rs
+@@ -0,0 +1,203 @@
++//! Journals the local cache owner's detach, config edit and purge under one lease.
++use std::collections::BTreeMap;
++use std::fs;
++use std::io;
++use std::path::{Path, PathBuf};
++use std::time::UNIX_EPOCH;
++
++use codex_utils_path::{symlink_metadata_if_exists, write_atomically};
++use serde::{Deserialize, Serialize};
++use uuid::Uuid;
++
++#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
++#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
++pub enum RemovalStatus {
++    Pending,
++    Purging,
++    Applied,
++}
++
++#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
++pub struct RemovalResult {
++    pub operation_key: String,
++    pub target: String,
++    pub expected_instance: String,
++    pub status: RemovalStatus,
++}
++
++type State = BTreeMap<String, RemovalResult>;
++
++fn journal(home: &Path) -> PathBuf {
++    home.join("plugins/.native-removals/state.json")
++}
++
++fn read(home: &Path) -> io::Result<State> {
++    match fs::read(journal(home)) {
++        Ok(raw) => serde_json::from_slice(&raw).map_err(io::Error::other),
++        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(State::new()),
++        Err(err) => Err(err),
++    }
++}
++
++pub fn result(home: &Path, key: &str) -> io::Result<Option<RemovalResult>> {
++    check_key(key)?;
++    Ok(read(home)?.remove(key))
++}
++
++fn check_key(key: &str) -> io::Result<()> {
++    if Uuid::parse_str(key).is_ok_and(|uuid| uuid.get_version_num() == 4 && uuid.to_string() == key)
++    {
++        return Ok(());
++    }
++    Err(io::Error::new(
++        io::ErrorKind::InvalidInput,
++        "expected a canonical UUIDv4 operation key",
++    ))
++}
++
++pub struct RemovalLease<'a> {
++    home: &'a Path,
++    _lock: fs::File,
++}
++
++impl<'a> RemovalLease<'a> {
++    pub fn acquire(home: &'a Path) -> io::Result<Self> {
++        let directory = home.join("plugins/.native-removals");
++        fs::create_dir_all(&directory)?;
++        let lock = fs::OpenOptions::new()
++            .read(true)
++            .write(true)
++            .create(true)
++            .truncate(false)
++            .open(directory.join("lock"))?;
++        lock.lock()?;
++        Ok(Self { home, _lock: lock })
++    }
++
++    pub fn require_available(&self, target: &str) -> io::Result<()> {
++        ensure_available(&read(self.home)?, target)
++    }
++
++    fn publish(&self, state: &State) -> io::Result<()> {
++        let bytes = serde_json::to_string(state).map_err(io::Error::other)?;
++        write_atomically(&journal(self.home), &bytes)
++    }
++
++    pub fn remove(
++        &self,
++        target: &str,
++        expected_instance: &str,
++        key: &str,
++        root: &Path,
++        cache_instance: &str,
++        check_config: impl Fn() -> io::Result<()>,
++        clear_config: impl FnOnce() -> io::Result<()>,
++    ) -> io::Result<RemovalResult> {
++        check_key(key)?;
++        let mut state = read(self.home)?;
++        let mut operation = if let Some(published) = state.get(key) {
++            if published.target != target || published.expected_instance != expected_instance {
++                return Err(io::Error::new(
++                    io::ErrorKind::AlreadyExists,
++                    "operation key belongs to another removal",
++                ));
++            }
++            if published.status == RemovalStatus::Applied {
++                return Ok(published.clone());
++            }
++            published.clone()
++        } else {
++            ensure_available(&state, target)?;
++            require_instance(root, cache_instance)?;
++            check_config()?;
++            let operation = RemovalResult {
++                operation_key: key.into(),
++                target: target.into(),
++                expected_instance: expected_instance.into(),
++                status: RemovalStatus::Pending,
++            };
++            state.insert(key.into(), operation.clone());
++            self.publish(&state)?;
++            operation
++        };
++
++        let parent = root
++            .parent()
++            .ok_or_else(|| io::Error::other("missing cache parent"))?;
++        let detached = parent.join(format!(".retiring-{key}"));
++        if operation.status == RemovalStatus::Pending {
++            if symlink_metadata_if_exists(&detached)?.is_none() {
++                require_instance(root, cache_instance)?;
++                check_config()?;
++                fs::rename(root, &detached)?;
++            }
++            require_instance(&detached, cache_instance)?;
++            if symlink_metadata_if_exists(root)?.is_some() {
++                return Err(io::Error::other(
++                    "new instance occupies the original cache path",
++                ));
++            }
++            clear_config()?;
++            operation.status = RemovalStatus::Purging;
++            state.insert(key.into(), operation.clone());
++            self.publish(&state)?;
++        }
++        if symlink_metadata_if_exists(&detached)?.is_some() {
++            require_instance(&detached, cache_instance)?;
++            fs::remove_dir_all(&detached)?;
++        }
++        operation.status = RemovalStatus::Applied;
++        state.insert(key.into(), operation.clone());
++        self.publish(&state)?;
++        Ok(operation)
++    }
++}
++
++fn ensure_available(state: &State, target: &str) -> io::Result<()> {
++    if state
++        .values()
++        .any(|row| row.target == target && row.status != RemovalStatus::Applied)
++    {
++        return Err(io::Error::other(
++            "an unfinished native removal owns this target",
++        ));
++    }
++    Ok(())
++}
++
++fn require_instance(root: &Path, expected: &str) -> io::Result<()> {
++    if instance(root)?.as_deref() == Some(expected) {
++        return Ok(());
++    }
++    Err(io::Error::other("native cache instance changed"))
++}
++
++pub fn instance(root: &Path) -> io::Result<Option<String>> {
++    let Some(metadata) = symlink_metadata_if_exists(root)? else {
++        return Ok(None);
++    };
++    if !metadata.is_dir() {
++        return Err(io::Error::other(
++            "native cache instance must be a directory",
++        ));
++    }
++    #[cfg(unix)]
++    {
++        use std::os::unix::fs::MetadataExt;
++        let created = metadata
++            .created()?
++            .duration_since(UNIX_EPOCH)
++            .map_err(io::Error::other)?;
++        Ok(Some(format!(
++            "{}/{}/{}",
++            metadata.dev(),
++            metadata.ino(),
++            created.as_nanos()
++        )))
++    }
++    #[cfg(not(unix))]
++    Err(io::Error::new(
++        io::ErrorKind::Unsupported,
++        "native cache instance support is unavailable on this platform",
++    ))
++}
+--- a/codex-rs/core/config.schema.json
++++ b/codex-rs/core/config.schema.json
+@@ -2873,6 +2873,11 @@
+           "description": "Git ref to check out when `source_type` is `git`.",
+           "type": "string"
+         },
++        "registration_instance": {
++          "default": null,
++          "description": "Instance assigned by Codex when it registers a linked local marketplace.",
++          "type": "string"
++        },
+         "source": {
+           "default": null,
+           "description": "Source location used when the marketplace was added.",
+@@ -2896,6 +2901,27 @@
+           "type": "array"
+         }
+       },
++      "type": "object"
++    },
++    "MarketplaceRemovalResult": {
++      "additionalProperties": false,
++      "description": "The registration and this result were committed together.",
++      "properties": {
++        "expected_instance": {
++          "type": "string"
++        },
++        "marketplace_name": {
++          "type": "string"
++        },
++        "operation_key": {
++          "type": "string"
++        }
++      },
++      "required": [
++        "expected_instance",
++        "marketplace_name",
++        "operation_key"
++      ],
+       "type": "object"
+     },
+     "MarketplaceSourceType": {
+@@ -9025,6 +9051,13 @@
+       ],
+       "description": "Directory for log files. Setting this value explicitly also routes the SQLite logs database here and enables the TUI text log in this directory. When unset, log files use `$CODEX_HOME/log` and SQLite logs use `sqlite_home`. Existing SQLite logs in `sqlite_home` are not migrated automatically. A managed `sqlite_home` requirement keeps SQLite logs in that required directory."
+     },
++    "marketplace_removal_results": {
++      "additionalProperties": {
++        "$ref": "#/definitions/MarketplaceRemovalResult"
++      },
++      "description": "Durable results of conditional linked marketplace removals, keyed by operation ID.",
++      "type": "object"
++    },
+     "marketplaces": {
+       "additionalProperties": {
+         "$ref": "#/definitions/MarketplaceConfig"
+--- a/codex-rs/core/src/config/edit.rs
++++ b/codex-rs/core/src/config/edit.rs
+@@ -1,4 +1,3 @@
+-use crate::path_utils::resolve_symlink_write_paths;
+ use crate::path_utils::write_atomically;
+ use anyhow::Context;
+ use codex_config::CONFIG_TOML_FILE;
+@@ -759,9 +758,10 @@
+         return Ok(());
+     }
+ 
+-    let write_paths = resolve_symlink_write_paths(resolved_config_file)?;
+-    let serialized = match write_paths.read_path {
+-        Some(path) => match std::fs::read_to_string(&path) {
++    let guard = codex_config::ConfigEditLock::acquire(resolved_config_file)?;
++    let write_paths = guard.paths();
++    let serialized = match &write_paths.read_path {
++        Some(path) => match std::fs::read_to_string(path) {
+             Ok(contents) => contents,
+             Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+             Err(err) => return Err(err.into()),
+--- a/codex-rs/Cargo.lock
++++ b/codex-rs/Cargo.lock
+@@ -2959,6 +2959,7 @@
+  "tonic-prost",
+  "tonic-prost-build",
+  "tracing",
++ "uuid",
+  "wildmatch",
+  "winapi-util",
+  "windows-sys 0.61.2",

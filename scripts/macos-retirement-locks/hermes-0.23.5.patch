@@ -1,0 +1,959 @@
+diff --git a/hermes_bootstrap.py b/hermes_bootstrap.py
+--- a/hermes_bootstrap.py
++++ b/hermes_bootstrap.py
+@@ -581,15 +581,16 @@
+ from pm.environments import activate_dependencies, install_state_permission_message
+ from hermes_cli._early_recovery import recover_if_needed
+ 
+-from hermes_cli._parser import command_argv
++from hermes_cli._parser import command_argv, is_plugin_observation
+ 
+ # Repair needs only stdlib. Do not activate the damaged tree to reach it.
+ _pm_repair = command_argv(sys.argv[1:])[:2] == ["pm", "repair"]
+ if not _pm_repair:
++    _observing_plugins = is_plugin_observation(sys.argv[1:])
+     from hermes_cli.venv_sync import prepare_launch, relaunch_command
+ 
+     try:
+-        _launch_python = prepare_launch(_root, sys.argv[1:])
++        _launch_python = None if _observing_plugins else prepare_launch(_root, sys.argv[1:])
+         if _launch_python is not None:
+             _main_spec = getattr(sys.modules.get("__main__"), "__spec__", None)
+             _command = relaunch_command(
+@@ -613,8 +614,11 @@
+               "running with the previous dependencies — run `hermes update` to finish it",
+               file=sys.stderr)
+     try:
+-        recover_if_needed(_root)
+-        activate_dependencies(_root)
++        if _observing_plugins:
++            activate_dependencies(_root, recover=False)
++        else:
++            recover_if_needed(_root)
++            activate_dependencies(_root)
+     except (RuntimeError, OSError) as exc:
+         if isinstance(exc, PermissionError) and (message := install_state_permission_message(_root, exc)):
+             print(f"hermes: {message}", file=sys.stderr)
+diff --git a/hermes_cli/_parser.py b/hermes_cli/_parser.py
+--- a/hermes_cli/_parser.py
++++ b/hermes_cli/_parser.py
+@@ -79,6 +79,11 @@
+             return argv[i:]
+         i += 2 if "=" not in token and token in value_flags and i + 1 < len(argv) else 1
+     return []
++
++
++def is_plugin_observation(argv: list[str]) -> bool:
++    """These plugin commands read PM state without starting recovery or profile upkeep."""
++    return command_argv(argv)[:2] in (["plugins", "instance"], ["plugins", "disable-result"])
+ 
+ 
+ def _inherited_flag(parser, *args, **kwargs):
+diff --git a/hermes_cli/main.py b/hermes_cli/main.py
+--- a/hermes_cli/main.py
++++ b/hermes_cli/main.py
+@@ -507,6 +507,9 @@
+     # override on the stripped argv, and `--profile default` would fall to the sticky profile.
+     sys.modules.setdefault("hermes_cli.main", sys.modules["__main__"])
+ _apply_profile_override()
++from hermes_cli._parser import is_plugin_observation
++
++_observing_plugins = is_plugin_observation(sys.argv[1:])
+ # ``-p``/active_profile re-homed the process after hermes_bootstrap ran: re-point the temp vars
+ # at THIS home's scratch dir (a user-set TMPDIR is still left alone).
+ try:
+@@ -531,7 +534,7 @@
+ # on purpose (no hermes module may import before profiles resolve); the helper anchors on the DEFAULT
+ # root, so profile sessions heal the same shared dir. A few stat calls when healthy; gates fail toward
+ # inaction so source checkouts are untouched.
+-if sys.platform == "win32":
++if sys.platform == "win32" and not _observing_plugins:
+     try:
+         from hermes_cli import _install_repair as _install_repair_mod
+ 
+@@ -585,19 +588,20 @@
+ 
+ # Centralized file logging for every subcommand (agent.log + errors.log).
+ # Dashboard entrypoints use GUI mode so gui.log captures pre-dispatch failures.
+-try:
+-    from hermes_logging import setup_logging as _setup_logging
+-
+-    _setup_logging(
+-        mode=(
+-            "gui"
+-            if next((arg for arg in sys.argv[1:] if not arg.startswith("-")), "")
+-            in {"dashboard", "serve", "gui", "desktop"}
+-            else "cli"
++if not _observing_plugins:
++    try:
++        from hermes_logging import setup_logging as _setup_logging
++
++        _setup_logging(
++            mode=(
++                "gui"
++                if next((arg for arg in sys.argv[1:] if not arg.startswith("-")), "")
++                in {"dashboard", "serve", "gui", "desktop"}
++                else "cli"
++            )
+         )
+-    )
+-except Exception:
+-    pass  # best-effort — don't crash the CLI if logging setup fails
++    except Exception:
++        pass  # best-effort — don't crash the CLI if logging setup fails
+ 
+ # Apply IPv4 preference before any HTTP client is created.
+ if _FORCE_IPV4_EARLY:
+@@ -3243,36 +3247,37 @@
+ 
+     install_truststore()
+ 
+-    # Sweep stale ``hermes.exe.old.*`` quarantine files from previous Windows
+-    # updates. No-op elsewhere.
+-    try:
+-        _cleanup_quarantined_exes()
+-    except Exception:
+-        pass
+-
+-    # Checkout changed since last launch → sweep stale __pycache__ once so no
+-    # process resolves fresh source against old bytecode. Never raises.
+-    _sweep_stale_bytecode_if_checkout_changed()
+-
+-    _recover_update_debts_on_startup()  # owed fleet restarts, gateways a killed update paused
+-
+-    if _first_positional_argv() != "update":
+-        from hermes_cli.boot_bootstrap import maybe_run_boot_bootstrap
+-        from pm.paths import install_root
+-        maybe_run_boot_bootstrap(install_root())
+-
+-    # Every dispatch, including fast chat/serve, gets one passive PM verdict.
+-    try:
+-        from hermes_cli.venv_sync import check_runtime
+-        from pm.paths import install_root
+-
+-        problem = check_runtime(install_root())
+-        if problem:
+-            print(f"⚠ {problem}", file=sys.stderr)
+-    except Exception:
+-        import logging
+-
+-        logging.getLogger(__name__).debug("pm startup check failed", exc_info=True)
++    if not _observing_plugins:
++        # Sweep stale ``hermes.exe.old.*`` quarantine files from previous Windows
++        # updates. No-op elsewhere.
++        try:
++            _cleanup_quarantined_exes()
++        except Exception:
++            pass
++
++        # Checkout changed since last launch → sweep stale __pycache__ once so no
++        # process resolves fresh source against old bytecode. Never raises.
++        _sweep_stale_bytecode_if_checkout_changed()
++
++        _recover_update_debts_on_startup()  # owed fleet restarts, gateways a killed update paused
++
++        if _first_positional_argv() != "update":
++            from hermes_cli.boot_bootstrap import maybe_run_boot_bootstrap
++            from pm.paths import install_root
++            maybe_run_boot_bootstrap(install_root())
++
++        # Every dispatch, including fast chat/serve, gets one passive PM verdict.
++        try:
++            from hermes_cli.venv_sync import check_runtime
++            from pm.paths import install_root
++
++            problem = check_runtime(install_root())
++            if problem:
++                print(f"⚠ {problem}", file=sys.stderr)
++        except Exception:
++            import logging
++
++            logging.getLogger(__name__).debug("pm startup check failed", exc_info=True)
+ 
+     if _try_termux_fast_tui_launch():
+         return
+diff --git a/hermes_cli/plugins_admission.py b/hermes_cli/plugins_admission.py
+--- a/hermes_cli/plugins_admission.py
++++ b/hermes_cli/plugins_admission.py
+@@ -61,6 +61,8 @@
+     expected_config: str | None = None,
+     plugin: Optional[str] = None,
+     settled: Iterable[str] = (),
++    remove_toolset: str | None = None,
++    disable_request: dict | None = None,
+ ) -> None:
+     """PM discovers and validates the proposed union under its install lock.
+ 
+@@ -78,6 +80,8 @@
+             "home": str(home.resolve()), "enabled": sorted(candidate_enabled),
+             "disabled": sorted(candidate_disabled), "extra_dirs": [str(Path(d).resolve()) for d in extra_dirs],
+             "settled": sorted(settled),
++            **({"remove_toolset": remove_toolset} if remove_toolset is not None else {}),
++            **({"disable_request": disable_request} if disable_request is not None else {}),
+             **({"expected_config": expected_config} if expected_config is not None else {}),
+         }))
+     except Exception as exc:
+diff --git a/hermes_cli/plugins_cmd.py b/hermes_cli/plugins_cmd.py
+--- a/hermes_cli/plugins_cmd.py
++++ b/hermes_cli/plugins_cmd.py
+@@ -17,7 +17,6 @@
+ 
+ from hermes_constants import get_hermes_home, hermes_home_key, mkdir_under_hermes_home
+ from hermes_cli.config import cfg_get
+-from hermes_cli.plugin_capabilities import _child_dict
+ # Tests patch these two on the facade; the install/remove siblings read them through it.
+ from hermes_cli.secret_prompt import masked_secret_prompt
+ from utils import rmtree_readonly
+@@ -508,7 +507,7 @@
+ 
+ def _admit_and_save_plugin_sets(
+     enabled: set, disabled: set, *, extra_dirs=(), console=None, action: str = "enable", expected_config=None,
+-    plugin: Optional[str] = None, settled=(),
++    plugin: Optional[str] = None, settled=(), remove_toolset: Optional[str] = None, disable_request: dict | None = None,
+ ) -> None:
+     """ONE admission authority for proposed enabled/disabled sets (C13):
+     the candidate union is resolved against the ACTIVE environment and
+@@ -524,7 +523,7 @@
+     try:
+         admit_plugin_set_change(
+             enabled, disabled, active_plugins_dir=_plugins_dir(), extra_dirs=extra_dirs, expected_config=expected_config,
+-            plugin=plugin, settled=settled,
++            plugin=plugin, settled=settled, remove_toolset=remove_toolset, disable_request=disable_request,
+         )
+     except DependencyConflict as exc:
+         # `hermes pm install` cannot fix a conflict, so the retry hint below would mislead here.
+@@ -648,7 +647,8 @@
+         return _SELECTION_LOCKS.setdefault(hermes_home_key(), threading.Lock())
+ 
+ 
+-def _set_plugin_enabled(name: str, *, enable: bool, aliases=(), console=None, unless_disabled: bool = False) -> bool:
++def _set_plugin_enabled(name: str, *, enable: bool, aliases=(), console=None, unless_disabled: bool = False,
++                        disable_request: dict | None = None) -> bool:
+     """Submit the command's delta with the version of the selection it read. Enabling a non-bundled plugin
+     on the kill list raises :class:`PluginOperationError`; the `hermes plugins` picker checks it itself.
+     *unless_disabled* (an unattended install) writes nothing and returns False when ``plugins.disabled``
+@@ -667,10 +667,18 @@
+         if unless_disabled and disabled & {*_plugin_aliases(name), *aliases}:
+             return False
+         _apply_activation(enabled, disabled, name, aliases, enable=enable)
++        keep_toolsets = enable
++        if disable_request is not None:
++            from pm.publication import read_plugin_instance
++
++            observed = read_plugin_instance(get_hermes_home().resolve(), name)
++            keep_toolsets = observed is None or observed.id != disable_request["expected_instance"]
++        remove_toolset = None if keep_toolsets else _saved_list_toolset_key(name)
+         _admit_and_save_plugin_sets(enabled, disabled, console=console,
+                                    action=f"{'Enable' if enable else 'Disable'} '{name}'",
+                                    expected_config=expected_config, plugin=name if enable else None,
+-                                   settled=(name, *aliases))
++                                   settled=(name, *aliases), remove_toolset=remove_toolset,
++                                   disable_request=disable_request)
+     return True
+ 
+ 
+@@ -803,11 +811,9 @@
+     key = _resolve_plugin_key(name)
+     if key is None:
+         _fail(console, _unknown_plugin_message(name))
+-    toolset_key = _saved_list_toolset_key(key)  # resolve while the plugin still loads
+     if not _activate_key(key, enable=False, console=console):
+         console.print(f"[dim]Plugin '{key}' is already disabled.[/dim]")
+         return
+-    _toggle_plugin_toolset(key, enable=False, toolset_key=toolset_key)
+     from hermes_cli.plugins_activation import gateway_reload_hint, reload_running_gateway
+     console.print(f"[yellow]⊘[/yellow] Plugin [bold]{key}[/bold] disabled.")
+     console.print(f"[dim]{gateway_reload_hint(reload_running_gateway(), key)}[/dim]")
+@@ -1002,7 +1008,7 @@
+ 
+ def _saved_list_toolset_key(name: str) -> Optional[str]:
+     """The plugin's toolset key, or None without loading any plugin when no platform has a SAVED
+-    ``platform_toolsets`` list (the only lists :func:`_toggle_plugin_toolset` edits)."""
++    ``platform_toolsets`` list to update."""
+     from hermes_cli.config import load_config
+     from hermes_cli.toolset_validation import parse_platform_toolsets_value
+     saved = load_config().get("platform_toolsets")
+@@ -1011,29 +1017,16 @@
+     return _get_plugin_toolset_key(name)
+ 
+ 
+-def _toggle_plugin_toolset(name: str, *, enable: bool, toolset_key: Optional[str] = None) -> None:
+-    """Add/remove a plugin's toolset in every SAVED ``platform_toolsets`` list (no-op when the plugin
+-    provides no tools). Platforms with no saved list are left alone: a plugin toolset is already on
+-    there by default, and seeding ``[<plugin_ts>]`` would replace the core composite and strip every
+-    built-in tool. The key resolves only while the plugin is loaded, so enable calls this after the
+-    plugin loads and disable resolves *toolset_key* before the disable is written."""
+-    toolset_key = toolset_key or _saved_list_toolset_key(name)
++def _toggle_plugin_toolset(name: str, *, enable: bool) -> None:
++    """Persist a saved toolset edit when the caller has no plugin selection transaction."""
++    toolset_key = _saved_list_toolset_key(name)
+     if not toolset_key:
+         return
+     from hermes_cli.config import load_config, save_config
+-    from hermes_cli.toolset_validation import parse_platform_toolsets_value
++    from hermes_cli.toolset_validation import edit_saved_plugin_toolset
++
+     config = load_config()
+-    platform_toolsets = _child_dict(config, "platform_toolsets")
+-    changed = False
+-    for platform, raw in list(platform_toolsets.items()):
+-        # A list-literal string (older `hermes config set`) is the user's real selection; toggling
+-        # it re-saves the entry as a proper list so the string never persists.
+-        ts_list = parse_platform_toolsets_value(raw)
+-        if ts_list is not None and enable != (toolset_key in ts_list):
+-            (ts_list.append if enable else ts_list.remove)(toolset_key)
+-            platform_toolsets[platform] = ts_list
+-            changed = True
+-    if changed:
++    if edit_saved_plugin_toolset(config, toolset_key, enable=enable):
+         save_config(config)
+ 
+ 
+@@ -1047,7 +1040,6 @@
+         return {"ok": False, "error": f"Plugin '{name}' is not installed or bundled."}
+     from hermes_cli.plugins_admission import AdmissionRefused
+ 
+-    toolset_key = None if enabled else _saved_list_toolset_key(key)
+     try:
+         changed = _activate_key(key, enable=enabled)
+     except (AdmissionRefused, PluginOperationError) as exc:
+@@ -1067,8 +1059,6 @@
+         # while the plugin was off held a placeholder and the toolset was never re-added.
+         _toggle_plugin_toolset(key, enable=True)
+         return result
+-    if changed:
+-        _toggle_plugin_toolset(key, enable=False, toolset_key=toolset_key)
+     # Disable is config-only: there is no un-wire primitive, so a running gateway keeps the plugin's
+     # handlers until restart and every UI says so — #71595/#54941.
+     return {"ok": True, "name": key, "unchanged": not changed, "restart_required": changed}
+@@ -1149,6 +1139,20 @@
+ def _action_idle_tasks(args):
+     from hermes_cli.plugins_idle_tasks import cmd_idle_tasks
+     cmd_idle_tasks(args.name, pause=args.pause, resume=args.resume)
++
++
++def _disable_commands():
++    from hermes_cli import plugins_conditional_disable
++    return plugins_conditional_disable
++
++
++def _action_disable(args):
++    expected = getattr(args, "expected_instance", None)
++    key = getattr(args, "operation_key", None)
++    if expected is None and key is None:
++        cmd_disable(args.name)
++    else:
++        _disable_commands().disable(args.name, expected, key)
+ 
+ 
+ # Tri-state flags: neither --x nor --no-x given == None == interactive prompt.
+@@ -1179,7 +1183,9 @@
+     "enable": lambda args: cmd_enable(
+         args.name,
+         allow_tool_override=_tri_state_flag(args, "allow_tool_override", "no_allow_tool_override")),
+-    "disable": lambda args: cmd_disable(args.name),
++    "disable": _action_disable,
++    "instance": lambda args: _disable_commands().show_instance(args.name),
++    "disable-result": lambda args: _disable_commands().show_result(args.operation_key),
+     "capabilities": lambda args: cmd_capabilities(getattr(args, "name", None)),
+     "idle-tasks": _action_idle_tasks,
+     "list": lambda args: cmd_list(args),
+diff --git a/hermes_cli/plugins_cmd_remove.py b/hermes_cli/plugins_cmd_remove.py
+--- a/hermes_cli/plugins_cmd_remove.py
++++ b/hermes_cli/plugins_cmd_remove.py
+@@ -127,18 +127,21 @@
+     Config bookkeeping (aliases, toolset) is gathered before the tree disappears.
+     """
+     link = plugins_dir / name.strip("/")
+-    if link.is_symlink():
+-        link.unlink()
+-        return {"ok": True, "name": name, **_pc()._forget_plugin_config({link.name})}
+-    entry = next((e for e in _pc()._discover_all_plugins() if Path(str(e[4])) == target), None)
+-    key = entry[5] if entry else target.name
+-    aliases = _pc()._plugin_aliases(key) | {target.name}
+-    from hermes_cli.plugin_oauth import forget_plugin_grants, plugin_key
+-    grant_key = plugin_key(target)  # grants are stored by directory key, which the manifest name may not match
+-    _pc()._toggle_plugin_toolset(key, enable=False)
+-    _remove_plugin_core(target)
+-    forget_plugin_grants(grant_key)  # a later plugin installed under the same key must not inherit the sign-in
+-    return {"ok": True, "name": name, **_pc()._forget_plugin_config(aliases)}
++    from hermes_cli.plugins_auto_update import plugin_update_lock
++
++    with plugin_update_lock(link if link.is_symlink() else target):
++        if link.is_symlink():
++            link.unlink()
++            return {"ok": True, "name": name, **_pc()._forget_plugin_config({link.name})}
++        entry = next((e for e in _pc()._discover_all_plugins() if Path(str(e[4])) == target), None)
++        key = entry[5] if entry else target.name
++        aliases = _pc()._plugin_aliases(key) | {target.name}
++        from hermes_cli.plugin_oauth import forget_plugin_grants, plugin_key
++        grant_key = plugin_key(target)  # grants are stored by directory key, which the manifest name may not match
++        _pc()._toggle_plugin_toolset(key, enable=False)
++        _remove_plugin_core(target)
++        forget_plugin_grants(grant_key)  # a later plugin installed under the same key must not inherit the sign-in
++        return {"ok": True, "name": name, **_pc()._forget_plugin_config(aliases)}
+ 
+ 
+ def dashboard_remove_user_plugin(name: str) -> dict[str, Any]:
+diff --git a/hermes_cli/plugins_conditional_disable.py b/hermes_cli/plugins_conditional_disable.py
+new file mode 100644
+--- /dev/null
++++ b/hermes_cli/plugins_conditional_disable.py
+@@ -0,0 +1,91 @@
++"""Machine-readable conditional disable through the existing PM owner."""
++from __future__ import annotations
++
++from contextlib import contextmanager
++from dataclasses import asdict
++import json
++import sys
++
++from hermes_cli.runtime_state import provisional_publication, recover_publication, runtime_lock
++from hermes_constants import get_hermes_home
++from pm.paths import repo_root
++from pm.plugin_disable import DisableRequest, operation_id, plugin_key, read_results
++from pm.publication import plugin_registration_absent, read_plugin_instance
++
++
++@contextmanager
++def _read_publication():
++    project = repo_root()
++    with runtime_lock(project) as held:
++        if held:
++            yield get_hermes_home().resolve(), provisional_publication(project)
++        else:
++            yield None, None
++
++
++def show_instance(name: str) -> None:
++    key = plugin_key(name)
++    with _read_publication() as (home, pending):
++        status = "PUBLICATION_PENDING"
++        instance = None
++        # A selection publication writes configuration only. The directory
++        # instance remains observable even when that selection is provisional.
++        if home is not None and (pending is None or pending.get("kind") != "plugin"):
++            instance = read_plugin_instance(home, key)
++            if instance is not None:
++                status = instance.status
++            elif pending is None:
++                status = "ABSENT" if plugin_registration_absent(home, key) else "UNAVAILABLE"
++    row = {"name": key, "instance": None, "status": status}
++    if instance is not None:
++        row.update(instance=instance.id, dev=str(instance.file[0]), ino=str(instance.file[1]))
++    print(json.dumps(row))
++
++
++def show_result(key: str) -> None:
++    key = operation_id(key)
++    with _read_publication() as (home, pending):
++        if home is None or pending is not None:
++            row = {"operation_key": key, "status": "PUBLICATION_PENDING"}
++        else:
++            row = read_results(home / "config.yaml").get(key, {"operation_key": key, "status": "NOT_FOUND"})
++    print(json.dumps(row))
++
++
++def _get_result(request: DisableRequest) -> dict | None:
++    project = repo_root()
++    with runtime_lock(project) as held:
++        if not held:
++            raise RuntimeError("Plugin publication is in progress; retry with the same key.")
++        recover_publication(project)
++        return request.stored(read_results(get_hermes_home() / "config.yaml"))
++
++
++def disable(name: str, expected: str | None, key: str | None) -> None:
++    from hermes_cli.plugins_activation import reload_running_gateway
++    from hermes_cli.plugins_auto_update import plugin_update_lock
++    from hermes_cli.plugins_cmd import PluginOperationError, _plugin_aliases, _set_plugin_enabled
++
++    if expected is None or key is None:
++        print("Use --expected-instance and --operation-key together.", file=sys.stderr)
++        raise SystemExit(2)
++    try:
++        request = DisableRequest(name, expected, operation_id(key))
++        installed_path = get_hermes_home() / "plugins" / request.name
++        applied = False
++        with plugin_update_lock(installed_path):
++            settled = _get_result(request)
++            if settled is None:
++                _set_plugin_enabled(name, enable=False, aliases=_plugin_aliases(name), disable_request=asdict(request))
++                settled = _get_result(request)
++                if settled is None:
++                    raise RuntimeError("No committed disable result; retry with the same key.")
++                applied = settled["status"] == "APPLIED"
++        if applied:
++            reload_running_gateway()
++        print(json.dumps(settled, sort_keys=True), flush=True)
++    except (ValueError, RuntimeError, PluginOperationError) as exc:
++        print(str(exc), file=sys.stderr)
++        raise SystemExit(2) from exc
++    if settled["status"] != "APPLIED":
++        raise SystemExit(1)
+diff --git a/hermes_cli/runtime_state.py b/hermes_cli/runtime_state.py
+--- a/hermes_cli/runtime_state.py
++++ b/hermes_cli/runtime_state.py
+@@ -58,6 +58,19 @@
+     return state / ".install.lock", state / "locks" / "install.lock"
+ 
+ 
++def _publication_committed(project: Path, row: dict) -> bool:
++    return bool(row.get("committed")) or _digest(runtime_facts_path(project)) != row["facts_before"]
++
++
++def provisional_publication(project: Path) -> dict | None:
++    """Read a provisional publication under runtime_lock without recovering it."""
++    data = _bytes(install_state_dir(project) / "publication.json")
++    if data is None:
++        return None
++    row = json.loads(data)
++    return None if _publication_committed(project, row) else row
++
++
+ def _recover_plugin_publication(project: Path, row: dict, journal: Path) -> None:
+     from hermes_cli.fs_utils import rmtree_force
+ 
+@@ -67,8 +80,7 @@
+             or backup.parent != target.parent or not backup.name.startswith(".previous-")
+             or metadata != target.parent / ".install-metadata.json"):
+         raise ValueError("plugin publication paths escape their home")
+-    committed = row.get("committed") or _digest(runtime_facts_path(project)) != row["facts_before"]
+-    if committed:
++    if _publication_committed(project, row):
+         if backup.exists():
+             rmtree_force(long_root(backup))
+     else:
+@@ -110,7 +122,7 @@
+                 raise ValueError("config path is outside Hermes state")
+             previous = base64.b64decode(entry["previous"], validate=True) if entry["previous"] is not None else None
+             configs.append((config, previous, entry.get("config_after")))
+-        if not row.get("committed") and _digest(runtime_facts_path(project)) == row["facts_before"]:
++        if not _publication_committed(project, row):
+             for config, previous, after in configs:
+                 prior = hashlib.sha256(previous).hexdigest() if previous is not None else None
+                 if _digest(config) not in (prior, after):
+diff --git a/hermes_cli/subcommands/plugins.py b/hermes_cli/subcommands/plugins.py
+--- a/hermes_cli/subcommands/plugins.py
++++ b/hermes_cli/subcommands/plugins.py
+@@ -158,6 +158,14 @@
+     plugins_disable = plugins_subparsers.add_parser(
+         "disable", help="Disable a plugin without removing it")
+     plugins_disable.add_argument("name", help="Plugin name to disable")
++    plugins_disable.add_argument("--expected-instance", help="Only disable this managed installation UUID")
++    plugins_disable.add_argument("--operation-key", help="Caller-chosen UUID for result lookup and retry")
++
++    plugins_instance = plugins_subparsers.add_parser("instance", help="Read the native plugin instance or observation status as JSON")
++    plugins_instance.add_argument("name", help="Exact native plugin key")
++
++    plugins_disable_result = plugins_subparsers.add_parser("disable-result", help="Read the result of a conditional disable")
++    plugins_disable_result.add_argument("operation_key", help="UUID supplied to plugins disable")
+ 
+     plugins_capabilities = plugins_subparsers.add_parser(
+         "capabilities", help="Show declared vs granted capabilities per plugin",
+diff --git a/hermes_cli/toolset_validation.py b/hermes_cli/toolset_validation.py
+--- a/hermes_cli/toolset_validation.py
++++ b/hermes_cli/toolset_validation.py
+@@ -29,6 +29,21 @@
+         if isinstance(parsed, list):
+             return [str(item) for item in parsed]
+     return None
++
++
++def edit_saved_plugin_toolset(config: dict, toolset_key: str, *, enable: bool) -> bool:
++    """Toggle the toolset only on platforms with an explicit saved list."""
++    saved = config.get("platform_toolsets")
++    if not isinstance(saved, dict):
++        return False
++    changed = False
++    for platform, raw in saved.items():
++        toolsets = parse_platform_toolsets_value(raw)
++        if toolsets is not None and enable != (toolset_key in toolsets):
++            (toolsets.append if enable else toolsets.remove)(toolset_key)
++            saved[platform] = toolsets
++            changed = True
++    return changed
+ 
+ 
+ def _platform_default_toolset(platform: object) -> str:
+diff --git a/pm/environments.py b/pm/environments.py
+--- a/pm/environments.py
++++ b/pm/environments.py
+@@ -500,7 +500,7 @@
+         raise NoCommittedEnvironment("no dependency environment is committed for this install")
+ 
+ 
+-def activate_dependencies(project_root: Path) -> None:
++def activate_dependencies(project_root: Path, *, recover: bool = True) -> None:
+     """Select the committed tree at process boot, before third-party imports.
+ 
+     A process with no extension selection keeps its original launch contract.
+@@ -516,7 +516,7 @@
+         # this process only reads the committed selection, so it proceeds without waiting rather
+         # than leaving the backend unbound (see runtime_lock).
+         with runtime_lock(project_root) as held:
+-            if held:
++            if held and recover:
+                 recover_publication(project_root)
+             environment = committed_venv(project_root)
+             if environment is None:
+diff --git a/pm/install.py b/pm/install.py
+--- a/pm/install.py
++++ b/pm/install.py
+@@ -841,8 +841,8 @@
+     return None
+ 
+ 
+-def _publish_inactive(change) -> None:
+-    """A disabled plugin's code changes without touching the dependency environment."""
++def _publish_inactive(change, *, reason: str) -> None:
++    """Commit a plugin publication that does not change the dependency environment."""
+     from pm import receipt
+     from hermes_cli.runtime_state import finish_publication, recover_publication
+ 
+@@ -852,7 +852,7 @@
+     except BaseException:
+         recover_publication(paths.repo_root())
+         raise
+-    receipt.record_venv_rebuild(False, "inactive plugin")
++    receipt.record_venv_rebuild(False, reason)
+ 
+ 
+ def _target_selection(package, fact: dict, *, extras, inputs: dict, repair: bool, shipped, frozen):
+@@ -951,11 +951,15 @@
+                  evict_incompatible_plugins: bool) -> None:
+     """sync_venv's body under the held dependency lock."""
+     from pm import receipt
+-    from pm.publication import StagedPlugin
++    from pm.publication import PluginSelection, StagedPlugin
+ 
+     change = _publication(plugins)
+-    if isinstance(change, StagedPlugin) and not change.active:
+-        _publish_inactive(change)
++    if isinstance(change, PluginSelection) and change.replayed:
++        receipt.record_venv_rebuild(False, "disable already settled")
++    elif isinstance(change, PluginSelection) and change.refused:
++        _publish_inactive(change, reason="disable instance mismatch")
++    elif isinstance(change, StagedPlugin) and not change.active:
++        _publish_inactive(change, reason="inactive plugin")
+     elif evict_incompatible_plugins:
+         from pm.plugin_eviction import sync_evicting
+ 
+diff --git a/pm/plugin_disable.py b/pm/plugin_disable.py
+new file mode 100644
+--- /dev/null
++++ b/pm/plugin_disable.py
+@@ -0,0 +1,120 @@
++"""Identity and results for conditional disable, owned by PM's plugin publication."""
++from __future__ import annotations
++
++from collections.abc import Mapping
++from dataclasses import asdict, dataclass
++import stat
++from pathlib import Path
++from uuid import NAMESPACE_URL, UUID, uuid5
++
++from hermes_yaml import safe_load
++from pm.filesystem import is_junction, read_bytes_or_none
++
++RESULTS = "_disable_results"
++REGISTRATION = "_registration"
++PLUGIN_MANIFEST_NAMES = ("plugin.yaml", "plugin.yml", "plugin.json")
++
++
++def plugin_key(value: str) -> str:
++    if (not isinstance(value, str) or not value or value == "."
++            or any(mark in value for mark in ("/", "\\", "..", "\0")) or Path(value).drive):
++        raise ValueError("Expected a managed top-level plugin key.")
++    return value
++
++
++def operation_id(value: str) -> str:
++    if not isinstance(value, str):
++        raise ValueError("Expected a UUID operation key.")
++    try:
++        return str(UUID(value))
++    except ValueError as exc:
++        raise ValueError("Expected a UUID operation key.") from exc
++
++
++def file_identity(path: Path) -> list[int] | None:
++    try:
++        attrs = path.lstat()
++    except FileNotFoundError:
++        return None
++    if not stat.S_ISDIR(attrs.st_mode) or not attrs.st_ino or is_junction(path):
++        return None
++    birth = getattr(attrs, "st_birthtime_ns", None)
++    if birth is None:
++        birth = round(getattr(attrs, "st_birthtime", 0) * 1_000_000_000)
++    return [attrs.st_dev, attrs.st_ino, birth]
++
++
++@dataclass(frozen=True)
++class PluginInstance:
++    id: str
++    file: list[int]
++    status: str
++
++
++def plugin_instance(home: Path, name: str, records: Mapping) -> PluginInstance | None:
++    target = home / "plugins" / plugin_key(name)
++    observed = file_identity(target)
++    if observed is None:
++        return None
++    if name in records:
++        record = records[name]
++        registration = record.get(REGISTRATION) if isinstance(record, dict) else None
++        if (isinstance(registration, dict) and isinstance(registration.get("id"), str)
++                and observed == registration.get("file")):
++            return PluginInstance(registration["id"], observed, "MANAGED")
++        return None
++    # A loose native plugin has no install record to stamp. On Darwin birth time
++    # distinguishes a recreated directory even after its former inode is reused.
++    if not observed[2] or not any((target / manifest).is_file() and not (target / manifest).is_symlink()
++                                  for manifest in PLUGIN_MANIFEST_NAMES):
++        return None
++    instance = uuid5(NAMESPACE_URL, f"hermes-native-plugin:{target}:{','.join(map(str, observed))}")
++    return PluginInstance(str(instance), observed, "LOCAL")
++
++
++def results(document: dict) -> dict:
++    plugins = document.get("plugins", {})
++    if not isinstance(plugins, dict):
++        raise ValueError("Plugin configuration must be a mapping.")
++    records = plugins.get(RESULTS, {})
++    if not isinstance(records, dict):
++        raise ValueError("Plugin disable results must be a mapping.")
++    return records
++
++
++def read_results(path: Path) -> dict:
++    raw = read_bytes_or_none(path)  # config-reader: ok — PM reads its committed operation results
++    document = {} if raw is None else safe_load(raw.decode("utf-8-sig"))
++    if document is None:
++        document = {}
++    if not isinstance(document, dict):
++        raise ValueError("Plugin configuration must be a mapping.")
++    return results(document)
++
++
++@dataclass(frozen=True)
++class DisableRequest:
++    name: str
++    expected_instance: str
++    operation_key: str
++
++    def __post_init__(self) -> None:
++        plugin_key(self.name)
++        if (not isinstance(self.expected_instance, str)
++                or str(UUID(self.expected_instance)) != self.expected_instance):
++            raise ValueError("Expected the exact UUID from plugins instance.")
++        if operation_id(self.operation_key) != self.operation_key:
++            raise ValueError("Expected a canonical UUID operation key.")
++
++    def stored(self, records: Mapping) -> dict | None:
++        item = records.get(self.operation_key)
++        if item is not None and (
++            not isinstance(item, dict)
++            or item.get("status") not in ("APPLIED", "INSTANCE_MISMATCH")
++            or any(item.get(key) != value for key, value in asdict(self).items())
++        ):
++            raise ValueError("Operation key is already bound to a different request.")
++        return item
++
++    def result(self, status: str) -> dict:
++        return {**asdict(self), "status": status}
+diff --git a/pm/publication.py b/pm/publication.py
+--- a/pm/publication.py
++++ b/pm/publication.py
+@@ -13,7 +13,8 @@
+ from pathlib import Path
+ 
+ from pm.environments import dependency_home_root, install_state_dir, runtime_facts_path
+-from pm.filesystem import durable_write_bytes, file_digest, inherit_parent_acl, read_bytes_or_none
++from pm.filesystem import durable_write_bytes, file_digest, inherit_parent_acl, is_junction, read_bytes_or_none
++from pm.plugin_disable import DisableRequest, PLUGIN_MANIFEST_NAMES, REGISTRATION, RESULTS, PluginInstance, file_identity, plugin_instance, read_results
+ from pm.workspace import enabled_plugin_dirs, select_workspace_members
+ 
+ 
+@@ -109,6 +110,35 @@
+     return not core_requirement_error(declaration)
+ 
+ 
++def _plugin_records(home: Path) -> dict | None:
++    parent = home / "plugins"
++    metadata = parent / ".install-metadata.json"
++    if parent.is_symlink() or is_junction(parent) or metadata.is_symlink():
++        return None
++    return _metadata_records(read_bytes_or_none(metadata))
++
++
++def read_plugin_instance(home: Path, name: str) -> PluginInstance | None:
++    records = _plugin_records(home)
++    return None if records is None else plugin_instance(home, name, records)
++
++
++def plugin_registration_absent(home: Path, name: str) -> bool:
++    from pm.plugin_disable import plugin_key
++    from pm.plugins_state import read_home_selection
++
++    records = _plugin_records(home)
++    target = home / "plugins" / plugin_key(name)
++    if records is None or name in records or target.is_symlink() or is_junction(target):
++        return False
++    if target.exists() and not target.is_dir():
++        return False
++    if any((target / manifest).exists() or (target / manifest).is_symlink() for manifest in PLUGIN_MANIFEST_NAMES):
++        return False
++    plugins = (read_home_selection(home) or {}).get("plugins") or {}
++    return name not in (plugins.get("enabled") or ()) or name in (plugins.get("disabled") or ())
++
++
+ class PluginSelection:
+     def __init__(self, selection: dict):
+         self.configs = selection_snapshot()
+@@ -118,16 +148,37 @@
+             raise ValueError("config path is outside Hermes state")
+         self.path = self.home / "config.yaml"
+         self.previous = read_bytes_or_none(self.path)  # config-reader: ok — pm publication: byte-level compare-and-swap rewrite of the local file
++        operation = selection.get("disable_request")
++        self.disable = DisableRequest(**operation) if operation is not None else None
++        self.disable_status = None
++        self.replayed = False
++        if self.disable is not None:
++            if self.disable.stored(read_results(self.path)) is not None:
++                self.replayed = True
++                self.members = {}
++                return
++            self.disable_status = self._disable_status()
+         expected = selection.get("expected_config")
+         actual = hashlib.sha256(self.previous).hexdigest() if self.previous is not None else "missing"
+         if expected is not None and expected != actual:
+             raise SelectionChanged("Plugin configuration changed since this selection was read; retry.")
+         self.proposed = self._render(self.previous)
+-        self.members = candidate_members(selection.get("extra_dirs", ()), proposed_home=self.home,
+-                                         enabled=selection["enabled"], disabled=selection["disabled"])
++        self.members = {} if self.refused else candidate_members(
++            selection.get("extra_dirs", ()), proposed_home=self.home,
++            enabled=selection["enabled"], disabled=selection["disabled"],
++        )
++
++    @property
++    def refused(self) -> bool:
++        return self.disable_status == "INSTANCE_MISMATCH"
++
++    def _disable_status(self) -> str:
++        assert self.disable is not None
++        observed = read_plugin_instance(self.home, self.disable.name)
++        return "APPLIED" if observed is not None and observed.id == self.disable.expected_instance else "INSTANCE_MISMATCH"
+ 
+     def _render(self, previous: bytes | None) -> bytes:
+-        """*previous* with this selection written into its ``plugins`` section, every other key as it is."""
++        """Render the selection and its toolset change over the current config bytes."""
+         from hermes_yaml import roundtrip_yaml
+         from pm.plugin_eviction import settle_record
+ 
+@@ -140,14 +191,35 @@
+         plugins = config.setdefault("plugins", {})
+         if not isinstance(plugins, dict):
+             raise ValueError(f"plugins must be a mapping in {self.path}")
+-        plugins["enabled"] = sorted(self.selection["enabled"])
+-        plugins["disabled"] = sorted(self.selection["disabled"])
+-        settle_record(plugins, self.selection.get("settled", ()))
++        if not self.refused:
++            plugins["enabled"] = sorted(self.selection["enabled"])
++            plugins["disabled"] = sorted(self.selection["disabled"])
++            settle_record(plugins, self.selection.get("settled", ()))
++            if remove_toolset := self.selection.get("remove_toolset"):
++                from hermes_cli.toolset_validation import edit_saved_plugin_toolset
++
++                edit_saved_plugin_toolset(config, remove_toolset, enable=False)
++        if self.disable is not None:
++            assert self.disable_status is not None
++            plugins.setdefault(RESULTS, {})[self.disable.operation_key] = self.disable.result(self.disable_status)
+         output = io.StringIO()
+         yaml.dump(config, output)
+         return output.getvalue().encode("utf-8")
+ 
+     def publish(self, project: Path) -> None:
++        if self.disable is None or self.refused:
++            self._publish_config(project)
++            return
++
++        from hermes_cli.auth import _file_lock
++
++        lock = self.home / "plugins" / ".install-metadata.json.lock"
++        with _file_lock(lock, _METADATA_LOCK_HOLDER, 10.0, "Timed out waiting for plugin publication"):
++            if self._disable_status() != self.disable_status:
++                raise SelectionChanged("The plugin instance changed while preparing disable; retry.")
++            self._publish_config(project)
++
++    def _publish_config(self, project: Path) -> None:
+         if selection_snapshot() != self.configs:
+             raise SelectionChanged("plugin configuration changed while preparing publication; retry")
+         current = read_bytes_or_none(self.path)  # config-reader: ok — pm publication: byte-level compare-and-swap rewrite of the local file
+@@ -233,7 +305,11 @@
+             metadata = _metadata_records(previous)
+             if metadata.get(self.target.name) != self.old_record:
+                 raise ValueError("Plugin install metadata changed while preparing the update; retry.")
+-            metadata[self.target.name] = self.new_record
++            identity = file_identity(self.staged)
++            if identity is None:
++                raise ValueError("Cannot identify the staged plugin directory")
++            metadata[self.target.name] = {**self.new_record,
++                                          REGISTRATION: {"id": str(uuid.uuid4()), "file": identity}}
+             proposed = (json.dumps(metadata, indent=2, sort_keys=True) + "\n").encode()
+             current = tree_digest(self.target) if self.target.exists() else None
+             if current != self.target_digest:
+diff --git a/tests/pm/test_worker_publication.py b/tests/pm/test_worker_publication.py
+--- a/tests/pm/test_worker_publication.py
++++ b/tests/pm/test_worker_publication.py
+@@ -349,7 +349,14 @@
+         "new_metadata": {"example": {"revision": "new"}},
+     }))
+ 
+-    assert json.loads(metadata.read_text()) == {
++    from uuid import UUID
++    from pm.plugin_disable import file_identity
++
++    records = json.loads(metadata.read_text())
++    registration = records["example"].pop("_registration")
++    assert str(UUID(registration["id"])) == registration["id"]
++    assert registration["file"] == file_identity(target)
++    assert records == {
+         "example": {"revision": "new"},
+         "sibling": {"revision": "sibling-new"},
+     }
+@@ -422,6 +429,31 @@
+     }))
+     assert json.loads((target / "plugin.json").read_text())["name"] == "inactive"
+     assert (sibling / "plugin.yaml").read_bytes() == b"\xff"
++
++
++def test_disable_publishes_saved_toolset_removal_with_selection(client, tmp_path, monkeypatch):
++    import hermes_yaml
++
++    _current_environment(tmp_path, monkeypatch, [])
++    home = tmp_path / "home"
++    config = home / "config.yaml"
++    config.write_text(json.dumps({
++        "plugins": {"enabled": ["fixture", "other"]},
++        "platform_toolsets": {
++            "cli": '["hermes-cli", "fixture", "other"]',
++            "web": None,
++            "email": ["hermes-email"],
++        },
++    }))
++    client.sync_venv(explicit=True, plugins=Selection({
++        "home": str(home), "enabled": ["other"], "disabled": ["fixture"], "remove_toolset": "fixture",
++    }))
++
++    after = hermes_yaml.safe_load(config.read_bytes())
++    assert after["plugins"] == {"enabled": ["other"], "disabled": ["fixture"]}
++    assert after["platform_toolsets"] == {
++        "cli": ["hermes-cli", "other"], "web": None, "email": ["hermes-email"],
++    }
+ 
+ 
+ def test_selection_preserves_yaml11_values_and_quotes_plugin_names(client, tmp_path, monkeypatch):

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { posix as macosPath } from 'node:path';
+import { macosRetirementAgents } from './macos-retirement-locks/agents.mjs';
 
 const { isAbsolute, join, relative, resolve, sep } = macosPath;
 
@@ -163,7 +164,8 @@ export function buildMacosRealPlan(input) {
       ...nativeAgentTests.map(([cell, nativeTest, installerTest, nativeExecutable, nativeVersion, nativePreparationArguments]) => ({
         cell,
         nativeExecutable: join(nativeAgentRoot, cell, 'bin', nativeExecutable),
-        nativeVersion,
+        nativeVersion: (input.architecture === 'arm64' ? macosRetirementAgents[cell]?.version : undefined) ?? nativeVersion,
+        ...(input.architecture === 'arm64' && Object.hasOwn(macosRetirementAgents, cell) ? { nativeArtifactSha256: retirementDigest(input, cell) } : {}),
         ...(nativePreparationArguments === undefined ? {} : { nativePreparationArguments }),
         executable: nodeExecutable,
         arguments: lockedPnpm(
@@ -187,6 +189,12 @@ export function buildMacosRealPlan(input) {
     .update(Buffer.from(JSON.stringify(withoutDigest), 'utf8'))
     .digest('hex')}`;
   return Object.freeze({ ...withoutDigest, planDigest });
+}
+
+function retirementDigest(input, cell) {
+  const digest = input.nativeRetirementArtifacts?.[cell];
+  if (!/^[a-f0-9]{64}$/u.test(digest ?? '')) invalid(`${cell} requires a verified macOS delivery artifact`);
+  return digest;
 }
 
 export function assertMacosPlatformCandidate(manifest, productCommit, productTree) {

@@ -6,7 +6,7 @@ import { expect, it, vi } from 'vitest';
 import { directoryScan } from '../../platform/directory-scan.js';
 import { driveScans, harness, temporaryDirectory, write } from '../../test-support/source-directory-test-harness.js';
 
-const localLinux = process.platform === 'linux' && process.getuid?.() !== 0 && [0xef53, 0x58465342, 0x9123683e].includes(statfsSync(tmpdir()).type);
+const localLinux = process.platform === 'linux' && process.getuid?.() !== 0 && [0xef53, 0x58465342, 0x9123683e, 0x01021994].includes(statfsSync(tmpdir()).type);
 
 it.skipIf(!localLinux)('preserves an externally moved original in a native Linux cut, then automatically cleans a true deletion', async () => {
   const root = temporaryDirectory('ordinary-linux-cut-');

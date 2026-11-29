@@ -108,7 +108,7 @@ describe.skipIf(!formal)('Codex native macOS Context handoff', () => {
       const expected = { nodePath: process.execPath, bridgeMainPath: defaultCodexBridgeMainPath, templatesDir: codexPluginTemplatesDir };
       const probe = new PosixCodexProbe(10_000, { codexHome, homeDir: home, cliCandidates: [executable], applicationsDir: join(root, 'no-applications') });
       const pluginProbe = new FileCodexPluginProbe(codexHome, expected);
-      expect((await probe.probeCodex()).cli.version).toBe('0.162.1');
+      expect((await probe.probeCodex()).cli.version).toBe(process.env['SAPILUME_MACOS_REAL_AGENT_VERSION']);
       expect((await pluginProbe.probeCodexPlugin()).pluginInstalled).toBe(true);
 
       const fixture = await startMacosNativeDecisionCore({

@@ -2912,3 +2912,13 @@ SourceEvidence 在已开启目录统计的本地 APFS 上绑定原根句柄的 6
 macOS 全局安装的重置在只读规划时要求为现存 Codex 插件、Codex Marketplace 和 OpenClaw 登记绑定原实例。旧计划未绑定实例而重启后出现登记时，执行器保留该登记。三个回归分别覆盖规划时无可用原生接口，以及旧操作进程中断后同名换入。原生实例和结果查询的既有路径继续使用原操作键。
 
 普通 APFS 逐目录代次与已开启目录统计的递归代次共用同一个原生验收入口。在 UID 501、256 个描述符限制和 2048 个并列目录分母下，两种模式均验证外部移位和权限隐藏保留原件、真删除自动清理一次。目录同步不写 APFS 目录统计设置。
+
+## 固定版本的 macOS 原生交付
+
+macOS ARM64 的原生验收计划使用 Codex 0.172.0 和 Hermes 0.23.5 的 Sapilume 本地交付包。`pnpm delivery:macos-native-agent` 校验官方源码和单份原生差异，分别调用 Codex 的 npm 平台包构建器与 Hermes 的独立 PM 载荷构建器。安装入口按摘要验包，在隔离目录安装并验证原实例参数和原操作键查询命令。macOS ARM64 平台计划将两个安装包的摘要纳入同一执行计划。交付包的构建与安装命令见[macOS 原生 Agent 交付](macos-native-agent-delivery.md)。
+
+IL-02 使用实际安装的优化版 Codex npm 包验证插件卸载和 Git Marketplace 快照回收。原生强杀、生产 Core 的完整重置、同名替换及 Git 回收四组通过。Hermes 安装包含六组重置和四组 PM 日志场景，均通过。同名替换保留新实例，丢回包后新进程按原键返回 `APPLIED`。PM 未提交和已提交的日志均可只读查询，规划保留配置和日志原字节及元数据。测试使用隔离凭据，文件型 Keychain 的原实例结算仍待验收。
+
+SE-01 在真实 Linux tmpfs 上扩大同一个原生扫描见证。普通 UID 实测外部改名会使切点失效，权限隐藏保留原来源，真正 unlink 自动清理一次。macOS 在普通 UID 501 下复验 APFS 逐目录与递归代次，均保留权限隐藏并自动清理真删除。实测 ExFAT 逐目录计数缺失，递归计数未反映变更。ExFAT 和未提供权威删除证据的 SMB 仍开放。
+
+Cline 3.0.76 官方编译体独立通过严格签名校验。HTTP 400 与 422 均使原生 CLI 发出 `agent_error.error={}`，官方 Hub 返回 `invalid_hook_payload`，同包成功请求的 hook 通过。官方编译体失败项保留。锁定构建、110 项构建契约和 124 项 Core 关联回归通过。原 17/17 归属上一个提交。精确候选与安装包摘要见外部施工目录 `evidence/native-retirement-delivery.iQP7kFBG/REPORT.md`。

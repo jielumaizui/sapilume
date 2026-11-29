@@ -16,6 +16,7 @@
     "test:stable-runtime": "node --test scripts/build-stable-runtime-generation.test.mjs",
     "test:coverage": "pnpm build && pnpm -r test:coverage && node --test scripts/check-critical-coverage.test.mjs && node scripts/check-critical-coverage.mjs",
     "test:macos-real": "node scripts/run-macos-real-tests.mjs",
+    "delivery:macos-native-agent": "node scripts/macos-retirement-agent-delivery.mjs",
     "test:e2e": "pnpm build && pnpm build:stable-runtime && playwright test",
     "test:p2-portable": "node scripts/p2-portable-gate.mjs test",
     "test:p2-lifecycle": "node scripts/p2-lifecycle-gate.mjs test",

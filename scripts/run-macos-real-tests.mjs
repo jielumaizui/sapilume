@@ -3,9 +3,10 @@ import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-
-import { assertMacosPlatformCandidate, authorizeMacosRealExecution, buildMacosRealPlan, runMacosAgentVersionProbe } from './macos-real-scope.mjs';
 import { runMacosNativeCommand, runMacosRealWithCleanup } from './macos-real-process.mjs';
+import { assertMacosPlatformCandidate, authorizeMacosRealExecution, buildMacosRealPlan, runMacosAgentVersionProbe } from './macos-real-scope.mjs';
+import { verifyMacosRetirementInstallation } from './macos-retirement-agent-delivery.mjs';
+import { macosRetirementAgents } from './macos-retirement-locks/agents.mjs';
 import { approvedRegularArtifact } from './node-toolchain-archive.mjs';
 import { NODE_HEADERS_ARTIFACT, nodeArtifactFor } from './node-toolchain-contract.mjs';
 import { inspectBlueprintRoot } from './p2-standing-blueprint-root.mjs';
@@ -109,6 +110,9 @@ function assertNativeInstallations(plan) {
     if (within === '' || within === '..' || within.startsWith(`..${sep}`) || isAbsolute(within) || !statSync(target).isFile()) {
       throw new Error(`MACOS_REAL_SCOPE_INVALID: ${command.cell} native executable escapes its isolated installation`);
     }
+    if (command.nativeArtifactSha256 !== undefined && verifyMacosRetirementInstallation(plan.nativeAgentRoot, command.cell) !== command.nativeArtifactSha256) {
+      throw new Error(`MACOS_REAL_SCOPE_INVALID: ${command.cell} native delivery changed after planning`);
+    }
   }
 }
 
@@ -132,6 +136,11 @@ const verifiedNodeArchive = approvedRegularArtifact(
 const verifiedHeadersArchive = approvedRegularArtifact(requiredEnvironment('SAPILUME_VERIFIED_HEADERS_ARCHIVE'), NODE_HEADERS_ARTIFACT, (detail) => {
   throw new Error(`MACOS_REAL_SCOPE_INVALID: verified Node headers archive ${detail}`);
 });
+const nativeAgentRoot = requiredEnvironment('SAPILUME_MACOS_REAL_AGENT_ROOT');
+const nativeRetirementArtifacts =
+  process.arch === 'arm64'
+    ? Object.fromEntries(Object.keys(macosRetirementAgents).map((agent) => [agent, verifyMacosRetirementInstallation(nativeAgentRoot, agent)]))
+    : undefined;
 const plan = buildMacosRealPlan({
   platform: process.platform,
   uid,
@@ -147,9 +156,10 @@ const plan = buildMacosRealPlan({
   playwrightBrowsersPath: requiredEnvironment('SAPILUME_MACOS_REAL_PLAYWRIGHT_BROWSERS_PATH'),
   temporaryParent: tmpdir(),
   tempRoot: requiredEnvironment('SAPILUME_MACOS_REAL_TEMP_ROOT'),
-  nativeAgentRoot: requiredEnvironment('SAPILUME_MACOS_REAL_AGENT_ROOT'),
+  nativeAgentRoot,
+  nativeRetirementArtifacts,
   openCodeDependenciesLockSha256: createHash('sha256')
-    .update(readFileSync(join(requiredEnvironment('SAPILUME_MACOS_REAL_AGENT_ROOT'), 'opencode', 'native-plugin-dependencies', 'package-lock.json')))
+    .update(readFileSync(join(nativeAgentRoot, 'opencode', 'native-plugin-dependencies', 'package-lock.json')))
     .digest('hex'),
   launchdLabel: requiredEnvironment('SAPILUME_MACOS_REAL_LAUNCHD_LABEL'),
 });
@@ -240,7 +250,11 @@ if (command.command === 'plan') {
           PLAYWRIGHT_BROWSERS_PATH: plan.playwrightBrowsersPath,
           ...(command.nativeExecutable === undefined
             ? {}
-            : { SAPILUME_MACOS_REAL_AGENT: command.cell, SAPILUME_MACOS_REAL_AGENT_EXECUTABLE: command.nativeExecutable }),
+            : {
+                SAPILUME_MACOS_REAL_AGENT: command.cell,
+                SAPILUME_MACOS_REAL_AGENT_EXECUTABLE: command.nativeExecutable,
+                SAPILUME_MACOS_REAL_AGENT_VERSION: command.nativeVersion,
+              }),
         };
         if (command.nativeExecutable !== undefined) {
           const version = await runMacosAgentVersionProbe(command, (argumentsList, timeout) =>

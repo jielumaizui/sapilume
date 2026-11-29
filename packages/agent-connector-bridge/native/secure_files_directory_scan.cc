@@ -247,7 +247,7 @@ struct DirectoryScanEvents {
 #ifdef __linux__
 bool supports_inode_watches(const struct statfs& filesystem) {
   return filesystem.f_type == EXT4_SUPER_MAGIC || filesystem.f_type == XFS_SUPER_MAGIC ||
-         filesystem.f_type == BTRFS_SUPER_MAGIC;
+         filesystem.f_type == BTRFS_SUPER_MAGIC || filesystem.f_type == TMPFS_MAGIC;
 }
 
 struct DirectoryScanEvents {
