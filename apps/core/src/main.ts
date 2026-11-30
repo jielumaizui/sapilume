@@ -69,7 +69,7 @@ export async function startStableCore(input: StableCoreLaunchInput, baton: Insta
   let baselineAttested = false;
   const core = await startCore({
     platform,
-    managedInstallLayout: platform.kind === 'windows' ? layout : undefined,
+    managedInstallLayout: layout,
     lifecycle: {
       installationRoot,
       controlRoot,

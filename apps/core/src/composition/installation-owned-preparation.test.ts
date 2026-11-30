@@ -1,27 +1,26 @@
 import { spawnSync } from 'node:child_process';
-import { openSync, realpathSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
-import { corePackageDir } from './paths.js';
-import { closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { pathToFileURL } from 'node:url';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { ArmedInstallCredentialStore } from '../test-support/installation-lifecycle-coordinator-fixtures.js';
 import { lifecycleTestMaterializer } from '../test-support/lifecycle-install-materializer-fixture.js';
 import { CompletingLifecycleService, drainLifecycleServiceAttestations } from '../test-support/lifecycle-native-fixtures.js';
+import { ArtifactMaterializationRetirementPending, artifactMaterializationRetirements } from './artifact-materialization-retirement.js';
 import { installContainerPath, resolveInstallLayout } from './install-layout.js';
+import { parseCurrentInstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 import { InstallationLifecycleCoordinator } from './installation-lifecycle-coordinator.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
-import { parseCurrentInstallationLifecyclePayload } from './installation-lifecycle-contract.js';
-import { canonicalJsonScj1 } from '../support/canonical-json.js';
-import { readLifecycleActionPlan, readLifecycleOperationFacts } from './lifecycle-operation-artifact.js';
 import { INSTALL_CONTAINER_KEYS } from './installation-owned-preparation-contract.js';
 import { LifecycleExternalEffectRegistry } from './lifecycle-external-effects.js';
 import * as installArtifact from './lifecycle-install-artifact.js';
+import { readLifecycleActionPlan, readLifecycleOperationFacts } from './lifecycle-operation-artifact.js';
 import { nativeLockDurability } from './native-lock-durability.js';
-import { ArtifactMaterializationRetirementPending, artifactMaterializationRetirements } from './artifact-materialization-retirement.js';
+import { corePackageDir } from './paths.js';
 
 // N-API exports are nonconfigurable. This test-only port preserves every real native
 // function while allowing a fault exactly before or after the actual syscall owner.
@@ -325,11 +324,13 @@ describe('INSTALL owned preparation through the real coordinator', () => {
         const actualRoot = await import(rootUrl);
         const actualPlatform = await import(platformUrl);
         const { resolveInstallLayout } = await import(${JSON.stringify(url('composition/install-layout.js'))});
-        mock.module(rootUrl, { namedExports: { ...actualRoot, startCore: async () => {
+        mock.module(rootUrl, { namedExports: { ...actualRoot, startCore: async ({ managedInstallLayout }) => {
+          if (managedInstallLayout?.controlRoot !== layout.controlRoot || managedInstallLayout.codexHome !== layout.codexHome)
+            throw new Error('MANAGED_CORE_LAYOUT_MISSING');
           writeFileSync(${JSON.stringify(marker)}, 'entered'); throw new Error('GATE_PASSED');
         } } });
         mock.module(platformUrl, { namedExports: { ...actualPlatform, createDefaultPlatformAdapter: () => ({
-          kind: 'isolated-test', resolveInstallLayout, createCoreLauncher: () => ({}),
+          kind: 'macos', resolveInstallLayout, createCoreLauncher: () => ({}),
           installationCredentials: () => { throw new Error('FORBIDDEN_CREDENTIAL_ACCESS'); }
         }) } });
         const { acquireInstallationLifecycleLock } = await import(${JSON.stringify(url('composition/installation-lifecycle-lock.js'))});
