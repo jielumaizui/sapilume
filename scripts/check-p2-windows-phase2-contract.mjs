@@ -65,7 +65,7 @@ export function checkP2WindowsPhase2Contract(root, fail) {
   const runtimeIdentityVerification = coreClient.match(/async function verifyRuntimeIdentity\([\s\S]*?\n\}/u)?.[0] ?? '';
   requireText(
     runtimeIdentityVerification,
-    "const response = await loopbackJson({ port: descriptor.port, method: 'GET', path: '/health/live', headers: {} });",
+    "const response = await loopbackJson({ port: descriptor.port, method: 'GET', path: '/health/live', headers: {}, timeoutMs });",
     'runtime discovery bypasses the content-free node:http probe',
   );
   requireText(coreClient, 'const platform = options.platform ?? process.platform;', 'data-root platform seam lost its production default');

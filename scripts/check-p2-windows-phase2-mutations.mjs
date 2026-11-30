@@ -64,7 +64,7 @@ export const WINDOWS_PHASE2_MUTATIONS = [
   [
     'runtime identity probe returns to fetch transport',
     'packages/agent-connector-bridge/src/core-client.ts',
-    "const response = await loopbackJson({ port: descriptor.port, method: 'GET', path: '/health/live', headers: {} });",
+    "const response = await loopbackJson({ port: descriptor.port, method: 'GET', path: '/health/live', headers: {}, timeoutMs });",
     'const fetched = await fetch(`http://127.0.0.1:${descriptor.port}/health/live`); const response = { ok: fetched.ok, body: await fetched.json() };',
   ],
   ['export staging fsync leaves the shared native owner', 'apps/core/src/composition/fs-target-discipline.ts', 'secureNativeFiles.syncRegularFile(path);', ''],
