@@ -205,10 +205,7 @@ export function createProductionLifecycleExternalEffects(input: {
         nodePath,
         bridgeMainPath: asset('hermes-connector/main.js'),
         dataDir: effectDataDir(context),
-        installationIdPath:
-          !legacy && process.platform === 'win32'
-            ? managed.hermesInstallationIdPath
-            : join(input.layout.hermesHome, 'plugins', 'sapilume', 'sapilume-installation-id'),
+        installationIdPath: legacy ? join(input.layout.hermesHome, 'plugins', 'sapilume', 'sapilume-installation-id') : managed.hermesInstallationIdPath,
         installationId: legacy ? hermesInstallationIdForDataDir(input.layout.dataDir) : context.installationId,
       },
       { runner: input.hermesRunner, timeoutMs: input.cliTimeoutMs },

@@ -38,6 +38,39 @@ afterEach(() => {
 });
 
 describe('production lifecycle external effects', () => {
+  it.runIf(process.platform === 'darwin')('writes the native Hermes entry against the managed identity published by the installer', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-macos-hermes-identity-'));
+    roots.push(root);
+    const home = join(root, 'home');
+    const layout = resolveInstallLayout({ HOME: home, HERMES_HOME: join(home, '.hermes') }, join(root, 'installation'));
+    const paths = managedAgentPaths(layout);
+    const context = { installationId: randomUUID() };
+    let enabled = false;
+    const hermesRunner: HermesCliRunner = {
+      async run({ args }) {
+        if (args[1] === 'enable') enabled = true;
+        const plugins = enabled ? [{ name: 'sapilume', status: 'enabled', source: 'user', version: '1.0.0', description: 'Sapilume' }] : [];
+        return { output: JSON.stringify(plugins), error: null };
+      },
+    };
+    const registry = createProductionLifecycleExternalEffects({ layout, codexRunner: unusedCodexRunner, hermesRunner, cliTimeoutMs: 1_000 });
+    const planned = await registry.planSubset(['hermes-plugin', 'hermes-installation-identity'], context);
+    await registry.applySubset(planned, context);
+    expect(readFileSync(paths.hermesInstallationIdPath, 'utf8')).toBe(`${context.installationId}\n`);
+    const probe = new FileHermesPluginProbe(
+      paths.hermesPluginDir,
+      {
+        nodePath: paths.nodePath,
+        bridgeMainPath: paths.assets['hermes-connector/main.js'],
+        dataDir: paths.dataDir,
+        installationIdPath: paths.hermesInstallationIdPath,
+        installationId: context.installationId,
+      },
+      { hermesHome: layout.hermesHome, runner: hermesRunner },
+    );
+    await expect(probe.probeHermesPlugin()).resolves.toMatchObject({ configured: true, damaged: false, error: null });
+  });
+
   if (process.platform === 'win32') {
     it.each([false, true])('restores a disabled Codex plugin through the persisted production plan (cache: %s)', async (cachePresent) => {
       const root = mkdtempSync(join(tmpdir(), 'sapilume-codex-plugin-prestate-'));
