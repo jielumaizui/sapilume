@@ -74,7 +74,7 @@ Sapilume 把判断连到具体的来源片段，比如哪句对话、哪段文�
 
 [文档导航](docs/README.md) · [开发与贡献](CONTRIBUTING.md) · [问题反馈](SUPPORT.md) · [安全问题报告](SECURITY.md)
 
-本仓库尚未声明项目许可证。许可证由项目所有者决定。
+Sapilume 采用 [Apache License 2.0](LICENSE)（`Apache-2.0`）。第三方组件保留各自的许可证。
 
 <details>
 <summary>仓库状态校验信息</summary>
