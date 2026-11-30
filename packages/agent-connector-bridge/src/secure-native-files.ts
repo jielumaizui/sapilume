@@ -88,6 +88,8 @@ interface SecureNativeFiles {
   statDirectoryScanEntry(handle: NativeDirectoryScanHandle, leaf: string): NativeDirectoryEntrySnapshot;
   assertDirectory(path: string): void;
   ensureDirectory(path: string): void;
+  /** Returns a pinned macOS descriptor under an immutable-to-users system path. */
+  openMacosProtectedFile(path: string): number;
   readFile(
     path: string,
     maxBytes: number,

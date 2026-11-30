@@ -60,7 +60,7 @@ LLM 接入支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages
 | 打开已安装界面 | `node apps/core/dist/main.js open` |
 | 离线诊断 | `node apps/core/dist/main.js doctor` |
 | 修复安装 | 源码入口是 `node apps/core/dist/main.js repair`。刷新已安装的原生插件定义或桥接资产时，从下文所述的已安装 Core 入口运行 `repair`。 |
-| 只读升级预览 | `node apps/core/dist/main.js upgrade --plan` |
+| 只读升级预览 | `node apps/core/dist/main.js upgrade --plan [--package FILE]` |
 | 管理备份 | Control Center「数据与隐私 → 备份与恢复」 |
 | Core 无法启动时恢复 | `node apps/core/dist/main.js restore --backup /absolute/path/to/backup` |
 | 卸载安装，保留数据 | `node apps/core/dist/main.js uninstall` |
@@ -68,7 +68,9 @@ LLM 接入支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages
 
 修复、恢复和卸载会改变本机安装或数据状态，不应作为自动排障的第一步。先读诊断结果、确认备份和目标范围；普通卸载保留用户数据。实际 reset / 删除数据另有计划与确认流程，不等同于卸载。
 
-`upgrade --plan [--data-dir INSTALLATION_ROOT]` 通过现有安装生命周期 owner 读取安装元数据，并由迁移 owner 列出当前候选的连续迁移范围和账本校验摘要。它不打开数据库、不读凭据、不改配置或运行服务；安装元数据中的 schema 版本尚未核对真实数据库账本，SQL 文件列表也不代表数据相关迁移已经通过。输出中的 `previewDigest` 只标识该次预览，不是执行授权。当前正式签名来源、认证包和启动器来源标记升级尚未建立，输出保持 `BLOCKED`、退出码 2；`--execute` 和外部测试密钥覆盖参数均不可用。该入口不代替正式包升级执行器。
+`upgrade --plan [--package FILE] [--data-dir INSTALLATION_ROOT]` 读取安装生命周期元数据。指定正式安装包时，macOS 从系统位置 `/Library/Sapilume/Trust/package-trust-policy.scj1` 只读加载独立信任策略，核验包签名、降级保护和安装兼容性，再列出签名清单中的迁移步骤。信任策略由独立的正式发布引导器部署。策略缺失、签名失败或安装不兼容时，命令直接返回错误。省略包参数时，预览标注迁移文件未经签名认证。
+
+预览只读安装元数据，不打开数据库、不读凭据，也不启动或停止服务。`previewDigest` 标识该次预览。当前预览仍报告 `BLOCKED` 并返回退出码 2。正式执行须完成发布引导器部署、启动器转换以及备份恢复和回滚验收。
 
 `reset --plan` 列出精确目标、原服务状态、恢复目录和不可逆边界。`reset --execute --plan-digest "$PLAN_DIGEST"` 执行对应计划，`PLAN_DIGEST` 必须使用该次计划输出的原样摘要，格式为 `sha256:` 后接 64 位小写十六进制字符。首次不可逆原生注册移除意图持久保存后，后续沿原计划继续清理。没有注册移除时，边界为首次凭据删除意图。边界前可精确回滚。实际重置仍须单独确认精确计划。
 

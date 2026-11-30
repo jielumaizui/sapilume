@@ -4,6 +4,9 @@ namespace sapilume::secure_files {
 
 napi_value init(napi_env env, napi_value exports) {
   napi_property_descriptor properties[] = {
+#if defined(__APPLE__)
+      {"openMacosProtectedFile", nullptr, open_macos_protected_file, nullptr, nullptr, nullptr, napi_default, nullptr},
+#endif
       {"openDirectoryScan", nullptr, open_directory_scan, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"closeDirectoryScan", nullptr, close_directory_scan, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"readDirectoryScanPage", nullptr, read_directory_scan_page, nullptr, nullptr, nullptr, napi_default, nullptr},

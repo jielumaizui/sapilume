@@ -1,9 +1,9 @@
 import { createHash, createPublicKey, type KeyObject } from 'node:crypto';
 import { z } from 'zod';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
-import type { VerifiedSapkg01 } from './package-format.js';
+import { readVerifiedSapkg01, type VerifiedSapkg01 } from './package-format.js';
 
-const MAXIMUM_POLICY_BYTES = 64 * 1024;
+export const MAXIMUM_POLICY_BYTES = 64 * 1024;
 const token = z.string().regex(/^[A-Za-z0-9._-]{1,128}$/u);
 const channel = z.string().regex(/^[a-z0-9-]{1,32}$/u);
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/u);
@@ -50,7 +50,7 @@ export const PackageTrustPolicyV1Schema = z
     schema: z.literal('PACKAGE_TRUST_POLICY_V1'),
     policyVersion: z.literal(1),
     policyId: token,
-    mode: z.literal('TEST_SIGNED_ISOLATED'),
+    mode: z.enum(['FORMAL_SIGNED', 'TEST_SIGNED_ISOLATED']),
     policyEpoch: safeNonnegative,
     productId: z.literal('sapilume'),
     allowedChannels: z.array(channel).min(1).max(16).refine(strictlySorted, 'allowed channels are not strictly sorted and unique'),
@@ -133,6 +133,19 @@ export function packageTrustPolicySignerV1(parsed: ReturnType<typeof parsePackag
   const key = policy.keys.find(({ keyId }) => keyId === manifest.signerKeyId);
   if (key === undefined) throw rejected('package signer is outside policy');
   return createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: key.publicKey }, format: 'jwk' });
+}
+
+export function authenticateSapkg01(input: {
+  readonly packagePath: string;
+  readonly exactPolicyBytes: string;
+  readonly requiredPolicyMode: PackageTrustPolicyV1['mode'];
+  readonly packageHighwaters: readonly PackageHighwaterV1[];
+  readonly trustHighwater: TrustHighwaterV1 | null;
+}) {
+  const policy = parsePackageTrustPolicyV1(input.exactPolicyBytes);
+  if (policy.policy.mode !== input.requiredPolicyMode) throw rejected('package trust mode is not permitted for this entry point');
+  const verifiedPackage = readVerifiedSapkg01({ packagePath: input.packagePath, signerPublicKey: (manifest) => packageTrustPolicySignerV1(policy, manifest) });
+  return { verifiedPackage, accepted: acceptPackageTrustPolicyV1({ ...input, verifiedPackage }) };
 }
 
 function samePackageIdentity(left: PackageHighwaterV1, right: PackageHighwaterV1): boolean {

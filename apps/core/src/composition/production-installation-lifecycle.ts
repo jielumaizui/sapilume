@@ -122,8 +122,8 @@ export class ProductionInstallationLifecycle {
 
   private readonly platform: InstallLifecyclePlatformAdapter;
 
-  planUpgrade() {
-    return previewInstallationUpgrade(this.layout, defaultMigrationsDir);
+  planUpgrade(packagePath?: string) {
+    return previewInstallationUpgrade(this.layout, defaultMigrationsDir, packagePath);
   }
 
   private coordinator(): InstallationLifecycleCoordinator {

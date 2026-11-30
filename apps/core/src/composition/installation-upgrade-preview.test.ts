@@ -1,15 +1,19 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, fstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { highestAvailableMigrationVersion, previewRuntimeMigrations } from '../adapters/sqlite/migrations.js';
 import { parseCliArguments, planUpgradeCommand } from '../main.js';
 import { MacosPlatformAdapter } from '../platform/macos-platform.js';
+import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
+import { writeSapkgTestPackage } from '../test-support/sapkg-test-package.js';
 import { resolveInstallLayout } from './install-layout.js';
 import { InstallationLifecycleStore, installationLifecycleStoreCodec } from './installation-lifecycle-store.js';
 import { previewInstallationUpgrade } from './installation-upgrade-preview.js';
+import * as macosPackageTrust from './macos-package-trust.js';
 import { corePackageDir, defaultMigrationsDir } from './paths.js';
 
 const roots: string[] = [];
@@ -36,6 +40,54 @@ function fixture() {
 }
 
 describe('read-only upgrade preview', () => {
+  it.runIf(process.platform === 'darwin')('pins a root-protected system file before returning a descriptor and refuses user-controlled ancestors', () => {
+    const { root } = fixture();
+    const file = join(root, 'policy.scj1');
+    writeFileSync(file, '{}', { mode: 0o444 });
+    expect(() => secureNativeFiles.openMacosProtectedFile(file)).toThrow('unprotected filesystem object');
+    const descriptor = secureNativeFiles.openMacosProtectedFile('/usr/bin/true');
+    try {
+      expect(fstatSync(descriptor)).toMatchObject({ uid: 0, nlink: 1 });
+    } finally {
+      closeSync(descriptor);
+    }
+  });
+
+  it('previews the authenticated package at the public entry and rejects test mode and altered bytes without writing the installation', () => {
+    const { root, layout, payload, save } = fixture();
+    const host = lifecyclePayloadFixture(layout.installationRoot, 'ACTIVE', { platform: 'darwin', arch: 'arm64' });
+    if (host.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('fixture');
+    save({
+      ...payload,
+      launcherControl: {
+        ...payload.launcherControl,
+        installationState: {
+          ...host.launcherControl.installationState,
+          activePair: { ...host.launcherControl.installationState.activePair, schemaVersion: 32 },
+        },
+      },
+    });
+    const built = writeSapkgTestPackage({ root });
+    const selected = vi.spyOn(macosPackageTrust, 'readMacosPackageTrustPolicy').mockReturnValue(built.exactPolicyBytes);
+    const invocation = parseCliArguments(['upgrade', '--plan', '--package', built.packagePath, '--data-dir', layout.installationRoot]);
+    const platform = new MacosPlatformAdapter();
+    const before = readFileSync(layout.lifecycleStorePath);
+    const files = readdirSync(layout.installationRoot, { recursive: true });
+    expect(() => planUpgradeCommand(invocation.flags, platform)).toThrow('package trust mode is not permitted');
+    selected.mockReturnValue(canonicalJsonScj1({ ...JSON.parse(built.exactPolicyBytes), mode: 'FORMAL_SIGNED' }));
+    const result = planUpgradeCommand(invocation.flags, platform);
+    expect(result).toMatchObject({
+      executable: false,
+      candidate: { source: 'AUTHENTICATED_SAPKG01', packageIdentity: { packageId: 'package-1' }, migration: { fromVersion: 32, targetVersion: 32, steps: [] } },
+    });
+    expect(result.blockers).not.toContain('AUTHENTICATED_PACKAGE_NOT_AVAILABLE');
+    expect(result.blockers).toContain('PRODUCTION_UPGRADE_EXECUTION_NOT_AVAILABLE');
+    writeFileSync(built.packagePath, Buffer.concat([readFileSync(built.packagePath), Buffer.of(0)]));
+    expect(() => planUpgradeCommand(invocation.flags, platform)).toThrow('authenticated EOF or physical EOF');
+    expect(readFileSync(layout.lifecycleStorePath)).toEqual(before);
+    expect(readdirSync(layout.installationRoot, { recursive: true })).toEqual(files);
+  });
+
   it('lists the candidate migration range without changing the v2 store or creating a database, lock or backup', () => {
     const { root, layout, payload, save } = fixture();
     if (payload.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('fixture');
@@ -156,6 +208,8 @@ describe('read-only upgrade preview', () => {
     expect(() => parseCliArguments(['upgrade', '--execute'])).toThrow('execution is unavailable');
     expect(() => parseCliArguments(['upgrade', '--plan', '--plan'])).toThrow('only valid once');
     expect(() => parseCliArguments(['upgrade', '--plan', '--policy', '/synthetic/test-key'])).toThrow('unknown argument');
+    expect(() => parseCliArguments(['upgrade', '--plan', '--package', 'a.sapkg', '--package', 'b.sapkg'])).toThrow('only valid once');
+    expect(() => parseCliArguments(['doctor', '--package', 'a.sapkg'])).toThrow('only valid once with upgrade');
     expect(() => parseCliArguments(['upgrade', '--plan', '--plan-digest', 'sha256:any'])).toThrow('only valid');
   });
 

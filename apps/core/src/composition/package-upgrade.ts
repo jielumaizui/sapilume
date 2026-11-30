@@ -27,14 +27,14 @@ import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lo
 import type { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import { publishLifecycleOperationArtifact, readLifecycleOperationFacts } from './lifecycle-operation-artifact.js';
 import { materializeVerifiedSapkg01, PackageCandidateInvalid, runPackageCandidateAttestation } from './package-candidate.js';
-import { readVerifiedSapkg01 } from './package-format.js';
-import { acceptPackageTrustPolicyV1, packageTrustPolicySignerV1, parsePackageTrustPolicyV1 } from './package-trust-policy.js';
+import { authenticateSapkg01 } from './package-trust-policy.js';
 import {
   abortPackageUpgradeBeforeActivation,
   finalizePackageUpgradeRollback,
   markPackageUpgradeRepairRequired,
   replaceStableLauncherForPackagePair,
 } from './package-upgrade-activation.js';
+import { assertPackageUpgradeCompatibility } from './package-upgrade-compatibility.js';
 import { packageUpgradeBindingId, packageUpgradeDerivedUuid } from './package-upgrade-identity.js';
 import { inspectPortableArchiveFile } from './portable-archive-file-identity.js';
 import { coreAllocationPolicy } from './stable-core-allocation-policy.js';
@@ -115,18 +115,13 @@ function withPhase(operation: PackageOperation, phase: PackageOperation['phasePa
 }
 
 function authenticateUpgradePackage(input: Pick<UpgradeInput, 'packagePath' | 'exactPolicyBytes'>, current: CurrentInstallationLifecyclePayload) {
-  const parsedPolicy = parsePackageTrustPolicyV1(input.exactPolicyBytes);
-  const verifiedPackage = readVerifiedSapkg01({
+  return authenticateSapkg01({
     packagePath: input.packagePath,
-    signerPublicKey: (manifest) => packageTrustPolicySignerV1(parsedPolicy, manifest),
-  });
-  const accepted = acceptPackageTrustPolicyV1({
     exactPolicyBytes: input.exactPolicyBytes,
-    verifiedPackage,
+    requiredPolicyMode: 'TEST_SIGNED_ISOLATED',
     packageHighwaters: current.storeVersion === 3 ? current.coordinatorPayload.packageHighwaters : [],
     trustHighwater: current.storeVersion === 3 ? current.coordinatorPayload.trustHighwater : null,
   });
-  return { verifiedPackage, accepted };
 }
 
 type AuthenticatedUpgradePackage = ReturnType<typeof authenticateUpgradePackage>;
@@ -179,19 +174,7 @@ async function prepareTrustedPackageUpgradeOnce(
   const previousPair = boundary.launcherControl.installationState.activePair;
   const physicalFiles = databaseSwitchPlatformPolicyFor(previousPair.platform).physicalFiles;
   const manifest = verifiedPackage.manifest;
-  if (
-    manifest.platform !== previousPair.platform ||
-    manifest.arch !== previousPair.arch ||
-    manifest.databaseSchema.family !== previousPair.schemaFamily ||
-    previousPair.schemaVersion < manifest.databaseSchema.inputMin ||
-    previousPair.schemaVersion > manifest.databaseSchema.inputMax ||
-    manifest.lifecycleStoreSchema.min > 3 ||
-    manifest.lifecycleStoreSchema.max < 3 ||
-    manifest.stableLauncherContract.min > boundary.launcherControl.stableLauncher.contractVersion ||
-    manifest.stableLauncherContract.max < boundary.launcherControl.stableLauncher.contractVersion
-  ) {
-    throw invalid('authenticated package is incompatible with the active pair');
-  }
+  assertPackageUpgradeCompatibility(manifest, previousPair, boundary.launcherControl.stableLauncher.contractVersion);
   const launcher = boundary.launcherControl.stableLauncher;
   const convertsLauncher = manifest.platform === 'darwin' && coreAllocationPolicy(verifiedPackage.entries, 'darwin') !== 'INHERITED';
   const targetLauncher = convertsLauncher ? verifiedPackage.entries.find(({ path }) => path === 'core/stable-launcher.cjs') : undefined;

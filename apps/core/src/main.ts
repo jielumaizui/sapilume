@@ -134,6 +134,7 @@ export interface CliFlags {
   backupPath?: string | undefined;
   resetMode?: 'plan' | 'execute' | undefined;
   upgradeMode?: 'plan' | undefined;
+  packagePath?: string | undefined;
   planDigest?: string | undefined;
   deleteData?: true | undefined;
   deleteMode?: 'plan' | 'execute' | undefined;
@@ -183,6 +184,10 @@ function parseFlags(args: string[], command: CliInvocation['command']): CliFlags
         throw new Error('--backup is only valid with restore');
       }
       flags.backupPath = requiredValue(args, index, '--backup');
+      index += 1;
+    } else if (arg === '--package') {
+      if (command !== 'upgrade' || flags.packagePath !== undefined) throw new Error('--package is only valid once with upgrade');
+      flags.packagePath = requiredValue(args, index, '--package');
       index += 1;
     } else if (arg === '--plan' || arg === '--execute') {
       if (command === 'upgrade') {
@@ -300,7 +305,7 @@ function usage(): string {
     '  sapilume restore --backup FILE [--data-dir DIR]',
     '  sapilume install [--data-dir DIR]    (supported host platform)',
     '  sapilume repair [--data-dir DIR]     (supported host platform)',
-    '  sapilume upgrade --plan [--data-dir DIR]  (read-only migration preview; execution unavailable)',
+    '  sapilume upgrade --plan [--package FILE] [--data-dir DIR]  (read-only package and migration preview)',
     '  sapilume uninstall [--data-dir DIR]  (supported host platform)',
     '  sapilume uninstall --delete-data --plan [--data-dir DIR]',
     '  sapilume uninstall --delete-data --execute --plan-digest SHA256 [--data-dir DIR]',
@@ -478,7 +483,7 @@ export function executeRepairCommand(flags: CliFlags, platform: PlatformAdapter)
 
 export function planUpgradeCommand(flags: CliFlags, platform: PlatformAdapter) {
   const lifecyclePlatform = requireInstallLifecyclePlatform(platform);
-  return buildInstallationLifecycle(lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir), lifecyclePlatform).planUpgrade();
+  return buildInstallationLifecycle(lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir), lifecyclePlatform).planUpgrade(flags.packagePath);
 }
 
 export function executeUninstallCommand(flags: CliFlags, platform: PlatformAdapter): Promise<void> {

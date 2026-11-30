@@ -5,6 +5,7 @@
 namespace sapilume::secure_files {
 
 #if defined(__APPLE__)
+napi_value open_macos_protected_file(napi_env, napi_callback_info);
 napi_value macos_has_credential(napi_env, napi_callback_info);
 napi_value macos_read_credential(napi_env, napi_callback_info);
 napi_value macos_create_credential(napi_env, napi_callback_info);
