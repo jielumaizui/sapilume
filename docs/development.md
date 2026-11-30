@@ -131,6 +131,7 @@ macOS ARM64 的九单元原生验证使用 `test:macos-real`。产品和蓝图�
 - `SAPILUME_MACOS_REAL_PRODUCT_COMMIT`
 - `SAPILUME_MACOS_REAL_TEMP_ROOT`
 - `SAPILUME_MACOS_REAL_AGENT_ROOT`
+- `SAPILUME_MACOS_REAL_AGENT_VERSIONS`（本轮六个 Agent 的上游稳定版 JSON 映射）
 - `SAPILUME_MACOS_REAL_LAUNCHD_LABEL`
 - `SAPILUME_MACOS_REAL_PLAYWRIGHT_BROWSERS_PATH`
 
@@ -152,19 +153,21 @@ SAPILUME_ALLOW_MACOS_REAL_TESTS=1 SAPILUME_VERIFIED_HEADERS_ARCHIVE="$HEADERS_AR
 
 ### macOS 原生门禁依赖
 
-`test:macos-real` 的 OpenCode 1.19.0 隔离安装还需在
+`test:macos-real` 的 OpenCode 隔离安装还需在
 `$SAPILUME_MACOS_REAL_AGENT_ROOT/opencode/native-plugin-dependencies` 准备真实的
-`@opencode-ai/plugin@1.19.0` npm 安装（`package.json`、`package-lock.json` 和完整 `node_modules`）。
+与本轮 OpenCode CLI 同版本的 `@opencode-ai/plugin` npm 安装（`package.json`、`package-lock.json` 和完整 `node_modules`）。
 使用隔离 npm 配置、官方 registry 和 `--ignore-scripts --no-audit --no-fund` 安装；保留锁文件，后续以 `npm ci` 重建。
 计划摘要绑定该锁文件的 SHA-256，执行前检查版本和目录边界。测试只把这三个对象复制到新的隔离配置目录，
 随后由原生 CLI 加载实际 Sapilume 插件并完成原有 60 秒交接断言。缺失前置依赖会失败，不在交接窗口内隐式下载安装；
 不使用当前用户缓存或配置。原生安装准备不代表平台门通过。
 
-Hermes 0.22 的隔离安装须完成官方 PM 与 source completion。全新 `HERMES_HOME` 的 metadata 命令不会初始化依赖环境，因此 Mac 计划先在同一隔离 profile 执行官方 `plugins list --enabled --user --json`，再检查精确版本；冷依赖准备最多 120 秒，版本查询仍为 15 秒；runner 在超时或中断后先终止并等待所属进程组退出，再删除隔离 profile。准备失败即停止，原始错误与清理错误分别保留；后续仍须完成原生插件与 Context 交接测试。
+需要 PM 与 source completion 的 Hermes 隔离安装先在同一隔离 profile 执行官方 `plugins list --enabled --user --json`，再核对本轮记录的版本。冷依赖准备最多 120 秒，版本查询为 15 秒。runner 等所属进程组退出后删除隔离 profile，原始错误和清理错误分别保留。后续仍须完成原生插件与 Context 交接测试。
 
 Windows x64 的 remote orchestrator 是 [p2-windows-validation.yml](../.github/workflows/p2-windows-validation.yml)：同 commit 的一个 shared preflight 通过后展开六 Agent 与 Core lifecycle 七个 suite，共八 cells；至少一个 x64 实机证据另行结算。Windows ARM64 不受支持，不创建本地 Windows VM。
 
-macOS 九单元和 Windows x64 八单元均覆盖 Codex、Claude Code、OpenClaw、Hermes、OpenCode、Cline。macOS 的六个版本在 [macOS 计划](../scripts/macos-real-scope.mjs)中固定。Windows 上的 Codex、OpenClaw、OpenCode、Cline 由 [npm 安装清单](../scripts/p2-windows-agent-inventory.mjs)绑定各自的锁图，Claude Code 和 Hermes 由 [Windows 安装器](../scripts/install-p2-windows-agent.mjs#L47)固定官方产物和源码身份。第七个原生接入 WorkBuddy 按自己的验收范围记录。[WorkBuddy 原生验证](workbuddy-macos-adapter.md#验证入口)
+macOS 九单元和 Windows x64 八单元均覆盖 Codex、Claude Code、OpenClaw、Hermes、OpenCode、Cline。[macOS 计划](../scripts/macos-real-scope.mjs)按每轮选定的官方稳定版记录版本与可执行文件摘要。Windows x64 的正式证据绑定该轮工作流所用的锁定产物。Codex、OpenClaw、OpenCode、Cline 使用 [npm 安装清单](../scripts/p2-windows-agent-inventory.mjs)，Claude Code 和 Hermes 使用 [Windows 安装器](../scripts/install-p2-windows-agent.mjs#L47)。运行时按各 Agent 的原生能力适配。第七个原生接入 WorkBuddy 按自己的验收范围记录。[WorkBuddy 原生验证](workbuddy-macos-adapter.md#验证入口)
+
+Core 调用 Agent CLI 时，macOS 直接传递 argv，并补齐 LaunchAgent 可用的 Agent 安装目录。Windows 直接调用已确定绝对路径的原生 `.exe`，PATH 中的命令和 `.cmd` / `.ps1` 入口由共用 PowerShell owner 查找和调用，stdout 按 UTF-8 读取。用同一个入口追踪命令、版本和实际运行文件。[进程命令实现](../apps/core/src/adapters/agent-connector/cli-process-invocation.ts)
 
 ## 本地手动运行
 

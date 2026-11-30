@@ -37,7 +37,7 @@ describe('Codex process command owner', () => {
     expect(windows.executable).toBe('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
     expect(windows.args).toContain('-EncodedCommand');
     expect(windows.args.join(' ')).not.toContain('path with & metacharacters');
-    expect(windows.env['SAPILUME_CODEX_ARGS_JSON']).toBe('["plugin","marketplace","add","C:\\\\path with & metacharacters"]');
+    expect(windows.env['SAPILUME_AGENT_CLI_ARGS_JSON']).toBe('["plugin","marketplace","add","C:\\\\path with & metacharacters"]');
   });
 
   it('allows an exact executable only for isolated tests and pinned callers', () => {
@@ -50,9 +50,21 @@ describe('Codex process command owner', () => {
     });
     const script = Buffer.from(invocation.args.at(-1)!, 'base64').toString('utf16le');
     expect(invocation.executable).toBe('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
-    expect(invocation.env['SAPILUME_CODEX_EXECUTABLE_JSON']).toBe('"C:\\\\pinned\\\\codex.cmd"');
-    expect(script).toContain('Test-Path -LiteralPath $codexExecutable -PathType Leaf');
+    expect(invocation.env['SAPILUME_AGENT_CLI_COMMAND_JSON']).toBe('"C:\\\\pinned\\\\codex.cmd"');
+    expect(script).toContain('Test-Path -LiteralPath $commandPath -PathType Leaf');
     expect(script).not.toContain('Get-Command');
+  });
+
+  it.each([undefined, 'C:\\native tools\\codex.cmd'])('uses UTF-8 for Windows plugin and app-server output with executable %s', (executable) => {
+    const invocation = codexProcessInvocation({
+      args: ['app-server', '--stdio'],
+      codexHome: 'C:\\资料\\codex',
+      executable,
+      platform: 'win32',
+    });
+    const script = Buffer.from(invocation.args.at(-1)!, 'base64').toString('utf16le');
+    expect(script).toContain('[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)');
+    expect(invocation.env['CODEX_HOME']).toBe('C:\\资料\\codex');
   });
 
   it('preserves the canonical Windows cleanup code and cause even when stderr is nonempty', async () => {

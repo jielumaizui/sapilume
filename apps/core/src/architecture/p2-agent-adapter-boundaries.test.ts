@@ -340,6 +340,7 @@ describe('shared local Agent gateway boundary', () => {
     const integration = readFileSync(join(adapterRoot, 'codex-history-integration.ts'), 'utf8');
     const nativeHistory = readFileSync(join(adapterRoot, 'codex-native-history-source.ts'), 'utf8');
     const threadClient = readFileSync(join(adapterRoot, 'codex-app-server-client.ts'), 'utf8');
+    const cliProcess = readFileSync(join(adapterRoot, 'codex-cli-process.ts'), 'utf8');
     const sessionObservation = readFileSync(join(adapterRoot, 'codex-session-end-observation.ts'), 'utf8');
     const pluginInstaller = readFileSync(join(adapterRoot, 'codex-plugin-installer.ts'), 'utf8');
     const pluginProbe = readFileSync(join(adapterRoot, 'codex-plugin-probe.ts'), 'utf8');
@@ -356,11 +357,9 @@ describe('shared local Agent gateway boundary', () => {
       .sort();
 
     expect(`${integration}\n${nativeHistory}\n${threadClient}\n${sessionObservation}\n${pluginInstaller}\n${pluginProbe}`).not.toContain('process.platform');
-    expect(platformReaders).toEqual([
-      'adapters/codex/codex-cli-process.ts',
-      'adapters/codex/codex-platform-policy.ts',
-      'adapters/codex/platform/posix-codex-probe.ts',
-    ]);
+    expect(platformReaders).toEqual(['adapters/codex/codex-platform-policy.ts', 'adapters/codex/platform/posix-codex-probe.ts']);
+    expect(cliProcess).toContain('return cliProcessInvocation(');
+    expect(cliProcess).toContain('await processCliVersionRunner(');
     expect(highLevelPlatformConstructors).toEqual(['adapters/codex/codex-platform-policy.ts']);
     expect(connectorHostProcess.match(/process\.platform/gu)).toHaveLength(1);
     expect(connectorHostProcess).toContain("process.platform === 'win32' ? readWindowsProcessRecord(pid) : readPosixProcessRecord(pid)");

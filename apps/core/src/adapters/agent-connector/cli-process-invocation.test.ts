@@ -80,6 +80,17 @@ describe('Agent CLI process invocation', () => {
     expect(invocation.env['SAPILUME_AGENT_CLI_COMMAND_JSON']).toBe(JSON.stringify(executable));
   });
 
+  it('passes JSON and code arguments unmodified to an exact Windows native executable', () => {
+    const executable = 'C:\\Agent Tools\\测试.EXE';
+    const args = ['--value', JSON.stringify({ label: '测试 "native" \\ path' }), '-e', 'process.stdout.write("a")'];
+    const environment = { PATH: 'C:\\runtime', VITEST: 'true' };
+    expect(cliProcessInvocation({ executable, args, environment, platform: 'win32' })).toEqual({
+      executable,
+      args,
+      env: { PATH: 'C:\\runtime' },
+    });
+  });
+
   it('keeps POSIX execution direct and recognizes only the typed Windows absence marker', () => {
     const environment = { PATH: '/usr/bin' };
     expect(cliProcessInvocation({ executable: 'hermes', args: ['--version'], environment, platform: 'linux' })).toEqual({
@@ -113,8 +124,8 @@ describe('Agent CLI process invocation', () => {
     expect(macosAgentCliEnvironment(environment, '/stable/node/bin/node')['PATH']).toContain('/bin:/stable/node/bin:');
     expect(environment['PATH']).toBe('/usr/bin:.:/bin:/usr/bin');
   });
-  it('resolves an absolute SDK shim literally and never executes it', () => {
-    const invocation = windowsCliResolutionInvocation('C:\\Users\\[test] $name\\openclaw.ps1', {});
+  it.each(['openclaw.ps1', 'agent.exe'])('resolves an exact Windows CLI %s literally without executing it', (file) => {
+    const invocation = windowsCliResolutionInvocation(`C:\\Users\\[test] $name\\${file}`, {});
     const script = Buffer.from(invocation.args.at(-1)!, 'base64').toString('utf16le');
     expect(script).toContain('Test-Path -LiteralPath $commandPath');
     expect(script).not.toContain('Get-Command');
