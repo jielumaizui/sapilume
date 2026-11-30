@@ -575,7 +575,6 @@ export const PackageUpgradeFactsV4Schema = PackageUpgradeFactsV3Fields.extend({
   targetExecutableInventoryRef: LifecycleArtifactEntryRefV1Schema,
   migrationSourceArtifact: OperationArtifactSchema.nullable(),
 })
-  .strict()
   .readonly()
   .superRefine((facts, context) => {
     validatePackageUpgradeFactIdentities(facts, context);
@@ -590,7 +589,26 @@ export const PackageUpgradeFactsV4Schema = PackageUpgradeFactsV3Fields.extend({
       context.addIssue({ code: 'custom', message: 'Windows package upgrade inventories are not bound to both pairs' });
   });
 
-export const PackageUpgradeFactsSchema = z.union([PackageUpgradeFactsV3Schema, PackageUpgradeFactsV4Schema]);
+const PackageUpgradeFactsV5Schema = PackageUpgradeFactsV3Fields.extend({
+  schema: z.literal('PACKAGE_UPGRADE_FACTS_V5'),
+  previousLauncherRef: LifecycleArtifactEntryRefV1Schema,
+  targetLauncherDigest: sha256,
+})
+  .readonly()
+  .superRefine((facts, context) => {
+    validatePackageUpgradeFactIdentities(facts, context);
+    if (
+      facts.targetPair.platform !== 'darwin' ||
+      facts.previousLauncherRef.path !== 'previous-stable-launcher.cjs' ||
+      facts.previousLauncherRef.contentSchema !== 'STABLE_LAUNCHER_BYTES_V1' ||
+      facts.previousLauncherRef.bytes > 192 * 1024 ||
+      facts.previousLauncherRef.sha256 === facts.targetLauncherDigest
+    ) {
+      context.addIssue({ code: 'custom', message: 'macOS package launcher transition is not bound to exact launcher bytes' });
+    }
+  });
+
+export const PackageUpgradeFactsSchema = z.union([PackageUpgradeFactsV3Schema, PackageUpgradeFactsV4Schema, PackageUpgradeFactsV5Schema]);
 
 const PackageUpgradePhaseV3Schema = z
   .object({

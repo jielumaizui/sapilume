@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
@@ -326,6 +326,23 @@ describe('trusted package upgrade crash recovery', () => {
     'QUARANTINE_READY',
     'ACTIVATING',
   ] as const satisfies readonly PackagePhase[];
+
+  it('preserves the pending operation when presented with a package with trailing bytes', async () => {
+    const root = createInstallationFixtureRoot(join(tmpdir(), 'sapilume-package-untrusted-resume-'), roots);
+    const scenario = scenarioAt(root);
+    const isolated = {
+      ...scenario.input,
+      isolationRoot: scenario.installationRoot,
+      isolationToken: isolatedPackageUpgradeToken(scenario.installationRoot),
+    };
+    const store = new PhaseCrashStore(scenario.store.path, 'PREFLIGHT');
+    await expect(runIsolatedPackageUpgrade({ ...isolated, store })).rejects.toThrow('SIMULATED_PROCESS_CRASH_AFTER_PREFLIGHT');
+    const before = readFileSync(store.path);
+    const tampered = join(scenario.packageRoot, 'tampered.sapkg');
+    writeFileSync(tampered, Buffer.concat([readFileSync(isolated.packagePath), Buffer.of(0)]), { mode: 0o600 });
+    await expect(runIsolatedPackageUpgrade({ ...isolated, packagePath: tampered })).rejects.toThrow('authenticated EOF or physical EOF is invalid');
+    expect(readFileSync(store.path).equals(before)).toBe(true);
+  });
 
   for (const phase of preRestartPhases) {
     it(`recovers a real process boundary after ${phase} from the durable owner`, async () => {

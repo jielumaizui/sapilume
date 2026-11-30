@@ -2,9 +2,8 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
-
-import { isWindowsProcessStartupFailure } from './p2-gate-runtime.mjs';
 import { LOOPBACK_BEHAVIOR_MUTATIONS } from './check-p2-windows-phase2-mutations.mjs';
+import { isWindowsProcessStartupFailure } from './p2-gate-runtime.mjs';
 import { PLATFORM_RELIABILITY_MUTATIONS } from './p2-platform-reliability/mutation-manifest.mjs';
 
 const SOURCE_ROOT = resolve(import.meta.dirname, '..');
@@ -129,8 +128,8 @@ if (process.platform === 'win32') {
     {
       name: 'package upgrade keeps the retired stable launcher',
       target: 'apps/core/src/composition/package-upgrade-activation.ts',
-      search: '      ? replaceStableLauncherForActivatedTarget(active, current.launcherControl.stableLauncher)\n',
-      replacement: '      ? current.launcherControl.stableLauncher\n',
+      search: 'const replacedStableLauncher = replaceStableLauncherForPackagePair(active, current.launcherControl.stableLauncher);',
+      replacement: 'const replacedStableLauncher = current.launcherControl.stableLauncher;',
       suite: 'src/composition/package-upgrade-launcher-swap.test.ts',
       expectedFailureTestPattern:
         'replaces the installation stable launcher with the activated generation artifact on success|fails closed on a drifted stable launcher',

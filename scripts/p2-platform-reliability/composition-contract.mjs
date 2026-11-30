@@ -63,7 +63,7 @@ export function checkPlatformCompositionContract(context) {
     "const normalized = key.toUpperCase();\n    if (normalized === 'VITEST' || normalized.startsWith('VITEST_')) delete childEnvironment[key];",
     'external Agent CLI children inherit test-runner markers that silence their stdout',
   );
-  requireText(packageUpgradeActivation, 'replaceStableLauncherForActivatedTarget(', 'package upgrade finalize does not replace the Windows stable launcher');
+  requireText(packageUpgradeActivation, 'const replacedStableLauncher = replaceStableLauncherForPackagePair(', 'upgrade bypasses the stable launcher owner');
   requireText(packageUpgradeActivation, 'stable launcher drifted from the lifecycle owner before replacement', 'no fail-closed on foreign drift');
   requireText(packageUpgradeActivation, 'stableLauncher: replacedStableLauncher,', 'stable launcher replacement is not projected to the lifecycle store');
   requireText(

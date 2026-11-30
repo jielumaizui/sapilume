@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { previewRuntimeMigrations, validatedRuntimeSchemaVersion } from '../adapters/sqlite/migrations.js';
 import { runAllCleanups } from '../support/resource-cleanup.js';
@@ -172,12 +172,19 @@ describe('package upgrade stable launcher replacement', () => {
       },
     });
     scenarios.push(scenario);
+    const launcherPath = join(scenario.installationRoot, 'control', 'launcher', 'sapilume-stable-launcher.cjs');
+    const previousLauncher = readFileSync(launcherPath);
     scenario.liveDatabase.exec("INSERT INTO uc_users VALUES ('migration-user','en','done',1,1)");
     const prepared = await runIsolatedPackageUpgrade({
       ...scenario.input,
       isolationRoot: scenario.installationRoot,
       isolationToken: isolatedPackageUpgradeToken(scenario.installationRoot),
     });
+    if (process.platform === 'darwin') {
+      const targetLauncher = readFileSync(join(prepared.targetPair.executableRoot, 'core', 'stable-launcher.cjs'));
+      expect(readFileSync(launcherPath)).toEqual(targetLauncher);
+      expect(scenario.store.readV3()!.launcherControl.stableLauncher.digest).toBe(createHash('sha256').update(targetLauncher).digest('hex'));
+    }
     const operation = scenario.store.readV3()!.coordinatorPayload.currentOperation;
     if (operation?.kind !== 'PACKAGE_UPGRADE' || operation.phasePayload.backupReceipt === null) throw new Error('upgrade backup receipt is absent');
     const archive = operation.phasePayload.backupReceipt;
@@ -212,8 +219,6 @@ describe('package upgrade stable launcher replacement', () => {
       restored.close();
     }
     scenario.liveDatabase.close();
-    const launcherPath = join(scenario.installationRoot, 'control', 'launcher', 'sapilume-stable-launcher.cjs');
-    const previousLauncher = readFileSync(launcherPath);
     launchTransition(scenario.store, scenario.baton, ['ADVANCE_PREPARED', 'ACTIVATE_TARGET', 'WRITE_TARGET_INTENT'], randomUUID());
     launchTransition(scenario.store, scenario.baton, ['HANDLE_TARGET_HARD_CRASH', 'SWITCH_TO_PREVIOUS']);
     const previousAttemptId = randomUUID();
@@ -246,11 +251,32 @@ describe('package upgrade stable launcher replacement', () => {
     const { installationRoot, store, baton, liveDatabase: database } = scenario;
     const launcherPath = join(installationRoot, 'control', 'launcher', 'sapilume-stable-launcher.cjs');
     const previousLauncher = readFileSync(launcherPath, 'utf8');
-    const prepared = await runIsolatedPackageUpgrade({
+    const request = {
       ...scenario.input,
       isolationRoot: installationRoot,
       isolationToken: isolatedPackageUpgradeToken(installationRoot),
-    });
+    };
+    if (process.platform === 'darwin') {
+      const compareAndSwapV3 = store.compareAndSwapV3.bind(store);
+      const cut = vi.spyOn(store, 'compareAndSwapV3').mockImplementation((expected, lock, update) => {
+        if (store.readV3()?.coordinatorPayload.currentOperation?.phasePayload.phase === 'QUARANTINE_READY') {
+          throw new Error('LAUNCHER_REPLACED_BEFORE_STORE_PUBLICATION');
+        }
+        return compareAndSwapV3(expected, lock, update);
+      });
+      try {
+        await expect(runIsolatedPackageUpgrade(request)).rejects.toThrow('LAUNCHER_REPLACED_BEFORE_STORE_PUBLICATION');
+      } finally {
+        cut.mockRestore();
+      }
+      expect(readFileSync(launcherPath, 'utf8')).not.toBe(previousLauncher);
+      expect(store.readV3()?.launcherControl).toMatchObject({
+        stableLauncher: { digest: utf8Digest(previousLauncher) },
+        applicationBarrier: { mode: 'CLOSED' },
+        launcherView: null,
+      });
+    }
+    const prepared = await runIsolatedPackageUpgrade(request);
     database.close();
 
     const attemptId = randomUUID();
@@ -326,12 +352,12 @@ describe('package upgrade stable launcher replacement', () => {
     scenarios.push(scenario);
     const { installationRoot, store, baton, liveDatabase: database } = scenario;
     const launcherPath = join(installationRoot, 'control', 'launcher', 'sapilume-stable-launcher.cjs');
-    const previousLauncher = readFileSync(launcherPath, 'utf8');
     const prepared = await runIsolatedPackageUpgrade({
       ...scenario.input,
       isolationRoot: installationRoot,
       isolationToken: isolatedPackageUpgradeToken(installationRoot),
     });
+    const preparedLauncherDigest = store.readV3()!.launcherControl.stableLauncher.digest;
     database.close();
 
     const foreign = '// foreign stable launcher drift\n';
@@ -354,6 +380,6 @@ describe('package upgrade stable launcher replacement', () => {
     ).rejects.toThrow(/stable launcher drifted from the lifecycle owner/u);
 
     expect(readFileSync(launcherPath, 'utf8')).toBe(foreign);
-    expect(store.readV3()!.launcherControl.stableLauncher.digest).toBe(utf8Digest(previousLauncher));
+    expect(store.readV3()!.launcherControl.stableLauncher.digest).toBe(preparedLauncherDigest);
   });
 });

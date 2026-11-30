@@ -8,12 +8,12 @@ import { removeOwnedArtifactTree } from './artifact-materializer.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
 import {
   type DirectoryIdentity,
-  type RootIdentityV1,
   directoryIdentity,
   fsyncDirectory,
   ownerOnlyDirectoryIdentity,
   parseArtifactPathV1,
   publishOwnerOnlyDirectory,
+  type RootIdentityV1,
   rootIdentityV1,
   validateArtifactPathSetV1,
   verifyRootIdentityV1,
@@ -32,14 +32,16 @@ import {
 import { ensureLifecycleOperationArtifactParent } from './lifecycle-operation-artifact-parent.js';
 import {
   exactKeys,
-  readEntryBytes,
   type ManifestEntry,
+  readEntryBytes,
   validateActionPlanContent,
   validateActionPlansFromDisk,
   validateCredentialObservation,
   validateEntryRef,
 } from './lifecycle-operation-artifact-validation.js';
+
 export { LifecycleOperationArtifactInvalid, type ReadLifecycleAction } from './lifecycle-operation-artifact-contract.js';
+
 type Operation = NonNullable<
   InstallationLifecyclePayload['coordinatorPayload']['currentOperation'] | InstallationLifecyclePayloadV3['coordinatorPayload']['currentOperation']
 >;
@@ -98,7 +100,13 @@ const ALLOWED_SCHEMAS = Object.freeze({
   REPAIR: new Set(['REPAIR_FACTS_V1', 'LIFECYCLE_ACTION_PLAN_V1', 'LIFECYCLE_ACTION_STATE_BYTES_V1', 'LIFECYCLE_CREDENTIAL_ACCOUNT_OBSERVATION_V1']),
   UNINSTALL: new Set(['UNINSTALL_FACTS_V1', 'LIFECYCLE_ACTION_PLAN_V1', 'LIFECYCLE_ACTION_STATE_BYTES_V1', 'LIFECYCLE_CREDENTIAL_ACCOUNT_OBSERVATION_V1']),
   PORTABLE_RESTORE_ACTIVATION: new Set(['PORTABLE_RESTORE_FACTS_V2']),
-  PACKAGE_UPGRADE: new Set(['PACKAGE_UPGRADE_FACTS_V3', 'PACKAGE_UPGRADE_FACTS_V4', 'SAPILUME_EXECUTABLE_GENERATION_V1']),
+  PACKAGE_UPGRADE: new Set([
+    'PACKAGE_UPGRADE_FACTS_V3',
+    'PACKAGE_UPGRADE_FACTS_V4',
+    'PACKAGE_UPGRADE_FACTS_V5',
+    'SAPILUME_EXECUTABLE_GENERATION_V1',
+    'STABLE_LAUNCHER_BYTES_V1',
+  ]),
 });
 const FACT_KEYS = Object.freeze({
   BASELINE_ADOPT: [
@@ -130,21 +138,11 @@ const FACT_KEYS = Object.freeze({
     'targetPair',
     'stagingValidationReceipt',
   ],
-  PACKAGE_UPGRADE: [
-    'schema',
-    'operationId',
-    'packageIdentity',
-    'trustIdentity',
-    'previousPair',
-    'targetPair',
-    'previousExecutableInventoryRef',
-    'migrationPlanDigest',
-  ],
-} satisfies Record<Operation['kind'], readonly string[]>);
+} satisfies Record<Exclude<Operation['kind'], 'PACKAGE_UPGRADE'>, readonly string[]>);
 
 function factsSchemas(kind: Operation['kind']): readonly string[] {
   if (kind === 'PORTABLE_RESTORE_ACTIVATION') return ['PORTABLE_RESTORE_FACTS_V2'];
-  if (kind === 'PACKAGE_UPGRADE') return ['PACKAGE_UPGRADE_FACTS_V3', 'PACKAGE_UPGRADE_FACTS_V4'];
+  if (kind === 'PACKAGE_UPGRADE') return ['PACKAGE_UPGRADE_FACTS_V3', 'PACKAGE_UPGRADE_FACTS_V4', 'PACKAGE_UPGRADE_FACTS_V5'];
   return [`${kind}_FACTS_V1`];
 }
 
@@ -158,12 +156,8 @@ function validateFactsContent(
   const parsed = parseCanonicalJsonScj1(content, invalid, { maximumBytes });
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw invalid('facts body is not an object');
   const value = parsed as Record<string, unknown>;
-  const factKeys =
-    kind === 'PACKAGE_UPGRADE' && value['schema'] === 'PACKAGE_UPGRADE_FACTS_V4'
-      ? [...FACT_KEYS[kind], 'targetExecutableInventoryRef', 'migrationSourceArtifact']
-      : FACT_KEYS[kind];
   if (
-    !exactKeys(value, factKeys) ||
+    (kind !== 'PACKAGE_UPGRADE' && !exactKeys(value, FACT_KEYS[kind])) ||
     !factsSchemas(kind).includes(String(value['schema'])) ||
     value['operationId'] !== operationId ||
     entries.find(({ path }) => path === 'facts.scj1')?.contentSchema !== value['schema']
@@ -208,22 +202,11 @@ function validateFactsContent(
   if (kind === 'PACKAGE_UPGRADE') {
     const facts = PackageUpgradeFactsSchema.safeParse(value);
     if (!facts.success) throw invalid(`package upgrade facts are invalid: ${facts.error.issues[0]?.message ?? 'unknown issue'}`);
-    const hasTargetInventory = facts.data.schema === 'PACKAGE_UPGRADE_FACTS_V4';
-    if (
-      entries.length > (hasTargetInventory ? 3 : 2) ||
-      entries.some(
-        ({ path, contentSchema }) =>
-          path !== 'facts.scj1' &&
-          (!['executable-inventory.scj1', ...(hasTargetInventory ? ['target-executable-inventory.scj1'] : [])].includes(path) ||
-            contentSchema !== 'SAPILUME_EXECUTABLE_GENERATION_V1'),
-      )
-    ) {
-      throw invalid('package upgrade artifact contains an unrelated entry');
-    }
     validateEntryRef(facts.data.previousExecutableInventoryRef, entries, 'SAPILUME_EXECUTABLE_GENERATION_V1');
     if (facts.data.schema === 'PACKAGE_UPGRADE_FACTS_V4')
       validateEntryRef(facts.data.targetExecutableInventoryRef, entries, 'SAPILUME_EXECUTABLE_GENERATION_V1');
-    if (entries.length !== (hasTargetInventory ? 3 : 2)) throw invalid('package upgrade artifact must contain facts and its exact executable inventories');
+    if (facts.data.schema === 'PACKAGE_UPGRADE_FACTS_V5') validateEntryRef(facts.data.previousLauncherRef, entries, 'STABLE_LAUNCHER_BYTES_V1');
+    if (entries.length !== (facts.data.schema === 'PACKAGE_UPGRADE_FACTS_V3' ? 2 : 3)) throw invalid('package upgrade artifact contains an unrelated entry');
     return Object.freeze(facts.data);
   }
   if (kind === 'INSTALL' && !['FRESH', 'RETAINED_REINSTALL', 'FRESH_REINSTALL'].includes(String(value['installMode']))) {

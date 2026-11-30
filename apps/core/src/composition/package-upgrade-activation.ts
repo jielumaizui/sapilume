@@ -50,26 +50,25 @@ const STABLE_LAUNCHER_ARTIFACT = 'core/stable-launcher.cjs';
 const utf8Digest = (content: string): string => createHash('sha256').update(Buffer.from(content, 'utf8')).digest('hex');
 
 /**
- * The existing owner for the one atomic stable-launcher replacement after a
- * target attested. The artifact bytes are pinned by the activated generation
- * inventory; a launcher that drifted from the lifecycle owner fails closed
- * instead of being overwritten. Idempotent: an already-exact launcher is left
- * untouched so a resumed finalize can converge to the same terminal CAS.
+ * Publishes the launcher pinned by the attested package generation inventory.
+ * Rejects foreign bytes and accepts the exact target on reentry after publication.
  */
-function replaceStableLauncherForActivatedTarget(
+export function replaceStableLauncherForPackagePair(
   active: ActivePair,
   stored: { readonly path: string; readonly digest: string; readonly contractVersion: 1 },
+  expectedTargetDigest?: string,
 ): { readonly path: string; readonly digest: string; readonly contractVersion: 1 } {
   const inventory = walkArtifactFilesV1({ root: active.executableRoot, invalid, executablePaths: developmentExecutablePaths() });
   const contract = developmentExecutableContract({ platform: active.platform, arch: active.arch, files: inventory });
   if (contract.executableInventoryDigest !== active.executableInventoryDigest) {
-    throw invalid('activated executable inventory diverged before stable launcher replacement');
+    throw invalid('package executable inventory diverged before stable launcher replacement');
   }
   // Historical macOS generations keep their frozen launcher. New generations
   // advertise the policy in the same authenticated inventory as its launcher.
-  if (active.platform === 'darwin' && coreAllocationPolicy(inventory, active.platform) === 'INHERITED') return stored;
+  if (active.platform === 'darwin' && coreAllocationPolicy(inventory, active.platform) === 'INHERITED' && expectedTargetDigest === undefined) return stored;
   const artifact = inventory.find(({ path }) => path === STABLE_LAUNCHER_ARTIFACT);
-  if (artifact === undefined) throw invalid('activated generation does not carry the stable launcher artifact');
+  if (artifact === undefined) throw invalid('package generation does not carry the stable launcher artifact');
+  if (expectedTargetDigest !== undefined && artifact.sha256 !== expectedTargetDigest) throw invalid('candidate stable launcher differs from package facts');
   return replaceOwnedStableLauncherBytes(stored, {
     path: join(active.executableRoot, 'core', 'stable-launcher.cjs'),
     digest: artifact.sha256,
@@ -255,6 +254,12 @@ export async function abortPackageUpgradeBeforeActivation(input: {
   ) {
     throw invalid('package operation has crossed the pre-activation abort boundary');
   }
+  if (value.phasePayload.phase === 'QUARANTINE_READY') {
+    const launcher = current.launcherControl.stableLauncher;
+    if (utf8Digest(readUtf8RegularFileNoFollow(launcher.path, 192 * 1024).content) !== launcher.digest) {
+      throw invalid('uncommitted stable launcher replacement requires the original package to resume');
+    }
+  }
   const executableLeaf = packageUpgradeDerivedUuid(value.operationId, 'executable');
   const dataLeaf = packageUpgradeDerivedUuid(value.operationId, 'data');
   removeExactOwnedTree(join(input.generationsRoot, 'executable'), `staging-${executableLeaf}`);
@@ -434,7 +439,7 @@ export async function finalizePackageUpgradeActivation(input: {
   }
   if (value.phasePayload.phase !== 'FINALIZING' || value.phasePayload.activationReceipt === null || current.launcherControl.launcherView !== null)
     throw invalid('target finalization context is invalid');
-  const replacedStableLauncher = replaceStableLauncherForActivatedTarget(active, current.launcherControl.stableLauncher);
+  const replacedStableLauncher = replaceStableLauncherForPackagePair(active, current.launcherControl.stableLauncher);
   const descriptor = value.phasePayload.operationArtifact!;
   const artifactState = lifecycleOperationArtifactState({
     descriptor,
@@ -558,6 +563,22 @@ export async function finalizePackageUpgradeRollback(input: {
   });
   if (artifactState === 'INTACT') {
     let exactFacts = facts(current, value);
+    if (exactFacts.schema === 'PACKAGE_UPGRADE_FACTS_V5') {
+      const stored = current.launcherControl.stableLauncher;
+      if (stored.digest === exactFacts.targetLauncherDigest) {
+        const original = exactFacts.previousLauncherRef;
+        const stableLauncher = replaceOwnedStableLauncherBytes(stored, { path: join(descriptor.root, original.path), digest: original.sha256 });
+        current = store.compareAndSwapV3(current.launcherControl.storeRevision, input.baton, (live) => ({
+          ...live,
+          launcherControl: { ...live.launcherControl, storeRevision: live.launcherControl.storeRevision + 1, stableLauncher },
+        }));
+      } else if (
+        stored.digest !== exactFacts.previousLauncherRef.sha256 ||
+        utf8Digest(readUtf8RegularFileNoFollow(stored.path, 192 * 1024).content) !== stored.digest
+      ) {
+        throw invalid('rollback stable launcher is foreign');
+      }
+    }
     if (exactFacts.targetPair.platform === 'win32' && exactFacts.schema !== 'PACKAGE_UPGRADE_FACTS_V4') {
       let targetInventory: Buffer;
       try {

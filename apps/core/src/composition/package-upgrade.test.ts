@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstatSync, readdirSync, rmSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
@@ -103,6 +103,7 @@ describe('trusted package upgrade coordinator', () => {
     });
     const { packageRoot, builtPackage: built, input: upgradeInput } = scenario;
     const backupRoot = upgradeInput.backupRoot;
+    const legacyStore = readFileSync(store.path);
     writeSapkgTestPackage({
       root: packageRoot,
       files,
@@ -116,14 +117,16 @@ describe('trusted package upgrade coordinator', () => {
         isolationToken: isolatedPackageUpgradeToken(installationRoot),
       }),
     ).rejects.toThrow('manifest contract failed');
-    expect(store.readV3()).toMatchObject({
+    expect(readFileSync(store.path).equals(legacyStore)).toBe(true);
+    expect(store.read()).toMatchObject({
+      storeVersion: 2,
       launcherControl: {
         installationState: { mode: 'ACTIVE', activePair: previous },
         applicationBarrier: { mode: 'OPEN' },
         operationControl: null,
         launcherView: null,
       },
-      coordinatorPayload: { currentOperation: null, activePackageIdentity: null, packageHighwaters: [], trustHighwater: null },
+      coordinatorPayload: { currentOperation: null },
     });
     expect(readdirSync(join(installationRoot, 'generations', 'executable'))).toEqual([previous.executableGenerationId]);
     expect(readdirSync(join(installationRoot, 'generations', 'data'))).toEqual([previous.dataGenerationId]);
