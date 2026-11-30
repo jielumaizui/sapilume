@@ -169,7 +169,7 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
   });
   const claudeCodeAdapter = new ClaudeCodeAgentAdapter({
     probes: {
-      installation: deps.claudeCodeProbe ?? new NativeClaudeCodeInstallationProbe(config.codexProbeTimeoutMs.value),
+      installation: deps.claudeCodeProbe ?? new NativeClaudeCodeInstallationProbe(config.nativeAgentCliProbeTimeoutMs.value),
       hooks:
         deps.claudeCodeHookProbe ??
         new FileClaudeCodeHookProbe(layout?.claudeCodeHome, {
@@ -190,7 +190,7 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
   });
   const openCodeAdapter = new OpenCodeAgentAdapter({
     probes: {
-      installation: deps.openCodeProbe ?? new NativeOpenCodeInstallationProbe(config.codexProbeTimeoutMs.value),
+      installation: deps.openCodeProbe ?? new NativeOpenCodeInstallationProbe(config.nativeAgentCliProbeTimeoutMs.value),
       plugin:
         deps.openCodePluginProbe ??
         new FileOpenCodePluginProbe(managed?.openCodePluginDir, {
@@ -214,7 +214,7 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
   const hermesPluginDir = managed?.hermesPluginDir ?? defaultHermesPluginDir();
   const hermesAdapter = new HermesAgentAdapter({
     probes: {
-      installation: deps.hermesProbe ?? new NativeHermesInstallationProbe(config.codexProbeTimeoutMs.value),
+      installation: deps.hermesProbe ?? new NativeHermesInstallationProbe(config.nativeAgentCliProbeTimeoutMs.value),
       plugin:
         deps.hermesPluginProbe ??
         new FileHermesPluginProbe(
@@ -243,7 +243,7 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
   const clinePluginDir = managed?.clinePluginDir ?? defaultClinePluginDir();
   const clineAdapter = new ClineAgentAdapter({
     probes: {
-      installation: deps.clineProbe ?? new NativeClineInstallationProbe(config.clineProbeTimeoutMs.value),
+      installation: deps.clineProbe ?? new NativeClineInstallationProbe(config.nativeAgentCliProbeTimeoutMs.value),
       plugin:
         deps.clinePluginProbe ??
         new FileClinePluginProbe(clinePluginDir, {
@@ -266,7 +266,7 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
   });
   const openClawPluginRoot = managed?.openClawPluginRoot ?? defaultOpenClawPluginRoot(deps.requestedDataDir);
   const openClawPlatform = createOpenClawPlatformComposition({
-    timeoutMs: config.codexProbeTimeoutMs.value,
+    timeoutMs: config.nativeAgentCliProbeTimeoutMs.value,
     dataDir: managed?.dataDir ?? deps.requestedDataDir,
     pluginRoot: openClawPluginRoot,
     bridgePluginPath: managed?.assets['openclaw-connector/plugin.js'] ?? defaultOpenClawBridgePluginPath,
