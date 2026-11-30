@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import { posix as macosPath } from 'node:path';
-import { macosRetirementAgents } from './macos-retirement-locks/agents.mjs';
 
 const { isAbsolute, join, relative, resolve, sep } = macosPath;
 
@@ -15,27 +14,28 @@ const nativeAgentTests = Object.freeze([
     'src/adapters/claude-code/claude-code-native-history-source.test.ts',
     'src/adapters/claude-code/claude-code-hook-installer.test.ts',
     'claude',
-    '2.1.299',
   ],
-  ['codex', 'src/adapters/codex/codex-native-history-source.test.ts', 'src/adapters/codex/codex-plugin-installer.test.ts', 'codex', '0.162.1'],
+  ['codex', 'src/adapters/codex/codex-native-history-source.test.ts', 'src/adapters/codex/codex-plugin-installer.test.ts', 'codex'],
   [
     'openclaw',
     'src/adapters/openclaw/openclaw-native-history-source.test.ts',
     'src/adapters/openclaw/openclaw-public-config-plugin-installer.test.ts',
     'openclaw',
-    '2026.10.3',
   ],
   [
     'hermes',
     'src/adapters/hermes/hermes-native-history-source.test.ts',
     'src/adapters/hermes/hermes-plugin-installer.test.ts',
     'hermes',
-    '0.22.0',
     ['plugins', 'list', '--enabled', '--user', '--json'],
   ],
-  ['opencode', 'src/adapters/opencode/opencode-native-history-source.test.ts', 'src/adapters/opencode/opencode-plugin-installer.test.ts', 'opencode', '1.19.0'],
-  ['cline', 'src/adapters/cline/cline-native-history-source.test.ts', 'src/adapters/cline/cline-plugin-installer.test.ts', 'cline', '3.0.71'],
+  ['opencode', 'src/adapters/opencode/opencode-native-history-source.test.ts', 'src/adapters/opencode/opencode-plugin-installer.test.ts', 'opencode'],
+  ['cline', 'src/adapters/cline/cline-native-history-source.test.ts', 'src/adapters/cline/cline-plugin-installer.test.ts', 'cline'],
 ]);
+
+export function macosRealNativeExecutables(nativeAgentRoot) {
+  return Object.fromEntries(nativeAgentTests.map(([cell, , , executable]) => [cell, join(nativeAgentRoot, cell, 'bin', executable)]));
+}
 
 function invalid(detail) {
   throw new Error(`MACOS_REAL_SCOPE_INVALID: ${detail}`);
@@ -161,11 +161,10 @@ export function buildMacosRealPlan(input) {
         executable: nodeExecutable,
         arguments: lockedPnpm('test:e2e'),
       },
-      ...nativeAgentTests.map(([cell, nativeTest, installerTest, nativeExecutable, nativeVersion, nativePreparationArguments]) => ({
+      ...nativeAgentTests.map(([cell, nativeTest, installerTest, nativeExecutable, nativePreparationArguments]) => ({
         cell,
         nativeExecutable: join(nativeAgentRoot, cell, 'bin', nativeExecutable),
-        nativeVersion: (input.architecture === 'arm64' ? macosRetirementAgents[cell]?.version : undefined) ?? nativeVersion,
-        ...(input.architecture === 'arm64' && Object.hasOwn(macosRetirementAgents, cell) ? { nativeArtifactSha256: retirementDigest(input, cell) } : {}),
+        ...nativeAgentEvidence(input, cell),
         ...(nativePreparationArguments === undefined ? {} : { nativePreparationArguments }),
         executable: nodeExecutable,
         arguments: lockedPnpm(
@@ -191,10 +190,15 @@ export function buildMacosRealPlan(input) {
   return Object.freeze({ ...withoutDigest, planDigest });
 }
 
-function retirementDigest(input, cell) {
-  const digest = input.nativeRetirementArtifacts?.[cell];
-  if (!/^[a-f0-9]{64}$/u.test(digest ?? '')) invalid(`${cell} requires a verified macOS delivery artifact`);
-  return digest;
+function nativeAgentEvidence(input, cell) {
+  const nativeVersion = input.nativeVersions?.[cell];
+  const supportedShape = cell === 'openclaw' ? /^\d{4}\.\d+\.\d+(?:-[1-9]\d*)?$/u : /^\d+\.\d+\.\d+$/u;
+  if (typeof nativeVersion !== 'string' || !supportedShape.test(nativeVersion)) invalid(`${cell} requires an exact stable release in the run inputs`);
+  const nativeExecutableSha256 = input.nativeExecutableDigests?.[cell];
+  if (!/^[a-f0-9]{64}$/u.test(nativeExecutableSha256 ?? '')) invalid(`${cell} requires an exact native executable SHA-256`);
+  const nativeArtifactSha256 = input.nativeRetirementArtifacts?.[cell];
+  if (nativeArtifactSha256 !== undefined && !/^[a-f0-9]{64}$/u.test(nativeArtifactSha256)) invalid(`${cell} verified macOS delivery artifact is invalid`);
+  return { nativeVersion, nativeExecutableSha256, ...(nativeArtifactSha256 === undefined ? {} : { nativeArtifactSha256 }) };
 }
 
 export function assertMacosPlatformCandidate(manifest, productCommit, productTree) {
@@ -229,7 +233,8 @@ function nativeDiagnostic(result) {
 
 export function verifyMacosAgentVersion(command, result) {
   if (result.status !== 0 || result.error !== undefined) invalid(`${command.cell} native CLI did not run: ${nativeDiagnostic(result)}`);
-  const actual = /\bv?(\d+\.\d+\.\d+)\b/u.exec(result.stdout)?.[1] ?? null;
+  const pattern = command.cell === 'openclaw' ? /\bv?(\d{4}\.\d+\.\d+(?:-[1-9]\d*)?)(?=\s|$)/u : /\bv?(\d+\.\d+\.\d+)(?=\s|$)/u;
+  const actual = pattern.exec(result.stdout)?.[1] ?? null;
   if (actual !== command.nativeVersion) invalid(`${command.cell} native CLI version differs: expected ${command.nativeVersion}, observed ${actual}`);
   return actual;
 }

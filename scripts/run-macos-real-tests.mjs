@@ -1,10 +1,16 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { runMacosNativeCommand, runMacosRealWithCleanup } from './macos-real-process.mjs';
-import { assertMacosPlatformCandidate, authorizeMacosRealExecution, buildMacosRealPlan, runMacosAgentVersionProbe } from './macos-real-scope.mjs';
+import {
+  assertMacosPlatformCandidate,
+  authorizeMacosRealExecution,
+  buildMacosRealPlan,
+  macosRealNativeExecutables,
+  runMacosAgentVersionProbe,
+} from './macos-real-scope.mjs';
 import { verifyMacosRetirementInstallation } from './macos-retirement-agent-delivery.mjs';
 import { macosRetirementAgents } from './macos-retirement-locks/agents.mjs';
 import { approvedRegularArtifact } from './node-toolchain-archive.mjs';
@@ -101,19 +107,28 @@ function assertNativeInstallations(plan) {
     throw new Error('MACOS_REAL_SCOPE_INVALID: OpenCode native dependencies escape the isolated installation');
   }
   const plugin = JSON.parse(readFileSync(join(plan.openCodeDependencies.root, 'node_modules/@opencode-ai/plugin/package.json'), 'utf8'));
-  if (plugin.version !== '1.19.0') throw new Error('MACOS_REAL_SCOPE_INVALID: OpenCode native plugin dependency version differs');
+  if (plugin.version !== plan.childProcesses.find(({ cell }) => cell === 'opencode').nativeVersion) {
+    throw new Error('MACOS_REAL_SCOPE_INVALID: OpenCode native plugin dependency version differs');
+  }
 
   for (const command of plan.childProcesses) {
     if (command.nativeExecutable === undefined) continue;
-    const target = realpathSync.native(command.nativeExecutable);
-    const within = relative(nativeRoot, target);
-    if (within === '' || within === '..' || within.startsWith(`..${sep}`) || isAbsolute(within) || !statSync(target).isFile()) {
-      throw new Error(`MACOS_REAL_SCOPE_INVALID: ${command.cell} native executable escapes its isolated installation`);
+    if (nativeExecutableDigest(nativeRoot, command.cell, command.nativeExecutable) !== command.nativeExecutableSha256) {
+      throw new Error(`MACOS_REAL_SCOPE_INVALID: ${command.cell} native executable changed after planning`);
     }
     if (command.nativeArtifactSha256 !== undefined && verifyMacosRetirementInstallation(plan.nativeAgentRoot, command.cell) !== command.nativeArtifactSha256) {
       throw new Error(`MACOS_REAL_SCOPE_INVALID: ${command.cell} native delivery changed after planning`);
     }
   }
+}
+
+function nativeExecutableDigest(nativeRoot, cell, executable) {
+  const target = realpathSync.native(executable);
+  const within = relative(nativeRoot, target);
+  if (within === '' || within === '..' || within.startsWith(`..${sep}`) || isAbsolute(within) || !statSync(target).isFile()) {
+    throw new Error(`MACOS_REAL_SCOPE_INVALID: ${cell} native executable escapes its isolated installation`);
+  }
+  return createHash('sha256').update(readFileSync(target)).digest('hex');
 }
 
 function macosVersion(argument) {
@@ -137,10 +152,16 @@ const verifiedHeadersArchive = approvedRegularArtifact(requiredEnvironment('SAPI
   throw new Error(`MACOS_REAL_SCOPE_INVALID: verified Node headers archive ${detail}`);
 });
 const nativeAgentRoot = requiredEnvironment('SAPILUME_MACOS_REAL_AGENT_ROOT');
-const nativeRetirementArtifacts =
-  process.arch === 'arm64'
-    ? Object.fromEntries(Object.keys(macosRetirementAgents).map((agent) => [agent, verifyMacosRetirementInstallation(nativeAgentRoot, agent)]))
-    : undefined;
+const nativeRoot = realpathSync.native(nativeAgentRoot);
+const nativeVersions = JSON.parse(requiredEnvironment('SAPILUME_MACOS_REAL_AGENT_VERSIONS'));
+const nativeExecutableDigests = Object.fromEntries(
+  Object.entries(macosRealNativeExecutables(nativeAgentRoot)).map(([cell, executable]) => [cell, nativeExecutableDigest(nativeRoot, cell, executable)]),
+);
+const nativeRetirementArtifacts = Object.fromEntries(
+  Object.keys(macosRetirementAgents)
+    .filter((agent) => existsSync(join(nativeAgentRoot, agent, 'sapilume-native-delivery.json')))
+    .map((agent) => [agent, verifyMacosRetirementInstallation(nativeAgentRoot, agent)]),
+);
 const plan = buildMacosRealPlan({
   platform: process.platform,
   uid,
@@ -157,6 +178,8 @@ const plan = buildMacosRealPlan({
   temporaryParent: tmpdir(),
   tempRoot: requiredEnvironment('SAPILUME_MACOS_REAL_TEMP_ROOT'),
   nativeAgentRoot,
+  nativeVersions,
+  nativeExecutableDigests,
   nativeRetirementArtifacts,
   openCodeDependenciesLockSha256: createHash('sha256')
     .update(readFileSync(join(nativeAgentRoot, 'opencode', 'native-plugin-dependencies', 'package-lock.json')))

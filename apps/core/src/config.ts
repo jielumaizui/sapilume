@@ -68,6 +68,13 @@ export const config = {
     defaultSource: 'F0-03 conservative bound for read-only Codex CLI/bundle probes',
     adjustableBy: 'owning slice after measurement',
   }),
+  clineProbeTimeoutMs: entry({
+    value: 10_000,
+    unit: 'ms',
+    owner: 'platform',
+    defaultSource: 'Cline official native version probe under macOS LaunchAgent scheduling',
+    adjustableBy: 'owning slice after measurement',
+  }),
   agentNativeSessionMaxTracked: entry({
     value: 256,
     unit: 'native-sessions',

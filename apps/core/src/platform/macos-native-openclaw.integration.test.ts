@@ -118,7 +118,7 @@ describe.skipIf(!formal)('OpenClaw native macOS Context handoff', () => {
       await installer.installOrRepair();
       const probe = new OpenClawInstallationProbe(10_000, { executable, dataDir, pluginRoot, environment: nativeEnvironment });
       const pluginProbe = new OpenClawPublicConfigPluginProbe(expectation, { executable, environment: nativeEnvironment, timeoutMs: 10_000 });
-      expect((await probe.probeOpenClaw()).cli.version).toBe('2026.10.3');
+      expect((await probe.probeOpenClaw()).cli.version).toBe(process.env['SAPILUME_MACOS_REAL_AGENT_VERSION']);
       expect((await pluginProbe.probeOpenClawPlugin()).configured).toBe(true);
       const fixture = await startMacosNativeDecisionCore({
         dataDir,

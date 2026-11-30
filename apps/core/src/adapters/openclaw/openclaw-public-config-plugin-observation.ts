@@ -8,6 +8,7 @@ import { isOpenClawConfigPathAbsent, type OpenClawCommandResult, type OpenClawCo
 import { OPENCLAW_HOOKS_PATH, OPENCLAW_PLUGIN_ID } from './openclaw-plugin-definition.js';
 
 export const OPENCLAW_PUBLIC_CONFIG_HOOKS_PATH = OPENCLAW_HOOKS_PATH;
+export const OPENCLAW_PROMPT_PERMISSION_KEYS = ['allowPromptModification', 'allowPromptInjection'] as const;
 export const OpenClawRegistrationInstanceSchema = z.uuidv4();
 
 export class OpenClawRegistryStorageSchemaUnsupported extends Error {}
@@ -76,11 +77,15 @@ function parseHooks(value: unknown): OpenClawPublicConfigPluginState['hooks'] {
     throw new Error(`refusing to replace or remove foreign OpenClaw settings under: ${OPENCLAW_PUBLIC_CONFIG_HOOKS_PATH}`);
   const record = value as Record<string, unknown>;
   const keys = Object.keys(record);
-  if (keys.some((key) => key !== 'allowConversationAccess' && key !== 'allowPromptInjection') || keys.some((key) => record[key] !== true))
+  const promptKeys = OPENCLAW_PROMPT_PERMISSION_KEYS.filter((key) => Object.hasOwn(record, key));
+  if (
+    promptKeys.length > 1 ||
+    keys.some((key) => (key !== 'allowConversationAccess' && !promptKeys.some((promptKey) => promptKey === key)) || record[key] !== true)
+  )
     throw new Error(`refusing to replace or remove foreign OpenClaw settings under: ${OPENCLAW_PUBLIC_CONFIG_HOOKS_PATH}`);
   return Object.freeze({
     allowConversationAccess: record['allowConversationAccess'] === true,
-    allowPromptInjection: record['allowPromptInjection'] === true,
+    allowPromptInjection: promptKeys.length === 1,
   });
 }
 

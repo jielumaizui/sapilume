@@ -28,7 +28,7 @@ afterEach(() => {
   );
 });
 
-function fixture() {
+function fixture(promptPermissionKey = 'allowPromptInjection') {
   const root = mkdtempSync(join(tmpdir(), 'sapilume-openclaw-installer-'));
   roots.push(root);
   const pluginRoot = join(root, 'data', 'agent-extensions', 'openclaw');
@@ -46,6 +46,12 @@ function fixture() {
   const runner: OpenClawCommandRunner = {
     run: async ({ args }) => {
       calls.push([...args]);
+      if (args[0] === 'config' && args[1] === 'schema') {
+        const permission = { type: 'boolean' };
+        const hooks = { properties: { [promptPermissionKey]: permission, allowConversationAccess: permission } };
+        const entries = { additionalProperties: { properties: { hooks } } };
+        return { exitCode: 0, stdout: JSON.stringify({ properties: { plugins: { properties: { entries } } } }), stderr: '' };
+      }
       if (args[0] === 'config' && args[1] === 'get' && args[2] === `channels.${OPENCLAW_PLUGIN_ID}`)
         return { exitCode: 1, stdout: '', stderr: 'Config path not found' };
       if (args[0] === 'plugins' && args[1] === 'registry')
@@ -219,6 +225,13 @@ function fixture() {
 }
 
 describe('OpenClaw plugin installer', () => {
+  it('configures and observes the prompt permission published by the native schema', async () => {
+    const sample = fixture('allowPromptModification');
+    await sample.installer.installOrRepair();
+    expect(sample.currentHooks()).toEqual({ allowConversationAccess: true, allowPromptModification: true });
+    expect(sample.calls.some((args) => args.some((argument) => argument.endsWith('.allowPromptInjection')))).toBe(false);
+    expect(await sample.probe.probeOpenClawPlugin()).toMatchObject({ configured: true, error: null });
+  });
   it.each([
     { tools: [] as string[], accepted: true },
     { tools: [], accepted: true, registrationId: '6599e917-af7f-4758-b61b-bc15cecb85a1' },

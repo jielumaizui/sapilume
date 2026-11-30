@@ -134,6 +134,8 @@ const input = {
   temporaryParent: '/private/tmp',
   tempRoot: '/private/tmp/sapilume-macos-real-e559a954',
   nativeAgentRoot: '/private/tmp/sapilume-macos-real-agents-e559a954',
+  nativeVersions: { 'claude-code': '2.1.299', codex: '0.172.0', openclaw: '2026.10.3', hermes: '0.23.5', opencode: '1.19.0', cline: '3.0.71' },
+  nativeExecutableDigests: Object.fromEntries(['claude-code', 'codex', 'openclaw', 'hermes', 'opencode', 'cline'].map((cell) => [cell, 'a'.repeat(64)])),
   nativeRetirementArtifacts: { codex: 'b'.repeat(64), hermes: 'c'.repeat(64) },
   launchdLabel: 'com.sapilume.core.test.e559a954',
   openCodeDependenciesLockSha256: 'd'.repeat(64),
@@ -233,6 +235,7 @@ test('binds the exact product SHA, every macOS-real object and child executable 
   };
   for (const command of first.childProcesses.slice(3)) {
     assert.equal(command.nativeArtifactSha256, input.nativeRetirementArtifacts[command.cell]);
+    assert.equal(command.nativeExecutableSha256, input.nativeExecutableDigests[command.cell]);
     assert.deepEqual(
       [command.nativeExecutable, command.nativeVersion],
       [macosPath.join(input.nativeAgentRoot, command.cell, 'bin', versionByAgent[command.cell][0]), versionByAgent[command.cell][1]],
@@ -248,19 +251,18 @@ test('binds the exact product SHA, every macOS-real object and child executable 
   assert.equal(new Set(first.childProcesses.map(({ arguments: args }) => JSON.stringify(args))).size, first.childProcesses.length);
 });
 
-test('binds both native delivery archives and keeps the existing macOS x64 input', () => {
+test('binds each supplied native release and executable without requiring a native delivery archive', () => {
   const plan = buildMacosRealPlan(input);
   assert.notEqual(
     buildMacosRealPlan({ ...input, nativeRetirementArtifacts: { ...input.nativeRetirementArtifacts, codex: 'e'.repeat(64) } }).planDigest,
     plan.planDigest,
   );
-  assert.throws(
-    () => buildMacosRealPlan({ ...input, nativeRetirementArtifacts: { codex: 'b'.repeat(64) } }),
-    /hermes requires a verified macOS delivery artifact/u,
-  );
-  const x64 = buildMacosRealPlan({ ...input, architecture: 'x64', nativeRetirementArtifacts: undefined });
-  assert.equal(x64.childProcesses.find(({ cell }) => cell === 'codex').nativeVersion, '0.162.1');
-  assert.equal(x64.childProcesses.find(({ cell }) => cell === 'hermes').nativeVersion, '0.22.0');
+  assert.throws(() => buildMacosRealPlan({ ...input, nativeExecutableDigests: { codex: 'b'.repeat(64) } }), /requires an exact native executable SHA-256/u);
+  const nativeVersions = { ...input.nativeVersions, codex: '4.2.0', hermes: '5.3.1' };
+  assert.notEqual(buildMacosRealPlan({ ...input, nativeVersions }).planDigest, plan.planDigest);
+  const x64 = buildMacosRealPlan({ ...input, architecture: 'x64', nativeVersions, nativeRetirementArtifacts: undefined });
+  assert.equal(x64.childProcesses.find(({ cell }) => cell === 'codex').nativeVersion, nativeVersions.codex);
+  assert.equal(x64.childProcesses.find(({ cell }) => cell === 'hermes').nativeVersion, nativeVersions.hermes);
   assert.ok(x64.childProcesses.every(({ nativeArtifactSha256 }) => nativeArtifactSha256 === undefined));
 });
 

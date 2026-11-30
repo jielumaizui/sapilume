@@ -3,6 +3,7 @@ import { isOpenClawConfigPathAbsent, type OpenClawCommandResult, type OpenClawCo
 import { OPENCLAW_PLUGIN_ID, type OpenClawPluginExpectation } from './openclaw-plugin-definition.js';
 import { OpenClawPluginInstallFailed, OpenClawPluginRootInstaller, type OpenClawPluginRootState } from './openclaw-plugin-root-installer.js';
 import {
+  OPENCLAW_PROMPT_PERMISSION_KEYS,
   OPENCLAW_PUBLIC_CONFIG_HOOKS_PATH,
   type OpenClawPublicConfigCommandOptions,
   type OpenClawPublicConfigPluginState,
@@ -12,6 +13,22 @@ import {
   openClawPublicConfigPluginStateError,
   queryOpenClawPublicConfigPluginState,
 } from './openclaw-public-config-plugin-observation.js';
+
+const hookPolicySchema = z.object({
+  properties: z.object({
+    plugins: z.object({
+      properties: z.object({
+        entries: z.object({
+          additionalProperties: z.object({
+            properties: z.object({ hooks: z.object({ properties: z.record(z.string(), z.unknown()) }) }),
+          }),
+        }),
+      }),
+    }),
+  }),
+});
+
+const booleanOption = z.object({ type: z.literal('boolean') });
 
 const uninstallResultSchema = z
   .object({
@@ -149,20 +166,40 @@ export class OpenClawPublicConfigPluginInstaller {
       throw new OpenClawPluginInstallFailed('could not establish absence of foreign OpenClaw channel configuration');
   }
 
+  private async promptPermissionKey(): Promise<(typeof OPENCLAW_PROMPT_PERMISSION_KEYS)[number]> {
+    const result = await this.command(['config', 'schema']);
+    if (result.exitCode !== 0) throw new OpenClawPluginInstallFailed('OpenClaw cannot report its native configuration schema');
+    let schema: unknown;
+    try {
+      schema = JSON.parse(result.stdout);
+    } catch {
+      throw new OpenClawPluginInstallFailed('OpenClaw configuration schema is invalid JSON');
+    }
+    const parsed = hookPolicySchema.safeParse(schema);
+    if (!parsed.success) throw new OpenClawPluginInstallFailed('OpenClaw configuration schema does not declare hooks');
+    const hooks = parsed.data.properties.plugins.properties.entries.additionalProperties.properties.hooks.properties;
+    const keys = OPENCLAW_PROMPT_PERMISSION_KEYS.filter((key) => booleanOption.safeParse(hooks[key]).success);
+    if (keys.length !== 1 || keys[0] === undefined || !booleanOption.safeParse(hooks['allowConversationAccess']).success) {
+      throw new OpenClawPluginInstallFailed('OpenClaw configuration schema does not declare one supported prompt hook permission');
+    }
+    return keys[0];
+  }
+
   private async ensureHooks(hooks: OpenClawPublicConfigPluginState['hooks']): Promise<void> {
+    const key = hooks?.allowPromptInjection ? null : await this.promptPermissionKey();
     if (!hooks?.allowConversationAccess)
       await this.requireSuccess(['config', 'set', `${OPENCLAW_PUBLIC_CONFIG_HOOKS_PATH}.allowConversationAccess`, 'true', '--strict-json']);
-    if (!hooks?.allowPromptInjection)
-      await this.requireSuccess(['config', 'set', `${OPENCLAW_PUBLIC_CONFIG_HOOKS_PATH}.allowPromptInjection`, 'true', '--strict-json']);
+    if (key !== null) await this.requireSuccess(['config', 'set', `${OPENCLAW_PUBLIC_CONFIG_HOOKS_PATH}.${key}`, 'true', '--strict-json']);
   }
 
   private async removeHooks(hooks: OpenClawPublicConfigPluginState['hooks']): Promise<void> {
     if (hooks === null) return;
+    const key = hooks.allowPromptInjection ? await this.promptPermissionKey() : null;
     if (hooks?.allowConversationAccess) {
       await this.requireSuccess(['config', 'unset', `${OPENCLAW_PUBLIC_CONFIG_HOOKS_PATH}.allowConversationAccess`]);
     }
-    if (hooks?.allowPromptInjection) {
-      await this.requireSuccess(['config', 'unset', `${OPENCLAW_PUBLIC_CONFIG_HOOKS_PATH}.allowPromptInjection`]);
+    if (key !== null) {
+      await this.requireSuccess(['config', 'unset', `${OPENCLAW_PUBLIC_CONFIG_HOOKS_PATH}.${key}`]);
     }
     const remaining = (await this.state()).hooks;
     if (remaining === null) return;
@@ -340,7 +377,18 @@ export class OpenClawPublicConfigPluginInstaller {
     if (JSON.stringify(entryState(afterRegistration)) !== JSON.stringify(savedEntry)) {
       const entryPath = `plugins.entries.${OPENCLAW_PLUGIN_ID}`;
       if (savedEntry === null) await this.requireSuccess(['config', 'unset', entryPath]);
-      else await this.requireSuccess(['config', 'set', entryPath, JSON.stringify(savedEntry), '--strict-json']);
+      else {
+        const nativeEntry = before.hooks?.allowPromptInjection
+          ? {
+              ...savedEntry,
+              hooks: {
+                ...(before.hooks.allowConversationAccess ? { allowConversationAccess: true } : {}),
+                [await this.promptPermissionKey()]: true,
+              },
+            }
+          : savedEntry;
+        await this.requireSuccess(['config', 'set', entryPath, JSON.stringify(nativeEntry), '--strict-json']);
+      }
     }
     const afterEntry = await this.state();
     const restoreList = async (

@@ -1,10 +1,4 @@
 import { homedir } from 'node:os';
-import { WorkBuddyAgentAdapter } from '../adapters/workbuddy/workbuddy-agent-adapter.js';
-import { FileWorkBuddyHookProbe } from '../adapters/workbuddy/workbuddy-hook-probe.js';
-import { NativeWorkBuddyInstallationProbe } from '../adapters/workbuddy/workbuddy-probe.js';
-import type { WorkBuddyProbes } from '../adapters/workbuddy/workbuddy-observation.js';
-import { WORKBUDDY_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
-import { defaultWorkBuddyBridgeMainPath } from './paths.js';
 import { join } from 'node:path';
 import { defaultClinePluginDir } from '@sapilume/agent-connector-bridge/cline-profile-paths';
 import { CLINE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/cline-connector-extension-contract';
@@ -37,6 +31,10 @@ import { defaultOpenCodePluginDir } from '../adapters/opencode/opencode-paths.js
 import { FileOpenCodePluginProbe } from '../adapters/opencode/opencode-plugin-probe.js';
 import { OpenCodeInstallationProbe as NativeOpenCodeInstallationProbe } from '../adapters/opencode/platform/opencode-probe.js';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import { WorkBuddyAgentAdapter } from '../adapters/workbuddy/workbuddy-agent-adapter.js';
+import { FileWorkBuddyHookProbe } from '../adapters/workbuddy/workbuddy-hook-probe.js';
+import type { WorkBuddyProbes } from '../adapters/workbuddy/workbuddy-observation.js';
+import { NativeWorkBuddyInstallationProbe } from '../adapters/workbuddy/workbuddy-probe.js';
 import { config } from '../config.js';
 import type { InMemoryAgentSessionStore } from '../gateway/local-agent-gateway/agent-session-store.js';
 import type { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
@@ -49,6 +47,7 @@ import {
   HERMES_AGENT_TYPE,
   OPENCLAW_AGENT_TYPE,
   OPENCODE_AGENT_TYPE,
+  WORKBUDDY_AGENT_TYPE,
 } from '../modules/user-control/agent-catalog.js';
 import type { UserControl } from '../modules/user-control/user-control.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
@@ -61,6 +60,7 @@ import {
   defaultHermesBridgeMainPath,
   defaultOpenClawBridgePluginPath,
   defaultOpenCodeBridgePluginPath,
+  defaultWorkBuddyBridgeMainPath,
 } from './paths.js';
 import type { ConversationHistoryStack } from './source-conversation-history-stack.js';
 
@@ -243,7 +243,7 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
   const clinePluginDir = managed?.clinePluginDir ?? defaultClinePluginDir();
   const clineAdapter = new ClineAgentAdapter({
     probes: {
-      installation: deps.clineProbe ?? new NativeClineInstallationProbe(config.codexProbeTimeoutMs.value),
+      installation: deps.clineProbe ?? new NativeClineInstallationProbe(config.clineProbeTimeoutMs.value),
       plugin:
         deps.clinePluginProbe ??
         new FileClinePluginProbe(clinePluginDir, {
