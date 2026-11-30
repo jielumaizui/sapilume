@@ -63,7 +63,7 @@ $LockedNode = Join-Path $PWD '.sapilume-toolchains/node-v24.19.0-pnpm-10.30.3-wi
 
 示例路径需替换为本克隆实际路径。后续 Windows 命令继续保留三项 runtime/headers/library 参数，不直接照抄 POSIX 变量语法。
 
-四个 npm Agent 的安装清单使用 `P2_WINDOWS_NPM_AGENT_INVENTORY_V2`。精确库补丁由各自 `package.json` 的 `pnpm.patchedDependencies` 绑定，锁文件由固定 pnpm 生成；审查记录绑定原官方包 SHA512、补丁原始字节、实际依赖链、入口与完整包后像。Cline 保留 Forge 补丁，另包含 Hono 路径优化、follow-redirects 有序原始请求头修复，以及在原 provider-utils 5.0.0 上回移官方 5.0.1 的响应体限制；回移不更改版本号或宣称官方父包已升级。另在原 OpenTelemetry Core 2.6.1 回移官方 2.8.0 的入站 baggage 限制，并在原 argv-parser 1.1.1 内补齐 VISUAL、Git include/trailer 配置及传输命令长选项缩写检查；保持原父依赖范围与包版本，版本扫描告警不因此消失。OpenClaw 固定官方 2026.11.8，并在其原 HTTP resource fetch owner 拒绝跨源 POST 正文重放。Codex、OpenCode 的补丁集合仍为空。
+四个 npm Agent 的安装清单使用 `P2_WINDOWS_NPM_AGENT_INVENTORY_V2`。精确库补丁由各自 `package.json` 的 `pnpm.patchedDependencies` 绑定，锁文件由固定 pnpm 生成；审查记录绑定原官方包 SHA512、补丁原始字节、实际依赖链、入口与完整包后像。Cline 保留 Forge 补丁，另包含 Hono 路径优化、follow-redirects 有序原始请求头修复，以及在原 provider-utils 5.0.0 上回移官方 5.0.1 的响应体限制；回移不更改版本号或宣称官方父包已升级。另在原 OpenTelemetry Core 2.6.1 回移官方 2.8.0 的入站 baggage 限制，并在原 argv-parser 1.1.1 内补齐 VISUAL、Git include/trailer 配置及传输命令长选项缩写检查；保持原父依赖范围与包版本，版本扫描告警不因此消失。OpenClaw 以官方 2026.11.8 包为底包。同一份锁定补丁保留原 HTTP resource fetch 的跨源 POST 正文重放限制，并在其原生 CLI 和 Gateway 中加入注册实例条件及操作结果查询。安装校验覆盖运行字节、CLI 内嵌帮助与 OpenClaw 安装后内容清单。Codex、OpenCode 的补丁集合仍为空。
 
 Dify 传输在 Cline 外部 npm 锁图内使用单条精确父依赖绑定。provider-utils 3.0.37 的下载器解析到 Undici 6.28.1，原 Undici 5.29.0 和其独立 Busboy 2.1.1 从该锁图移除。保留 Dify 的 provider API 版本和其余 Undici 实例。冻结锁图仍包含官方 Cline 平台包。
 
