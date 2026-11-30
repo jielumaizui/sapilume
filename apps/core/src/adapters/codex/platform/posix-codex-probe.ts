@@ -1,6 +1,7 @@
 import { lstatSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { macosAgentCliEnvironment } from '../../agent-connector/cli-process-invocation.js';
 import type { CodexInstallationProbe, CodexProbeResult, CodexSurfaceProbe } from '../codex-observation.js';
 import {
   parseCodexVersionOutput,
@@ -29,19 +30,9 @@ export interface PosixCodexProbeOptions {
   readonly cliCandidates?: readonly string[];
 }
 
-/**
- * Absolute CLI discovery candidates after PATH. A launchd-started core runs
- * with the system PATH, which never includes user package-manager bins; the
- * list covers standard macOS locations plus explicit per-user npm prefixes.
- * New layouts join only after native-installation evidence.
- */
-function codexCliCandidates(homeDir: string, platform: PosixPlatform): string[] {
-  return [
-    ...(platform === 'darwin' ? ['/opt/homebrew/bin/codex'] : ['/usr/bin/codex']),
-    '/usr/local/bin/codex',
-    join(homeDir, 'npm-global', 'bin', 'codex'),
-    join(homeDir, '.npm-global', 'bin', 'codex'),
-  ];
+/** Linux also checks these absolute entries when the inherited PATH misses Codex. */
+function linuxCodexCliCandidates(homeDir: string): string[] {
+  return ['/usr/bin/codex', '/usr/local/bin/codex', join(homeDir, 'npm-global', 'bin', 'codex'), join(homeDir, '.npm-global', 'bin', 'codex')];
 }
 
 /**
@@ -62,6 +53,7 @@ export class PosixCodexProbe implements CodexInstallationProbe {
   private readonly applicationsDir: string;
   private readonly codexHome: string;
   private readonly cliCandidates: readonly string[];
+  private readonly cliEnvironment: NodeJS.ProcessEnv;
 
   constructor(
     private readonly timeoutMs: number,
@@ -71,7 +63,9 @@ export class PosixCodexProbe implements CodexInstallationProbe {
     this.homeDir = options.homeDir ?? homedir();
     this.applicationsDir = options.applicationsDir ?? '/Applications';
     this.codexHome = options.codexHome ?? process.env['CODEX_HOME'] ?? join(this.homeDir, '.codex');
-    this.cliCandidates = options.cliCandidates ?? codexCliCandidates(this.homeDir, this.platform);
+    this.cliCandidates = options.cliCandidates ?? (this.platform === 'linux' ? linuxCodexCliCandidates(this.homeDir) : []);
+    this.cliEnvironment =
+      this.platform === 'darwin' && options.cliCandidates === undefined ? macosAgentCliEnvironment({ ...process.env, HOME: this.homeDir }) : process.env;
   }
 
   async probeCodex(): Promise<CodexProbeResult> {
@@ -121,7 +115,7 @@ export class PosixCodexProbe implements CodexInstallationProbe {
       }
     }
     try {
-      const output = await runVersionCommand(executable, args, this.timeoutMs);
+      const output = await runVersionCommand(executable, args, this.timeoutMs, this.cliEnvironment);
       const version = parseCodexVersionOutput(output);
       return version === null ? { version: null, error: `unparseable codex --version output: ${JSON.stringify(output)}` } : { version, error: null };
     } catch (error) {

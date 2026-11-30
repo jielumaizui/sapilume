@@ -1,9 +1,9 @@
-import { productionResourceCleanupPolicy } from '../../../support/resource-cleanup.js';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
 import { HERMES_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/hermes-connector-extension-contract';
+import { afterEach, describe, expect, it } from 'vitest';
+import { productionResourceCleanupPolicy } from '../../../support/resource-cleanup.js';
 import { HermesInstallationProbe } from './hermes-probe.js';
 
 const directories: string[] = [];
@@ -26,6 +26,7 @@ describe('HermesInstallationProbe', () => {
     const pluginDir = join(directory(), 'missing');
     for (const banner of [
       'Hermes Agent v0.22.0 (2026.9.24) · upstream e06df9c2',
+      'Hermes Agent v0.22.0 (2026.9.24) · upstream e06df9c2 · local 3aee2908 (+1 carried commit)',
       'Hermes Agent v0.22.0 (2026.9.24) · stable · local e06df9c2eae6',
       'Hermes Agent v0.22.0 · stable',
       'Hermes Agent v0.22.0 · installer',

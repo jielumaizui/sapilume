@@ -4,8 +4,11 @@ import { probeHermesInstallationId } from '../hermes-installation-identity.js';
 import type { HermesInstallationProbe as HermesInstallationProbePort, HermesProbeResult } from '../hermes-observation.js';
 import { defaultHermesPluginDir } from '../hermes-paths.js';
 
-const VERSION_PATTERN =
-  /^(?:hermes(?: Agent)?\s+)?v?(\S+?)(?: \(\d{4}\.\d+\.\d+\))?(?: · (?:upstream [a-f0-9]{7,40}|stable(?: · local [a-f0-9]{7,40})?|installer))?$/iu;
+const VERSION_PATTERN = new RegExp(
+  /^(?:hermes(?: Agent)?\s+)?v?(\S+?)(?: \(\d{4}\.\d+\.\d+\))?/.source +
+    /(?: · (?:upstream [a-f0-9]{7,40}(?: · local [a-f0-9]{7,40} \(\+\d+ carried commits?\))?|stable(?: · local [a-f0-9]{7,40})?|installer))?$/.source,
+  'iu',
+);
 
 export type HermesVersionRunner = CliVersionRunner;
 

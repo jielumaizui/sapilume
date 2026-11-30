@@ -1,4 +1,5 @@
 import { win32 } from 'node:path';
+import { macosAgentCliEnvironment } from '../agent-connector/cli-process-invocation.js';
 import { CliProcessRunner } from '../agent-connector/cli-process-runner.js';
 
 const WINDOWS_CODEX_SCRIPT = Buffer.from(
@@ -54,8 +55,9 @@ export function codexProcessInvocation(input: {
   readonly systemRoot?: string | undefined;
 }): CodexProcessInvocation {
   const env = { ...process.env, CODEX_HOME: input.codexHome };
-  if ((input.platform ?? process.platform) !== 'win32') {
-    return { executable: input.executable ?? 'codex', args: input.args, env };
+  const platform = input.platform ?? process.platform;
+  if (platform !== 'win32') {
+    return { executable: input.executable ?? 'codex', args: input.args, env: platform === 'darwin' ? macosAgentCliEnvironment(env) : env };
   }
   return {
     executable: win32.join(input.systemRoot ?? process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),

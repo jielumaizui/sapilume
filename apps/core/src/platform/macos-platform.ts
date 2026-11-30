@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { MacosCoreService, ProcessLaunchctlRunner } from '@sapilume/agent-connector-bridge/macos-core-service';
 import { MacosKeychain, macosKeychainNative } from '@sapilume/agent-connector-bridge/macos-keychain';
 import { AGENT_BINDING_CREDENTIAL_SERVICE, CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE } from '@sapilume/contracts/agent-connector-contract';
+import { macosAgentCliEnvironment } from '../adapters/agent-connector/cli-process-invocation.js';
 import { clineMacosNativeHost } from '../adapters/cline/platform/cline-macos-native-host.js';
 import { type InstallLayout, resolveInstallLayout } from '../composition/install-layout.js';
 import { config } from '../config.js';
@@ -116,7 +117,7 @@ export class MacosPlatformAdapter implements InstallLifecyclePlatformAdapter {
   readonly credentials: SecureCredentialStore;
 
   constructor(credentials?: SecureCredentialStore) {
-    this.credentials = credentials ?? macosCredentialStoreForRuntime(null, process.execPath);
+    this.credentials = credentials ?? macosCredentialStoreForRuntime(null, process.execPath, macosAgentCliEnvironment(process.env));
   }
 
   defaultDataDir(): string {
@@ -132,7 +133,8 @@ export class MacosPlatformAdapter implements InstallLifecyclePlatformAdapter {
   }
 
   installationCredentials(layout: InstallLayout): InstallationCredentialStore {
-    return macosCredentialStoreForRuntime(null, layout.stableRuntimeEntrypointPath);
+    const node = layout.stableRuntimeEntrypointPath;
+    return macosCredentialStoreForRuntime(null, node, macosAgentCliEnvironment(process.env, node));
   }
 
   createCoreLauncher(layout: InstallLayout): CoreLauncher {

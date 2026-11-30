@@ -1,6 +1,6 @@
-import { win32 } from 'node:path';
+import { posix, win32 } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { cliProcessInvocation, windowsCliNotFound, windowsCliResolutionInvocation } from './cli-process-invocation.js';
+import { cliProcessInvocation, macosAgentCliEnvironment, windowsCliNotFound, windowsCliResolutionInvocation } from './cli-process-invocation.js';
 
 describe('Agent CLI process invocation', () => {
   it('resolves Windows npm shims through one encoded PowerShell owner without command interpolation', () => {
@@ -82,13 +82,36 @@ describe('Agent CLI process invocation', () => {
 
   it('keeps POSIX execution direct and recognizes only the typed Windows absence marker', () => {
     const environment = { PATH: '/usr/bin' };
-    expect(cliProcessInvocation({ executable: 'hermes', args: ['--version'], environment, platform: 'darwin' })).toEqual({
+    expect(cliProcessInvocation({ executable: 'hermes', args: ['--version'], environment, platform: 'linux' })).toEqual({
       executable: 'hermes',
       args: ['--version'],
       env: environment,
     });
     expect(windowsCliNotFound({ code: 127 }, 'SAPILUME_AGENT_CLI_NOT_FOUND\n')).toBe(true);
     expect(windowsCliNotFound({ code: 127 }, 'different failure')).toBe(false);
+  });
+
+  it('gives a macOS service the native Agent directories and Node without reading the shell profile', () => {
+    const environment = { HOME: '/Users/fixture', PATH: '/usr/bin:.:/bin:/usr/bin', KEEP: '1' };
+    const invocation = cliProcessInvocation({ executable: 'opencode', args: ['--version'], environment, platform: 'darwin' });
+    expect(invocation).toMatchObject({ executable: 'opencode', args: ['--version'], env: { KEEP: '1' } });
+    const directories = invocation.env['PATH']?.split(':');
+    expect(directories).toEqual([
+      ...new Set([
+        '/usr/bin',
+        '/bin',
+        ...(posix.isAbsolute(process.execPath) ? [posix.dirname(process.execPath)] : []),
+        '/opt/homebrew/bin',
+        '/usr/local/bin',
+        '/Users/fixture/.local/bin',
+        '/Users/fixture/.opencode/bin',
+        '/Users/fixture/npm-global/bin',
+        '/Users/fixture/.npm-global/bin',
+        '/Users/fixture/Library/pnpm',
+      ]),
+    ]);
+    expect(macosAgentCliEnvironment(environment, '/stable/node/bin/node')['PATH']).toContain('/bin:/stable/node/bin:');
+    expect(environment['PATH']).toBe('/usr/bin:.:/bin:/usr/bin');
   });
   it('resolves an absolute SDK shim literally and never executes it', () => {
     const invocation = windowsCliResolutionInvocation('C:\\Users\\[test] $name\\openclaw.ps1', {});

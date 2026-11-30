@@ -1,4 +1,4 @@
-import { win32 } from 'node:path';
+import { posix, win32 } from 'node:path';
 
 const WINDOWS_CLI_NOT_FOUND = 'SAPILUME_AGENT_CLI_NOT_FOUND';
 const WINDOWS_COMMAND_LOOKUP = `
@@ -55,6 +55,19 @@ export interface CliProcessInvocation {
   readonly env: NodeJS.ProcessEnv;
 }
 
+/** launchd omits user installation directories and the Node runtime needed by npm launchers. */
+export function macosAgentCliEnvironment(environment: NodeJS.ProcessEnv, nodeExecutable = process.execPath): NodeJS.ProcessEnv {
+  const home = environment['HOME'];
+  const userBins =
+    home !== undefined && posix.isAbsolute(home)
+      ? ['.local/bin', '.opencode/bin', 'npm-global/bin', '.npm-global/bin', 'Library/pnpm'].map((directory) => posix.join(home, directory))
+      : [];
+  const entries = (environment['PATH'] ?? '/usr/bin:/bin:/usr/sbin:/sbin').split(':').filter((directory) => posix.isAbsolute(directory));
+  if (posix.isAbsolute(nodeExecutable)) entries.push(posix.dirname(nodeExecutable));
+  entries.push('/opt/homebrew/bin', '/usr/local/bin', ...userBins);
+  return { ...environment, PATH: [...new Set(entries)].join(':') };
+}
+
 /** One argument-safe process shape for native executables and Windows npm shims. */
 export function cliProcessInvocation(input: {
   readonly executable: string;
@@ -66,8 +79,10 @@ export function cliProcessInvocation(input: {
   if (input.executable.length === 0 || input.executable.includes('\0') || input.args.some((argument) => argument.includes('\0'))) {
     throw new Error('AGENT_CLI_INVOCATION_INVALID');
   }
-  if ((input.platform ?? process.platform) !== 'win32') {
-    return { executable: input.executable, args: input.args, env: input.environment };
+  const platform = input.platform ?? process.platform;
+  if (platform !== 'win32') {
+    const env = platform === 'darwin' ? macosAgentCliEnvironment(input.environment) : input.environment;
+    return { executable: input.executable, args: input.args, env };
   }
   // The spawned Agent CLI is an external product, not a vitest citizen: the
   // openclaw CLI probes process.env.VITEST and silences its stdout under it,
