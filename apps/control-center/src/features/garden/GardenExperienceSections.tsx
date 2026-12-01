@@ -15,7 +15,6 @@ export function GardenHero(input: {
   readonly healthLabel: string;
   readonly healthTone: SystemHealthTone;
   readonly heroKeys: readonly ['gardenDawnLine1' | 'gardenMoonLine1', 'gardenDawnLine2' | 'gardenMoonLine2'];
-  readonly spaceName: string;
   readonly formingCount: number;
   readonly activeAgents: number;
   readonly attentionCount: number;
@@ -33,14 +32,7 @@ export function GardenHero(input: {
           <span data-garden-hero-line>{t(input.heroKeys[0], locale)}</span>
           <span data-garden-hero-line>{t(input.heroKeys[1], locale)}</span>
         </h1>
-        <p>
-          {locale === 'zh'
-            ? `${input.spaceName}中有 ${input.formingCount} 条认知正在整理，${input.activeAgents} 个 Agent 活跃；${input.attentionCount} 项需要你处理。`
-            : [
-                `In ${input.spaceName}, ${input.formingCount} cognition items are forming,`,
-                `${input.activeAgents} Agents are active, and ${input.attentionCount} items need attention.`,
-              ].join(' ')}
-        </p>
+        <p>{t('gardenDescription', locale)}</p>
       </div>
       <div className={styles.metricStrip} data-garden-hero-metrics aria-label={locale === 'zh' ? '摘要指标' : 'Summary metrics'}>
         <div>

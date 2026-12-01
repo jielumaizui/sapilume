@@ -104,7 +104,6 @@ export function GardenExperience({ eyebrow }: { eyebrow: string }) {
         healthLabel={healthLabel}
         healthTone={SYSTEM_HEALTH_TONES[health]}
         heroKeys={resolvedTheme === 'moon' ? ['gardenMoonLine1', 'gardenMoonLine2'] : ['gardenDawnLine1', 'gardenDawnLine2']}
-        spaceName={spaceName}
         formingCount={formingCount}
         activeAgents={activeAgents}
         attentionCount={attentionCount}

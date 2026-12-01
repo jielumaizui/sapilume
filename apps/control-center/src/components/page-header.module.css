@@ -3,33 +3,40 @@
   min-width: 0;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
-  gap: 24px;
-  margin-bottom: 4px;
+  gap: 1rem clamp(1.5rem, 3vw, 2.75rem);
+  padding-block: clamp(0.25rem, 1vw, 0.75rem) clamp(0.5rem, 1.6vw, 1.25rem);
 }
 
 .header > div:first-child { min-width: 0; }
 
 .header h1 {
-  margin: 6px 0 9px;
+  max-inline-size: 20em;
+  margin-block: 0.18em 0.3em;
   color: var(--ink);
-  font: 500 clamp(34px, 4vw, 54px) / 1.13 var(--font-display-zh);
+  font: 500 clamp(2rem, 3.65vw, 3.375rem) / 1.18 var(--font-display-zh);
   letter-spacing: 0.025em;
+  line-break: strict;
   text-wrap: balance;
 }
 
 :global(html[data-locale='en']) .header h1 {
+  max-inline-size: 32ch;
   font-family: var(--font-display-en);
-  line-height: 1.02;
+  font-size: clamp(2rem, 3.35vw, 3.125rem);
+  line-height: 1.13;
   letter-spacing: -0.025em;
 }
 
 .description {
-  max-width: 760px;
+  max-inline-size: 40em;
   margin: 0;
   color: var(--muted);
-  font-size: 15px;
-  line-height: 1.68;
+  font-size: var(--type-body-size);
+  line-height: 1.65;
+  text-wrap: pretty;
 }
+
+:global(html[data-locale='en']) .description { max-inline-size: 66ch; }
 
 .action { flex: 0 0 auto; }
 

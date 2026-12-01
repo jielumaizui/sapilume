@@ -471,7 +471,7 @@ test('global routing and Agent state remain coherent across pages and a Core res
       await expect(
         page.getByRole('heading', {
           level: 1,
-          name: 'See the garden—and the health of its roots.',
+          name: 'See the blooms, and listen for the roots.',
           exact: true,
         }),
       ).toBeVisible();

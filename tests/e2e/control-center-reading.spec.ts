@@ -104,7 +104,7 @@ test('representative pages, Inspector and restore Dialog have no serious accessi
         ['/agents', 'Agents'],
         ['/data-privacy', 'Data & privacy'],
         ['/settings', 'Settings'],
-        ['/system', 'See the garden—and the health of its roots.'],
+        ['/system', 'See the blooms, and listen for the roots.'],
       ] as const;
       for (const [path, heading] of managementPages) {
         await navigateTo(page, path);
@@ -142,8 +142,8 @@ test('Garden stays honest while browser-only appearance preferences persist', as
       const page = await context.newPage();
       await openReadyControlCenter(page);
 
-      await expect(page.getByText('Morning has arrived; cognition', { exact: true })).toBeVisible();
-      await expect(page.getByText('grows in measured order.', { exact: true })).toBeVisible();
+      await expect(page.getByText('Dawn drifts over root and bud;', { exact: true })).toBeVisible();
+      await expect(page.getByText('thought opens petal by petal.', { exact: true })).toBeVisible();
       await expect(page.getByRole('heading', { name: 'Cognition growth', exact: true })).toBeVisible();
       await expect(page.getByText('Formation stays traceable', { exact: true })).toBeVisible();
       await expect(page.getByText(/^\d+ forming · \d+ covered · \d+ holes$/)).toBeVisible();
@@ -179,15 +179,15 @@ test('Garden stays honest while browser-only appearance preferences persist', as
 
       await page.setViewportSize({ width: 1024, height: 900 });
       await navigateTo(page, '/');
-      await expect(page.getByText('Dreams recede; the mind', { exact: true })).toBeVisible();
-      await expect(page.getByText('quietly takes shape.', { exact: true })).toBeVisible();
+      await expect(page.getByText('Stars settle on the garden path;', { exact: true })).toBeVisible();
+      await expect(page.getByText('the mind takes shape in dew.', { exact: true })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
       await navigateTo(page, '/settings');
       await page.getByRole('combobox', { name: 'Theme', exact: true }).selectOption('dawn');
       await navigateTo(page, '/');
-      await expect(page.getByText('Morning has arrived; cognition', { exact: true })).toBeVisible();
-      await expect(page.getByText('grows in measured order.', { exact: true })).toBeVisible();
+      await expect(page.getByText('Dawn drifts over root and bud;', { exact: true })).toBeVisible();
+      await expect(page.getByText('thought opens petal by petal.', { exact: true })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       expect(await htmlLang(page)).toBe('en');
       await navigateTo(page, '/settings');
@@ -393,7 +393,7 @@ test('needs attention, diagnostics and re-detect render and work', async ({ brow
 
       await expect(
         page.getByRole('heading', {
-          name: 'See the garden—and the health of its roots.',
+          name: 'See the blooms, and listen for the roots.',
           exact: true,
         }),
       ).toBeVisible();

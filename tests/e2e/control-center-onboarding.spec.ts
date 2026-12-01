@@ -258,7 +258,7 @@ test('formal routes support deep links, refresh and browser history', async ({ b
   await expect(page).toHaveURL(`${canonicalUrl}settings`);
 
   await page.goto(`${canonicalUrl}system`);
-  await expect(page.getByRole('heading', { name: 'See the garden—and the health of its roots.', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'See the blooms, and listen for the roots.', exact: true })).toBeVisible();
 
   await page.goto(`${canonicalUrl}route-that-does-not-exist`);
   await expect(page.getByRole('heading', { name: 'Page not found', exact: true })).toBeVisible();

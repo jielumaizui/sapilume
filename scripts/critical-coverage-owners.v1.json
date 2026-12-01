@@ -95,7 +95,7 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-onboarding.spec.ts",
-        "testSourceSha256": "06dcb78b7b237894d1b524113115c0e7c7159fb87b7843e0f53298ee7718217e",
+        "testSourceSha256": "0c87155eef5b415648e4e43b9cacbed5ac4b5055c15fb1be99fe7752adbecd68",
         "testNamePatterns": [
           "first visit exposes and persists language choices from the bookmark step$",
           "a fresh browser uses persisted locale, and confirmed language changes survive reload$"
@@ -108,7 +108,7 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-operations.spec.ts",
-        "testSourceSha256": "ab3ba8a4e30d5fd422a6cfc24988830617b5ae6b06c1bc6b6566c84223a50f21",
+        "testSourceSha256": "a022e087210c55c4bb25c7a48c14e14881506c783963847db4edf2c3541f0a1a",
         "testNamePatterns": [
           "a real connector gap flows through Core dismiss, refresh, Activity and Inspector$"
         ]
@@ -132,7 +132,7 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-reading.spec.ts",
-        "testSourceSha256": "b966c81051f1561ea7b1aad66f0ac13f31d6a744a2a851169be55d06e4710bec",
+        "testSourceSha256": "4f289d3fdb80e07a8f0a3385cf35c4cdaa1179575a3342e268479c411b473796",
         "testNamePatterns": [
           "a rejected language command does not create an optimistic local state$",
           "rerun state, stable address and language survive a core restart$",
@@ -147,7 +147,7 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-reading.spec.ts",
-        "testSourceSha256": "b966c81051f1561ea7b1aad66f0ac13f31d6a744a2a851169be55d06e4710bec",
+        "testSourceSha256": "4f289d3fdb80e07a8f0a3385cf35c4cdaa1179575a3342e268479c411b473796",
         "testNamePatterns": [
           "a rejected language command does not create an optimistic local state$",
           "rerun state, stable address and language survive a core restart$",
@@ -158,11 +158,11 @@
     ]
   },
   "apps/control-center/src/features/garden/GardenExperienceSections.tsx": {
-    "sourceSha256": "ffe77e71f4c6f486db79c17c61f73b623eaa0c689a5bc1eac54d1749c9dc72c2",
+    "sourceSha256": "f7fdba1bd03b7e3502f45c9e22a792b9e3f7c3d1cd6be378915bf86ef0d9cc97",
     "evidence": [
       {
         "path": "tests/e2e/control-center-reading.spec.ts",
-        "testSourceSha256": "b966c81051f1561ea7b1aad66f0ac13f31d6a744a2a851169be55d06e4710bec",
+        "testSourceSha256": "4f289d3fdb80e07a8f0a3385cf35c4cdaa1179575a3342e268479c411b473796",
         "testNamePatterns": [
           "a rejected language command does not create an optimistic local state$",
           "rerun state, stable address and language survive a core restart$",
@@ -178,7 +178,7 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-reading.spec.ts",
-        "testSourceSha256": "b966c81051f1561ea7b1aad66f0ac13f31d6a744a2a851169be55d06e4710bec",
+        "testSourceSha256": "4f289d3fdb80e07a8f0a3385cf35c4cdaa1179575a3342e268479c411b473796",
         "testNamePatterns": [
           "a rejected language command does not create an optimistic local state$",
           "rerun state, stable address and language survive a core restart$",
@@ -234,7 +234,7 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-onboarding.spec.ts",
-        "testSourceSha256": "06dcb78b7b237894d1b524113115c0e7c7159fb87b7843e0f53298ee7718217e",
+        "testSourceSha256": "0c87155eef5b415648e4e43b9cacbed5ac4b5055c15fb1be99fe7752adbecd68",
         "testNamePatterns": [
           "first visit exposes and persists language choices from the bookmark step$",
           "a fresh browser uses persisted locale, and confirmed language changes survive reload$"
@@ -247,7 +247,7 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-onboarding.spec.ts",
-        "testSourceSha256": "06dcb78b7b237894d1b524113115c0e7c7159fb87b7843e0f53298ee7718217e",
+        "testSourceSha256": "0c87155eef5b415648e4e43b9cacbed5ac4b5055c15fb1be99fe7752adbecd68",
         "testNamePatterns": [
           "formal routes support deep links, refresh and browser history$"
         ]
@@ -271,7 +271,7 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-reading.spec.ts",
-        "testSourceSha256": "b966c81051f1561ea7b1aad66f0ac13f31d6a744a2a851169be55d06e4710bec",
+        "testSourceSha256": "4f289d3fdb80e07a8f0a3385cf35c4cdaa1179575a3342e268479c411b473796",
         "testNamePatterns": [
           "a rejected language command does not create an optimistic local state$",
           "rerun state, stable address and language survive a core restart$",
@@ -286,7 +286,7 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-onboarding.spec.ts",
-        "testSourceSha256": "06dcb78b7b237894d1b524113115c0e7c7159fb87b7843e0f53298ee7718217e",
+        "testSourceSha256": "0c87155eef5b415648e4e43b9cacbed5ac4b5055c15fb1be99fe7752adbecd68",
         "testNamePatterns": [
           "formal routes support deep links, refresh and browser history$"
         ]
@@ -310,7 +310,7 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-onboarding.spec.ts",
-        "testSourceSha256": "06dcb78b7b237894d1b524113115c0e7c7159fb87b7843e0f53298ee7718217e",
+        "testSourceSha256": "0c87155eef5b415648e4e43b9cacbed5ac4b5055c15fb1be99fe7752adbecd68",
         "testNamePatterns": [
           "first visit exposes and persists language choices from the bookmark step$",
           "a fresh browser uses persisted locale, and confirmed language changes survive reload$"

@@ -6,8 +6,8 @@ const WINDOWS_PLATFORM = { kind: 'windows', credentialStoreLabel: 'Credential Ma
 
 const MACOS_COPY = {
   dataPrivacyDescription: {
-    zh: '每种数据用途独立、默认关闭；备份加密且只在本机恢复。',
-    en: 'Each data use is independent and off by default. Backups are encrypted and restore only on this Mac.',
+    zh: '各项用途默认掩扉；本地钥匙串锁住备份，可携方舟则携口令远行。',
+    en: 'Each door starts closed. Local backups rely on this Mac’s Keychain. Portable archives travel by passphrase.',
   },
   backupHint: {
     zh:
@@ -42,7 +42,7 @@ const MACOS_COPY = {
 } as const satisfies Record<PlatformCopyKey, Record<'zh' | 'en', string>>;
 
 describe('platform copy', () => {
-  it('keeps every existing macOS string byte-for-byte unchanged', () => {
+  it('uses the expected macOS copy for each key', () => {
     for (const [key, localized] of Object.entries(MACOS_COPY) as [PlatformCopyKey, (typeof MACOS_COPY)[PlatformCopyKey]][]) {
       expect(platformCopy(key, 'zh', MACOS_PLATFORM)).toBe(localized.zh);
       expect(platformCopy(key, 'en', MACOS_PLATFORM)).toBe(localized.en);
@@ -55,7 +55,7 @@ describe('platform copy', () => {
       expect(copy).toContain('Credential Manager');
       expect(copy).not.toMatch(/\bMac(?:OS)?\b|Keychain|钥匙串/u);
     }
-    expect(platformCopy('dataPrivacyDescription', locale, WINDOWS_PLATFORM)).not.toMatch(/\bMac(?:OS)?\b/u);
+    expect(platformCopy('dataPrivacyDescription', locale, WINDOWS_PLATFORM)).not.toMatch(/\bMac(?:OS)?\b|Keychain|钥匙串/u);
     expect(platformCopy('settingsThemeDescription', locale, WINDOWS_PLATFORM)).not.toMatch(/\bMac(?:OS)?\b/u);
     expect(platformCopy('settingsMotionDescription', locale, WINDOWS_PLATFORM)).not.toMatch(/\bMac(?:OS)?\b/u);
   });

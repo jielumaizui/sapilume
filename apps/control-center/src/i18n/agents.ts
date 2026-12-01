@@ -2,8 +2,8 @@ import type { Locale } from '@sapilume/core/user-control-contract';
 
 export const AGENT_STRINGS = {
   agentsDescription: {
-    zh: '分别管理期望接入与实际连接；任何开关都不会替代数据用途、任务停止或删除。',
-    en: 'Manage expected access and observed connection separately. No switch substitutes for data use, stopping work or deletion.',
+    zh: '把邀约与停驻分列左右，把轮次折成信笺；迎送之间，绝不越界取阅。',
+    en: 'Invitations and arrivals stay distinct. Each task leaves a trace. Reading history takes its own permission.',
   },
   agentsDetectedSummary: { zh: '已登记 Agent', en: 'Registered agents' },
   agentsExpectedSummary: { zh: '期望接入', en: 'Expected to connect' },

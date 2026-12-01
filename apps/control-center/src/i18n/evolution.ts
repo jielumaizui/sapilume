@@ -11,7 +11,10 @@ const messages = {
     zh: '在改进页选择计划及来源、Agent 范围；此处只显示授权状态和撤销入口。',
     en: 'Choose the programme and Source and Agent ranges in Improvements. This panel shows grants and lets you revoke them.',
   },
-  description: { zh: '只有完成独立评价并经你批准的策略才会进入新的 Run。', en: 'Only an independently evaluated policy that you approve can enter new Runs.' },
+  description: {
+    zh: '影子里可静观，盲秤上可细量；新策通过独立评价，经你亲手落印，才走入下一程。',
+    en: 'Watch in shadow or weigh a candidate blind. A new policy needs independent evaluation and your seal.',
+  },
   views: { zh: '改进页视图', en: 'Improvement views' },
   viewDiscovery: { zh: '发现', en: 'Findings' },
   viewEvaluations: { zh: '候选与评价', en: 'Candidates and evaluations' },

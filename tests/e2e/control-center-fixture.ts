@@ -187,8 +187,8 @@ export const LAYOUT_ROUTES = [
   {
     path: '/system',
     heading: {
-      en: 'See the garden—and the health of its roots.',
-      zh: '看见花园，也看见根系健康。',
+      en: 'See the blooms, and listen for the roots.',
+      zh: '既看花开几度，也听根系的回音。',
     },
   },
 ] as const;

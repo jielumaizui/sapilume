@@ -101,34 +101,37 @@
   min-width: 0;
   grid-row: 1 / span 2;
   align-self: center;
+  container-type: inline-size;
 }
 
 .welcomeCopy h1 {
   max-width: none;
   margin: 22px 0 18px;
   color: var(--ink);
-  font: 500 clamp(42px, 4vw, 64px) / 1.13 var(--font-display-zh);
+  font: 500 min(clamp(2.625rem, 4vw, 4rem), 11.8cqi) / 1.16 var(--font-display-zh);
   letter-spacing: 0.025em;
   text-wrap: balance;
 }
 
 :global(html[data-locale='en']) .welcomeCopy h1 {
   font-family: var(--font-display-en);
-  font-size: clamp(34px, 2.55vw, 42px);
-  line-height: 1.02;
+  font-size: min(clamp(2rem, 2.85vw, 2.75rem), 5.6cqi);
+  line-height: 1.12;
   letter-spacing: -0.025em;
 }
 
 .welcomeCopy h1 span { display: block; white-space: nowrap; }
 
 .welcomeCopy > p {
-  max-width: 56ch;
+  max-inline-size: 38em;
   margin: 0;
   color: var(--muted);
-  font-size: 15px;
-  line-height: 1.78;
+  font-size: var(--type-body-size);
+  line-height: 1.65;
   text-wrap: pretty;
 }
+
+:global(html[data-locale='en']) .welcomeCopy > p { max-inline-size: 58ch; }
 
 .metricStrip {
   display: grid;
@@ -575,8 +578,9 @@
 
 @media (max-width: 520px) {
   .welcomeCard, .ecosystemCard, .panel { padding: 18px; }
-  .welcomeCopy h1 { font-size: clamp(32px, 10vw, 48px); }
-  :global(html[data-locale='en']) .welcomeCopy h1 { font-size: clamp(22px, 7vw, 39px); }
+  .welcomeCopy h1 { font-size: clamp(1.75rem, 8vw, 2.5rem); }
+  :global(html[data-locale='en']) .welcomeCopy h1 { font-size: clamp(1.5rem, 6vw, 2rem); }
+  .welcomeCopy h1 span { white-space: normal; }
   .metricStrip { grid-template-columns: 1fr; }
   .metricStrip > div { display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: center; gap: 9px; }
   .metricStrip span { margin-top: 0; }
